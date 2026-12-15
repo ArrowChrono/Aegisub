@@ -3,6 +3,13 @@ script_description = "Mutates a subtitle line through the GUI scenario host."
 script_author = "Aegisub"
 script_version = "1.0"
 
+assert(aegisub.plugin == nil)
+package.preload.smoke_package = function() return {Export = 42} end
+assert(require("smoke_package").Export == 42)
+assert(not pcall(require, "smoke_package.Export"))
+package.preload["smoke_package.Export"] = function() return 17 end
+assert(require("smoke_package.Export") == 17)
+
 local function mutate(subtitles, selected_lines, active_line)
   assert(#selected_lines > 0)
   assert(active_line > 0)

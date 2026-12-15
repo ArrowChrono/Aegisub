@@ -260,7 +260,6 @@ namespace Automation4 {
 	/// Manager for scripts in the autoload directory
 	class AutoloadScriptManager final : public ScriptManager {
 		std::string path;
-		agi::fs::path managed_plugin_root;
 		AutomationScriptReloadGate reload_gate;
 		bool pending_reload = false;
 
@@ -270,9 +269,7 @@ namespace Automation4 {
 			std::vector<std::pair<std::string, bool>> const& diagnostics);
 
 		public:
-		AutoloadScriptManager(
-			std::string path,
-			agi::fs::path managed_plugin_root = {});
+		explicit AutoloadScriptManager(std::string path);
 		void Reload() override;
 		void ReloadAsync();
 		void ProcessPendingReload();

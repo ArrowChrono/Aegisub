@@ -18,10 +18,6 @@
 #include "utils.h"
 #include "wx_automation_dialog.h"
 
-#ifdef WITH_PLUGIN_BRIDGE
-#include "coreclr/plugin_lua_api.h"
-#endif
-
 #include <libaegisub/dispatch.h>
 #include <libaegisub/format.h>
 #include <libaegisub/fs.h>
@@ -60,13 +56,7 @@ class WxRuntimeServices final : public AutomationRuntimeServices {
 		auto copy = style;
 		return Automation4::CalculateTextExtents(&copy, text, width, height, descent, external_leading);
 	}
-	void InstallLuaModules(lua_State *state) const override {
-#ifdef WITH_PLUGIN_BRIDGE
-		RegisterPluginLuaApi(state);
-#else
-		(void)state;
-#endif
-	}
+	void InstallLuaModules(lua_State *) const override {}
 	void LogWarning(std::string const& message) const override { wxLogWarning(wxS("%s"), to_wx(message)); }
 	void LogError(std::string const& message) const override { wxLogError(wxS("%s"), to_wx(message)); }
 };
@@ -262,7 +252,6 @@ class WxScript final : public Script {
 		return result;
 	}
 	void CommitPendingFeatures() override { runtime->CommitPendingFeatures(); }
-	void ValidateApplicationActivation() override { runtime->ValidateApplicationActivation(); }
 	[[nodiscard]] std::optional<AutomationRuntimeStateSnapshot> TryGetRuntimeStateSnapshot() const override { return runtime->TryGetRuntimeStateSnapshot(); }
 	void SetRuntimeTraceSink(AutomationRuntimeTraceSink *sink) override { runtime->SetRuntimeTraceSink(sink); }
 	void SetAutomationHost(std::shared_ptr<AutomationHost> host) override {

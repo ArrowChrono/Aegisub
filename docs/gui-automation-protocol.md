@@ -48,7 +48,7 @@ Supervisor budgets are separate:
   explicitly
 - **teardown** — fixed floor after `worker-scenario-complete` (or the last
   `step-N-done` as defense in depth) until `worker-shutdown-complete`. Covers
-  worker runtime teardown (managed/CoreCLR unload, font cache shutdown,
+  worker runtime teardown (font cache shutdown,
   dispatch cleanup) and `result.json` persistence. It does **not** cover the
   parent process deleting the temporary profile after the supervisor returns.
 - **exit** — short floor after `worker-shutdown-complete` until process exit

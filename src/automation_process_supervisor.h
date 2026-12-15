@@ -33,7 +33,7 @@ int ExitCodeForMissingResult(int worker_exit_code);
 void MarkRuntimeReady(agi::fs::path const& control_directory);
 void MarkStep(agi::fs::path const& control_directory, std::size_t index, bool started);
 /// Emitted after scenario execution returns (success or handled failure),
-/// before HeadlessRuntimeEnvironment destruction / managed unload begins.
+/// before HeadlessRuntimeEnvironment destruction begins.
 void MarkWorkerScenarioComplete(agi::fs::path const& control_directory);
 /// Emitted after the worker tears down the runtime and writes result.json.
 void MarkWorkerShutdownComplete(agi::fs::path const& control_directory);

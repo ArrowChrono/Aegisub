@@ -624,8 +624,6 @@ public:
 #ifdef WITH_WXSTC
 		cm->AddCommand(cmd::get("automation/lua/open-current-line"), this);
 #endif
-		// Plugin macros (including DependencyControl) register themselves when
-		// their plugin payload loads successfully, the same way auto4 scripts do.
 		AppendSeparator();
 		fixed_item_count = GetMenuItemCount();
 		Regenerate();

@@ -47,9 +47,6 @@ namespace Automation4 {
 		virtual void SetFeatureRegistry(std::shared_ptr<AutomationFeatureRegistry>) {}
 		virtual void CommitPendingFeatures() {}
 		virtual std::string GetEngineName() const = 0;
-		/// Eagerly validate and activate an application-managed installation.
-		/// Traditional Automation autoload does not call this and remains lazy.
-		virtual void ValidateApplicationActivation() { }
 
 		virtual std::optional<AutomationRuntimeStateSnapshot> TryGetRuntimeStateSnapshot() const { return std::nullopt; }
 		virtual void SetRuntimeTraceSink(AutomationRuntimeTraceSink*) { }

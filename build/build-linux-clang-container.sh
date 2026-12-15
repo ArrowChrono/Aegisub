@@ -42,7 +42,7 @@ chown -R aegisub-build:aegisub-build /work/source
 set +e
 timeout --kill-after=5s 1800s runuser -u aegisub-build -- env JOBS="${JOBS:-8}" BUILD_DIR=build-dir-linux-clang \
     bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF -DWITH_PLUGIN_BRIDGE=OFF \
+    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF \
     2>&1 | tee "$artifact_dir/build.log"
 status=${PIPESTATUS[0]}
 set -e

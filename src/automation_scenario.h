@@ -19,8 +19,7 @@ struct Scenario {
 	std::map<std::string, agi::fs::path> resources;
 	bool load_global_scripts = false;
 	/// Per-step wall clock for the process supervisor (not startup/teardown).
-	/// Cold CoreCLR / plugin-bridge runs need a generous default; pure-Lua
-	/// scenarios that should fail fast can set a shorter value explicitly.
+	/// Scenarios that should fail fast can set a shorter value explicitly.
 	int default_timeout_ms = 120000;
 	std::deque<json::Object> steps;
 	agi::fs::path source_path;

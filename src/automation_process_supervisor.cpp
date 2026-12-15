@@ -330,7 +330,7 @@ Result RunWithHooks(
 		}
 
 		// Scenario work finished (including schema/runtime failures that never
-		// wrote step-done). Enter long teardown before managed unload ends.
+		// wrote step-done). Allow the full runtime teardown budget.
 		if (!scenario_complete && Exists(Marker(control_directory, "worker-scenario-complete"))) {
 			enter_teardown(now);
 		}

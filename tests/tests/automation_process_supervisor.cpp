@@ -122,7 +122,7 @@ TEST(automation_process_supervisor_policy, missing_result_exit_code) {
 TEST_F(automation_process_supervisor_test,
 	scenario_complete_without_step_done_enters_teardown_not_step_timeout) {
 	// Regression: schema/runtime failure never writes step-done. Short step
-	// timeouts must not kill the worker during managed teardown.
+	// timeouts must not kill the worker during runtime teardown.
 	FakeChild child;
 	ManualClock clock;
 	auto hooks = MakeHooks(child, clock);
@@ -180,7 +180,7 @@ TEST_F(automation_process_supervisor_test,
 			supervisor::MarkWorkerScenarioComplete(control);
 		}
 		else if (sleep_calls == 3) {
-			// Simulate ~8s of CoreCLR unload under a 10s teardown budget.
+			// Simulate ~8s of runtime shutdown under a 10s teardown budget.
 			clock.now += 8s;
 			supervisor::MarkWorkerShutdownComplete(control);
 		}

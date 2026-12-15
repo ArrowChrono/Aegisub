@@ -9,7 +9,7 @@ Install the .NET 11 SDK and put `dotnet` on PATH for GUI and Google Test builds.
 The first publish restores NativeAOT packs for the target architecture from NuGet.
 For offline builds, populate the build account's NuGet cache first. CMake stages
 `Aegisub.Runtime.dll` on Windows or `libAegisub.Runtime.so` on Linux beside the
-executable even with Plugin Bridge and SceneChange disabled.
+executable even with SceneChange disabled.
 
 ## Windows: clang-cl, Ninja and vcpkg
 
@@ -88,14 +88,14 @@ triplet/installed tree with appropriate debug dependencies.
 Additional configure options can be passed from PowerShell:
 
 ```powershell
-./build/build-win-clang.ps1 -Mode configure -BuildDir build-dir-clang-new -CMakeArguments @('-DWITH_PLUGIN_BRIDGE=OFF')
+./build/build-win-clang.ps1 -Mode configure -BuildDir build-dir-clang-new -CMakeArguments @('-DWITH_SMOKE=OFF')
 ```
 
 ### Settings carried over from build-dir-clang
 
 - `Ninja`, `Release`, `x64-windows-clang-cl` for both target and host triplets.
 - Shared bundled LuaJIT, LuaSocket, AviSynth+, FFMS2, LsmasNative, SceneChange,
-  libplacebo, FFTW3/PFFFT, Matroska parsing and Plugin Bridge enabled.
+  libplacebo, FFTW3/PFFFT and Matroska parsing enabled.
 - Skia drawing, audio and grid enabled.
 - Release IPO/LTO disabled. CMake checks Release IPO even when configuring
   another build type; it must not become an accidental toolchain prerequisite.
@@ -193,9 +193,8 @@ Only the headers are needed by this project.
 Also prepare RagBag's public plugin ABI header in
 `include/ragbag/subtitle_plugin_api.h`, or configure `Ragbag_INCLUDE_DIR` to
 another include root containing that file. It is not a distro/vcpkg package.
-The core compiles the plugin-loading interface unconditionally, even when
-Plugin Bridge is disabled; Linux needs this platform-neutral header, not a
-Windows DLL. CMake now discovers this dependency explicitly rather than finding
+The core always compiles the RagBag decoder interface. Linux needs only
+the platform-neutral header. CMake now discovers this dependency explicitly rather than finding
 it accidentally through Windows' libass include root.
 
 The Windows dependency preparation already downloads that header. For a native
@@ -224,7 +223,7 @@ PY
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 git submodule update --init --recursive
 bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF -DWITH_PLUGIN_BRIDGE=OFF
+    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
 
 # Incremental stages
 bash build/build-linux-clang.sh build
@@ -233,7 +232,7 @@ bash build/build-linux-clang.sh test
 # Another compiler version/build type must use another build directory.
 CC=clang-18 CXX=clang++-18 BUILD_DIR=build-dir-linux-clang18 BUILD_TYPE=Release \
     bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF -DWITH_PLUGIN_BRIDGE=OFF
+    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
 ```
 
 `BUILD_DIR`, `BUILD_TYPE`, `JOBS`, `CC`, `CXX`, and `TEST_TIMEOUT_SECONDS` configure the script. Extra
@@ -264,7 +263,7 @@ cmake -S . -B build-dir-linux-clang -G Ninja \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DSTRINGZILLA_INCLUDE_DIRS="$PWD/include" \
     -DWITH_AVISYNTH=OFF -DWITH_LIBPLACEBO=OFF \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF -DWITH_PLUGIN_BRIDGE=OFF
+    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
 cmake --build build-dir-linux-clang --parallel --target Aegisub gtest-run font-collector-state-test
 timeout --kill-after=5s 900s ctest --test-dir build-dir-linux-clang -L gtest --no-tests=error --timeout 60 \
     --stop-on-failure --output-on-failure --output-junit clang-unit-tests.xml

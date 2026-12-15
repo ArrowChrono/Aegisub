@@ -38,11 +38,6 @@
 #include "automation/automation_debug_service.h"
 #include "automation/local_script_references.h"
 #include "compat.h"
-#ifdef WITH_PLUGIN_BRIDGE
-#include "coreclr/dotnet_automation_engine.h"
-#include "coreclr/host.h"
-#include "coreclr/managed_plugin_activation.h"
-#endif
 #include "dialog_progress.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
@@ -57,13 +52,10 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
-#include <libaegisub/make_unique.h>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/split.h>
 
 #include <chrono>
-#include <exception>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -120,301 +112,11 @@ namespace Automation4 {
 				entries.emplace_back(entry);
 		}
 
-		struct ScriptLoadAttempt {
-			std::unique_ptr<Script> script;
-			bool recognised = false;
-		};
-
-		using AutoloadReloadResult = AutomationScriptLoadResult;
-
-		class FailedScript final : public Script {
-			std::string description;
-
-		public:
-			FailedScript(agi::fs::path const& filename, std::string description)
-			: Script(filename)
-			, description(std::move(description))
-			{
-			}
-
-			void Reload() override { }
-
-			std::string GetName() const override { return agi::fs::PathToString(GetFilename().stem()); }
-			std::string GetDescription() const override { return description; }
-			std::string GetAuthor() const override { return ""; }
-			std::string GetVersion() const override { return ""; }
-			bool GetLoadedState() const override { return false; }
-
-			std::vector<cmd::Command*> GetMacros() const override { return {}; }
-			std::vector<ExportFilter*> GetFilters() const override { return {}; }
-		};
-
-		std::string DescribeCurrentException()
-		{
-			try {
-				throw;
-			}
-			catch (agi::Exception const& e) {
-				return e.GetMessage();
-			}
-			catch (std::exception const& e) {
-				return e.what();
-			}
-			catch (...) {
-				return "Unknown error";
-			}
-		}
-
-		ScriptLoadAttempt LoadWxAutomationScript(agi::fs::path const& script_filename) {
-			auto attempt = LoadAutomationScript(script_filename);
-			return {.script = WrapScriptInstance(std::move(attempt.script)), .recognised = attempt.recognised};
-		}
-
-		ScriptLoadAttempt LoadManagedApplicationPlugin(
-			agi::fs::path const& script_filename) {
-			auto attempt = LoadWxAutomationScript(script_filename);
-			if (!attempt.script || !attempt.script->GetLoadedState()) return attempt;
-			try {
-				attempt.script->ValidateApplicationActivation();
-			}
-			catch (...) {
-				attempt.recognised = true;
-				attempt.script = agi::make_unique<FailedScript>(
-					script_filename, DescribeCurrentException());
-			}
-			return attempt;
-		}
-
-#ifdef WITH_PLUGIN_BRIDGE
-		/// Prefer the managed-store filename, then the shorter installed payload name.
-		std::optional<agi::fs::path> FindAppLocalPluginManifest(agi::fs::path const& plugin_dir)
-		{
-			static constexpr char const* names[] = {
-				"plugin.aegisub-plugin.json",
-				"plugin.json",
-			};
-			for (auto const* name : names) {
-				auto candidate = plugin_dir / name;
-				if (agi::fs::FileExists(candidate))
-					return candidate;
-			}
-			return std::nullopt;
-		}
-
-		/// Load a discovered Plugin Bridge manifest and eagerly validate the
-		/// runtime payload so menus/services only appear when the DLL matches.
-		ScriptLoadAttempt LoadValidatedPluginBridgeManifest(
-			agi::fs::path const& manifest_path)
-		{
-			ScriptLoadAttempt attempt;
-			try {
-				auto instance = LoadPluginBridgeManifest(manifest_path);
-				if (!instance) {
-					attempt.recognised = false;
-					return attempt;
-				}
-				attempt.recognised = true;
-				attempt.script = WrapScriptInstance(std::move(instance));
-				if (!attempt.script || !attempt.script->GetLoadedState())
-					return attempt;
-				attempt.script->ValidateApplicationActivation();
-			}
-			catch (...) {
-				attempt.recognised = true;
-				attempt.script = agi::make_unique<FailedScript>(
-					manifest_path, DescribeCurrentException());
-			}
-			return attempt;
-		}
-
-		/// Discover host-bundled plugins under <exe>/plugins/<id>/ and load them
-		/// through the normal Automation engine path. Macros self-register from
-		/// each plugin's manifest, so the host never hardcodes per-plugin menus.
-		void LoadAppLocalPlugins(AutoloadReloadResult& result)
-		{
-			agi::fs::path plugins_root;
-			try {
-				plugins_root = agi::coreclr::GetCurrentExecutableDirectory() / "plugins";
-			}
-			catch (...) {
-				result.diagnostics.push_back({
-					"Could not resolve the app-local plugins directory: " +
-						DescribeCurrentException(),
-					true});
-				++result.error_count;
-				return;
-			}
-
-			if (!agi::fs::DirectoryExists(plugins_root))
-				return;
-
-			try {
-				for (auto entry : agi::fs::DirectoryIterator(plugins_root, "*")) {
-					auto plugin_dir = plugins_root / agi::fs::PathFromString(entry);
-					if (!agi::fs::DirectoryExists(plugin_dir))
-						continue;
-
-					auto dirname = agi::fs::PathToString(plugin_dir.filename());
-					// Runtime host pack lives next to plugins; it is not a plugin.
-					if (dirname == "coreclr")
-						continue;
-
-					auto manifest = FindAppLocalPluginManifest(plugin_dir);
-					if (!manifest)
-						continue;
-
-					// Eager validate (same bar as managed-store plugins) so a
-					// broken or mismatched payload does not publish macros/services.
-					auto attempt = LoadValidatedPluginBridgeManifest(*manifest);
-					if (!attempt.script) {
-						if (attempt.recognised) {
-							++result.error_count;
-							result.diagnostics.push_back({
-								"App-local plugin '" + dirname +
-									"' was recognised but produced no script instance",
-								true});
-						}
-						continue;
-					}
-
-					if (!attempt.script->GetLoadedState())
-						++result.error_count;
-					result.scripts.emplace_back(std::move(attempt.script));
-				}
-			}
-			catch (...) {
-				result.diagnostics.push_back({
-					"Could not enumerate app-local plugins: " + DescribeCurrentException(),
-					true});
-				++result.error_count;
-			}
-		}
-#endif
-
-		AutoloadReloadResult LoadWxAutoloadScripts(
-			std::string const& path,
-			agi::fs::path const& managed_plugin_root) {
+		AutomationScriptLoadResult LoadWxAutoloadScripts(std::string const& path) {
 			std::vector<agi::fs::path> directories;
 			for (auto tok : agi::Split(path, '|'))
 				directories.push_back(config::path->Decode(agi::str(tok)));
-			auto result = LoadAutoloadScripts(directories);
-			auto const regular_script_count = result.scripts.size();
-
-#ifdef WITH_PLUGIN_BRIDGE
-			// Bundled plugins under <exe>/plugins/<id>/ register macros from their
-			// manifests. Missing packages simply do not appear (auto4 semantics).
-			LoadAppLocalPlugins(result);
-
-			if (!managed_plugin_root.empty()) {
-				agi::coreclr::ManagedPluginActivationStore store(managed_plugin_root);
-				auto discovery = store.Discover();
-				for (auto& diagnostic : discovery.diagnostics) {
-					if (diagnostic.error) ++result.error_count;
-					result.diagnostics.push_back({
-						"Managed plugin" +
-							(diagnostic.plugin_id.empty()
-								? std::string()
-								: " '" + diagnostic.plugin_id + "'") +
-							": " + diagnostic.message,
-						diagnostic.error});
-				}
-
-				for (auto const& candidate : discovery.candidates) {
-					auto commit_automatic_rollback = [&](std::string const& failed_version,
-						std::string const& fallback_version) {
-						try {
-							if (store.CommitAutomaticRollback(
-								candidate.plugin_id,
-								candidate.generation,
-								failed_version,
-								fallback_version))
-								return true;
-							result.diagnostics.push_back({
-								"Managed plugin '" + candidate.plugin_id +
-								"' activation state changed while its fallback was loading; "
-								"the stale fallback result was ignored",
-								true});
-						}
-						catch (std::exception const& error) {
-							result.diagnostics.push_back({
-								"Managed plugin '" + candidate.plugin_id +
-								"' loaded its fallback but could not persist rollback: " +
-								error.what(),
-								true});
-						}
-						++result.error_count;
-						return false;
-					};
-
-					auto active_attempt = LoadManagedApplicationPlugin(
-						candidate.manifest_path);
-					if (active_attempt.script && active_attempt.script->GetLoadedState()) {
-						if (candidate.rollback_from_version) {
-							if (!commit_automatic_rollback(
-									*candidate.rollback_from_version, candidate.version))
-								continue;
-							result.diagnostics.push_back({
-								"Managed plugin '" + candidate.plugin_id +
-								"' rolled back from version '" +
-								*candidate.rollback_from_version + "' to '" +
-								candidate.version + "'", false});
-						}
-						result.scripts.emplace_back(std::move(active_attempt.script));
-						continue;
-					}
-
-					if (candidate.fallback) {
-						auto fallback_attempt = LoadManagedApplicationPlugin(
-							candidate.fallback->manifest_path);
-						if (fallback_attempt.script &&
-							fallback_attempt.script->GetLoadedState()) {
-							if (!commit_automatic_rollback(
-									candidate.version, candidate.fallback->version))
-								continue;
-							result.diagnostics.push_back({
-								"Managed plugin '" + candidate.plugin_id +
-								"' failed to load version '" + candidate.version +
-								"' and rolled back to '" +
-								candidate.fallback->version + "'", false});
-							result.scripts.emplace_back(std::move(fallback_attempt.script));
-							continue;
-						}
-						result.diagnostics.push_back({
-							"Managed plugin '" + candidate.plugin_id +
-							"' fallback version '" + candidate.fallback->version +
-							"' also failed to load" +
-							(fallback_attempt.script
-								? ": " + fallback_attempt.script->GetDescription()
-								: std::string(": manifest was not recognized")),
-							true});
-					}
-
-					if (active_attempt.script) {
-						++result.error_count;
-						result.scripts.emplace_back(std::move(active_attempt.script));
-					}
-					else {
-						++result.error_count;
-						result.diagnostics.push_back({
-							"Managed plugin '" + candidate.plugin_id +
-							"' manifest was not recognized by an Automation engine",
-							true});
-					}
-				}
-			}
-#else
-			(void)managed_plugin_root;
-#endif
-
-			for (auto index = regular_script_count; index < result.scripts.size(); ++index) {
-				auto const& script = result.scripts[index];
-				if (script && !script->GetLoadedState())
-					result.diagnostics.push_back({.message = "Failed to load Automation script '" + agi::fs::PathToString(script->GetFilename()) +
-															 "':\n" + script->GetDescription(),
-												  .error = true});
-			}
-
-			return result;
+			return LoadAutoloadScripts(directories);
 		}
 	}
 
@@ -694,12 +396,8 @@ namespace Automation4 {
 	}
 
 	// AutoloadScriptManager
-	AutoloadScriptManager::AutoloadScriptManager(
-		std::string path,
-		agi::fs::path managed_plugin_root)
-	: path(std::move(path))
-	, managed_plugin_root(std::move(managed_plugin_root))
-	{
+	AutoloadScriptManager::AutoloadScriptManager(std::string path)
+		: path(std::move(path)) {
 	}
 
 	void AutoloadScriptManager::ApplyReloadedScripts(
@@ -739,7 +437,7 @@ namespace Automation4 {
 	void AutoloadScriptManager::Reload()
 	{
 		reload_gate.Begin();
-		auto result = LoadWxAutoloadScripts(path, managed_plugin_root);
+		auto result = LoadWxAutoloadScripts(path);
 		std::vector<std::pair<std::string, bool>> diagnostics;
 		for (auto& diagnostic : result.diagnostics)
 			diagnostics.emplace_back(std::move(diagnostic.message), diagnostic.error);
@@ -751,7 +449,6 @@ namespace Automation4 {
 	{
 		auto ticket = reload_gate.Begin();
 		auto path_copy = path;
-		auto managed_plugin_root_copy = managed_plugin_root;
 		auto const reload_id = ticket.Id();
 		auto const scheduled_at = AutoloadTimingClock::now();
 		LOG_I_IF(perf_trace::IsCategoryEnabled(perf_trace::Category::Log), "automation/autoload/timing")
@@ -759,13 +456,12 @@ namespace Automation4 {
 
 		agi::dispatch::Background().Async([this, ticket, reload_id,
 										   scheduled_at,
-										   path_copy = std::move(path_copy),
-										   managed_plugin_root_copy = std::move(managed_plugin_root_copy)] {
+										   path_copy = std::move(path_copy)] {
 			auto const background_started = AutoloadTimingClock::now();
 			auto const background_dispatch_delay_ms =
 				AutoloadDurationMs(scheduled_at, background_started);
-			auto result = std::make_shared<AutoloadReloadResult>(
-				LoadWxAutoloadScripts(path_copy, managed_plugin_root_copy));
+			auto result = std::make_shared<AutomationScriptLoadResult>(
+				LoadWxAutoloadScripts(path_copy));
 			auto const background_finished = AutoloadTimingClock::now();
 			auto const background_load_ms =
 				AutoloadDurationMs(background_started, background_finished);

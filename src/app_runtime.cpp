@@ -103,7 +103,6 @@ void CleanupRuntime() {
 		runtime_commands_initialized = false;
 	}
 
-	ShutdownRuntimeApplicationServices();
 	file_watch::Shutdown();
 	ResetUiTimerHost();
 	agi::dispatch::Shutdown();

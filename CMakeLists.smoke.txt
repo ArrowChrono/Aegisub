@@ -57,10 +57,10 @@ endif()
 add_custom_target(run-aegisub-gui-test-command-smoke
     COMMAND "${CMAKE_COMMAND}"
         "-DAEGISUB_EXE=$<TARGET_FILE:Aegisub>"
-        "-DSCENARIO_FILE=${PROJECT_SOURCE_DIR}/tests/plugin-bridge-smoke/scenarios/gui-command.json"
+        "-DSCENARIO_FILE=${PROJECT_SOURCE_DIR}/tests/smoke/gui-automation/scenarios/gui-command.json"
         "-DSMOKE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gui-test-command-smoke/$<CONFIG>"
         "-DWORKING_DIR=$<TARGET_FILE_DIR:Aegisub>"
-        -P "${PROJECT_SOURCE_DIR}/tests/plugin-bridge-smoke/run-gui-test-smoke.cmake"
+        -P "${PROJECT_SOURCE_DIR}/tests/smoke/gui-automation/run-gui-test-smoke.cmake"
     DEPENDS Aegisub
     COMMENT "Running the wx GUI-test command smoke"
     USES_TERMINAL
@@ -783,10 +783,10 @@ if(BUILD_TESTING)
             NAME aegisub_gui_test_command_smoke
             COMMAND "${CMAKE_COMMAND}"
                 "-DAEGISUB_EXE=$<TARGET_FILE:Aegisub>"
-                "-DSCENARIO_FILE=${PROJECT_SOURCE_DIR}/tests/plugin-bridge-smoke/scenarios/gui-command.json"
+                "-DSCENARIO_FILE=${PROJECT_SOURCE_DIR}/tests/smoke/gui-automation/scenarios/gui-command.json"
                 "-DSMOKE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gui-test-command-smoke/$<CONFIG>"
                 "-DWORKING_DIR=$<TARGET_FILE_DIR:Aegisub>"
-                -P "${PROJECT_SOURCE_DIR}/tests/plugin-bridge-smoke/run-gui-test-smoke.cmake"
+                -P "${PROJECT_SOURCE_DIR}/tests/smoke/gui-automation/run-gui-test-smoke.cmake"
         )
         aegisub_set_smoke_test_properties(
             aegisub_gui_test_command_smoke 300 "smoke;gui;automation;process;windows")
@@ -804,17 +804,6 @@ if(BUILD_TESTING)
                 aegisub_startup_video_${extension} 45 "smoke;gui;video;process;windows")
         endforeach()
     endif()
-
-    if(WITH_PLUGIN_BRIDGE AND TARGET aegisub-plugin-bridge-smoke)
-        add_test(
-            NAME aegisub_plugin_bridge_smoke
-            COMMAND "$<TARGET_FILE:aegisub-plugin-bridge-smoke>"
-            WORKING_DIRECTORY "$<TARGET_FILE_DIR:aegisub-plugin-bridge-smoke>"
-        )
-        aegisub_set_smoke_test_properties(
-            aegisub_plugin_bridge_smoke 300 "smoke;bridge;native;process")
-    endif()
-
 endif()
 
 if(WIN32 AND WITH_WXSTC)

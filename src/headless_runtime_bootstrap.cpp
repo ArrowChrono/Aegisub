@@ -384,8 +384,8 @@ int RunNewHeadlessAutomationWorker(
 				ReportHeadlessError("automation-worker-marker", e.what());
 			}
 		}
-		// Leaving this scope tears down HeadlessRuntimeEnvironment (managed
-		// plugins / CoreCLR / font cache / dispatch). Supervisor uses the
+		// Leaving this scope tears down HeadlessRuntimeEnvironment.
+		// Font cache and dispatch shutdown use the
 		// teardown budget until worker-shutdown-complete below.
 	}
 

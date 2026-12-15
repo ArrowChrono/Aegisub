@@ -18,7 +18,6 @@ if(WIN32)
 endif()
 
 option(AEGISUB_LUAJIT_SHARED "Build bundled LuaJIT as a shared library on Windows" OFF)
-option(WITH_PLUGIN_BRIDGE "Build the optional Plugin Bridge and Automation support" OFF)
 option(WITH_DISCORD_PRESENCE "Build Discord Rich Presence support" ON)
 if(AEGISUB_LUAJIT_SHARED AND NOT WIN32)
     message(FATAL_ERROR "AEGISUB_LUAJIT_SHARED is currently only supported on Windows")
@@ -2136,10 +2135,6 @@ install(FILES cmake/Finduchardet.cmake
 # Build translations
 include(cmake/AegisubTranslations.cmake)
 
-if(WITH_PLUGIN_BRIDGE)
-    include(cmake/AegisubPluginBridge.cmake)
-endif()
-
 set(WITH_TEST OFF CACHE BOOL "Enable unit tests (gtest / automation)")
 set(WITH_SMOKE OFF CACHE BOOL "Enable smoke / process test targets")
 if(WITH_TEST OR WITH_SMOKE)
@@ -2206,7 +2201,6 @@ message(STATUS "\n"
     "  Translations:          ${WITH_TRANSLATION}\n"
     "  Startup log:           ${WITH_STARTUPLOG}\n"
     "  Update checker:        ${WITH_UPDATE_CHECKER}\n"
-    "  Plugin Bridge:         ${WITH_PLUGIN_BRIDGE}\n"
     "  Unit tests:            ${WITH_TEST}\n"
     "  Smoke tests:           ${WITH_SMOKE}\n"
     "\n"

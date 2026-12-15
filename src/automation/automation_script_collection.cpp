@@ -109,13 +109,7 @@ AutomationScriptLoadResult LoadAutoloadScripts(std::span<agi::fs::path const> di
 		if (!agi::fs::DirectoryExists(directory)) continue;
 		auto dirname = CanonicalScriptPath(directory);
 		for (auto const& filename : agi::fs::DirectoryIterator(dirname, "*.*")) {
-			auto script_filename = dirname / agi::fs::PathFromString(filename);
-			auto leaf = agi::fs::PathToString(script_filename.filename());
-			std::ranges::transform(leaf, leaf.begin(), [](char value) {
-				return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-			});
-			if (leaf == "plugin.json") continue;
-			script_filename = CanonicalScriptPath(script_filename);
+			auto script_filename = CanonicalScriptPath(dirname / agi::fs::PathFromString(filename));
 			if (std::ranges::find(script_filenames, script_filename) == script_filenames.end())
 				script_filenames.emplace_back(std::move(script_filename));
 		}

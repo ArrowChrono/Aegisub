@@ -76,7 +76,8 @@ flowchart TD
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_renderer*`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
 | **验证后退役** | `DirectSound / DirectSound2`（`src/audio_player_dsound*.cpp`）及冗余历史音频后端 | 当前仍在编译与工厂注册表中；待验证 Windows 主线音频后端覆盖及旧配置回退行为无回归后移除 |
-| **维护者批准后实施退役** | `.NET CoreCLR Plugin Bridge`（`src/coreclr/`）、`AviSynth`（`*_avs.cpp`） | 架构方向拟移除，但当前 `CMakePresets.json` 仍启用；须经维护者专项批准后，连同 preset、CMake 开关与关联测试原子清理 |
+| **已从源码移除** | CoreCLR Plugin Bridge 及共用宿主的原生插件 | 专项批准包括随包 DependencyControl、Lua 服务与隐式字段回退。旧事务不重放、不清理。[升级与恢复说明](docs/plugin-bridge-retirement.md) |
+| **维护者批准后实施退役** | `AviSynth`（`*_avs.cpp`） | 架构方向拟移除，但当前 `CMakePresets.json` 仍启用；须经维护者专项批准后，连同 preset、CMake 开关与关联测试原子清理 |
 | **停止维护 / 直接清理** | Skia visual tools | Skia visual tools 停止维护，确认残余无调用后删除 |
 
 ### Skia 替换的四项强制验收维度
