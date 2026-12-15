@@ -6,9 +6,8 @@
 
 #include "translation_service.h"
 
-/// RAII guard that sets a translation service for the current thread
-/// and resets it on destruction. Used by the GUI host to inject the
-/// WxTranslationService when entering core service calls.
+/// Temporarily override this thread's translation service. Restore the previous
+/// override on exit, or resume following the process default if there was none.
 class TranslationContextGuard {
 	TranslationService const* previous = nullptr;
 

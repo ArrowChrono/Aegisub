@@ -1,10 +1,9 @@
 #include <main.h>
 
 #include "../../src/subtitle_fps_choice.h"
-#include "../../src/translation_service.h"
+#include "../../src/translation_context_guard.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/scope_exit.h>
 
 TEST(subtitle_fps_choice, includes_video_choice_for_loaded_cfr_video) {
 	auto fps = agi::vfr::Framerate(25, 1);
@@ -90,14 +89,7 @@ class VideoDescriptionTranslations final : public TranslationService {
 
 TEST(subtitle_fps_choice, video_description_translates_vfr_template_before_formatting) {
 	VideoDescriptionTranslations translations;
-	auto const *previous = TranslationContext::CurrentThreadServiceOverride();
-	auto restore = agi::make_scope_exit([previous] {
-		if (previous)
-			TranslationContext::Set(previous);
-		else
-			TranslationContext::Reset();
-	});
-	TranslationContext::Set(&translations);
+	TranslationContextGuard guard(&translations);
 	auto const fps = agi::vfr::Framerate({0, 400, 1000, 1500});
 
 	EXPECT_EQ("平均帧率 2.000（VFR）", FormatVideoFpsDescription(fps));
