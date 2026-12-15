@@ -1,6 +1,7 @@
 #include "options.h"
 #include "perf_trace.h"
 #include "subs_edit_ctrl_stc.h"
+#include "text_selection_controller.h"
 #include "thesaurus.h"
 #include "command/command.h"
 
@@ -232,7 +233,17 @@ void Utf8CaretAndNoopSelection() {
 	std::string const first = "A\xE4\xB8\xAD\xF0\x9F\x98\x80"
 							  "B";
 	control.SetTextTo(first);
-	control.SetSelection(1, 8); // Caret after A, CJK, and the four-byte emoji: character index 3.
+	TextSelectionController selection;
+	selection.SetControl(&control);
+	auto const anchor = control.GetAnchor();
+	selection.SetInsertionPoint(4);
+	Require(control.GetCurrentPos() == 4 && control.GetAnchor() == anchor, "STC caret must move in bytes without shifting the anchor");
+	selection.SetSelection(1, 8);
+	Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 8, "STC must receive UTF-8 byte offsets");
+	selection.SetControl(static_cast<wxTextCtrl *>(nullptr));
+	wxStyledTextEvent update(wxEVT_STC_UPDATEUI);
+	control.GetEventHandler()->ProcessEvent(update);
+	Require(selection.GetInsertionPoint() == 4, "detached STC updated the caret");
 	std::string const longer = "XY\xE4\xB8\xAD\xF0\x9F\x98\x80"
 							   "B";
 	control.SetTextTo(longer);

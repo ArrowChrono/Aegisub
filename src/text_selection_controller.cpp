@@ -16,6 +16,9 @@
 
 #include "text_selection_controller.h"
 
+#include <algorithm>
+#include <unicode/utf8.h>
+#include <unicode/utf16.h>
 #include <wx/textctrl.h>
 
 #ifdef WITH_WXSTC
@@ -71,8 +74,7 @@ void TextSelectionController::UpdateUI(wxEvent& evt) {
 #ifdef WITH_WXSTC
 	if (!use_stc) {
 #endif
-		// GetSelection returned by wxTextCtrl is the index of Unicode codepoint position
-		// We need to convert it to UTF-8 location
+		// wxTextCtrl positions are native offsets, while bookmarks use UTF-8 bytes.
 		tmp_insertion = ctrl_te->GetRange(0, tmp_insertion).utf8_str().length();
 		tmp_start = ctrl_te->GetRange(0, tmp_start).utf8_str().length();
 		tmp_end = ctrl_te->GetRange(0, tmp_end).utf8_str().length();
@@ -88,30 +90,49 @@ void TextSelectionController::UpdateUI(wxEvent& evt) {
 	if (changed) AnnounceSelectionChanged();
 }
 
+std::pair<long, long> TextSelectionController::ControlPositions(long start, long end) const {
+#ifdef WITH_WXSTC
+	if (use_stc) return {start, end};
+#endif
+	if (start == 0 && end == 0) return {0, 0};
+
+	auto const text = ctrl_te->GetValue();
+	auto const utf8 = text.utf8_str();
+#ifdef __WXMSW__
+	// wx normalizes CRLF to LF in GetValue(), but plain edit controls count both units.
+	bool const crlf = ctrl_te->GetLastPosition() > static_cast<long>(text.length());
+#endif
+	// Walk the two endpoints in byte order, rounding partial characters forward.
+	size_t offset = 0;
+	long position = 0;
+	auto advance = [&](size_t target) {
+		while (offset < target && offset < utf8.length()) {
+			UChar32 c;
+			U8_NEXT(utf8.data(), offset, utf8.length(), c);
+#if defined(__WXMSW__) || defined(__WXOSX__)
+			position += U16_LENGTH(c);
+#else
+			++position;
+#endif
+#ifdef __WXMSW__
+			if (crlf && c == '\n') ++position;
+#endif
+		}
+		return position;
+	};
+	auto const first = static_cast<size_t>(start);
+	auto const last = static_cast<size_t>(end);
+	long const low = advance(std::min(first, last));
+	long const high = advance(std::max(first, last));
+	return first <= last ? std::pair{low, high} : std::pair{high, low};
+}
+
 void TextSelectionController::SetInsertionPoint(long position) {
 	changing = true;
 	if (insertion_point != position) {
 		insertion_point = position;
-		if (ctrl_te) {
-			long tmp_position = 0;
-#ifdef WITH_WXSTC
-			if (use_stc) {
-				tmp_position = position;
-			}
-			else {
-#endif
-				// Convert UTF-8 position to wxTextEdit position
-				long last_position = ctrl_te->GetLastPosition();
-				for (; tmp_position < last_position; ++tmp_position) {
-					if (ctrl_te->GetRange(0, tmp_position).utf8_str().length() >= position) {
-						break;
-					}
-				}
-#ifdef WITH_WXSTC
-			}
-#endif
-			ctrl_te->SetInsertionPoint(tmp_position);
-		}
+		if (ctrl_te)
+			ctrl_te->SetInsertionPoint(ControlPositions(position, position).first);
 	}
 	changing = false;
 	AnnounceSelectionChanged();
@@ -122,38 +143,8 @@ void TextSelectionController::SetSelection(long start, long end) {
 	selection_start = start;
 	selection_end = end;
 	if (ctrl_te) {
-		long tmp_start = -1, tmp_end = -1;
-#ifdef WITH_WXSTC
-		if (use_stc) {
-			tmp_start = start;
-			tmp_end = end;
-		}
-		else {
-#endif
-				// Convert UTF-8 position to wxTextEdit position
-			long last_position = ctrl_te->GetLastPosition();
-			for (long pos = 0; pos < last_position; ++pos) {
-				size_t pos_utf8 = ctrl_te->GetRange(0, pos).utf8_str().length();
-				if (tmp_start == -1 && pos_utf8 >= start) {
-					tmp_start = pos;
-				}
-				if (tmp_end == -1 && pos_utf8 >= end) {
-					tmp_end = pos;
-				}
-				if (tmp_start != -1 && tmp_end != -1) {
-					break;
-				}
-			}
-			if (tmp_start == -1) {
-				tmp_start = last_position;
-			}
-			if (tmp_end == -1) {
-				tmp_end = last_position;
-			}
-#ifdef WITH_WXSTC
-		}
-#endif
-		ctrl_te->SetSelection(tmp_start, tmp_end);
+		auto const [from, to] = ControlPositions(start, end);
+		ctrl_te->SetSelection(from, to);
 	}
 	changing = false;
 	AnnounceSelectionChanged();

@@ -27,6 +27,15 @@ void NativeSelection() {
 	auto *text = new wxTextCtrl(frame, wxID_ANY, wxString{}, wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE);
 	frame->ShowWithoutActivating();
 	selection.SetControl(text);
+	text->ChangeValue(wxString::FromUTF8("A\nB"));
+	selection.SetSelection(2, 3);
+	Require(text->GetStringSelection() == wxS("B"), "selection split the native CRLF");
+	text->ChangeValue(wxS("xyz"));
+	selection.SetSelection(2, 3);
+	Require(text->GetStringSelection() == wxS("z"), "repeated selection used offsets from the previous text");
+	selection.SetSelection(1, 100);
+	Require(text->GetStringSelection() == wxS("yz"), "selection did not clamp to end of text");
+
 	text->ChangeValue(wxString::FromUTF8("A\xE4\xB8\xAD\xF0\x9F\x98\x80"
 										 "e\xCC\x81!"));
 	selection.SetInsertionPoint(8);

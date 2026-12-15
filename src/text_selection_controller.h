@@ -16,6 +16,8 @@
 
 #include <libaegisub/signal.h>
 
+#include <utility>
+
 class wxStyledTextCtrl;
 class wxStyledTextEvent;
 class wxTextEntryBase;
@@ -35,6 +37,7 @@ class TextSelectionController {
 	wxTextEntryBase* ctrl_te = nullptr;
 	wxControl* ctrl_ctl = nullptr;
 
+	std::pair<long, long> ControlPositions(long start, long end) const;
 	void UnbindControl();
 	void UpdateUI(wxEvent& evt);
 
