@@ -302,10 +302,6 @@ StylePlan BuildStylePlan(size_t text_bytes, std::vector<agi::ass::DialogueToken>
 	for (auto [style, length] : ranges) {
 		if (length > text_bytes - pos || !std::in_range<unsigned char>(style))
 			throw std::invalid_argument("Invalid subtitle style range");
-		if (style == agi::ass::SyntaxStyle::SPELLING) {
-			result.spelling.emplace_back(static_cast<int>(pos), static_cast<int>(length));
-			style = agi::ass::SyntaxStyle::NORMAL;
-		}
 		if (ranges.size() == 1) result.uniform_style = style;
 		else result.bytes.insert(result.bytes.end(), length, static_cast<char>(style));
 		pos += length;
@@ -341,8 +337,7 @@ DialogueAnalysis AnalyzeDialogue(std::string text, bool template_line) {
 
 void DialogueAnalysis::PrepareStyles(DialogueStyleOptions options) {
 	if (options.syntax) {
-		auto const& input = options.checker ? Words() : tokens;
-		styles = BuildStylePlan(text.size(), agi::ass::SyntaxHighlight(text, input, options.checker, options.lookups));
+		styles = BuildStylePlan(text.size(), agi::ass::SyntaxHighlight(text, tokens));
 	}
 	else styles = {};
 	if (options.markers) markers = ScanCharacterMarkers(text);

@@ -527,7 +527,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         if (styled)
         {
             config["Subtitle"] = JsonNode.Parse("""{"Use STC":true,"Highlight":{"Color Swatches":true,"Color Swatches Click to Edit":true}}""");
-            config["Tool"] = JsonNode.Parse("""{"Spell Checker":{"Language":""}}""");
             AutomationTestProfile.WriteMenusWithoutClipboardValidation(profile, artifacts);
         }
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString());

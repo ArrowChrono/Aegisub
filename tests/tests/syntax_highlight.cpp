@@ -16,24 +16,8 @@
 
 #include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/character_count.h>
-#include <libaegisub/spellchecker.h>
 
 #include <main.h>
-
-class MockSpellChecker : public agi::SpellChecker {
-	void AddWord(std::string const&) override { }
-	void RemoveWord(std::string const&) override { }
-	bool CanAddWord(std::string const&) override { return false; }
-	bool CanRemoveWord(std::string const&) override { return false; }
-	std::vector<std::string> GetSuggestions(std::string const&) override { return std::vector<std::string>(); }
-	std::vector<std::string> GetLanguageList() override { return std::vector<std::string>(); }
-	bool CheckWord(std::string const& word) override {
-		++checks;
-		return word != "incorrect";
-	}
-public:
-	int checks = 0;
-};
 
 using namespace agi::ass;
 namespace dt = DialogueTokenType;
@@ -47,7 +31,6 @@ TEST(lagi_syntax, edit_analysis_preserves_byte_ranges_and_defers_words) {
 	auto plain = AnalyzeDialogue(text);
 	plain.PrepareStyles({.markers = true, .swatches = true});
 	EXPECT_FALSE(plain.words.has_value());
-	EXPECT_TRUE(plain.styles.spelling.empty());
 	ASSERT_FALSE(plain.markers.empty());
 	EXPECT_EQ(7u, plain.markers.front().byte_start);
 	ASSERT_EQ(1u, plain.colors.size());
@@ -57,45 +40,22 @@ TEST(lagi_syntax, edit_analysis_preserves_byte_ranges_and_defers_words) {
 	EXPECT_EQ(ss::LINE_BREAK, plain.styles.bytes[text.find("\\N")]);
 	EXPECT_EQ(dt::WORD, plain.Words().front().type);
 	EXPECT_EQ(dt::TEXT, plain.tokens.front().type);
-	MockSpellChecker checker;
-	auto checked = AnalyzeDialogue(text);
-	checked.PrepareStyles({.checker = &checker});
-	EXPECT_EQ(plain.styles.bytes, checked.styles.bytes);
-	EXPECT_EQ((std::vector<std::pair<int, int>>{{8, 9}}), checked.styles.spelling);
-	EXPECT_TRUE(checked.colors.empty());
-	EXPECT_TRUE(checked.markers.empty());
 	auto disabled = AnalyzeDialogue(text);
-	disabled.PrepareStyles({.syntax = false, .checker = &checker});
+	disabled.PrepareStyles({.syntax = false});
 	EXPECT_FALSE(disabled.words.has_value());
-	EXPECT_TRUE(disabled.styles.spelling.empty());
+	EXPECT_TRUE(disabled.colors.empty());
+	EXPECT_TRUE(disabled.markers.empty());
 	EXPECT_EQ(ss::NORMAL, disabled.styles.uniform_style);
 }
 
-TEST(lagi_syntax, counting_a_live_edit_defers_spelling_until_styling) {
-	MockSpellChecker checker;
+TEST(lagi_syntax, counting_and_styling_defer_word_splitting) {
 	auto line = aegisub::subtitle_edit_ops::AnalyzeDialogue("correct incorrect");
 	EXPECT_EQ(17u, line.MaxLineLength(agi::IGNORE_NONE));
-	EXPECT_EQ(0, checker.checks);
 	EXPECT_FALSE(line.words.has_value());
 
-	line.PrepareStyles({.checker = &checker});
-	EXPECT_EQ((std::vector<std::pair<int, int>>{{8, 9}}), line.styles.spelling);
-	EXPECT_EQ(16u, line.MaxLineLength(agi::IGNORE_WHITESPACE));
-	EXPECT_EQ(2, checker.checks);
-}
-
-TEST(lagi_syntax, edit_analysis_reports_only_requested_dictionary_work) {
-	MockSpellChecker checker;
-	auto line = aegisub::subtitle_edit_ops::AnalyzeDialogue("incorrect correct incorrect");
-	SpellCheckMetrics lookups;
-	line.PrepareStyles({.syntax = false, .checker = &checker, .lookups = &lookups});
-	EXPECT_EQ(0, lookups.calls);
-	EXPECT_FALSE(line.words.has_value());
-	line.PrepareStyles({.checker = &checker, .lookups = &lookups});
-	EXPECT_EQ(checker.checks, lookups.calls);
-	EXPECT_EQ((std::vector<std::pair<int, int>>{{0, 9}, {18, 9}}), line.styles.spelling);
 	line.PrepareStyles({});
-	EXPECT_TRUE(line.styles.spelling.empty());
+	EXPECT_FALSE(line.words.has_value());
+	EXPECT_EQ(16u, line.MaxLineLength(agi::IGNORE_WHITESPACE));
 }
 
 TEST(lagi_syntax, edit_analysis_counts_only_compatible_dialogue_tokens) {
@@ -119,20 +79,19 @@ TEST(lagi_syntax, empty) {
 	std::string text;
 	std::vector<DialogueToken> tokens;
 
-	EXPECT_TRUE(SyntaxHighlight(text, tokens, nullptr).empty());
+	EXPECT_TRUE(SyntaxHighlight(text, tokens).empty());
 
 	tokens.push_back(DialogueToken{dt::TEXT, 0});
-	auto syntax = SyntaxHighlight(text, tokens, nullptr);
+	auto syntax = SyntaxHighlight(text, tokens);
 	EXPECT_EQ(1u, syntax.size());
 	EXPECT_EQ(ss::NORMAL, syntax[0].type);
 }
 
 #define tok_str(arg1, template_line, ...) do { \
-	MockSpellChecker spellchecker; \
 	std::string str = arg1; \
 	std::vector<DialogueToken> tok = TokenizeDialogueBody(str, template_line); \
 	SplitWords(str, tok); \
-	std::vector<DialogueToken> styles = SyntaxHighlight(str, tok, &spellchecker); \
+	std::vector<DialogueToken> styles = SyntaxHighlight(str, tok); \
 	size_t token_index = 0; \
 	__VA_ARGS__ \
 	EXPECT_EQ(token_index, styles.size()); \
@@ -147,17 +106,9 @@ TEST(lagi_syntax, empty) {
 	} \
 } while(false)
 
-TEST(lagi_syntax, spellcheck) {
-	tok_str("correct incorrect correct", false,
-		expect_style(ss::NORMAL, 8u);
-		expect_style(ss::SPELLING, 9u);
-		expect_style(ss::NORMAL, 8u);
-	);
-}
-
 TEST(lagi_syntax, drawing) {
 	tok_str("incorrect{\\clip(m 10 10 l 20 20 c)\\p1}m 10 10 b 0 0 0 100 100 0{\\p}correct", false,
-		expect_style(ss::SPELLING, 9u);
+		expect_style(ss::NORMAL, 9u);
 		expect_style(ss::OVERRIDE, 1u);
 		expect_style(ss::PUNCTUATION, 1u);
 		expect_style(ss::TAG, 4u);
@@ -307,8 +258,7 @@ TEST(lagi_syntax, unclosed) {
 		expect_style(ss::PUNCTUATION, 1u);
 		expect_style(ss::TAG, 9u);
 		expect_style(ss::OVERRIDE, 1u);
-		expect_style(ss::NORMAL, 2u);
-		expect_style(ss::SPELLING, 9u);
+		expect_style(ss::NORMAL, 11u);
 	);
 }
 

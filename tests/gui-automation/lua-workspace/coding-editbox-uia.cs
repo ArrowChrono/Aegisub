@@ -895,7 +895,8 @@ static void InspectContextMenu(AutomationElement main, AutomationElement editor,
     var hasSplit = names!.Any(name => name.Contains("Split at cursor", StringComparison.OrdinalIgnoreCase));
     Ensure(hasSplit == ordinary, "ASS split context actions did not follow ordinary/code classification");
     var hasSpell = names!.Any(name => name.Contains("Spell checker language", StringComparison.OrdinalIgnoreCase));
-    Ensure(hasSpell == ordinary, "Spell checker context action did not follow ordinary/code classification");
+    Ensure(!hasSpell && !names!.Any(name => name.Contains("Thesaurus", StringComparison.OrdinalIgnoreCase)),
+        "Retired dictionary actions appeared in the editor context menu");
     Native.DismissMenu(host);
     WaitUntil(() => FindVisibleMenuCommand(host, "Select All") is null,
         TimeSpan.FromSeconds(3), "Context menu did not dismiss");

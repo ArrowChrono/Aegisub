@@ -44,6 +44,7 @@ public:
 
 private:
 	std::vector<std::unique_ptr<OptionValue>> values;
+	std::vector<std::unique_ptr<OptionValue>> inactive_values;
 
 	/// User config (file that will be written to disk)
 	const agi::fs::path config_file;

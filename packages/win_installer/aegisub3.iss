@@ -57,7 +57,6 @@ ArchitecturesAllowed=x64
 #endif
 #include "fragment_automation.iss"
 #include "fragment_translations.iss"
-#include "fragment_spelling.iss"
 #include "fragment_assdraw.iss"
 
 

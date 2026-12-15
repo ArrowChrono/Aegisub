@@ -8,8 +8,6 @@ xcopy ..\..\..\bin\aegisub64.exe aegisub-portable\ > NUL
 xcopy ..\..\..\bin\ffms2_64.dll aegisub-portable\ > NUL
 xcopy ..\src\ASSDraw3.chm aegisub-portable\ > NUL
 xcopy ..\src\ASSDraw3.exe aegisub-portable\ > NUL
-xcopy ..\src\dictionaries\en_US.aff aegisub-portable\dictionaries\ > NUL
-xcopy ..\src\dictionaries\en_US.dic aegisub-portable\dictionaries\ > NUL
 xcopy ..\src\vsfilter-aegisub64.dll aegisub-portable\csri\ > NUL
 xcopy ..\src\x64\Microsoft.VC90.CRT\* aegisub-portable\Microsoft.VC90.CRT\ > NUL
 xcopy config.json aegisub-portable\ > NUL

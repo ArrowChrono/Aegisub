@@ -189,10 +189,6 @@
 		"subtitle/save/as" : [
 			"Ctrl-Shift-S"
 		],
-		"subtitle/spellcheck" : [
-			"Ctrl-:",
-			"Ctrl-;"
-		],
 		"time/frame/current" : [
 			"Ctrl-6"
 		],

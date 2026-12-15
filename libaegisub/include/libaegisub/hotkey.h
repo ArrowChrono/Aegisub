@@ -64,6 +64,7 @@ public:
 	/// Map to hold Combo instances
 	typedef std::multimap<std::string, Combo> HotkeyMap;
 private:
+	HotkeyMap inactive_bindings;        ///< Saved for rollback, excluded from scans and edits
 	HotkeyMap cmd_map;                  ///< Command name -> Combo
 	std::vector<const Combo *> str_map; ///< Sorted by string representation
 	const agi::fs::path config_file;    ///< Default user config location.

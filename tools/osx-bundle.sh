@@ -27,7 +27,6 @@ mkdir -v "${PKG_DIR}/Contents"
 mkdir -v "${PKG_DIR}/Contents/MacOS"
 mkdir -v "${PKG_DIR}/Contents/Resources"
 mkdir -v "${PKG_DIR}/Contents/SharedSupport"
-mkdir -v "${PKG_DIR}/Contents/SharedSupport/dictionaries"
 
 echo
 echo "---- Copying Skel Files ----"
@@ -54,19 +53,6 @@ make install \
 	P_DOC="/SharedSupport/doc" \
 	P_LOCALE="/Resources" \
 	P_BINDIR="/MacOS"
-
-echo
-echo "---- Copying dictionaries ----"
-if test -z "${DICT_DIR}"; then
-  DICT_DIR="${HOME_DIR}/dict"
-fi
-
-if test -d "${DICT_DIR}"; then
-  cp -v ${DICT_DIR}/* "${PKG_DIR}/Contents/SharedSupport/dictionaries"
-else
-  echo "WARNING: Dictionaries not found, please set $$DICT_DIR to a directiory"
-  echo "         where the *.aff and *.dic files can be found"
-fi
 
 echo
 echo "---- Copying Aegisub locale files ----"

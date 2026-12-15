@@ -438,7 +438,8 @@ wxMenu *build_menu(std::string const& name, agi::Context *c, CommandManager *cm,
 /// @param cm Command manager for this menu
 void process_menu_item(wxMenu *parent, agi::Context *c, json::Object const& ele, CommandManager *cm) {
 	if (ele.empty()) {
-		parent->AppendSeparator();
+		if (parent->GetMenuItemCount() && !parent->FindItemByPosition(parent->GetMenuItemCount() - 1)->IsSeparator())
+			parent->AppendSeparator();
 		return;
 	}
 
@@ -506,6 +507,10 @@ wxMenu *build_menu(std::string const& name, agi::Context *c, CommandManager *cm,
 	if (!menu) menu = new wxMenu;
 	for (auto const& item : get_menu(name))
 		process_menu_item(menu, c, item, cm);
+	if (auto count = menu->GetMenuItemCount()) {
+		auto *last = menu->FindItemByPosition(count - 1);
+		if (last->IsSeparator()) menu->Destroy(last);
+	}
 	return menu;
 }
 

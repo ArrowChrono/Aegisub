@@ -76,8 +76,7 @@
         { "command" : "subtitle/find" },
         { "command" : "subtitle/find/next" },
         { "command" : "subtitle/find/all" },
-        { "command" : "edit/find_replace" },
-        { "command" : "subtitle/spellcheck" }
+        { "command" : "edit/find_replace" }
     ],
     "main/subtitle" : [
         { "command" : "tool/style/manager" },

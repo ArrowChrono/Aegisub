@@ -37,17 +37,14 @@
 #include <vector>
 #include <wx/stc/stc.h>
 
-class Thesaurus;
 namespace agi {
-	class SpellChecker;
 	struct Context;
 	namespace ass { struct DialogueToken; }
 }
 
 /// @class SubsStyledTextEditCtrl
-/// @brief A Scintilla control with spell checking and syntax highlighting
+/// @brief A Scintilla control with syntax highlighting
 class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
-	friend struct SubsEditMenuSmoke;
 #if wxUSE_DRAG_AND_DROP
 	class DropTarget;
 #endif
@@ -67,22 +64,10 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
 
-	/// Backend spellchecker to use
-	std::unique_ptr<agi::SpellChecker> spellchecker;
-
-	/// Backend thesaurus to use
-	std::unique_ptr<Thesaurus> thesaurus;
-
 	/// Project context, for splitting lines
 	agi::Context *context;
 	bool code_mode = false;
 	bool InsertCodeText(std::string const& text);
-
-	/// The word right-clicked on, used for spellchecker replacing
-	std::string currentWord;
-
-	/// The beginning of the word right-clicked on, for spellchecker replacing
-	std::pair<int, int> currentWordPos;
 
 	/// Text of the currently shown calltip, to avoid flickering from
 	/// pointlessly reshowing the current tip
@@ -114,8 +99,6 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 	void OnContextMenu(wxContextMenuEvent &);
 	void OnDoubleClick(wxStyledTextEvent&);
-	void AddSuggestion(wxMenu& popup, wxMenu& group, std::string const& suggestion);
-	void UseSuggestion(std::string suggestion);
 	void OnLoseFocus(wxFocusEvent &event);
 	void OnChar(wxKeyEvent &event);
 	void OnKeyDown(wxKeyEvent &event);
@@ -183,12 +166,6 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	void OnCharacterMarkerDwellStart(wxStyledTextEvent& event);
 	void OnCharacterMarkerDwellEnd(wxStyledTextEvent& event);
 	wxString BuildCharacterMarkerTooltip(aegisub::CharacterMarkerSpan const& span) const;
-
-	/// Add the thesaurus suggestions to a menu
-	void AddThesaurusEntries(wxMenu &menu);
-
-	/// Add the spell checker suggestions to a menu
-	void AddSpellCheckerEntries(wxMenu &menu);
 
 public:
 	SubsStyledTextEditCtrl(wxWindow* parent, wxSize size, long style, agi::Context *context);

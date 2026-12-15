@@ -277,9 +277,7 @@ namespace {
 					: toolbar::ParseCommandEntry(raw_name);
 
 				if (cmd_name.empty()) {
-					if (!last_was_sep)
-						AddSeparator();
-					last_was_sep = true;
+					last_was_sep = !commands.empty();
 					continue;
 				}
 
@@ -289,6 +287,7 @@ namespace {
 					continue;
 				}
 
+				if (last_was_sep) AddSeparator();
 				last_was_sep = false;
 
 				wxString const display = !custom_display.empty()
@@ -469,18 +468,18 @@ namespace {
 				auto [cmd_name, custom_display] = toolbar::ParseCommandEntry(raw_name);
 
 				if (cmd_name.empty()) {
-					last_was_sep = true;
+					last_was_sep = !commands.empty();
 					continue;
 				}
+
+				auto *command = cmd::get_if(cmd_name);
+				if (!command) continue;
 
 				if (last_was_sep) {
 					auto *sep = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(2), -1), wxLI_VERTICAL);
 					sizer->Add(sep, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(3));
 					last_was_sep = false;
 				}
-
-				auto *command = cmd::get_if(cmd_name);
-				if (!command) continue;
 
 				wxString display;
 				if (!custom_display.empty()) {

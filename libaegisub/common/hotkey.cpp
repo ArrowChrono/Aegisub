@@ -106,7 +106,8 @@ void Hotkey::BuildHotkey(std::string const& context, json::Object const& hotkeys
 	for (auto const& command : hotkeys) {
 		json::Array const& command_hotkeys = command.second;
 
-		hotkey_visitor visitor{context, command.first, cmd_map};
+		auto& bindings = command.first == "subtitle/spellcheck" ? inactive_bindings : cmd_map;
+		hotkey_visitor visitor{context, command.first, bindings};
 		for (auto const& hotkey : command_hotkeys)
 			hotkey.Accept(visitor);
 		backup_config_file |= visitor.needs_backup;
@@ -200,14 +201,16 @@ void Hotkey::SetHotkeyMap(HotkeyMap new_map) {
 	auto new_index = BuildStrMap(new_map);
 	json::Object root;
 
-	for (auto const& combo : new_index) {
-		auto const& keys = combo->Str();
-		if (keys.empty()) continue;
+	auto write = [&](Combo const& combo) {
+		auto const& keys = combo.Str();
+		if (keys.empty()) return;
 
-		json::Object& context = root[combo->Context()];
-		json::Array& combo_array = context[combo->CmdName()];
+		json::Object& context = root[combo.Context()];
+		json::Array& combo_array = context[combo.CmdName()];
 		combo_array.push_back(keys);
-	}
+	};
+	for (auto const *combo : new_index) write(*combo);
+	for (auto const& binding : inactive_bindings) write(binding.second);
 
 	auto backup_file = config_file;
 	backup_file += ".3_1";

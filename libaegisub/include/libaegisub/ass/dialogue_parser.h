@@ -22,8 +22,6 @@
 #undef ERROR
 
 namespace agi {
-	class SpellChecker;
-
 	namespace ass {
 		namespace DialogueTokenType {
 			enum {
@@ -65,8 +63,6 @@ namespace agi {
 				LINE_BREAK,
 				KARAOKE_TEMPLATE,
 				KARAOKE_VARIABLE,
-
-				SPELLING = 32
 			};
 		}
 
@@ -88,13 +84,6 @@ namespace agi {
 		/// own tokens and convert the body of drawings to DRAWING tokens
 		void SplitWords(std::string const& str, std::vector<DialogueToken> &tokens);
 
-		/// Optional totals for a styling pass. No words leave the highlighter.
-		struct SpellCheckMetrics {
-			int calls = 0;
-			double duration_ms = 0;
-		};
-
-		std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens,
-												   SpellChecker *spellchecker, SpellCheckMetrics *lookups = nullptr);
+		std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens);
 	}
 }

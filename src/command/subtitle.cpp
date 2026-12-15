@@ -484,19 +484,6 @@ struct subtitle_select_visible final : public Command {
 	}
 };
 
-struct subtitle_spellcheck final : public Command {
-	CMD_NAME("subtitle/spellcheck")
-	CMD_ICON(spellcheck_toolbutton)
-	STR_MENU("Spell &Checker...")
-	STR_DISP("Spell Checker")
-	STR_HELP("Open spell checker")
-
-	void operator()(agi::Context *c) override {
-		c->GetCore().videoController->Stop();
-		ShowSpellcheckerDialog(c);
-	}
-};
-
 }
 
 namespace cmd {
@@ -520,6 +507,5 @@ namespace cmd {
 		reg(agi::make_unique<subtitle_save_as>());
 		reg(agi::make_unique<subtitle_select_all>());
 		reg(agi::make_unique<subtitle_select_visible>());
-		reg(agi::make_unique<subtitle_spellcheck>());
 	}
 }

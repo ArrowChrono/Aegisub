@@ -340,7 +340,6 @@ add_library(libaegisub STATIC
     libaegisub/common/option_value.cpp
     libaegisub/common/path.cpp
     libaegisub/common/string_utils.cpp
-    libaegisub/common/thesaurus.cpp
     libaegisub/common/util.cpp
     libaegisub/common/vfr.cpp
     libaegisub/common/ycbcr_conv.cpp
@@ -374,7 +373,6 @@ endif()
 if(APPLE)
     target_sources(libaegisub PRIVATE
         libaegisub/osx/dispatch.mm
-        libaegisub/osx/spellchecker.mm
         libaegisub/osx/util.mm
     )
 endif()
@@ -1244,7 +1242,6 @@ add_executable(Aegisub WIN32
     src/dialog_selected_choices.cpp
     src/dialog_selection.cpp
     src/dialog_shift_times.cpp
-    src/dialog_spellchecker.cpp
     src/dialog_style_editor.cpp
     src/dialog_style_manager.cpp
     src/dialog_styling_assistant.cpp
@@ -1293,11 +1290,9 @@ add_executable(Aegisub WIN32
     src/secondary_subtitle_session.cpp
     src/secondary_subtitle_session.h
     src/secondary_subtitle_strip.cpp
-    src/spellchecker.cpp
     src/subs_edit_box.cpp
     src/subs_edit_ctrl.cpp
     src/subs_preview.cpp
-    src/thesaurus.cpp
     src/timeedit_ctrl.cpp
     src/toggle_bitmap.cpp
     src/toolbar.cpp
@@ -1727,15 +1722,6 @@ if(WITH_SCENECHANGE)
     )
 endif()
 
-find_package(Hunspell)
-option(WITH_HUNSPELL "Enable Hunspell support" ${HUNSPELL_FOUND})
-if(WITH_HUNSPELL)
-    find_package(Hunspell REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_HUNSPELL")
-    target_link_libraries(Aegisub PRIVATE "hunspell")
-    target_sources(Aegisub PRIVATE src/spellchecker_hunspell.cpp)
-endif()
-
 option(WITH_STARTUPLOG "Enable startup log")
 if(WITH_STARTUPLOG)
     target_compile_definitions(Aegisub PRIVATE "WITH_STARTUPLOG")
@@ -2042,7 +2028,6 @@ message(STATUS "\n"
     "Misc Packages\n"
     "  CSRI:                  ${WITH_CSRI}\n"
     "  PFFFT:                 ${WITH_PFFFT}\n"
-    "  Hunspell:              ${WITH_HUNSPELL}\n"
     "  uchardet:              ${WITH_UCHARDET}\n"
     "  wxStyledTextCtrl:      ${WITH_WXSTC}\n"
     "  LuaJIT:                bundled\n"

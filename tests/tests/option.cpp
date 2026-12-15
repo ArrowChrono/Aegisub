@@ -69,6 +69,26 @@ TEST_F(lagi_option, spectrum_threads_upgrade_and_round_trip) {
 	}
 }
 
+TEST_F(lagi_option, retired_options_survive_upgrade_and_rollback) {
+	constexpr auto file = "data/options/tmp";
+	static const char old_defaults[] = R"({"Valid":"","Path":{"Dictionary":""},
+		"Tool":{"Spell Checker":{"Language":"en_US","Skip Comments":false},"Thesaurus":{"Language":""}}})";
+	std::ofstream(file) << R"({"Path":{"Dictionary":"custom"},"Tool":{"Spell Checker":{"Language":"fr","Skip Comments":true},"Thesaurus":{"Language":"de"}}})";
+	for (int launch = 0; launch < 2; ++launch) {
+		agi::Options options(file, default_opt);
+		options.ConfigUser();
+		EXPECT_THROW(options.Get("Path/Dictionary"), agi::InternalError);
+		options.Get("Valid")->SetString("edited");
+	}
+	agi::Options rollback(file, old_defaults, agi::Options::FLUSH_SKIP);
+	rollback.ConfigUser();
+	EXPECT_EQ("edited", rollback.Get("Valid")->GetString());
+	EXPECT_EQ("custom", rollback.Get("Path/Dictionary")->GetString());
+	EXPECT_EQ("fr", rollback.Get("Tool/Spell Checker/Language")->GetString());
+	EXPECT_TRUE(rollback.Get("Tool/Spell Checker/Skip Comments")->GetBool());
+	EXPECT_EQ("de", rollback.Get("Tool/Thesaurus/Language")->GetString());
+}
+
 TEST_F(lagi_option, construct_from_file) {
 	EXPECT_NO_THROW(agi::Options(conf_ok, default_opt, agi::Options::FLUSH_SKIP));
 }

@@ -17,13 +17,11 @@
 #include "libaegisub/ass/dialogue_parser.h"
 
 #include "libaegisub/ass/drawing.h"
-#include "libaegisub/spellchecker.h"
 
 #include <boost/locale/boundary/index.hpp>
 #include <boost/locale/boundary/segment.hpp>
 #include <boost/locale/boundary/types.hpp>
 
-#include <chrono>
 #include <string_view>
 
 namespace {
@@ -82,7 +80,6 @@ bool TryMarkVectorClipDrawing(std::string const& str, std::vector<DialogueToken>
 class SyntaxHighlighter {
 	TokenVec ranges;
 	std::string const& text;
-	agi::SpellChecker *spellchecker;
 
 	void SetStyling(size_t len, int type) {
 		if (ranges.size() && ranges.back().type == type)
@@ -106,15 +103,13 @@ class SyntaxHighlighter {
 	}
 
 public:
-	SyntaxHighlighter(std::string const& text, agi::SpellChecker *spellchecker)
+	explicit SyntaxHighlighter(std::string const& text)
 	: text(text)
-	, spellchecker(spellchecker)
 	{ }
 
-	TokenVec Highlight(TokenVec const& tokens, SpellCheckMetrics *lookups) {
+	TokenVec Highlight(TokenVec const& tokens) {
 		if (tokens.empty()) return ranges;
 
-		bool const measure_lookups = lookups != nullptr && spellchecker != nullptr;
 		size_t pos = 0;
 
 		for (auto tok : tokens) {
@@ -126,6 +121,7 @@ public:
 				case dt::ARG:        SetStyling(tok.length, ss::PARAMETER);  break;
 				case dt::COMMENT:    SetStyling(tok.length, ss::COMMENT);    break;
 				case dt::DRAWING:    HighlightDrawing(pos, tok.length);      break;
+				case dt::WORD:
 				case dt::TEXT:       SetStyling(tok.length, ss::NORMAL);     break;
 				case dt::TAG_NAME:   SetStyling(tok.length, ss::TAG);        break;
 				case dt::OPEN_PAREN: case dt::CLOSE_PAREN: case dt::ARG_SEP: case dt::TAG_START:
@@ -140,17 +136,6 @@ public:
 					else
 						SetStyling(tok.length, ss::NORMAL);
 					break;
-				case dt::WORD: {
-					using Clock = std::chrono::steady_clock;
-					auto const start = measure_lookups ? Clock::now() : Clock::time_point{};
-					bool const error = spellchecker != nullptr && !spellchecker->CheckWord(text.substr(pos, tok.length));
-					if (measure_lookups) {
-						++lookups->calls;
-						lookups->duration_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-					}
-					SetStyling(tok.length, error ? ss::SPELLING : ss::NORMAL);
-					break;
-				}
 			}
 
 			pos += tok.length;
@@ -210,9 +195,8 @@ public:
 namespace agi {
 namespace ass {
 
-std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens,
-										   SpellChecker *spellchecker, SpellCheckMetrics *lookups) {
-	return SyntaxHighlighter(text, spellchecker).Highlight(tokens, lookups);
+std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens) {
+	return SyntaxHighlighter(text).Highlight(tokens);
 }
 
 void MarkDrawings(std::string const& str, std::vector<DialogueToken> &tokens) {

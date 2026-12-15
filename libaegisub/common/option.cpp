@@ -253,6 +253,19 @@ void Options::LoadConfig(std::istream& stream, bool ignore_errors) {
 	config_root.Accept(config_visitor);
 
 	auto new_values = config_visitor.Values();
+	if (ignore_errors) {
+		// Preserve rollback settings outside the registry. Remove moved entries
+		// before sorting and searching the remaining values for migrations.
+		inactive_values.clear();
+		for (auto& value : new_values) {
+			auto const& key = value->GetName();
+			if (key != "Path/Dictionary" && !key.starts_with("Tool/Spell Checker/") && !key.starts_with("Tool/Thesaurus/"))
+				continue;
+			if (std::ranges::binary_search(values, key, {}, &OptionValue::GetName)) continue;
+			inactive_values.push_back(std::move(value));
+		}
+		std::erase(new_values, nullptr);
+	}
 	if (new_values.empty()) return;
 
 	sort(begin(new_values), end(new_values), option_name_cmp());
@@ -325,7 +338,7 @@ OptionValue *Options::Get(const char *name) {
 void Options::Flush() const {
 	json::Object obj_out;
 
-	for (auto const& ov : values) {
+	auto write = [&](auto const& ov) {
 		switch (ov->GetType()) {
 			case OptionType::String:
 				put_option(obj_out, ov->GetName(), ov->GetString());
@@ -369,7 +382,9 @@ void Options::Flush() const {
 				put_array(obj_out, ov->GetName(), "bool", ov->GetListBool());
 				break;
 		}
-	}
+	};
+	for (auto const& value : values) write(value);
+	for (auto const& value : inactive_values) write(value);
 
 	io::Save file(config_file);
 	try {

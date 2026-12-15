@@ -51,7 +51,6 @@ static const char *pages[][2] = {
 	{"Resolution mismatch", "Script_Resolution#automatic-resolution-change"},
 	{"Shift Times", "Shift_Times"},
 	{"Select Lines", "Select_Lines"},
-	{"Spell Checker", "Spell_Checker"},
 	{"Style Editor", "Styles"},
 	{"Styles Manager", "Styles"},
 	{"Styling Assistant", "Styling_Assistant"},

@@ -17,6 +17,14 @@
 Generated runtime data belongs under `build-dir/tests-runtime`; the source
 tree should contain only test sources and reusable fixtures.
 
+## Subtitle editor and profile compatibility
+
+Run the full GoogleTest suite for syntax, UTF-8 byte ranges, word selection,
+legacy hotkey conflicts and [profile rollback](../docs/spelling-retirement.md).
+On Windows with STC enabled, run the `subs_edit_stc_smoke` CTest for first-paint
+styles after text splices, independent indicators, selection and undo.
+Run `python tests/smoke/test_grid_probe.py` for current and historical traces.
+
 ## Windows UI language layout
 
 On an LTR Windows desktop, run the native check against a build with the Arabic

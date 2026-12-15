@@ -2,7 +2,6 @@
 #include "perf_trace.h"
 #include "subs_edit_ctrl_stc.h"
 #include "text_selection_controller.h"
-#include "thesaurus.h"
 #include "command/command.h"
 
 #include <libaegisub/ass/dialogue_parser.h>
@@ -19,10 +18,8 @@
 #include <wx/app.h>
 #include <wx/frame.h>
 #include <wx/init.h>
-#include <wx/menu.h>
 #include <wx/utils.h>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -35,20 +32,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-// Build the real popup without entering a modal menu loop.
-struct SubsEditMenuSmoke {
-	static bool Ready(SubsStyledTextEditCtrl& control) {
-		return !control.thesaurus->Lookup("orbit").empty();
-	}
-
-	static void Populate(SubsStyledTextEditCtrl& control, wxMenu& menu) {
-		control.SetTextTo("orbit");
-		control.currentWordPos = control.GetBoundsOfWordAtPosition(1);
-		control.currentWord = "orbit";
-		control.AddThesaurusEntries(menu);
-	}
-};
 
 class SubsEditSmokeApp final : public wxApp {
 	public:
@@ -97,8 +80,6 @@ class Runtime final {
 		config::path = &paths;
 		paths.SetToken("?data", std::filesystem::current_path());
 		paths.SetToken("?user", std::filesystem::temp_directory_path());
-		OPT_SET("Tool/Thesaurus/Language")->SetString("");
-		OPT_SET("Tool/Spell Checker/Language")->SetString("");
 		OPT_SET("App/Call Tips")->SetBool(false);
 		OPT_SET("Subtitle/Edit Box/Use DirectWrite")->SetBool(false);
 		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
@@ -172,59 +153,6 @@ void RequireCaret(SubsStyledTextEditCtrl const& control, int expected) {
 	Require(control.GetCurrentPos() == expected, "caret byte offset is not the old character index");
 	Require(control.GetSelectionStart() == expected && control.GetSelectionEnd() == expected,
 			"changed text must collapse selection at the restored caret");
-}
-
-void LargeThesaurusMenuRoutesSuggestions() {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-menu-%%%%%%%%");
-	std::filesystem::create_directory(root);
-	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(root); });
-	config::path->SetToken("?user", root);
-	config::path->SetToken("?data", root);
-	OPT_SET("Path/Dictionary")->SetString("?user");
-	std::ofstream(root / "th_en_US.idx", std::ios::binary) << "UTF-8\n1\norbit|6\n";
-	{
-		std::ofstream data(root / "th_en_US.dat", std::ios::binary);
-		data << "UTF-8\norbit|2\n(noun)|orbit";
-		for (int i = 1; i <= 998; ++i) {
-			data << "|word" << i;
-		}
-		data << "\n(verb)|orbit|circle|revolve|rotate\n";
-	}
-	Fixture fixture;
-	auto& control = *fixture.control;
-	OPT_SET("Tool/Thesaurus/Language")->SetString("en_US");
-	auto wait_for_dictionary = [&] {
-		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-		while (!SubsEditMenuSmoke::Ready(control)) {
-			Require(std::chrono::steady_clock::now() < deadline, "test thesaurus did not load");
-			wxTheApp->ProcessPendingEvents();
-			wxMilliSleep(1);
-		}
-	};
-	wait_for_dictionary();
-	wxMenu menu;
-	wxMenuInvokingWindowSetter invoking(menu, &control);
-	SubsEditMenuSmoke::Populate(control, menu);
-	auto *suggestions = menu.FindItemByPosition(0)->GetSubMenu();
-	Require(suggestions != nullptr && suggestions->GetMenuItemCount() == 2, "missing thesaurus groups");
-	auto *verbs = suggestions->FindItemByPosition(1)->GetSubMenu();
-	Require(verbs != nullptr && verbs->GetMenuItemCount() == 3, "truncated thesaurus suggestions");
-	size_t index = 0;
-	for (auto const *expected : {"circle", "revolve", "rotate"}) {
-		control.SetTextTo("orbit");
-		auto const id = verbs->FindItemByPosition(index++)->GetId();
-		Require(verbs->SendEvent(id), "unhandled suggestion " + std::string(expected));
-		Require(Text(control) == expected, "wrong replacement for " + std::string(expected));
-		Require(OPT_GET("Tool/Spell Checker/Language")->GetString().empty(), "suggestion changed spelling language");
-		Require(OPT_GET("Tool/Thesaurus/Language")->GetString() == "en_US", "suggestion changed language");
-	}
-	auto *languages = menu.FindItemByPosition(1)->GetSubMenu();
-	Require(languages != nullptr && languages->GetMenuItemCount() == 2, "missing language commands");
-	Require(languages->SendEvent(languages->FindItemByPosition(0)->GetId()), "disable was not handled");
-	Require(OPT_GET("Tool/Thesaurus/Language")->GetString().empty(), "disable did not clear language");
-	Require(languages->SendEvent(languages->FindItemByPosition(1)->GetId()), "language was not handled");
-	Require(OPT_GET("Tool/Thesaurus/Language")->GetString() == "en_US", "wrong language selected");
-	wait_for_dictionary();
 }
 
 void Utf8CaretAndNoopSelection() {
@@ -352,53 +280,19 @@ void Utf8StylesAndIndependentIndicators() {
 	RequireStyles(control, {{.text = sample, .style = style::NORMAL}, {.text = "\\N", .style = style::LINE_BREAK}, {.text = "{\\b1", .style = style::NORMAL}});
 	control.SetIndicatorCurrent(15);
 	control.IndicatorFillRange(1, 3);
-	control.SetIndicatorCurrent(0);
-	control.IndicatorFillRange(0, control.GetTextLength());
 	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
 	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
 	for (int byte = 0; byte < control.GetTextLength(); ++byte) {
-		Require(control.IndicatorValueAt(0, byte) == 0, "stale spelling indicator");
 		Require((control.IndicatorValueAt(15, byte) != 0) == (byte >= 1 && byte < 4), "unrelated indicator changed");
 	}
 	control.SetTextTo("");
 	RequireStyles(control, {});
 }
 
-#ifdef WITH_HUNSPELL
-void DictionarySwitchRestylesCurrentText() {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-stc-%%%%%%%%");
-	std::filesystem::create_directory(root);
-	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(root); });
-	config::path->SetToken("?user", root);
-	OPT_SET("Path/Dictionary")->SetString("?user");
-	for (auto const& word : {"color", "colour"}) {
-		std::ofstream(root / (std::string(word) + ".aff")) << "SET UTF-8\n";
-		std::ofstream(root / (std::string(word) + ".dic")) << "1\n" << word << '\n';
-	}
+void FirstPaintAfterSplice() {
 	Fixture fixture;
 	auto& control = *fixture.control;
 	control.SetTextTo("color colour");
-	control.SetSelection(1, 4);
-	auto check = [&](std::string const& language, int error_begin, int error_end) {
-		OPT_SET("Tool/Spell Checker/Language")->SetString(language);
-		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-		while (error_begin >= 0 && !control.IndicatorValueAt(0, error_begin)) {
-			Require(std::chrono::steady_clock::now() < deadline, "dictionary not applied: " + language);
-			wxTheApp->ProcessPendingEvents();
-			wxMilliSleep(1);
-		}
-		for (int i = 0; i < control.GetTextLength(); ++i) {
-			Require((control.IndicatorValueAt(0, i) != 0) == (i >= error_begin && i < error_end), "incorrect spelling range");
-			Require(control.GetStyleAt(i) == agi::ass::SyntaxStyle::NORMAL, "spelling changed syntax style");
-		}
-		Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 4, "dictionary moved selection");
-	};
-	check("color", 6, 12);
-	check("colour", 0, 5);
-	check("", -1, -1);
-	Require(fixture.text_modifications == 0, "dictionary change edited text");
-
-	check("color", 6, 12);
 	fixture.DrainPaintWithoutRefresh();
 	// Compare the first natural paint after a splice with a full restyle of the same bytes.
 	auto splice = [&](int start, int length, std::string const& inserted) {
@@ -411,20 +305,12 @@ void DictionarySwitchRestylesCurrentText() {
 		auto const first = fixture.painted_snapshots.front();
 		Require(first.text == expected, "first paint has stale UTF-8 bytes");
 		Require(control.GetEndStyled() == control.GetTextLength(), "replacement left an unstyled suffix");
-		for (size_t pos = expected.find("colour"); pos != std::string::npos; pos = expected.find("colour", pos + 6)) {
-			for (size_t byte = pos; byte < pos + 6; ++byte) {
-				Require((first.indicators.at(byte) & 1) != 0, "first paint lost a spelling range");
-			}
-		}
 		if (expected.empty()) {
 			Require(first.styles.empty() && first.indicators.empty(), "empty paint retained styles");
 			return;
 		}
 		fixture.painted_snapshots.clear();
 		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
-		for (int byte = 0; byte < control.GetTextLength(); ++byte) {
-			Require(control.IndicatorValueAt(0, byte) == 0, "disabled syntax retained a spelling range");
-		}
 		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
 		fixture.DrainPaintWithoutRefresh();
 		Require(!fixture.painted_snapshots.empty(), "no reference paint after full restyle");
@@ -437,9 +323,7 @@ void DictionarySwitchRestylesCurrentText() {
 	splice(0, static_cast<int>(prefix.size()), "");
 	splice(control.GetTextLength() - 7, 7, "");
 	splice(0, control.GetTextLength(), "");
-	OPT_SET("Tool/Spell Checker/Language")->SetString("");
 }
-#endif
 
 void PasteAndImmediateLineSwitch() {
 	Fixture fixture;
@@ -668,13 +552,10 @@ int main(int argc, char **argv) {
 	try {
 		Require(wxTheApp->CallOnInit(), "wxApp initialization failed");
 		std::locale::global(boost::locale::generator().generate(""));
-		for (auto const& test : {std::pair{"LargeThesaurusMenuRoutesSuggestions", LargeThesaurusMenuRoutesSuggestions},
-								 std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
+		for (auto const& test : {std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
+								 std::pair{"FirstPaintAfterSplice", FirstPaintAfterSplice},
 								 std::pair{"NumericAndStructuralStyles", NumericAndStructuralStyles},
 								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
-#ifdef WITH_HUNSPELL
-								 std::pair{"DictionarySwitchRestylesCurrentText", DictionarySwitchRestylesCurrentText},
-#endif
 								 std::pair{"PasteAndImmediateLineSwitch", PasteAndImmediateLineSwitch},
 								 std::pair{"DeferredStylingAndWordSelection", DeferredStylingAndWordSelection},
 								 std::pair{"EventAndUndoState", EventAndUndoState},

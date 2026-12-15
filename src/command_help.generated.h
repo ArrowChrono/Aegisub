@@ -187,7 +187,6 @@ inline std::string_view CommandHelp(std::string_view name) {
 		{"subtitle/save/as", "Save subtitles with another name"},
 		{"subtitle/select/all", "Select all dialogue lines"},
 		{"subtitle/select/visible", "Select all dialogue lines that are visible on the current video frame"},
-		{"subtitle/spellcheck", "Open spell checker"},
 		{"time/align", "Align subtitle to video by key points"},
 		{"time/continuous/end", "Change end times of lines to the next line's start time"},
 		{"time/continuous/start", "Change start times of lines to the previous line's end time"},

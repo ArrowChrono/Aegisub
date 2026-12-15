@@ -24,7 +24,7 @@ def grid(end, duration=1):
 
 def paint(start, end, request=None, source='change', version=7, updates=1, first_request=None):
     message = (f'update_id={version} source={source} updates={updates} start_ns={start * MS} end_ns={end * MS} '
-               f'paint_ms={end - start} text_bytes=33 spell_ready=1 technology=default')
+               f'paint_ms={end - start} text_bytes=33 technology=default')
     if request is not None:
         message += f' requested_ns={request * MS}'
     if first_request is not None:
@@ -106,7 +106,7 @@ class GridFrames(unittest.TestCase):
     def write_scenario(self, directory, step, **options):
         result = dict(status='passed', steps=1, backend_requested='wx', checkout='test', executable='probe',
                       executable_version='1', executable_sha256='test', trace_categories='log', dpi=96, window={},
-                      grid={}, dictionary_requested='absent', text_case='Short', fixture_sha256='test',
+                      grid={}, text_case='Short', fixture_sha256='test',
                       row_count=3, interval_ms=20)
         result.update(options)
         (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
@@ -137,6 +137,9 @@ class GridFrames(unittest.TestCase):
                     run = probe.summarize(directory, include_samples=True)
                     self.assertEqual([], run['validation_errors'])
                     self.assertEqual(1, run['samples'][0]['metrics']['commit_ms'])
+                    self.assertNotIn('dictionary_requested', run['environment'])
+                    self.assertNotIn('spell_ready', run['environment'])
+                    self.assertNotIn('dictionary_log', run['environment'])
 
     def test_completion_owns_input_and_full_repaint_windows(self):
         def host(backend, start, end, logged):
@@ -446,7 +449,7 @@ class EditorFrames(unittest.TestCase):
         self.assertEqual(1, sample['editor_frames'])
         self.assertEqual(8, sample['metrics']['input_to_both_ms'])
 
-    def test_wait_accounting_and_zero_writes(self):
+    def test_legacy_trace_wait_accounting_and_zero_writes(self):
         sample = pair(phase('subs_edit_box.change.commit', 11, 0.3),
                       phase('subs_edit_box.change.count', 11.5, 0.2), phase('subs_edit_box.change', 12, 2),
                       grid(14), phase('other_ui', 15, 0.4),

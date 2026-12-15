@@ -59,7 +59,6 @@
         "tool/resampleres",
         "tool/time/postprocess",
         "tool/time/kanji",
-        "subtitle/spellcheck",
         "",
         "app/options",
         "grid/tag/cycle_hiding"

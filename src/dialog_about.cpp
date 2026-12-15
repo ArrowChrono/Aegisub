@@ -103,9 +103,6 @@ void ShowAboutDialog(wxWindow *parent) {
 #ifdef LUA_WITH_LUASOCKET
 	aboutString += wxS("    LuaSocket - Copyright (c) Diego Nehab;\n");
 #endif
-#ifdef WITH_HUNSPELL
-	aboutString += wxS("    Hunspell - Copyright (c) Kevin Hendricks;\n");
-#endif
 	aboutString += wxS("    miniaudio - David Reid;\n");
 #ifdef WITH_FFMS2
 	aboutString += wxS(

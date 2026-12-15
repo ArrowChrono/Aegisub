@@ -19,11 +19,10 @@
 namespace aegisub::subtitle_edit_ops {
 
 /// A uniform line needs only one style number. Mixed styles are indexed by
-/// UTF-8 byte offset. Spelling decorations do not occupy a syntax style.
+/// UTF-8 byte offset.
 struct StylePlan {
 	int uniform_style = 0;
 	std::vector<char> bytes;
-	std::vector<std::pair<int, int>> spelling;
 };
 
 StylePlan BuildStylePlan(size_t text_bytes, std::vector<agi::ass::DialogueToken> const& ranges);
@@ -217,8 +216,6 @@ struct DialogueStyleOptions {
 	bool syntax = true;
 	bool markers = false;
 	bool swatches = false;
-	agi::SpellChecker *checker = nullptr; ///< Ready dictionary borrowed only for analysis.
-	agi::ass::SpellCheckMetrics *lookups = nullptr;
 };
 
 struct DialogueAnalysis {

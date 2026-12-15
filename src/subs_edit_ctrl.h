@@ -33,9 +33,7 @@
 
 #include <wx/textctrl.h>
 
-class Thesaurus;
 namespace agi {
-	class SpellChecker;
 	struct Context;
 	namespace ass { struct DialogueToken; }
 }

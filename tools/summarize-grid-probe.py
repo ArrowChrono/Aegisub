@@ -457,7 +457,7 @@ def summarize(directory, include_samples):
         raise ValueError(f'{directory}: no grid frame logs in this trace')
     run = {'directory': str(directory), 'probe_status': result['status'],
            'environment': {k: result[k] for k in ('checkout', 'executable', 'executable_version', 'executable_sha256',
-                                                 'trace_categories', 'dpi', 'window', 'grid', 'dictionary_requested')},
+                                                 'trace_categories', 'dpi', 'window', 'grid')},
            'input': {k: result[k] for k in ('scenario', 'backend_requested', 'text_case', 'fixture_sha256', 'row_count',
                                            'steps', 'interval_ms')},
            'groups': {key: summarize_group(rows) for key, rows in groups.items()}}
@@ -498,9 +498,16 @@ def summarize(directory, include_samples):
                      if e['name'] in ('subtitle/grid/dwrite', 'subtitle/grid/dwrite_font')]
     env['detailed_grid_paint'] = any('format_calls' in e.get('frame', {}) for e in events)
     env['editor_technology'] = [fields(e) for e in events if e['name'] == 'subtitle/editbox/stc_technology']
-    env['dictionary_log'] = [e['payload']['message'] for e in events if e['name'] == 'dictionary/load']
-    env['spell_ready'] = sorted({int(data['spell_ready']) for e in events if e['name'] == STC
-                                 for data in [fields(e)] if 'spell_ready' in data}) or None
+    # Preserve dictionary evidence only when reading pre-retirement traces.
+    if 'dictionary_requested' in result:
+        env['dictionary_requested'] = result['dictionary_requested']
+    loads = [e['payload']['message'] for e in events if e['name'] == 'dictionary/load']
+    if loads:
+        env['dictionary_log'] = loads
+    ready = {int(data['spell_ready']) for e in events if e['name'] == STC
+             for data in [fields(e)] if 'spell_ready' in data}
+    if ready:
+        env['spell_ready'] = sorted(ready)
     checks = [s for s in samples if 'surface' in s]
     if checks:
         run['pixels'] = {'checks': len(checks), 'different_pixels': sum(s['surface']['different_pixels'] for s in checks),

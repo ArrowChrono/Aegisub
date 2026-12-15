@@ -29,7 +29,6 @@
     },
     "gtest",
     "highway",
-    "hunspell",
     "icu",
     "libiconv",
     "matroska",

@@ -2353,18 +2353,6 @@ msgstr ""
 msgid "Select all dialogue lines that are visible on the current video frame"
 msgstr ""
 
-#: ../src/command/subtitle.cpp:508
-msgid "Spell &Checker..."
-msgstr ""
-
-#: ../src/command/subtitle.cpp:509 ../src/dialog_spellchecker.cpp:105
-msgid "Spell Checker"
-msgstr ""
-
-#: ../src/command/subtitle.cpp:510
-msgid "Open spell checker"
-msgstr ""
-
 #: ../src/command/time.cpp:82
 msgid "adjoin"
 msgstr ""
@@ -5870,7 +5858,7 @@ msgstr ""
 msgid "Find what:"
 msgstr ""
 
-#: ../src/dialog_search_replace.cpp:90 ../src/dialog_spellchecker.cpp:130
+#: ../src/dialog_search_replace.cpp:90
 msgid "Replace with:"
 msgstr ""
 
@@ -5886,7 +5874,7 @@ msgstr ""
 msgid "Use &Unicode escapes"
 msgstr ""
 
-#: ../src/dialog_search_replace.cpp:98 ../src/dialog_spellchecker.cpp:185
+#: ../src/dialog_search_replace.cpp:98
 msgid "&Skip Comments"
 msgstr ""
 
@@ -5944,7 +5932,7 @@ msgstr ""
 msgid "Replace &next"
 msgstr ""
 
-#: ../src/dialog_search_replace.cpp:136 ../src/dialog_spellchecker.cpp:193
+#: ../src/dialog_search_replace.cpp:136
 msgid "Replace &all"
 msgstr ""
 
@@ -6273,50 +6261,6 @@ msgstr ""
 
 #: ../src/dialog_shift_times.cpp:396
 msgid "shifting"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:128
-msgid "Misspelled word:"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:186
-msgid "Ignore &UPPERCASE words"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:190
-msgid "&Replace"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:200
-msgid "&Ignore"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:203
-msgid "Ignore a&ll"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:209
-msgid "Add to &dictionary"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:215
-msgid "Remove fro&m dictionary"
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:284
-msgid "Aegisub has finished checking spelling of this script."
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:285 ../src/dialog_spellchecker.cpp:291
-msgid "Spell checking complete."
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:290
-msgid "Aegisub has found no spelling mistakes in this script."
-msgstr ""
-
-#: ../src/dialog_spellchecker.cpp:336 ../src/dialog_spellchecker.cpp:353
-msgid "spell check replace"
 msgstr ""
 
 #: ../src/dialog_style_editor.cpp:103
@@ -8531,10 +8475,6 @@ msgstr ""
 msgid "Use DirectWrite for styled edit box (experimental)"
 msgstr ""
 
-#: ../src/preferences.cpp:816
-msgid "Dictionaries path"
-msgstr ""
-
 #: ../src/preferences.cpp:818
 msgid "Edit box height"
 msgstr ""
@@ -9796,50 +9736,6 @@ msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp:208
 msgid "General Category"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1522
-msgid "Spell checker language"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1593
-#, c-format
-msgid "Remove \"%s\" from dictionary"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1598
-msgid "No spell checker suggestions"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1604
-#, c-format
-msgid "Spell checker suggestions for \"%s\""
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1609
-msgid "No correction suggestions"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1615
-#, c-format
-msgid "Add \"%s\" to dictionary"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1650
-#, c-format
-msgid "Thesaurus suggestions for \"%s\""
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1653
-msgid "No thesaurus suggestions"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1656
-msgid "Thesaurus language"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp:1665
-msgid "Disable"
 msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp:1942

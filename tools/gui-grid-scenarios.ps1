@@ -319,7 +319,6 @@ function Invoke-GridScenario {
         $result.grid.metadata_actors = $MetadataActors
         $result.grid.columns = @('line_number','layer','start','end','cps','style','actor','effect','margin_left','margin_right','margin_vertical','text')
     }
-    $result.dictionary_requested = $Dictionary
     if ($VerifyGridSurface) {
         $previousSurface = @{ path = Join-Path $outputPath 'initial.bmp' }
         if ($session.CaptureGrid($previousSurface.path) -le 16) { throw 'Initial grid surface is blank or unavailable.' }

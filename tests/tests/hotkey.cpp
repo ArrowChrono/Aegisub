@@ -16,6 +16,7 @@
 
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/json.h>
 #include <libaegisub/scope_exit.h>
 
 #include <filesystem>
@@ -181,6 +182,31 @@ TEST(lagi_hotkey, get_hotkeys_dedups) {
 
 static void insert_combo(Hotkey::HotkeyMap &hm, const char *ctx, const char *cmd, const char *keys) {
 	hm.insert(make_pair(std::string(cmd), Combo(ctx, cmd, keys)));
+}
+
+TEST(lagi_hotkey, retired_binding_survives_save_without_claiming_keys) {
+	constexpr auto file = "data/hotkey_tmp";
+	std::ofstream(file) << R"({"Default":{"subtitle/spellcheck":["Ctrl-;","F7"],"plugin/action":["F7"]}})";
+	{
+		Hotkey h(file, "{}");
+		EXPECT_FALSE(h.HasHotkey("Default", "Ctrl-;"));
+		EXPECT_TRUE(h.ScanExact("Default", "Ctrl-;").empty());
+		EXPECT_EQ("plugin/action", h.Scan("Default", "F7", false));
+		auto map = h.GetHotkeyMap();
+		insert_combo(map, "Default", "edit/copy", "Ctrl-C");
+		h.SetHotkeyMap(std::move(map));
+	}
+	Hotkey reopened(file, "{}");
+	EXPECT_TRUE(reopened.Scan("Default", "Ctrl-;", false).empty());
+	EXPECT_EQ("edit/copy", reopened.ScanExact("Default", "Ctrl-C"));
+	std::ifstream saved(file);
+	const auto config = agi::json_util::parse(saved);
+	json::Object const& root = config;
+	json::Object const& context = root.at("Default");
+	json::Array const& keys = context.at("subtitle/spellcheck");
+	ASSERT_EQ(2u, keys.size());
+	EXPECT_EQ("Ctrl-;", static_cast<json::String const&>(keys[0]));
+	EXPECT_EQ("F7", static_cast<json::String const&>(keys[1]));
 }
 
 TEST(lagi_hotkey, set_hotkey_map) {

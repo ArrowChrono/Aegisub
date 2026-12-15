@@ -32,18 +32,15 @@
 #include "ass_dialogue.h"
 #include "command/command.h"
 #include "compat.h"
-#include "format.h"
 #include "options.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
-#include "include/aegisub/spellchecker.h"
 #include "perf_trace.h"
 #include "perf_trace_log.h"
 #include "selection_controller.h"
 #include "automation/lua_source_tools.h"
 #include "stc_compat.h"
 #include "text_selection_controller.h"
-#include "thesaurus.h"
 #include "subtitle_character_markers.h"
 #include "subtitle_edit_ops.h"
 #include "utils.h"
@@ -51,10 +48,8 @@
 #include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/calltip_provider.h>
 #include <libaegisub/character_count.h>
-#include <libaegisub/make_unique.h>
 #include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
-#include <libaegisub/spellchecker.h>
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
@@ -264,8 +259,6 @@ enum {
 	EDIT_MENU_COPY,
 	EDIT_MENU_PASTE,
 	EDIT_MENU_SELECT_ALL,
-	EDIT_MENU_ADD_TO_DICT,
-	EDIT_MENU_REMOVE_FROM_DICT
 };
 
 static bool GetAutoCloseCharacterKey(wxKeyEvent const& event, aegisub::subtitle_edit_ops::AutoCloseKey& key) {
@@ -360,8 +353,6 @@ public:
 
 SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, long style, agi::Context *context)
 : wxStyledTextCtrl(parent, -1, wxDefaultPosition, wsize, style)
-, spellchecker(SpellCheckerFactory::GetSpellChecker())
-, thesaurus(agi::make_unique<Thesaurus>())
 , context(context)
 {
 	aegisub::stc::ConfigureWindowsSelectionRendering(this);
@@ -466,8 +457,6 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.needed");
 		StyleCurrentText(false);
 	});
-	if (spellchecker)
-		spellchecker->AddDictionaryChangedListener([this] { StyleCurrentText(true); });
 
 	OPT_SUB("Subtitle/Edit Box/Font Face", &SubsStyledTextEditCtrl::SetStyles, this);
 	OPT_SUB("Subtitle/Edit Box/Font Size", &SubsStyledTextEditCtrl::SetStyles, this);
@@ -504,18 +493,6 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_STC_DWELLSTART, &SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart, this);
 	Bind(wxEVT_STC_DWELLEND, &SubsStyledTextEditCtrl::OnCharacterMarkerDwellEnd, this);
 	ApplyCharacterMarkerSettings();
-
-	Bind(wxEVT_MENU, [=](wxCommandEvent&) {
-		if (spellchecker) spellchecker->AddWord(currentWord);
-		UpdateStyle();
-		SetFocus();
-	}, EDIT_MENU_ADD_TO_DICT);
-
-	Bind(wxEVT_MENU, [=](wxCommandEvent&) {
-		if (spellchecker) spellchecker->RemoveWord(currentWord);
-		UpdateStyle();
-		SetFocus();
-	}, EDIT_MENU_REMOVE_FROM_DICT);
 }
 
 SubsStyledTextEditCtrl::~SubsStyledTextEditCtrl() {
@@ -534,8 +511,6 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	calltip_position = static_cast<size_t>(-1);
 	cursor_pos = -1;
 	marker_calltip_active = false;
-	SetIndicatorCurrent(0);
-	IndicatorClearRange(0, GetTextLength());
 	ClearCharacterMarkerIndicators();
 	marker_indicators_active = false;
 	ApplyCharacterMarkerSettings();
@@ -610,7 +585,6 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 		<< " wrap_lines=" << WrapCount(0)
 		<< " visible_before=" << first_visible << " visible_after=" << GetFirstVisibleLine()
 		<< " text_bytes=" << GetTextLength()
-		<< " spell_ready=" << (spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? 1 : 0)
 		<< " technology=" << (technology == wxSTC_TECHNOLOGY_DIRECTWRITE ? "directwrite" : "default")
 		<< " technology_code=" << technology
 		<< " paint_ms=" << PaintTimingDurationMs(paint_started_ns, paint_finished_ns);
@@ -1146,15 +1120,11 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	SetCaretForeground(StyleGetForeground(ss::NORMAL));
 	StyleSetBackground(wxSTC_STYLE_DEFAULT, default_background);
 
-	// Misspelling indicator
-	IndicatorSetStyle(0,wxSTC_INDIC_SQUIGGLE);
-	IndicatorSetForeground(0,wxColour(255,0,0));
-
 	// IME pending text indicator
 	IndicatorSetStyle(1, wxSTC_INDIC_PLAIN);
 	IndicatorSetUnder(1, true);
 
-	// Matching brace indicators. Keep them separate from syntax and spelling
+	// Matching brace indicators. Keep them separate from syntax
 	// styles so the active pair does not overwrite the existing ASS colours.
 	IndicatorSetStyle(BRACE_HIGHLIGHT_INDICATOR, wxSTC_INDIC_ROUNDBOX);
 	IndicatorSetForeground(BRACE_HIGHLIGHT_INDICATOR, to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()));
@@ -1168,7 +1138,7 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	IndicatorSetUnder(BRACE_BAD_INDICATOR, true);
 	BraceBadLightIndicator(true, BRACE_BAD_INDICATOR);
 
-	// Character marker indicators (independent of spelling/brace indicators).
+	// Character marker indicators (independent of brace indicators).
 	auto marker_colour = to_wx(OPT_GET("Colour/Subtitle/Character Marker")->GetColor());
 	auto error_colour = to_wx(OPT_GET("Colour/Subtitle/Character Marker Error")->GetColor());
 
@@ -1205,24 +1175,13 @@ aegisub::subtitle_edit_ops::DialogueAnalysis SubsStyledTextEditCtrl::AnalyzeText
 
 void SubsStyledTextEditCtrl::PrepareStyles(aegisub::subtitle_edit_ops::DialogueAnalysis& line) const {
 	if (code_mode) return;
-	auto *checker = spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? spellchecker.get() : nullptr;
-	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.analysis", static_cast<int>(line.text.size()), checker ? 1 : 0);
+	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.analysis", static_cast<int>(line.text.size()));
 	bool const syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
-	agi::ass::SpellCheckMetrics lookups;
-	if (trace.IsActive() && syntax && checker != nullptr && !line.words) {
-		perf_trace::VideoUiDurationScope split("grid_select.editbox.stc.style.split");
-		line.Words();
-	}
 	line.PrepareStyles({
 		.syntax = syntax,
 		.markers = aegisub::CharacterMarkersEnabled(ReadCharacterMarkerShowConfig(), ReadCharacterMarkerErrorConfig()),
 		.swatches = OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool(),
-		.checker = checker,
-		.lookups = trace.IsActive() ? &lookups : nullptr,
 	});
-	if (lookups.calls != 0) {
-		perf_trace::ObserveVideoUiDuration("grid_select.editbox.stc.style.lookup", lookups.duration_ms, lookups.calls);
-	}
 }
 
 size_t SubsStyledTextEditCtrl::MaxLineLength(std::string const& text, int ignore_mask) {
@@ -1278,14 +1237,6 @@ void SubsStyledTextEditCtrl::ApplyStyles() {
 #endif
 		if (styles.bytes.empty()) SetStyling(text_bytes, styles.uniform_style);
 		else SetStyleBytes(text_bytes, styles.bytes.data());
-	}
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.spelling", text_bytes,
-			static_cast<int>(styles.spelling.size()) + 1);
-		SetIndicatorCurrent(0);
-		IndicatorClearRange(0, text_bytes);
-		for (auto [start, length] : styles.spelling)
-			IndicatorFillRange(start, length);
 	}
 
 	{
@@ -1518,49 +1469,9 @@ void SubsStyledTextEditCtrl::PasteText(std::string data) {
 	UpdateStyle();
 }
 
-static void AddLanguagesMenu(wxMenu& popup, wxString const& title, std::string const& current,
-		std::vector<std::string> const& languages, auto select) {
-	auto *menu = new wxMenu;
-	popup.AppendSubMenu(menu, title);
-	auto append = [&](wxString const& label, std::string const& language) {
-		auto *item = menu->AppendRadioItem(wxID_ANY, label);
-		item->Check(language == current);
-		popup.Bind(wxEVT_MENU, [select, language](wxCommandEvent&) { select(language); }, item->GetId());
-	};
-	append(_("Disable"), {});
-	for (auto const& language : languages) {
-		append(LocalizedLanguageName(to_wx(language)), language);
-	}
-}
-
-void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent &event) {
+void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent&) {
 	repeat_tag_name_bounds = {-1, 0};
-	wxPoint pos = event.GetPosition();
-	int activePos;
-	if (pos == wxDefaultPosition)
-		activePos = GetCurrentPos();
-	else
-		activePos = PositionFromPoint(ScreenToClient(pos));
-
-	if (!code_mode) {
-		currentWordPos = GetBoundsOfWordAtPosition(activePos);
-		currentWord = analysis.text.substr(currentWordPos.first, currentWordPos.second);
-	}
-
 	wxMenu menu;
-	if (!code_mode && spellchecker) {
-		if (spellchecker->GetState() == agi::SpellChecker::State::Ready)
-			AddSpellCheckerEntries(menu);
-
-		// Append language list
-		AddLanguagesMenu(menu, _("Spell checker language"),
-			OPT_GET("Tool/Spell Checker/Language")->GetString(), spellchecker->GetLanguageList(),
-			[](std::string const& language) { OPT_SET("Tool/Spell Checker/Language")->SetString(language); });
-		menu.AppendSeparator();
-	}
-
-	if (!code_mode)
-		AddThesaurusEntries(menu);
 
 	// Standard actions
 	menu.Append(EDIT_MENU_CUT,_("Cu&t"))->Enable(GetSelectionStart()-GetSelectionEnd() != 0);
@@ -1611,115 +1522,13 @@ void SubsStyledTextEditCtrl::OnDoubleClick(wxStyledTextEvent &evt) {
 			repeat_tag_name_bounds = tag_plan.repeat_tag_name_bounds;
 			return;
 		}
-		// Otherwise fall back to a plain WORD token (used by the spell checker).
+		// Otherwise fall back to a plain WORD token.
 		auto bounds = GetBoundsOfWordAtPosition(pos);
 		if (bounds.second != 0)
 			SetSelection(bounds.first, bounds.first + bounds.second);
 		else
 			evt.Skip();
 	}
-}
-
-void SubsStyledTextEditCtrl::AddSuggestion(wxMenu& popup, wxMenu& group, std::string const& suggestion) {
-	auto const id = group.Append(wxID_ANY, to_wx(suggestion))->GetId();
-	popup.Bind(wxEVT_MENU, [this, suggestion](wxCommandEvent&) { UseSuggestion(suggestion); }, id);
-}
-
-void SubsStyledTextEditCtrl::AddSpellCheckerEntries(wxMenu &menu) {
-	if (currentWord.empty()) return;
-
-	if (spellchecker->CanRemoveWord(currentWord))
-		menu.Append(EDIT_MENU_REMOVE_FROM_DICT, fmt_tl("Remove \"%s\" from dictionary", currentWord));
-
-	auto const sugs = spellchecker->GetSuggestions(currentWord);
-	if (spellchecker->CheckWord(currentWord)) {
-		if (sugs.empty())
-			menu.Append(wxID_ANY, _("No spell checker suggestions"))->Enable(false);
-		else {
-			auto subMenu = new wxMenu;
-			for (auto const& suggestion : sugs) {
-				AddSuggestion(menu, *subMenu, suggestion);
-			}
-
-			menu.Append(-1, fmt_tl("Spell checker suggestions for \"%s\"", currentWord), subMenu);
-		}
-	}
-	else {
-		if (sugs.empty())
-			menu.Append(wxID_ANY, _("No correction suggestions"))->Enable(false);
-
-		for (auto const& suggestion : sugs) {
-			AddSuggestion(menu, menu, suggestion);
-		}
-
-		// Append "add word"
-		menu.Append(EDIT_MENU_ADD_TO_DICT, fmt_tl("Add \"%s\" to dictionary", currentWord))->Enable(spellchecker->CanAddWord(currentWord));
-	}
-}
-
-void SubsStyledTextEditCtrl::AddThesaurusEntries(wxMenu &menu) {
-	if (currentWord.empty()) return;
-
-	auto results = thesaurus->Lookup(currentWord);
-
-	if (results.size()) {
-		auto thesMenu = new wxMenu;
-
-		for (auto const& result : results) {
-			// Single word, insert directly
-			if (result.second.empty()) {
-				AddSuggestion(menu, *thesMenu, result.first);
-			}
-			// Multiple, create submenu
-			else {
-				auto subMenu = new wxMenu;
-				for (auto const& sug : result.second) {
-					AddSuggestion(menu, *subMenu, sug);
-				}
-
-				thesMenu->Append(-1, to_wx(result.first), subMenu);
-			}
-		}
-
-		menu.Append(-1, fmt_tl("Thesaurus suggestions for \"%s\"", currentWord), thesMenu);
-	}
-	else
-		menu.Append(wxID_ANY, _("No thesaurus suggestions"))->Enable(false);
-
-	// Append language list
-	AddLanguagesMenu(menu, _("Thesaurus language"),
-		OPT_GET("Tool/Thesaurus/Language")->GetString(), thesaurus->GetLanguageList(),
-		[this](std::string const& language) {
-			OPT_SET("Tool/Thesaurus/Language")->SetString(language);
-			UpdateStyle();
-		});
-	menu.AppendSeparator();
-}
-
-void SubsStyledTextEditCtrl::UseSuggestion(std::string suggestion) {
-	size_t pos;
-	while ((pos = suggestion.rfind('(')) != std::string::npos) {
-		// If there's only one suggestion for a word it'll be in the form "(noun) word",
-		// so we need to trim the "(noun) " part
-		if (pos == 0) {
-			pos = suggestion.find(')');
-			if (pos != std::string::npos) {
-				if (pos + 1< suggestion.size() && suggestion[pos + 1] == ' ') ++pos;
-				suggestion.erase(0, pos + 1);
-			}
-			break;
-		}
-
-		// Some replacements have notes about their usage after the word in the
-		// form "word (generic term)" that we need to remove (plus the leading space)
-		suggestion.resize(pos - 1);
-	}
-
-	std::string new_text = analysis.text;
-	SetTextRaw(new_text.replace(currentWordPos.first, currentWordPos.second, suggestion).c_str());
-
-	SetSelection(currentWordPos.first, currentWordPos.first + suggestion.size());
-	SetFocus();
 }
 
 std::pair<int, int> SubsStyledTextEditCtrl::GetBoundsOfWordAtPosition(int pos) {
@@ -2013,7 +1822,7 @@ void SubsStyledTextEditCtrl::OnIndicatorRelease(wxStyledTextEvent& event) {
 
 	int const pos = event.GetPosition();
 	// The notification arrives for every indicator at the released position
-	// (spelling, IME, brace, character markers); only the swatch box acts.
+	// (IME, brace, character markers); only the swatch box acts.
 	// Requiring the release point to still be on the swatch also discards
 	// presses that dragged a selection off the value.
 	if (pos < 0 || !(IndicatorAllOnFor(pos) & (1 << COLOR_SWATCH_BOX_INDICATOR)))

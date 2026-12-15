@@ -56,7 +56,6 @@ param(
     [ValidateSet('Repeated', 'Distinct')] [string] $MetadataActors = 'Repeated',
     [ValidateRange(1, 100)] [int] $ClickGap = 12,
     [ValidateSet('Adjacent', 'Separated', 'Folded', 'Scrolled')] [string] $MultiEditSelection = 'Adjacent',
-    [string] $Dictionary = 'en_US',
     [string] $BuildConfig
 )
 
@@ -685,7 +684,6 @@ if ($gridProbe) {
     $config.Subtitle.Grid['Font Face'] = 'Tahoma'
     $config.Subtitle.Grid['Font Size'] = 8
     $config.Subtitle['Edit Box'] = @{ 'Font Face' = ''; 'Font Size' = 10 }
-    $config.Tool = @{ 'Spell Checker' = @{ Language = $Dictionary } }
     $config.Audio.Auto = @{ Commit = $true; Scroll = $false }
     $config.Audio.Snap = @{ Enable = $false }
     $config.Audio.Zoom = @{ Horizontal = 0 }

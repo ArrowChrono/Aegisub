@@ -48,10 +48,6 @@
 #include <windows.h>
 #endif
 
-// Maximum number of languages (locales)
-// It should be above 100 (at least 242) and probably not more than 1000
-#define LANGS_MAX 1000
-
 /// Event ids
 // Check menu.h for id range allocation before editing this enum
 enum {
@@ -62,16 +58,6 @@ enum {
 	EDIT_MENU_COPY,
 	EDIT_MENU_PASTE,
 	EDIT_MENU_SELECT_ALL,
-	EDIT_MENU_ADD_TO_DICT,
-	EDIT_MENU_REMOVE_FROM_DICT,
-	EDIT_MENU_SUGGESTION,
-	EDIT_MENU_SUGGESTIONS,
-	EDIT_MENU_THESAURUS = (wxID_HIGHEST + 1) + 5000,
-	EDIT_MENU_THESAURUS_SUGS,
-	EDIT_MENU_DIC_LANGUAGE = (wxID_HIGHEST + 1) + 6000,
-	EDIT_MENU_DIC_LANGS,
-	EDIT_MENU_THES_LANGUAGE = EDIT_MENU_DIC_LANGUAGE + LANGS_MAX,
-	EDIT_MENU_THES_LANGS
 };
 
 SubsTextEditCtrl::SubsTextEditCtrl(wxWindow* parent, wxSize wsize, long style, agi::Context* context)

@@ -320,7 +320,6 @@
 			"Base" : "?data/automation/",
 			"Include" : "?user/automation/include/|?data/automation/include/"
 		},
-		"Dictionary" : "?user/dictionaries",
 		"Attachments" : "?script",
 		"Fonts Collector Destination" : "?script",
 		"Last" : {
@@ -605,12 +604,6 @@
 			"Time" : 0,
 			"Type" : 0
 		},
-		"Spell Checker" : {
-			"Backend" : "hunspell",
-			"Language" : "en_US",
-			"Skip Comments" : false,
-			"Skip Uppercase" : false
-		},
 		"Style Editor" : {
 			"Last" : {
 				"Height" : -1,
@@ -634,9 +627,6 @@
 				"Y" : -1
 			},
 			"Maximized" : false
-		},
-		"Thesaurus" : {
-			"Language" : "en_US"
 		},
 		"Timing Post Processor" : {
 			"Adjacent Bias" : 0.9000000000000000222,

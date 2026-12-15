@@ -44,7 +44,15 @@ All three waits end at STC paint entry. `sync_to_paint_ms` starts at the last co
 
 `wait_grid_ms` sums the durations of all grid paint attempts contained in the interval from that last handler to STC paint entry, including failures and deferrals. `wait_other_ms` is the remainder, including Windows dispatch, logging and other UI work. When there is exactly one such attempt, `wait_before_grid_ms` and `wait_after_grid_ms` split the remainder at its boundaries. When exactly one Skia renderer record falls within the host interval, `skia_to_host_ms` measures the time from its trace timestamp to host completion. This includes delivery of the renderer log and release of the paint DC. It is already part of `host_ms`.
 
-`paint_outside_style_ms` subtracts only the enclosing `STYLENEEDED` duration from native paint time. The word split and aggregate lookup timings are inside analysis. Spelling writes are separate. Adding all the nested durations would double count work. The native return timestamp precedes log delivery. Legacy traces use the enclosing paint scope when native boundaries are unavailable, so they cannot establish request provenance or queue time.
+`paint_outside_style_ms` subtracts only the enclosing `STYLENEEDED` duration from native paint time. Adding all the nested durations would double count work. The native return timestamp precedes log delivery. Legacy traces use the enclosing paint scope when native boundaries are unavailable, so they cannot establish request provenance or queue time.
+
+## Historical results
+
+The following measurements predate [dictionary retirement](spelling-retirement.md).
+Dictionary fixtures, readiness, lookup times and spelling indicators describe
+those builds only. The summarizer reads old traces. Current probes take no
+dictionary argument and emit none of these fields. Use the original revision
+when reproducing a historical comparison.
 
 ## Paired run on 2026-12-12
 
@@ -689,7 +697,7 @@ Use Windows x64 RelWithDebInfo, 120 DPI, Tahoma 8 pt, default wxSTC, no ready di
 ```powershell
 $root = 'build-dir/perf/g5-example'
 $exe = 'build-dir/RelWithDebInfo/Aegisub.exe'
-$common = @('-Executable', $exe, '-BuildConfig', 'RelWithDebInfo', '-Backend', 'wx', '-RowCount', 10000, '-Dictionary', 'absent', '-TextCase', 'Short')
+$common = @('-Executable', $exe, '-BuildConfig', 'RelWithDebInfo', '-Backend', 'wx', '-RowCount', 10000, '-TextCase', 'Short')
 pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Metadata -Steps 30 -Artifacts "$root/edits"
 pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Down -Steps 60 -Artifacts "$root/keys"
 pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Metadata -Steps 6 -VerifyGridSurface -Artifacts "$root/check"
@@ -777,7 +785,7 @@ From the repository root, use a different directory per launch. Run the same com
 cmake --build build-dir --config RelWithDebInfo --target Aegisub subs-edit-stc-smoke test-aegisub --parallel 6
 $env:AEGISUB_TRACE_GRID_PAINT = '1'
 $path = 'build-dir/perf/g6-new/on-skia-Ass-Bands-1-1'
-pwsh -NoProfile -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend skia -TextCase Ass -HideOverrides 1 -Dictionary absent -Artifacts $path
+pwsh -NoProfile -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend skia -TextCase Ass -HideOverrides 1 -Artifacts $path
 python -B tools/summarize-grid-probe.py $path --samples -o "$path/summary.json"
 Remove-Item Env:AEGISUB_TRACE_GRID_PAINT
 ```

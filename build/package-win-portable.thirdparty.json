@@ -109,12 +109,8 @@
           "target": "locale/*"
         },
         {
-          "source": "dictionaries/*",
-          "target": "dictionaries/*"
-        },
-        {
-          "source": "licenses/*",
-          "target": "licenses/*"
+          "source": "licenses/*.txt",
+          "target": "licenses/*.txt"
         }
       ]
     },

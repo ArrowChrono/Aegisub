@@ -359,13 +359,17 @@ sealed class PackageTool(
 
                 foreach (var file in files)
                 {
-                    // Incremental builds can still contain retired decoder binaries.
+                    // Incremental builds can still contain retired binaries.
+                    var name = Path.GetFileName(file);
                     if (item.SourceType == "build" &&
-                        (Path.GetFileName(file).Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
-                         Path.GetFileName(file).Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase))) continue;
+                        (name.Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.StartsWith("hunspell", StringComparison.OrdinalIgnoreCase) ||
+                         name.StartsWith("libhunspell", StringComparison.OrdinalIgnoreCase))) continue;
+                    if (item.Name == "aegisub9212" && name.Equals("Hunspell.txt", StringComparison.OrdinalIgnoreCase)) continue;
                     // Versioned files have their own explicit copy rule.
                     if (item.Paths.Any(p => p.FileVersion != null &&
-                        p.Source.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase))) continue;
+                        p.Source.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
                     CopyFile(file, Path.Combine(targetDir, Path.GetFileName(file)));
                 }
                 return;

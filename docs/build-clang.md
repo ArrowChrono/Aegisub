@@ -11,6 +11,8 @@ For offline builds, populate the build account's NuGet cache first. CMake stages
 `Aegisub.Runtime.dll` on Windows or `libAegisub.Runtime.so` on Linux beside the
 executable even with SceneChange disabled.
 
+The [spelling and thesaurus retirement](spelling-retirement.md) removes the Hunspell build option and dependency.
+
 Remove obsolete `WITH_AVISYNTH`, `AviSynth_INCLUDE_DIR` and `-AviSynthIncludeDir`
 arguments from external build scripts. After upgrading an existing build tree,
 use the regenerated solution. CMake may leave unreferenced projects from the
@@ -170,7 +172,7 @@ sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 
     libicu-dev zlib1g-dev libfontconfig1-dev \
     libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
     libebml-dev libmatroska-dev libgtest-dev \
-    libhunspell-dev libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev
+    libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev
 ```
 
 Package availability/names vary by release. In particular CMake needs Boost
