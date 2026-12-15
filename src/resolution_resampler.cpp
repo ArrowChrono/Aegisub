@@ -24,21 +24,25 @@
 #include "translation_service.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/of_type_adaptor.h>
 #include <libaegisub/split.h>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/util.h>
 #include <libaegisub/ycbcr_conv.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <string_view>
 
-enum {
-	LEFT = 0,
-	RIGHT = 1,
-	TOP = 2,
-	BOTTOM = 3
-};
+using enum ResampleSettings::Edge;
+
+bool ResampleAspectRatioChanged(int source_x, int source_y, int dest_x, int dest_y) {
+	if (source_x <= 0 || source_y <= 0 || dest_x <= 0 || dest_y <= 0) return false;
+	// Compare against 1% of the destination ratio without rounding at the boundary.
+	auto source = int64_t{source_x} * dest_y;
+	auto dest = int64_t{dest_x} * source_y;
+	return std::abs(source - dest) > dest / 100;
+}
 
 static const std::string names[] = {
 	"None",
@@ -65,7 +69,25 @@ std::vector<std::string> MatrixNames() {
 }
 
 namespace {
+	void check_dimensions(int64_t width, int64_t height) {
+		if (width <= 0 || height <= 0 || width > INT_MAX || height > INT_MAX)
+			throw agi::InvalidInputException(_("The resolution including margins must be positive and within the supported range."));
+	}
+
+	double checked(double value) {
+		if (!std::isfinite(value))
+			throw agi::InvalidInputException(_("A resampled value is outside the supported range."));
+		return value;
+	}
+
+	int checked_int(auto value) {
+		if (!(value >= INT_MIN && value <= INT_MAX))
+			throw agi::InvalidInputException(_("A resampled value is outside the supported range."));
+		return static_cast<int>(value);
+	}
+
 	std::string transform_drawing(std::string const& drawing, int shift_x, int shift_y, double scale_x, double scale_y) {
+		if (shift_x == 0 && shift_y == 0 && scale_x == 1 && scale_y == 1) return drawing;
 		bool is_x = true;
 		std::string final;
 		final.reserve(drawing.size());
@@ -77,7 +99,7 @@ namespace {
 					val = (val + shift_x) * scale_x;
 				else
 					val = (val + shift_y) * scale_y;
-				final += float_to_string(val);
+				final += float_to_string(checked(val));
 				final += ' ';
 				is_x = !is_x;
 			}
@@ -117,37 +139,35 @@ namespace {
 			|| name == "\\fscy";
 	}
 
-	void resample_tags(std::string const& name, AssOverrideParameter *cur, void *ud) {
-		resample_state *state = static_cast<resample_state *>(ud);
-
+	void resample_tag(std::string const& name, AssOverrideParameter *cur, resample_state const& state) {
 		double resizer = 1.0;
 		int shift = 0;
 
 		switch (cur->classification) {
 			case AssParameterClass::ABSOLUTE_SIZE_X:
-				resizer = state->rx;
+				resizer = state.rx;
 				break;
 
 			case AssParameterClass::ABSOLUTE_SIZE_Y:
-				resizer = state->ry;
+				resizer = state.ry;
 				break;
 
 			case AssParameterClass::ABSOLUTE_SIZE_XY:
-				resizer = state->rm;
+				resizer = state.rm;
 				break;
 
 			case AssParameterClass::ABSOLUTE_POS_X:
-				resizer = state->rx;
-				shift = state->margin[LEFT];
+				resizer = state.rx;
+				shift = state.margin[LEFT];
 				break;
 
 			case AssParameterClass::ABSOLUTE_POS_Y:
-				resizer = state->ry;
-				shift = state->margin[TOP];
+				resizer = state.ry;
+				shift = state.margin[TOP];
 				break;
 
 			case AssParameterClass::RELATIVE_SIZE_X:
-				resizer = state->ar;
+				resizer = state.ar;
 				break;
 
 			case AssParameterClass::RELATIVE_SIZE_Y:
@@ -156,67 +176,106 @@ namespace {
 			case AssParameterClass::DRAWING: {
 				cur->Set(transform_drawing(
 					cur->Get<std::string>(),
-					state->margin[LEFT], state->margin[TOP], state->rx, state->ry));
+					state.margin[LEFT], state.margin[TOP], state.rx, state.ry));
 				return;
 			}
 
 			case AssParameterClass::COLOR:
-				if (state->convert_colors)
-					cur->Set<std::string>(AssCompat::FormatOverrideColor(state->conv.rgb_to_rgb(cur->Get<agi::Color>())));
+				if (state.convert_colors)
+					cur->Set<std::string>(AssCompat::FormatOverrideColor(state.conv.rgb_to_rgb(cur->Get<agi::Color>())));
 				return;
 
 			default:
 				return;
 		}
 
+		if (resizer == 1 && shift == 0) return;
 		VariableDataType curType = cur->GetType();
 		if (curType == VariableDataType::FLOAT) {
-			auto value = (cur->Get<double>() + shift) * resizer;
+			auto original = cur->Get<double>();
+			auto value = checked((original + shift) * resizer);
 			if (clamp_resampled_override_value(name))
 				value = std::max(value, 0.0);
-			cur->Set(value);
+			if (value != original) cur->Set(value);
 		}
 		else if (curType == VariableDataType::INT) {
-			auto value = static_cast<int>((cur->Get<int>() + shift) * resizer + 0.5);
+			auto original = cur->Get<int>();
+			auto value = checked_int(std::round((static_cast<double>(original) + shift) * resizer));
 			if (clamp_resampled_override_value(name))
 				value = std::max(value, 0);
-			cur->Set<int>(value);
+			if (value != original) cur->Set<int>(value);
 		}
 	}
 
-	void resample_line(resample_state *state, AssDialogue &diag) {
-		if (diag.Comment && (agi::util::strings::starts_with(diag.Effect.get(), "template") || agi::util::strings::starts_with(diag.Effect.get(), "code")))
-			return;
-
-		auto blocks = diag.ParseTags();
-
-		for (auto block : blocks | agi::of_type<AssDialogueBlockOverride>())
-			block->ProcessParameters(resample_tags, state);
-
-		for (auto drawing : blocks | agi::of_type<AssDialogueBlockDrawing>())
-			drawing->text = transform_drawing(drawing->text, 0, 0, state->rx / state->ar, state->ry);
-
-		for (size_t i = 0; i < 3; ++i) {
-			if (diag.Margin[i])
-				diag.Margin[i] = int((diag.Margin[i] + state->margin[i]) * (i < 2 ? state->rx : state->ry) + 0.5);
+	// The parser trims parameters. Splice only the changed values into the original
+	// bytes so whitespace, omitted arguments and unrelated tags survive, even in \t.
+	std::string resample_block(AssDialogueBlockOverride& block, resample_state const& state) {
+		std::string_view body = block.GetRawText();
+		std::string result;
+		for (auto& tag : block.Tags) {
+			auto raw = TakeOverrideTag(body);
+			// The general parser counts trailing bytes as an extra parameter.
+			// Ignore whitespace for argument binding only, keeping it in the output.
+			if (raw.ends_with(' ') || raw.ends_with('\t')) {
+				auto trimmed = agi::util::strings::trim_right_copy(raw);
+				if (trimmed.ends_with(')')) tag.SetText(trimmed);
+			}
+			result += tag.Name;
+			raw.remove_prefix(tag.Name.size());
+			for (auto& param : tag.Params) {
+				if (param.omitted || param.empty) continue;
+				auto value = param.Get<std::string>();
+				auto pos = raw.find(value);
+				if (pos == std::string_view::npos)
+					throw agi::InternalError("Parsed override does not match its source");
+				result.append(raw.substr(0, pos));
+				if (param.GetType() == VariableDataType::BLOCK)
+					result += resample_block(*param.Get<AssDialogueBlockOverride*>(), state);
+				else {
+					resample_tag(tag.Name, &param, state);
+					result += param.Get<std::string>();
+				}
+				raw.remove_prefix(pos + value.size());
+			}
+			result.append(raw);
 		}
-
-		diag.UpdateText(blocks);
+		return result;
 	}
 
-	void resample_style(resample_state *state, AssStyle &style) {
-		style.fontsize = int(style.fontsize * state->ry + 0.5);
-		style.outline_w *= state->ry;
-		style.shadow_w *= state->ry;
-		style.spacing *= state->ry;  // gets multiplied by scalex (and hence by ar) during rendering
-		style.scalex *= state->ar;
-		for (int i = 0; i < 3; i++)
-			style.Margin[i] = int((style.Margin[i] + state->margin[i]) * (i < 2 ? state->rx : state->ry) + 0.5);
-		if (state->convert_colors) {
-			style.primary = state->conv.rgb_to_rgb(style.primary);
-			style.secondary = state->conv.rgb_to_rgb(style.secondary);
-			style.outline = state->conv.rgb_to_rgb(style.outline);
-			style.shadow = state->conv.rgb_to_rgb(style.shadow);
+	std::string resample_text(AssDialogue const& line, resample_state const& state) {
+		std::string text;
+		for (auto const& block : line.ParseTags()) {
+			if (block->GetType() == AssBlockType::OVERRIDE)
+				text += "{" + resample_block(static_cast<AssDialogueBlockOverride&>(*block), state) + "}";
+			else if (block->GetType() == AssBlockType::DRAWING)
+				text += transform_drawing(block->GetRawText(), 0, 0, state.rx / state.ar, state.ry);
+			else
+				text += block->GetRawText();
+		}
+		return text;
+	}
+
+	void resample_margins(std::array<int, 3>& margins, resample_state const& state, bool dialogue) {
+		for (size_t i = 0; i < margins.size(); ++i) {
+			if (dialogue && margins[i] == 0) continue; // Inherit the style margin.
+			auto value = (static_cast<double>(margins[i]) + state.margin[i]) * (i < 2 ? state.rx : state.ry);
+			margins[i] = checked_int(std::round(value));
+		}
+	}
+
+	void resample_style(resample_state const& state, AssStyle& style) {
+		if (state.ry != 1)
+			style.fontsize = checked_int(std::round(style.fontsize * state.ry));
+		style.outline_w = checked(style.outline_w * state.ry);
+		style.shadow_w = checked(style.shadow_w * state.ry);
+		style.spacing = checked(style.spacing * state.ry);
+		style.scalex = checked(style.scalex * state.ar);
+		resample_margins(style.Margin, state, false);
+		if (state.convert_colors) {
+			style.primary = state.conv.rgb_to_rgb(style.primary);
+			style.secondary = state.conv.rgb_to_rgb(style.secondary);
+			style.outline = state.conv.rgb_to_rgb(style.outline);
+			style.shadow = state.conv.rgb_to_rgb(style.shadow);
 		}
 		style.UpdateData();
 	}
@@ -250,73 +309,100 @@ namespace {
 	}
 }
 
-void ResampleResolution(AssFile *ass, ResampleSettings settings) {
-	auto horizontal_stretch = 1.0;
-	auto old_ar = double(settings.source_x) / settings.source_y;
-	auto new_ar = double(settings.dest_x) / settings.dest_y;
-	bool border_horizontally = new_ar > old_ar;
-	// Don't convert aspect ratio if it's very close to correct
-	// (for reference, 848x480 <-> 1280x720 is .006)
-	if (std::abs(old_ar - new_ar) / new_ar > .01) {
-		switch (settings.ar_mode) {
-		case ResampleARMode::RemoveBorder:
-			border_horizontally = !border_horizontally;
-			// fallthrough
-		case ResampleARMode::AddBorder:
-			if (border_horizontally) // Wider/Shorter
-				settings.margin[LEFT] = settings.margin[RIGHT] = (settings.source_y * new_ar - settings.source_x) / 2;
-			else // Taller/Narrower
-				settings.margin[TOP] = settings.margin[BOTTOM] = (settings.source_x / new_ar - settings.source_y) / 2;
-			break;
-		case ResampleARMode::Stretch:
-			horizontal_stretch = new_ar / old_ar;
-			break;
-		case ResampleARMode::Manual:
-			old_ar =
-				double(settings.source_x + settings.margin[LEFT] + settings.margin[RIGHT]) /
-				double(settings.source_y + settings.margin[TOP] + settings.margin[BOTTOM]);
+int ApplyScriptResolution(AssFile& file, int width, int height) {
+	check_dimensions(width, height);
+	auto x = std::to_string(width);
+	auto y = std::to_string(height);
+	if (file.GetScriptInfo("PlayResX") == x && file.GetScriptInfo("PlayResY") == y
+		&& file.GetScriptInfo("LayoutResX") == x && file.GetScriptInfo("LayoutResY") == y)
+		return 0;
+	file.SetResolution(ScriptResolutionType::None, width, height);
+	return AssFile::COMMIT_SCRIPTINFO;
+}
 
-			if (std::abs(old_ar - new_ar) / new_ar > .01)
-				horizontal_stretch = new_ar / old_ar;
-			break;
-		}
+int ApplyResample(AssFile& file, ResampleSettings settings) {
+	int width = settings.source_x, height = settings.source_y;
+	int dest_x = settings.dest_x, dest_y = settings.dest_y;
+	check_dimensions(width, height);
+	check_dimensions(dest_x, dest_y);
+	bool changed = ResampleAspectRatioChanged(width, height, dest_x, dest_y);
+	auto mode = settings.ar_mode;
+	auto& margin = settings.margin;
+	if (!changed || mode != ResampleARMode::Manual)
+		std::ranges::fill(margin, 0);
+	if (changed && (mode == ResampleARMode::AddBorder || mode == ResampleARMode::RemoveBorder)) {
+		// Keep historical truncation toward zero for symmetric automatic borders.
+		auto delta = int64_t{height} * dest_x - int64_t{width} * dest_y;
+		if ((delta > 0) == (mode == ResampleARMode::AddBorder))
+			margin[LEFT] = margin[RIGHT] = checked_int(delta / (2LL * dest_y));
+		else
+			margin[TOP] = margin[BOTTOM] = checked_int(-delta / (2LL * dest_x));
 	}
+	auto effective_x = int64_t{width} + margin[LEFT] + margin[RIGHT];
+	auto effective_y = int64_t{height} + margin[TOP] + margin[BOTTOM];
+	check_dimensions(effective_x, effective_y);
+	auto rx = static_cast<double>(dest_x) / effective_x;
+	auto ry = static_cast<double>(dest_y) / effective_y;
+	bool stretch = (mode == ResampleARMode::Stretch || mode == ResampleARMode::Manual)
+		&& ResampleAspectRatioChanged(static_cast<int>(effective_x), static_cast<int>(effective_y), dest_x, dest_y);
+	bool colors = settings.source_matrix != settings.dest_matrix
+		&& settings.source_matrix != YCbCrMatrix::rgb && settings.dest_matrix != YCbCrMatrix::rgb;
+	if (!colors && rx == 1 && ry == 1 && std::ranges::all_of(margin, [](int offset) { return offset == 0; }))
+		return ApplyScriptResolution(file, dest_x, dest_y);
 
-	// Add margins to original resolution
-	settings.source_x += settings.margin[LEFT] + settings.margin[RIGHT];
-	settings.source_y += settings.margin[TOP] + settings.margin[BOTTOM];
-
-	bool resample_colors =
-		settings.source_matrix != settings.dest_matrix &&
-		settings.source_matrix != YCbCrMatrix::rgb &&
-		settings.dest_matrix != YCbCrMatrix::rgb;
-
-	double rx = double(settings.dest_x) / double(settings.source_x);
-	double ry = double(settings.dest_y) / double(settings.source_y);
-
-	resample_state state = {
-		settings.margin,
-		rx,
-		ry,
-		rx == ry ? rx : std::sqrt(rx * ry),
-		horizontal_stretch,
-		agi::ycbcr_converter{
-			matrix(settings.source_matrix),
-			range(settings.source_matrix),
-			matrix(settings.dest_matrix),
-			range(settings.dest_matrix),
-		},
-		resample_colors
+	resample_state state{
+		.margin = margin, .rx = rx, .ry = ry, .rm = rx == ry ? rx : std::sqrt(rx * ry),
+		.ar = stretch ? rx / ry : 1.0,
+		.conv = agi::ycbcr_converter{matrix(settings.source_matrix), range(settings.source_matrix),
+			matrix(settings.dest_matrix), range(settings.dest_matrix)},
+		.convert_colors = colors
 	};
 
-	for (auto& line : ass->Styles)
-		resample_style(&state, line);
-	for (auto& line : ass->Events)
-		resample_line(&state, line);
+	// Finish all fallible numeric conversions before installing any changes. Keep
+	// intrusive list nodes in place so selection and active-row borrows stay valid.
+	int changes = 0;
+	std::vector<std::pair<AssStyle *, AssStyle>> styles;
+	for (auto& style : file.Styles) {
+		auto updated = style;
+		resample_style(state, updated);
+		if (updated.GetEntryData() != style.GetEntryData()) {
+			styles.emplace_back(&style, std::move(updated));
+			changes |= AssFile::COMMIT_STYLES;
+		}
+	}
+	struct EventEdit {
+		AssDialogue *line;
+		std::array<int, 3> margins;
+		decltype(AssDialogue::Text) text;
+	};
+	std::vector<EventEdit> events;
+	for (auto& line : file.Events) {
+		if (line.Comment && (line.Effect.get().starts_with("template") || line.Effect.get().starts_with("code")))
+			continue;
+		auto margins = line.Margin;
+		resample_margins(margins, state, true);
+		auto text = resample_text(line, state);
+		if (margins == line.Margin && text == line.Text.get()) continue;
+		if (margins != line.Margin) changes |= AssFile::COMMIT_DIAG_META;
+		if (text != line.Text.get()) changes |= AssFile::COMMIT_DIAG_TEXT;
+		events.emplace_back(&line, margins, decltype(line.Text){std::move(text)});
+	}
 
-	ass->SetResolution(ScriptResolutionType::None, settings.dest_x, settings.dest_y);
-	if (resample_colors)
-		ass->SetScriptInfo("YCbCr Matrix", MatrixToString(settings.dest_matrix));
+	changes |= ApplyScriptResolution(file, dest_x, dest_y);
+	if (colors && file.GetScriptInfo("YCbCr Matrix") != MatrixToString(settings.dest_matrix)) {
+		file.SetScriptInfo("YCbCr Matrix", MatrixToString(settings.dest_matrix));
+		changes |= AssFile::COMMIT_SCRIPTINFO;
+	}
+	for (auto& [style, updated] : styles)
+		*style = std::move(updated);
+	for (auto& edit : events) {
+		edit.line->Margin = edit.margins;
+		edit.line->Text = edit.text;
+	}
+	return changes;
+}
 
-	ass->Commit(_("resolution resampling"), AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_DIAG_FULL);
+void ResampleResolution(AssFile *file, ResampleSettings settings) {
+	if (auto changes = ApplyResample(*file, settings))
+		file->Commit(_("resolution resampling"), changes);
 }

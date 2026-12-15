@@ -16,13 +16,14 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 class AssFile;
-enum class ScriptResolutionType : int;
+bool ResampleAspectRatioChanged(int source_x, int source_y, int dest_x, int dest_y);
 
-enum class ResampleARMode {
+enum class ResampleARMode : int {
 	Stretch,
 	AddBorder,
 	RemoveBorder,
@@ -47,6 +48,8 @@ std::vector<std::string> MatrixNames();
 
 /// Configuration parameters for a resample
 struct ResampleSettings {
+	enum Edge : std::uint8_t { LEFT, RIGHT, TOP, BOTTOM };
+
 	int margin[4];  ///< Amount to add to each margin
 	int source_x;   ///< Original  X resolution
 	int source_y;   ///< Original Y resolution
@@ -56,6 +59,10 @@ struct ResampleSettings {
 	YCbCrMatrix source_matrix;
 	YCbCrMatrix dest_matrix;
 };
+
+/// Apply without publishing. The caller owns the document commit, including any video headers.
+int ApplyResample(AssFile& file, ResampleSettings settings);
+int ApplyScriptResolution(AssFile& file, int width, int height);
 
 /// Resample the subtitles in the project
 /// @param file Subtitles to resample

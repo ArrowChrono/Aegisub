@@ -4,7 +4,6 @@
 #include "ass_file.h"
 #include "async_video_provider.h"
 
-#include <cmath>
 #include <cstring>
 
 ResampleDialogReference BuildResampleDialogReference(AssFile const& file, AsyncVideoProvider const* provider) {
@@ -35,15 +34,6 @@ void InitializeResampleSettings(ResampleSettings& settings, ResampleDialogRefere
 	settings.dest_x = reference.video_w;
 	settings.dest_y = reference.video_h;
 	settings.dest_matrix = reference.has_video ? reference.video_matrix : reference.script_matrix;
-}
-
-bool ResampleAspectRatioChanged(int source_x, int source_y, int dest_x, int dest_y) {
-	if (source_x <= 0 || source_y <= 0 || dest_x <= 0 || dest_y <= 0)
-		return false;
-
-	auto source_ar = double(source_x) / source_y;
-	auto dest_ar = double(dest_x) / dest_y;
-	return std::abs(source_ar - dest_ar) / dest_ar > .01;
 }
 
 ResampleDialogButtonState BuildResampleDialogButtonState(ResampleDialogReference const& reference,

@@ -35,9 +35,13 @@
 ///
 
 #include <memory>
+#include <string_view>
 #include <vector>
 
 class AssDialogueBlockOverride;
+
+/// Consume one raw tag, keeping nested backslashes and trailing bytes with it.
+std::string_view TakeOverrideTag(std::string_view& remaining);
 
 /// Type of parameter
 enum class AssParameterClass {

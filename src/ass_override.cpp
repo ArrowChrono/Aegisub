@@ -418,29 +418,29 @@ void parse_parameters(AssOverrideTag *tag, const std::string &text, AssOverrideT
 
 }
 
-// From ass_dialogue.h
+std::string_view TakeOverrideTag(std::string_view& remaining) {
+	int depth = 0;
+	for (size_t i = 1; i < remaining.size(); ++i) {
+		if (remaining[i] == '(')
+			++depth;
+		else if (remaining[i] == ')' && depth > 0)
+			--depth;
+		else if (remaining[i] == '\\' && depth == 0) {
+			auto tag = remaining.substr(0, i);
+			remaining.remove_prefix(i);
+			return tag;
+		}
+	}
+	auto last = remaining;
+	remaining = {};
+	return last;
+}
+
 void AssDialogueBlockOverride::ParseTags() {
 	Tags.clear();
-
-	int depth = 0;
-	size_t start = 0;
-	for (size_t i = 1; i < text.size(); ++i) {
-		if (depth > 0) {
-			if (text[i] == '(')
-				++depth;
-			else if (text[i] == ')')
-				--depth;
-		}
-		else if (text[i] == '\\') {
-			Tags.emplace_back(std::string(text.substr(start, i - start)));
-			start = i;
-		}
-		else if (text[i] == '(')
-			++depth;
-	}
-
-	if (!text.empty())
-		Tags.emplace_back(std::string(text.substr(start)));
+	std::string_view remaining = text;
+	while (!remaining.empty())
+		Tags.emplace_back(std::string(TakeOverrideTag(remaining)));
 }
 
 void AssDialogueBlockOverride::AddTag(std::string const& tag) {

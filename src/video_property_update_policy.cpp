@@ -4,22 +4,13 @@
 
 #include "ass_file.h"
 
-#include <cmath>
-
 namespace {
+// Preserve scripts using independent integer multiples for subpixel precision.
 bool resolution_matches_video_multiple(VideoPropertyUpdateInput const& input) {
 	return input.video_width > 0
 		&& input.video_height > 0
 		&& input.script_width % input.video_width == 0
 		&& input.script_height % input.video_height == 0;
-}
-
-bool aspect_ratios_match(int w1, int h1, int w2, int h2) {
-	if (w1 <= 0 || h1 <= 0 || w2 <= 0 || h2 <= 0)
-		return false;
-	auto ar1 = double(w1) / h1;
-	auto ar2 = double(w2) / h2;
-	return std::abs(ar1 - ar2) / ar2 <= .01;
 }
 }
 
@@ -28,7 +19,7 @@ VideoPropertyUpdatePlan PlanVideoPropertyUpdate(VideoPropertyUpdateInput const& 
 	plan.update_matrix = input.set_properties && input.provider_matrix != input.current_matrix;
 
 	if (input.resolution_type == ScriptResolutionType::None) {
-		plan.set_resolution = true;
+		plan.set_resolution = input.video_width > 0 && input.video_height > 0;
 		return plan;
 	}
 
@@ -50,13 +41,12 @@ VideoPropertyUpdatePlan PlanVideoPropertyUpdate(VideoPropertyUpdateInput const& 
 	// with LayoutRes then resampled to a different PlayRes). Suppress the
 	// mismatch prompt; see libass discussion #734 (TheOneric).
 	if (input.layout_res_x > 0 && input.layout_res_y > 0
-		&& aspect_ratios_match(input.layout_res_x, input.layout_res_y,
+		&& !ResampleAspectRatioChanged(input.layout_res_x, input.layout_res_y,
 		                       input.video_width, input.video_height))
 		return plan;
 
-	auto script_aspect_ratio = double(input.script_width) / input.script_height;
-	auto video_aspect_ratio = double(input.video_width) / input.video_height;
-	plan.aspect_ratio_changed = std::abs(script_aspect_ratio - video_aspect_ratio) / video_aspect_ratio > .01;
+	plan.aspect_ratio_changed = ResampleAspectRatioChanged(input.script_width, input.script_height,
+		input.video_width, input.video_height);
 
 	switch (input.mismatch_mode) {
 	case VideoResolutionMismatchMode::Ignore:

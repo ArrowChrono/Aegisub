@@ -2,10 +2,17 @@
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
+#include "../../src/ass_style.h"
 #include "../../src/resample_dialog_policy.h"
 #include "../../src/resolution_resampler.h"
+#include "../../src/subtitle_history.h"
 #include "../../src/video_property_update.h"
 #include "../../src/video_property_update_requests.h"
+
+#include <libaegisub/exception.h>
+
+#include <climits>
+#include <limits>
 
 TEST(video_property_update, unset_script_resolution_is_forced_to_video_resolution_even_for_dummy_provider) {
 	VideoPropertyUpdateInput input;
@@ -285,4 +292,227 @@ TEST(resolution_resampler, rewrites_compatible_override_colors_with_shared_forma
 
 	auto const& text = file.Events.front().Text.get();
 	EXPECT_EQ("{\\c&HFFFFFF&}x", text);
+}
+
+namespace {
+class Resampling : public testing::Test {
+protected:
+	AssFile file;
+	SubtitleHistory history;
+	agi::signal::Connection undo;
+	agi::signal::Connection listener;
+	std::vector<int> changes;
+	ResampleSettings settings{.source_x = 640, .source_y = 480, .dest_x = 640, .dest_y = 480,
+		.source_matrix = YCbCrMatrix::tv_601, .dest_matrix = YCbCrMatrix::tv_601};
+	VideoPropertyUpdateInput input{.set_properties = true, .current_matrix = "TV.601", .provider_matrix = "TV.709",
+		.resolution_type = ScriptResolutionType::PlayRes, .script_width = 640, .script_height = 480,
+		.video_width = 1280, .video_height = 960, .mismatch_mode = VideoResolutionMismatchMode::Resample};
+
+	Resampling() {
+		file.LoadDefault(true);
+		file.SetResolution(ScriptResolutionType::None, 640, 480);
+		file.SetScriptInfo("LayoutResX", "");
+		file.SetScriptInfo("LayoutResY", "");
+		file.SetScriptInfo("YCbCr Matrix", "TV.601");
+		auto& style = file.Styles.front();
+		style.fontsize = 24.25;
+		style.Margin = {-10, -11, -12};
+		style.UpdateData();
+		file.Events.front().Margin = style.Margin;
+		file.Events.front().Text = R"({\b1 \i1\pbo-11}x)";
+		undo = file.AddUndoManager([this](AssFileCommit commit) {
+			history.Record(file, commit, [] { return SubtitleHistoryBookmark{}; }, 20);
+		});
+		file.Commit("", AssFile::COMMIT_NEW);
+		listener = file.AddCommitListener([this](int type, AssDialogue const*) { changes.push_back(type); });
+	}
+
+	void CheckTransaction(int flags) {
+		EXPECT_EQ(std::vector<int>{flags}, changes);
+		auto snapshot = [&] {
+			return std::vector<std::string>{file.GetScriptInfo("PlayResX"), file.GetScriptInfo("PlayResY"),
+				file.GetScriptInfo("LayoutResX"), file.GetScriptInfo("LayoutResY"), file.GetScriptInfo("YCbCr Matrix"),
+				file.Styles.front().GetEntryData(), file.Events.front().GetEntryData()};
+		};
+		auto after = snapshot();
+		auto restore = [](SubtitleHistoryBookmark const&) {};
+		ASSERT_TRUE(history.Undo(file, restore));
+		EXPECT_FALSE(history.CanUndo());
+		EXPECT_EQ("640", file.GetScriptInfo("PlayResX"));
+		EXPECT_EQ("", file.GetScriptInfo("LayoutResX"));
+		EXPECT_EQ("TV.601", file.GetScriptInfo("YCbCr Matrix"));
+		EXPECT_EQ(24.25, file.Styles.front().fontsize);
+		EXPECT_EQ(-11, file.Events.front().Margin[1]);
+		EXPECT_EQ(R"({\b1 \i1\pbo-11}x)", file.Events.front().Text.get());
+		ASSERT_TRUE(history.Redo(file, restore));
+		EXPECT_EQ(after, snapshot());
+		EXPECT_FALSE(history.CanRedo());
+	}
+
+	static constexpr int all_changes = AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES
+		| AssFile::COMMIT_DIAG_META | AssFile::COMMIT_DIAG_TEXT;
+};
+}
+
+TEST_F(Resampling, identity_only_repairs_headers_once) {
+	settings.ar_mode = ResampleARMode::Manual;
+	settings.margin[0] = 30;
+	ResampleResolution(&file, settings);
+	ResampleResolution(&file, settings);
+	EXPECT_EQ("640", file.GetScriptInfo("LayoutResX"));
+	EXPECT_EQ(24.25, file.Styles.front().fontsize);
+	EXPECT_EQ(-10, file.Styles.front().Margin[0]);
+	EXPECT_EQ(-12, file.Events.front().Margin[2]);
+	EXPECT_EQ(R"({\b1 \i1\pbo-11}x)", file.Events.front().Text.get());
+	CheckTransaction(AssFile::COMMIT_SCRIPTINFO);
+}
+
+TEST_F(Resampling, color_only_preserves_geometry_and_unrelated_tag_bytes) {
+	file.Events.front().Text = R"({\b1 \i1\fs24.250\c&H0000FF&\p1}m  1 2 l 3 4)";
+	settings.dest_matrix = YCbCrMatrix::tv_709;
+	ResampleResolution(&file, settings);
+	EXPECT_EQ("TV.709", file.GetScriptInfo("YCbCr Matrix"));
+	EXPECT_EQ(24.25, file.Styles.front().fontsize);
+	EXPECT_EQ(-10, file.Events.front().Margin[0]);
+	auto const& text = file.Events.front().Text.get();
+	EXPECT_TRUE(text.starts_with(R"({\b1 \i1\fs24.250\c&H)"));
+	EXPECT_TRUE(text.ends_with(R"(\p1}m  1 2 l 3 4)"));
+	EXPECT_EQ(std::string::npos, text.find("&H0000FF&"));
+}
+
+TEST_F(Resampling, downscale_rounds_signed_halves_and_keeps_other_tags) {
+	settings.dest_x = 320;
+	settings.dest_y = 240;
+	ResampleResolution(&file, settings);
+	EXPECT_EQ((std::array<int, 3>{-5, -6, -6}), file.Styles.front().Margin);
+	EXPECT_EQ(file.Styles.front().Margin, file.Events.front().Margin);
+	EXPECT_EQ(R"({\b1 \i1\pbo-6}x)", file.Events.front().Text.get());
+	CheckTransaction(all_changes);
+}
+
+TEST_F(Resampling, stretch_ignores_disabled_offsets) {
+	settings.dest_x = 1280;
+	settings.margin[0] = settings.margin[1] = 30;
+	ResampleResolution(&file, settings);
+	EXPECT_EQ((std::array<int, 3>{-20, -22, -12}), file.Events.front().Margin);
+	EXPECT_EQ(24.25, file.Styles.front().fontsize);
+	CheckTransaction(AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_META);
+}
+
+TEST_F(Resampling, asymmetric_crop_and_padding_use_each_edge) {
+	ResampleResolution(&file, {.margin = {-2, 12, -3, 23}, .source_x = 640, .source_y = 480,
+		.dest_x = 1300, .dest_y = 1000, .ar_mode = ResampleARMode::Manual});
+	EXPECT_EQ((std::array<int, 3>{-24, 2, -30}), file.Styles.front().Margin);
+	EXPECT_EQ(file.Styles.front().Margin, file.Events.front().Margin);
+	CheckTransaction(all_changes);
+}
+
+TEST_F(Resampling, invalid_dimensions_and_border_overflow_leave_document_untouched) {
+	for (ResampleSettings bad : std::initializer_list<ResampleSettings>{
+		{.margin = {-320, -320}, .source_x = 640, .source_y = 480, .dest_x = 1280, .dest_y = 720, .ar_mode = ResampleARMode::Manual},
+		{.margin = {0, 0, -481}, .source_x = 640, .source_y = 480, .dest_x = 1280, .dest_y = 720, .ar_mode = ResampleARMode::Manual},
+		{.margin = {1}, .source_x = INT_MAX, .source_y = 480, .dest_x = 640, .dest_y = 480, .ar_mode = ResampleARMode::Manual},
+		{.source_x = 640, .source_y = INT_MAX, .dest_x = INT_MAX, .dest_y = 1, .ar_mode = ResampleARMode::AddBorder},
+		{.source_x = 640, .source_y = 0, .dest_x = 640, .dest_y = 480},
+		{.source_x = 640, .source_y = 480, .dest_x = -1, .dest_y = 480}}) {
+		EXPECT_THROW(ResampleResolution(&file, bad), agi::InvalidInputException);
+	}
+	EXPECT_TRUE(changes.empty());
+	EXPECT_FALSE(history.CanUndo());
+	EXPECT_EQ("", file.GetScriptInfo("LayoutResX"));
+	EXPECT_EQ(24.25, file.Styles.front().fontsize);
+	EXPECT_EQ(-11, file.Events.front().Margin[1]);
+}
+
+TEST_F(Resampling, late_overflow_rejects_video_headers_styles_and_earlier_events_together) {
+	file.Events.push_back(*new AssDialogue);
+	file.Events.back().Text = R"({\clip(1,2,2147483647,4)}x)";
+	auto plan = PlanVideoPropertyUpdate(input);
+	EXPECT_THROW(ApplyVideoPropertyUpdatePlan(&file, input, plan), agi::InvalidInputException);
+	EXPECT_EQ("TV.601", file.GetScriptInfo("YCbCr Matrix"));
+	EXPECT_EQ("", file.GetScriptInfo("LayoutResX"));
+	EXPECT_EQ(24.25, file.Styles.front().fontsize);
+	EXPECT_EQ(-11, file.Events.front().Margin[1]);
+	EXPECT_TRUE(changes.empty());
+	EXPECT_FALSE(history.CanUndo());
+}
+
+TEST_F(Resampling, nonfinite_style_and_out_of_range_margin_do_not_publish) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	auto& style = file.Styles.front();
+	style.spacing = std::numeric_limits<double>::max();
+	EXPECT_THROW(ResampleResolution(&file, settings), agi::InvalidInputException);
+	style.spacing = 0;
+	file.Events.front().Margin[1] = INT_MIN;
+	EXPECT_THROW(ResampleResolution(&file, settings), agi::InvalidInputException);
+	EXPECT_EQ(INT_MIN, file.Events.front().Margin[1]);
+	EXPECT_EQ(24.25, style.fontsize);
+	EXPECT_EQ("640", file.GetScriptInfo("PlayResX"));
+	EXPECT_TRUE(changes.empty());
+	EXPECT_FALSE(history.CanUndo());
+}
+
+TEST_F(Resampling, nested_transform_preserves_spacing_and_skips_templates) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	file.Events.front().Text = R"({\t(0, 500,\b1 \fs12)\pos(2, 4)}x)";
+	file.Events.push_back(*new AssDialogue(R"(Comment: 0,0:00:00.00,0:00:01.00,Default,,1,2,3,template line,{\fs10}x)"));
+	auto original = file.Events.back().GetEntryData();
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\t(0, 500,\b1 \fs24)\pos(4, 8)}x)", file.Events.front().Text.get());
+	EXPECT_EQ(original, file.Events.back().GetEntryData());
+}
+
+TEST_F(Resampling, adjacent_tags_cannot_rewrite_parameters_inside_previous_tag) {
+	settings.dest_x = 1920;
+	settings.dest_y = 1440;
+	file.Events.front().Text = R"({\t(0, 500, 1, \fs15) \fs1}{\fn(a, \fs15)\fs1}{\clip(1,2,3,4) \fs1}x)";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\t(0, 500, 1, \fs45) \fs3}{\fn(a, \fs15)\fs3}{\clip(3,6,9,12) \fs3}x)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, automatic_video_resample) {
+	ApplyVideoPropertyUpdatePlan(&file, input, PlanVideoPropertyUpdate(input));
+	EXPECT_EQ("TV.709", file.GetScriptInfo("YCbCr Matrix"));
+	EXPECT_EQ(-22, file.Events.front().Margin[1]);
+	CheckTransaction(all_changes);
+}
+
+TEST_F(Resampling, prompted_video_resample) {
+	input.video_height = 720;
+	auto plan = ResolveVideoResolutionMismatchChoice(PlanVideoPropertyUpdate(input), VideoResolutionMismatchChoice::ResampleAddBorder);
+	ApplyVideoPropertyUpdatePlan(&file, input, plan);
+	EXPECT_EQ("720", file.GetScriptInfo("LayoutResY"));
+	CheckTransaction(all_changes);
+}
+
+TEST_F(Resampling, matrix_only) {
+	input.mismatch_mode = VideoResolutionMismatchMode::Ignore;
+	ApplyVideoPropertyUpdatePlan(&file, input, PlanVideoPropertyUpdate(input));
+	EXPECT_EQ("TV.709", file.GetScriptInfo("YCbCr Matrix"));
+	CheckTransaction(AssFile::COMMIT_SCRIPTINFO);
+}
+
+TEST_F(Resampling, layout_only) {
+	input.provider_matrix = input.current_matrix;
+	input.mismatch_mode = VideoResolutionMismatchMode::Ignore;
+	auto plan = PlanVideoPropertyUpdate(input);
+	plan.set_layout_res = true;
+	ApplyVideoPropertyUpdatePlan(&file, input, plan);
+	EXPECT_EQ("640", file.GetScriptInfo("PlayResX"));
+	EXPECT_EQ("1280", file.GetScriptInfo("LayoutResX"));
+	CheckTransaction(AssFile::COMMIT_SCRIPTINFO);
+}
+
+TEST_F(Resampling, ratio_threshold_and_independent_video_multiples) {
+	EXPECT_FALSE(ResampleAspectRatioChanged(0, 1, 1, 1));
+	EXPECT_FALSE(ResampleAspectRatioChanged(1009, 1000, 1, 1));
+	EXPECT_FALSE(ResampleAspectRatioChanged(1010, 1000, 1, 1));
+	EXPECT_TRUE(ResampleAspectRatioChanged(1011, 1000, 1, 1));
+	input.video_width = 320;
+	input.video_height = 480;
+	auto plan = PlanVideoPropertyUpdate(input);
+	EXPECT_FALSE(plan.prompt_for_resolution_mismatch);
+	EXPECT_FALSE(plan.resample_mode);
 }

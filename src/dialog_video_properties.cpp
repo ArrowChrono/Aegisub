@@ -14,12 +14,13 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
-#include "ass_file.h"
 #include "include/aegisub/context.h"
 #include "options.h"
 #include "translation_service.h"
 #include "video_property_update.h"
 #include "video_property_update_requests.h"
+
+#include <libaegisub/exception.h>
 
 void UpdateVideoProperties(agi::Context *context, AssFile *file, const AsyncVideoProvider *new_provider) {
 	auto input = BuildVideoPropertyUpdateInput(
@@ -42,21 +43,16 @@ void UpdateVideoProperties(agi::Context *context, AssFile *file, const AsyncVide
 		}
 	}
 
-	ApplyVideoPropertyUpdatePlan(file, input, plan);
-
-	// If LayoutRes is still missing after handling any resolution mismatch,
-	// prompt the user to set it. LayoutRes ensures \blur, \frx/\fry, and
-	// borders (when SBAS=no) scale correctly when the script is used with
-	// different video resolutions. See libass discussion #734 (astiob).
-	if (plan.prompt_for_layout_res
-		&& (file->GetScriptInfoAsInt("LayoutResX") <= 0 || file->GetScriptInfoAsInt("LayoutResY") <= 0)) {
+	// Setting or resampling the resolution supplies both PlayRes and LayoutRes.
+	if (plan.prompt_for_layout_res && !plan.set_resolution && !plan.resample_mode) {
 		auto selection = context->RequestSingleChoice(BuildLayoutResRequest(input));
-		if (selection && *selection == 0) {
-			plan.set_layout_res = true;
-			ApplyVideoPropertyUpdatePlan(file, input, plan);
-		}
+		plan.set_layout_res = selection && *selection == 0;
 	}
 
-	if (plan.ShouldCommit())
-		file->Commit(_("change script resolution"), AssFile::COMMIT_SCRIPTINFO);
+	try {
+		ApplyVideoPropertyUpdatePlan(file, input, plan);
+	}
+	catch (agi::InvalidInputException const& error) {
+		context->ShowError(error.GetMessage(), _("Resolution mismatch"));
+	}
 }

@@ -28,7 +28,6 @@ struct ResampleDialogButtonState {
 
 ResampleDialogReference BuildResampleDialogReference(AssFile const& file, AsyncVideoProvider const* provider);
 void InitializeResampleSettings(ResampleSettings& settings, ResampleDialogReference const& reference);
-bool ResampleAspectRatioChanged(int source_x, int source_y, int dest_x, int dest_y);
 ResampleDialogButtonState BuildResampleDialogButtonState(ResampleDialogReference const& reference,
                                                          ResampleSettings const& settings,
                                                          bool symmetrical);

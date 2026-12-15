@@ -44,6 +44,7 @@
 #include "../resolution_resampler.h"
 #include "../video_controller.h"
 
+#include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
 #include <libaegisub/make_unique.h>
@@ -163,8 +164,13 @@ struct tool_resampleres final : public Command {
 		auto core = c->GetCore();
 		core.videoController->Stop();
 		ResampleSettings settings;
-		if (PromptForResampleSettings(c, settings))
+		if (!PromptForResampleSettings(c, settings)) return;
+		try {
 			ResampleResolution(core.ass.get(), settings);
+		}
+		catch (agi::InvalidInputException const& error) {
+			c->ShowError(error.GetMessage(), from_wx(_("Resample Resolution")));
+		}
 	}
 };
 

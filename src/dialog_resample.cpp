@@ -76,12 +76,7 @@ public:
 	DialogResample(agi::Context *context, ResampleSettings &settings);
 };
 
-enum {
-	LEFT = 0,
-	RIGHT = 1,
-	TOP = 2,
-	BOTTOM = 3
-};
+using enum ResampleSettings::Edge;
 
 DialogResample::DialogResample(agi::Context *c, ResampleSettings &settings)
 : d(c->GetUI().parent, -1, _("Resample Resolution"))
