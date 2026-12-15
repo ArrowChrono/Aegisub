@@ -24,6 +24,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 #include <main.h>
 #include <util.h>
@@ -240,6 +241,28 @@ TEST(lagi_vfr, wide_vfr_extrapolation_keeps_phase_and_neighbor_rounding) {
 	EXPECT_EQ(2, rate.FrameAtTime(94, END));
 	EXPECT_EQ(312500000, rate.TimeAtFrame(10000000));
 	EXPECT_EQ(10000000, rate.FrameAtTime(312500000));
+}
+
+TEST(lagi_vfr, constructors_zero_denominator) {
+	EXPECT_THROW(Framerate(30, 0, true), InvalidFramerate);
+	EXPECT_THROW(Framerate(30, 0, false), InvalidFramerate);
+}
+
+TEST(lagi_vfr, constructors_phase_limit) {
+	// Each interval contributes 10^12 units to the stored phase.
+	constexpr int max_intervals = 9'223'372;
+	std::vector<int> timecodes(max_intervals + 2);
+	timecodes.back() = max_intervals + 1;
+	EXPECT_THROW(Framerate(std::move(timecodes)), InvalidFramerate);
+
+	timecodes.assign(max_intervals + 1, 0);
+	timecodes.back() = max_intervals;
+	EXPECT_EQ(9'223'372'000'000'000'000LL, Framerate(std::move(timecodes)).GetState().last);
+}
+
+TEST(lagi_vfr, constructors_normalized_timecode_limit) {
+	EXPECT_THROW(Framerate({INT_MIN, 0}), InvalidFramerate);
+	EXPECT_EQ(INT_MAX, Framerate({INT_MIN, -1}).TimeAtFrame(1));
 }
 
 TEST(lagi_vfr, constructors_bad_timecodes) {

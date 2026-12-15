@@ -155,20 +155,26 @@ Framerate::Framerate(double fps)
 Framerate::Framerate(int64_t numerator, int64_t denominator, bool drop)
 : denominator(denominator)
 , numerator(numerator)
-, drop(drop && numerator % denominator != 0)
 {
 	if (numerator <= 0 || denominator <= 0)
 		throw InvalidFramerate("Numerator and denominator must both be greater than zero");
 	if (numerator / denominator > 1000) throw InvalidFramerate("FPS must not be greater than 1000");
+	this->drop = drop && numerator % denominator != 0;
 	timecodes.push_back(0);
 }
 
 void Framerate::SetFromTimecodes() {
+	constexpr int64_t phase_per_interval = default_denominator * 1000;
+	constexpr int64_t max_intervals = std::numeric_limits<int64_t>::max() / phase_per_interval;
+	if (timecodes.size() > max_intervals + 1)
+		throw InvalidFramerate("Too many timecodes for the frame mapping");
 	validate_timecodes(timecodes);
+	if (int64_t{timecodes.back()} - timecodes.front() > std::numeric_limits<int>::max())
+		throw InvalidFramerate("Normalized timecodes exceed the supported range");
 	normalize_timecodes(timecodes);
 	denominator = default_denominator;
-	numerator = (timecodes.size() - 1) * denominator * 1000 / timecodes.back();
-	last = (timecodes.size() - 1) * denominator * 1000;
+	last = static_cast<int64_t>(timecodes.size() - 1) * phase_per_interval;
+	numerator = last / timecodes.back();
 }
 
 Framerate::Framerate(std::vector<int> timecodes)
