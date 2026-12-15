@@ -68,6 +68,19 @@ class IncrementalCatalogTest(unittest.TestCase):
                     self.assertEqual(self.catalog(lang).gettext("Effect"), "Effect")
             self.assertIn("ninja: no work to do.", self.build())
 
+            write_po(po / "de.po", {"Actor": "Darsteller"})
+            for step, languages in (("add", ["zh_CN", "fr_FR", "de"]), ("remove", ["zh_CN", "de"])):
+                with self.subTest(edit="LINGUAS", step=step):
+                    (po / "LINGUAS").write_text(" ".join(languages) + "\n", encoding="utf-8")
+                    self.build()
+                    prefix = Path(temp) / step
+                    self.cmake("--install", self.binary_dir, "--prefix", prefix)
+                    locale = prefix / "share" / "locale"
+                    self.assertEqual(set(locale.rglob("*.mo")),
+                                     {locale / lang / "LC_MESSAGES" / "aegisub.mo" for lang in languages})
+                    self.assertEqual(gettext.translation("aegisub", locale, ["de"]).gettext("Actor"), "Darsteller")
+                    self.assertIn("ninja: no work to do.", self.build())
+
 
 if __name__ == "__main__":
     unittest.main()
