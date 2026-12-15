@@ -804,6 +804,7 @@ void SubtitleSession::Save(SubtitleSaveOptions options) const {
 	auto const encoding = options.encoding.empty() ? std::string("utf-8") : std::move(options.encoding);
 	if (agi::fs::HasExtension(path, "ass")) {
 		AssWriteOptions write_options;
+		write_options.write_extradata = true;
 		ProjectProperties scripts;
 		auto const& properties = file->Properties;
 		if (aegisub::IsScriptMediaReference(properties.audio_file))

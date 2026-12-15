@@ -34,6 +34,9 @@
 #include <libaegisub/string_utils.h>
 #include <libaegisub/vfr.h>
 
+#include <algorithm>
+#include <unordered_set>
+
 #ifdef _WIN32
 #define LINEBREAK "\r\n"
 #else
@@ -91,7 +94,12 @@ struct Writer {
 		}
 	}
 
-	void Write(EntryList<AssDialogue> const& list) {
+	void Write(EntryList<AssDialogue> const& list, std::vector<ExtradataEntry> const& extradata) {
+		std::unordered_set<uint32_t> defined;
+		if (options.write_extradata) {
+			for (auto const& entry : extradata)
+				defined.insert(entry.id);
+		}
 		for (auto const& line : list) {
 			if (line.Group() != group) {
 				file.WriteLineToFile("");
@@ -101,7 +109,18 @@ struct Writer {
 				group = line.Group();
 			}
 
-			file.WriteLineToFile(SerializeAssDialogueForOutput(line, AssTimeOutputMode::LegacyRounding, fps));
+			auto const& ids = line.ExtradataIds.get();
+			auto missing = [&defined](uint32_t id) { return !defined.contains(id); };
+			if (std::ranges::any_of(ids, missing)) {
+				// Keep the document and its row identities intact, including during export.
+				AssDialogue output(static_cast<AssDialogueBase const&>(line));
+				auto filtered = ids;
+				std::erase_if(filtered, missing);
+				output.ExtradataIds = std::move(filtered);
+				file.WriteLineToFile(SerializeAssDialogueForOutput(output, AssTimeOutputMode::LegacyRounding, fps));
+			}
+			else
+				file.WriteLineToFile(SerializeAssDialogueForOutput(line, AssTimeOutputMode::LegacyRounding, fps));
 		}
 	}
 
@@ -211,7 +230,7 @@ void WriteAssFileForCore(const AssFile *src, agi::fs::path const& filename, agi:
 		writer.Write(src->Properties);
 	writer.Write(src->Styles);
 	writer.Write(src->Attachments);
-	writer.Write(src->Events);
+	writer.Write(src->Events, src->Extradata);
 	if (options.write_extradata)
 		writer.WriteExtradata(src->Extradata);
 	writer.Close();

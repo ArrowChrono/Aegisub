@@ -991,7 +991,9 @@ AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_subtitle_ope
 	aegisub_core_subtitle_open_options const *options,
 	aegisub_core_subtitle_session **session);
 /* Saves the subtitle document to options->path. On success dirty state is
- * cleared. On failure row data and dirty state are left unchanged. */
+ * cleared. On failure row data and dirty state are left unchanged. ASS saves
+ * preserve extradata definitions and valid event references. Other formats
+ * may discard unsupported fields. An unknown writer returns NOT_SUPPORTED. */
 AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_subtitle_save(
 	aegisub_core_context *context,
 	aegisub_core_subtitle_session const *session,

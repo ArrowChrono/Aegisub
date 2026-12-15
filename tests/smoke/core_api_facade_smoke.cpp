@@ -310,6 +310,35 @@ void CheckHeadlessSubtitleFps(aegisub::core_api::Context& context) {
 	}
 }
 
+void CheckAssExtradata(aegisub::core_api::Context& context) {
+	using namespace aegisub::core_api;
+	ScopedFile source(MakeTempAssPath()), saved(MakeTempAssPath());
+	std::ofstream(source.get()) <<
+		"[Script Info]\nScriptType: v4.00+\n[Aegisub Project Garbage]\nAudio File: sound.avs\nActive Line: 1\n"
+		"[Fonts]\nfontname: demo.ttf\n!!!!\n[Events]\n"
+		"Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{=1=2}First\n"
+		"Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=1=3=99}Literal {=42}\n"
+		"[Aegisub Extradata]\nData: 1,lua,eshared\nData: 2,_aegi_folddata,e0;1;7\n"
+		"Data: 3,_aegi_folddata,e1;1;7\nData: 4,unused,eunused\n";
+	std::unique_ptr<SubtitleSession> session;
+	RequireStatus(OpenSubtitles(context, {.path = agi::fs::PathToString(source.get()), .encoding = "UTF-8"}, session), Status::Ok, "open annotated ASS");
+	session->SetRowText(0, "Edited");
+	for (auto const& path : {saved.get(), source.get()}) {
+		RequireStatus(SaveSubtitles(context, *session, {.path = agi::fs::PathToString(path)}), Status::Ok, "save annotated ASS");
+		std::ifstream input(path);
+		std::string contents(std::istreambuf_iterator<char>(input), {});
+		for (auto token : {"{=1=2}Edited", "{=1=3}Literal {=42}", "Data: 1,lua,eshared", "Data: 2,_aegi_folddata,e0;1;7",
+				"Data: 3,_aegi_folddata,e1;1;7", "Data: 4,unused,eunused", "fontname: demo.ttf", "Audio File: sound.avs"})
+			if (contents.find(token) == std::string::npos)
+				throw std::runtime_error(std::string("ASS save lost ") + token);
+		if (session->State().dirty || contents.find("Active Line:") != std::string::npos)
+			throw std::runtime_error("unexpected saved ASS state");
+		RequireStatus(OpenSubtitles(context, {.path = agi::fs::PathToString(path), .encoding = "UTF-8"}, session), Status::Ok, "reopen annotated ASS");
+		if (session->RowAt(0).text != "Edited" || session->RowAt(1).text != "Literal {=42}")
+			throw std::runtime_error("ASS metadata changed visible text");
+	}
+}
+
 void CheckSubtitleOpen(aegisub::core_api::Context& context) {
 	ScopedFile ass_path(MakeTempAssPath());
 	WriteSmokeAss(ass_path.get());
@@ -856,6 +885,7 @@ int main() {
 		CheckVideoOpen(*context, "Dummy", "Dummy");
 		CheckAudioOpen(*context, "Dummy", "Dummy");
 		CheckHeadlessSubtitleFps(*context);
+		CheckAssExtradata(*context);
 		CheckSubtitleOpen(*context);
 		CheckTextSubtitleOpenWithoutAppOptions(*context);
 

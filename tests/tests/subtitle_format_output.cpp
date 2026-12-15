@@ -343,6 +343,28 @@ TEST_F(SubtitleOutput, OverlapHonorsSourceStyles) {
 			  data.substr(1040 + 256, 2));
 }
 
+TEST_F(SubtitleOutput, MissingReferenceDoesNotResolveToNextDefinition) {
+	auto& line = Add(0, 1000, "caption");
+	file.Extradata.push_back({.id = 2, .key = "lua", .value = "unrelated"});
+	line.ExtradataIds = std::vector<uint32_t>{1};
+	EXPECT_TRUE(file.GetExtradata(line.ExtradataIds).empty());
+	file.CleanExtradata();
+	EXPECT_TRUE(line.ExtradataIds.get().empty());
+	EXPECT_TRUE(file.Extradata.empty());
+}
+
+TEST_F(SubtitleOutput, AssExportOmitsOnlyStructuredReferences) {
+	auto& line = Add(0, 1000, "filtered {=42}");
+	line.ExtradataIds = std::vector<uint32_t>{file.AddExtradata("lua", "value")};
+	auto path = dir / "delivery.ass";
+	SubtitleFormat::GetWriter(path)->ExportFile(&file, path, {}, "UTF-8");
+	auto text = Read(path);
+	EXPECT_EQ(std::string::npos, text.find("[Aegisub Extradata]"));
+	EXPECT_NE(std::string::npos, text.find(",filtered {=42}"));
+	EXPECT_EQ(&line, &file.Events.front());
+	EXPECT_EQ(1u, line.ExtradataIds.get().size());
+}
+
 TEST_F(SubtitleOutput, CommentRequiresExplicitLossyExport) {
 	auto& line = Add(0, 1000, "hidden");
 	Add(1000, 2000, "visible");
