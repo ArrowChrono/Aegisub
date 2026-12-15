@@ -161,6 +161,9 @@ bool CatalogHasProvider(aegisub_core_provider_catalog const *catalog, char const
 	if (written != count)
 		throw std::runtime_error("provider catalog descriptor window count was not stable");
 
+	for (auto const& descriptor : descriptors)
+		if (ToString(descriptor.name) == "Avisynth")
+			throw std::runtime_error("catalog contains Avisynth");
 	for (auto const& descriptor : descriptors) {
 		if (ToString(descriptor.name) == name
 			&& descriptor.hidden == hidden
@@ -2438,9 +2441,16 @@ int main() {
 		if (TakeString(aegisub_core_context_last_error(context)).empty())
 			throw std::runtime_error("invalid string view did not set last_error");
 
-		RequireStatus(aegisub_core_finalize_provider_registry(context),
+		RequireStatus(aegisub_core_register_builtin_provider_factories(context),
+			AEGISUB_CORE_STATUS_OK, "repeat registration");
+		if (!TakeString(aegisub_core_context_last_error(context)).empty())
+			throw std::runtime_error("registration left a stale error");
+		aegisub_core_context *other = nullptr;
+		RequireStatus(aegisub_core_context_create(&other), AEGISUB_CORE_STATUS_OK, "second context");
+		RequireStatus(aegisub_core_finalize_provider_registry(other),
 			AEGISUB_CORE_STATUS_OK,
 			"provider registry finalization");
+		aegisub_core_context_destroy(other);
 		if (!aegisub_core_provider_registry_is_finalized(context))
 			throw std::runtime_error("provider registry did not report finalized after finalization");
 		RequireStatus(aegisub_core_register_builtin_provider_factories(context),

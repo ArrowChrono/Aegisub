@@ -3,12 +3,17 @@
 #include "provider_catalog_builder.h"
 #include "provider_selection_diagnostics.h"
 
+#include <libaegisub/fs_fwd.h>
+
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
 namespace aegisub::provider_catalog {
+
+std::optional<std::string> UnsupportedMediaReason(agi::fs::path const& path);
 
 enum class AudioProviderOpenAttemptFailure {
 	Unavailable,

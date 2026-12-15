@@ -9321,8 +9321,12 @@ msgstr "Кэш"
 msgid "Hard Disk"
 msgstr "Цвёрды дыск"
 
-#: ../src/preferences.cpp:1079
-msgid "None (Not recommended with Avisynth)"
+#: ../src/preferences.cpp:1080
+msgid "None"
+msgstr ""
+
+#: ../src/provider_open_policy.cpp:14
+msgid "AviSynth scripts are no longer supported."
 msgstr ""
 
 #: ../src/preferences.cpp:1079
@@ -9340,14 +9344,6 @@ msgstr ""
 #: ../src/preferences.cpp:1085
 msgid "Cache memory max (MB)"
 msgstr "Максімальны памер кэша (МБ)"
-
-#: ../src/preferences.cpp:1091
-msgid "Avisynth down-mixer"
-msgstr "Метад мікшыравання Avisynth’ам"
-
-#: ../src/preferences.cpp:1092
-msgid "Force sample rate"
-msgstr "Прымусова задаць сэмплінг"
 
 #: ../src/preferences.cpp:1098
 msgid "Abort"
@@ -9400,30 +9396,6 @@ msgstr "Правайдар субтытраў"
 #: ../src/preferences.cpp:1156
 msgid "Frame cache memory max (MB)"
 msgstr ""
-
-#: ../src/preferences.cpp:1160
-msgid "Allow pre-2.56a Avisynth"
-msgstr "Дазволіць Avisynth версіі ніжэй за 2.56a"
-
-#: ../src/preferences.cpp:1161
-msgid "Avisynth runtime library path"
-msgstr ""
-
-#: ../src/preferences.cpp:1163
-msgid "Dynamic libraries (*.dll)|*.dll|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1165
-msgid "Dynamic libraries (*.dylib)|*.dylib|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1167
-msgid "Shared objects (*.so;*.so.*)|*.so;*.so.*|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1170
-msgid "Avisynth memory limit"
-msgstr "Ліміт памяці для Avisynth (МБ)"
 
 #: ../src/preferences.cpp:1178
 msgid "Debug log verbosity"
@@ -11499,3 +11471,15 @@ msgstr "Праверка абнаўленняў:"
 #, fuzzy
 #~ msgid "Visual Typesetting Tools Alpha"
 #~ msgstr "Візуальнае афармленне"
+
+#~ msgid "Avisynth down-mixer"
+#~ msgstr "Метад мікшыравання Avisynth’ам"
+
+#~ msgid "Force sample rate"
+#~ msgstr "Прымусова задаць сэмплінг"
+
+#~ msgid "Allow pre-2.56a Avisynth"
+#~ msgstr "Дазволіць Avisynth версіі ніжэй за 2.56a"
+
+#~ msgid "Avisynth memory limit"
+#~ msgstr "Ліміт памяці для Avisynth (МБ)"

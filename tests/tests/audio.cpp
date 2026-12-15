@@ -203,6 +203,16 @@ TEST(provider_selection_diagnostics, canonicalizes_common_aliases) {
 	EXPECT_EQ("YUV4MPEG", aegisub::provider_selection_diagnostics::CanonicalizeProviderName("y4m"));
 }
 
+TEST(provider_selection_diagnostics, retired_preference_does_not_invent_an_attempt) {
+	aegisub::provider_selection_diagnostics::SelectionReport report;
+	report.preferred_provider = "aVs";
+	report.selected_provider = "LsmasNative";
+	report.attempts = {{.provider_name = "LsmasNative", .outcome = "opened", .detail = ""}};
+	EXPECT_TRUE(aegisub::provider_selection_diagnostics::UsedFallback(report));
+	EXPECT_EQ("preferred provider did not open; used LsmasNative",
+	          aegisub::provider_selection_diagnostics::DescribeFallbackReason(report));
+}
+
 TEST(provider_selection_diagnostics, does_not_report_fallback_for_equivalent_aliases) {
 	aegisub::provider_selection_diagnostics::SelectionReport report;
 	report.preferred_provider = "ffms2";

@@ -9343,8 +9343,12 @@ msgstr "Memòria cau"
 msgid "Hard Disk"
 msgstr "Disc dur"
 
-#: ../src/preferences.cpp:1079
-msgid "None (Not recommended with Avisynth)"
+#: ../src/preferences.cpp:1080
+msgid "None"
+msgstr "Res"
+
+#: ../src/provider_open_policy.cpp:14
+msgid "AviSynth scripts are no longer supported."
 msgstr ""
 
 #: ../src/preferences.cpp:1079
@@ -9362,14 +9366,6 @@ msgstr ""
 #: ../src/preferences.cpp:1085
 msgid "Cache memory max (MB)"
 msgstr "Màxim de memòria cau (MB)"
-
-#: ../src/preferences.cpp:1091
-msgid "Avisynth down-mixer"
-msgstr "Mesclador a la baixa de l'Avisynth"
-
-#: ../src/preferences.cpp:1092
-msgid "Force sample rate"
-msgstr "Força el ràtio de mostreig"
 
 #: ../src/preferences.cpp:1098
 msgid "Abort"
@@ -9422,30 +9418,6 @@ msgstr "Proveïdor de subtítols"
 #: ../src/preferences.cpp:1156
 msgid "Frame cache memory max (MB)"
 msgstr ""
-
-#: ../src/preferences.cpp:1160
-msgid "Allow pre-2.56a Avisynth"
-msgstr "Permet l'Avisynth anterior a 2.56a"
-
-#: ../src/preferences.cpp:1161
-msgid "Avisynth runtime library path"
-msgstr ""
-
-#: ../src/preferences.cpp:1163
-msgid "Dynamic libraries (*.dll)|*.dll|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1165
-msgid "Dynamic libraries (*.dylib)|*.dylib|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1167
-msgid "Shared objects (*.so;*.so.*)|*.so;*.so.*|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1170
-msgid "Avisynth memory limit"
-msgstr "Límit de memòria de l'Avisynth"
 
 #: ../src/preferences.cpp:1178
 msgid "Debug log verbosity"
@@ -12521,9 +12493,6 @@ msgstr "Comprovador d'actualitzacions:"
 #~ msgid "No timecodes to average"
 #~ msgstr "No hi ha codis de temps per fer la mitjana"
 
-#~ msgid "None"
-#~ msgstr "Res"
-
 #~ msgid "None (NOT RECOMMENDED)"
 #~ msgstr "Cap (NO RECOMANAT)"
 
@@ -13492,3 +13461,15 @@ msgstr "Comprovador d'actualitzacions:"
 
 #~ msgid "video"
 #~ msgstr "vídeo"
+
+#~ msgid "Avisynth down-mixer"
+#~ msgstr "Mesclador a la baixa de l'Avisynth"
+
+#~ msgid "Force sample rate"
+#~ msgstr "Força el ràtio de mostreig"
+
+#~ msgid "Allow pre-2.56a Avisynth"
+#~ msgstr "Permet l'Avisynth anterior a 2.56a"
+
+#~ msgid "Avisynth memory limit"
+#~ msgstr "Límit de memòria de l'Avisynth"

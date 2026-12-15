@@ -17,6 +17,7 @@
 
 #include "include/aegisub/context.h"
 #include "project.h"
+#include "provider_open_policy.h"
 
 #include <libaegisub/exception.h>
 
@@ -30,6 +31,19 @@ ProjectOpenResult Open(agi::ContextCoreSession const& core, PlaybackOpenOptions 
 		result.error_code = 2;
 		result.error = "project context is unavailable";
 		return result;
+	}
+
+	if (auto reason = provider_catalog::UnsupportedMediaReason(options.video_path)) {
+		result.error_code = 6;
+		result.error = *reason;
+		return result;
+	}
+	if (!options.skip_audio && options.audio_path) {
+		if (auto reason = provider_catalog::UnsupportedMediaReason(*options.audio_path)) {
+			result.error_code = 7;
+			result.error = *reason;
+			return result;
+		}
 	}
 
 	if (!options.video_path.empty()) {

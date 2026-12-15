@@ -7,9 +7,9 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "audio_provider_factory.h"
-#include "avisynth_provider_registration.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
+#include "project_save_references.h"
 #include "provider_factory_registry.h"
 #include "subtitle_editor_ops.h"
 #include "subtitle_grid_ops.h"
@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <new>
 #include <stdexcept>
 #include <utility>
 
@@ -367,9 +368,10 @@ AudioInfoSnapshot const& AudioSession::Info() const {
 
 SubtitleSession::SubtitleSession(std::unique_ptr<AssFile> file,
                                  SubtitleInfoSnapshot info,
-                                 std::vector<AssDialogue *> rows)
+                                 std::vector<AssDialogue *> rows, agi::fs::path source_directory)
 : file(std::move(file))
 , info(std::move(info))
+, source_directory(std::move(source_directory))
 , rows(std::move(rows)) {
 }
 
@@ -802,6 +804,16 @@ void SubtitleSession::Save(SubtitleSaveOptions options) const {
 	auto const encoding = options.encoding.empty() ? std::string("utf-8") : std::move(options.encoding);
 	if (agi::fs::HasExtension(path, "ass")) {
 		AssWriteOptions write_options;
+		ProjectProperties scripts;
+		auto const& properties = file->Properties;
+		if (aegisub::IsScriptMediaReference(properties.audio_file))
+			scripts.audio_file = properties.audio_file;
+		if (aegisub::IsScriptMediaReference(properties.video_file))
+			scripts.video_file = properties.video_file;
+		if (!scripts.audio_file.empty() || !scripts.video_file.empty()) {
+			aegisub::RelocateScriptMedia(scripts, source_directory, path.parent_path());
+			write_options.project_override = &scripts;
+		}
 		WriteAssFileForCore(file.get(), path, agi::vfr::Framerate(), encoding, write_options);
 		dirty = false;
 		return;
@@ -849,32 +861,20 @@ Status TryCreateContext(ContextOptions options, std::unique_ptr<Context>& contex
 }
 
 Status RegisterBuiltinProviderFactories(Context& context) {
-	if (AreProviderFactoryRegistriesFinalized()) {
-		context.SetLastError("provider registry is finalized");
-		return Status::RegistryFinalized;
-	}
-
-	try {
-		RegisterAvisynthProviderFactories();
+	// Built-ins are already present. Keep the startup contract for SDK hosts.
+	if (!AreProviderFactoryRegistriesFinalized()) {
 		context.ClearLastError();
 		return Status::Ok;
 	}
-	catch (std::logic_error const& err) {
-		context.SetLastError(err.what());
-		return Status::RegistryFinalized;
+
+	try {
+		context.SetLastError("provider registry is finalized");
 	}
-	catch (core::CoreHostTimeoutError const& err) {
-		context.SetLastError(err.what());
-		return Status::TimedOut;
+	catch (std::bad_alloc const&) {
+		// The status remains authoritative if the diagnostic cannot be allocated.
+		context.ClearLastError();
 	}
-	catch (std::exception const& err) {
-		context.SetLastError(err.what());
-		return Status::Error;
-	}
-	catch (...) {
-		context.SetLastError("unknown builtin provider registration error");
-		return Status::Error;
-	}
+	return Status::RegistryFinalized;
 }
 
 Status FinalizeProviderRegistry(Context& context) {
@@ -1029,6 +1029,11 @@ Status OpenAudio(Context& context,
 		context.SetLastError(err.GetMessage());
 		return Status::FileNotFound;
 	}
+	catch (AudioNotSupported const& err) {
+		context.SetLastProviderOpenReport(ProviderKind::Audio, GetLastAudioProviderSelectionReport());
+		context.SetLastError(err.GetMessage());
+		return Status::NotSupported;
+	}
 	catch (agi::AudioDataNotFound const& err) {
 		context.SetLastProviderOpenReport(ProviderKind::Audio, GetLastAudioProviderSelectionReport());
 		context.SetLastError(err.GetMessage());
@@ -1078,7 +1083,7 @@ Status OpenSubtitles(Context& context,
 		reader->ReadFile(file.get(), path, agi::vfr::Framerate(), options.encoding, {});
 		auto rows = CollectSubtitleRows(*file);
 		auto info = SnapshotSubtitleInfo(*file, reader->GetName(), static_cast<int>(rows.size()));
-		session = std::make_unique<SubtitleSession>(std::move(file), std::move(info), std::move(rows));
+		session = std::make_unique<SubtitleSession>(std::move(file), std::move(info), std::move(rows), std::filesystem::absolute(path).parent_path());
 		context.ClearLastError();
 		return Status::Ok;
 	}

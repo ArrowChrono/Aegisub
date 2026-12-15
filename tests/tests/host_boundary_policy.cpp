@@ -2071,14 +2071,6 @@ TEST(host_boundary_policy, provider_managers_are_core_owned_and_register_host_pr
 	std::vector<std::filesystem::path> const expected_wx_free_paths = {
 		root / "src" / "audio_provider_factory.h",
 		root / "src" / "audio_provider_factory.cpp",
-		root / "src" / "audio_provider_avs.cpp",
-		root / "src" / "avisynth_legacy_path.h",
-		root / "src" / "avisynth_legacy_path.cpp",
-		root / "src" / "avisynth_provider_registration.h",
-		root / "src" / "avisynth_runtime_policy.h",
-		root / "src" / "avisynth_wrap.h",
-		root / "src" / "avisynth_wrap.cpp",
-		root / "src" / "video_provider_avs.cpp",
 		root / "src" / "video_provider_manager.h",
 		root / "src" / "video_provider_manager.cpp",
 	};
@@ -2086,27 +2078,10 @@ TEST(host_boundary_policy, provider_managers_are_core_owned_and_register_host_pr
 	EXPECT_NE(core_sources.end(), core_sources.find("src/audio_provider_factory.cpp"));
 	EXPECT_NE(core_sources.end(), core_sources.find("src/video_provider_manager.cpp"));
 	EXPECT_FALSE(FindLiteralHits(cmake_lists, "target_sources(aegisub_core PRIVATE").empty());
-	EXPECT_FALSE(FindLiteralHits(cmake_lists, "src/audio_provider_avs.cpp").empty());
-	EXPECT_FALSE(FindLiteralHits(cmake_lists, "src/avisynth_legacy_path.cpp").empty());
-	EXPECT_FALSE(FindLiteralHits(cmake_lists, "src/avisynth_wrap.cpp").empty());
-	EXPECT_FALSE(FindLiteralHits(cmake_lists, "src/video_provider_avs.cpp").empty());
 	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/audio_provider_factory.cpp").empty());
 	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/video_provider_manager.cpp").empty());
-	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/audio_provider_avs.cpp").empty());
-	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/avisynth_legacy_path.cpp").empty());
-	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/avisynth_wrap.cpp").empty());
-	EXPECT_TRUE(FindLiteralHits(cmake_lists, "target_sources(Aegisub PRIVATE src/video_provider_avs.cpp").empty());
-	EXPECT_FALSE(FindLiteralHits(root / "src" / "audio_provider_avs.cpp", "RegisterAudioProviderFactory").empty());
-	EXPECT_FALSE(FindLiteralHits(root / "src" / "video_provider_avs.cpp", "RegisterVideoProviderFactory").empty());
-	EXPECT_FALSE(FindLiteralHits(root / "src" / "main.cpp", "RegisterAvisynthProviderFactories();").empty());
 	EXPECT_TRUE(FindLiteralHits(root / "src" / "main.cpp", "FreezeProviderFactoryRegistries();").empty());
 	EXPECT_TRUE(FindLiteralHits(root / "src" / "main.cpp", "FinalizeProviderFactoryRegistries();").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "audio_provider_avs.cpp", "AvisynthAudioProviderRegistration").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "audio_provider_avs.cpp", "avisynth_audio_provider_registration").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "video_provider_avs.cpp", "AvisynthVideoProviderRegistration").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "video_provider_avs.cpp", "avisynth_video_provider_registration").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "audio_provider_factory.cpp", "avisynth_wrap.h").empty());
-	EXPECT_TRUE(FindLiteralHits(root / "src" / "video_provider_manager.cpp", "avisynth_wrap.h").empty());
 
 	for (auto const& path : expected_wx_free_paths) {
 		auto hits = FindWxMarkers(path);

@@ -629,7 +629,12 @@ aegisub_core_owned_string AEGISUB_CORE_CALL aegisub_core_context_last_error(aegi
 aegisub_core_status AEGISUB_CORE_CALL aegisub_core_register_builtin_provider_factories(aegisub_core_context *context) {
 	if (!context || !context->impl)
 		return AEGISUB_CORE_STATUS_INVALID_ARGUMENT;
-	return ToCStatus(aegisub::core_api::RegisterBuiltinProviderFactories(*context->impl));
+	try {
+		return ToCStatus(aegisub::core_api::RegisterBuiltinProviderFactories(*context->impl));
+	}
+	catch (...) {
+		return AEGISUB_CORE_STATUS_ERROR;
+	}
 }
 
 aegisub_core_status AEGISUB_CORE_CALL aegisub_core_finalize_provider_registry(aegisub_core_context *context) {

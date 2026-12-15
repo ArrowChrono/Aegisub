@@ -45,7 +45,6 @@
 #include "automation_scenario.h"
 #include "automation_scenario_runner.h"
 #include "automation_session_service.h"
-#include "avisynth_provider_registration.h"
 #include "compat.h"
 #include "crash_writer.h"
 #include "discord_presence.h"
@@ -265,7 +264,6 @@ bool AegisubApp::OnInit() {
 	auto const *info = wxUILocale::FindLanguageInfo(locale_id);
 	layout_direction = info != nullptr ? info->LayoutDirection : wxLayout_Default;
 #endif
-	RegisterAvisynthProviderFactories();
 	if (automation_profile) {
 		OPT_SET("App/First Start")->SetBool(false);
 		OPT_SET("App/Auto/Check For Updates")->SetBool(false);

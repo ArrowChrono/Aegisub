@@ -114,9 +114,6 @@ void ShowAboutDialog(wxWindow *parent) {
 		"    FFmpeg - Copyright (c) Fabrice Bellard;\n"
 		"    FFMS2 - Copyright (c) Fredrik Mellbin;\n");
 #endif
-#ifdef WITH_AVISYNTH
-	aboutString += wxS("    Avisynth 2.5 - Copyright (c) Ben Rudiak-Gould et al;\n");
-#endif
 #ifdef WITH_CSRI
 	aboutString += wxS("    csri - Copyright (c) David Lamparter;\n");
 # ifdef __WINDOWS__

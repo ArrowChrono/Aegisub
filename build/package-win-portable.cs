@@ -359,6 +359,10 @@ sealed class PackageTool(
 
                 foreach (var file in files)
                 {
+                    // Incremental builds can still contain retired decoder binaries.
+                    if (item.SourceType == "build" &&
+                        (Path.GetFileName(file).Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
+                         Path.GetFileName(file).Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase))) continue;
                     // Versioned files have their own explicit copy rule.
                     if (item.Paths.Any(p => p.FileVersion != null &&
                         p.Source.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase))) continue;

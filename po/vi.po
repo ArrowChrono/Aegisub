@@ -9310,8 +9310,12 @@ msgstr "Bộ đệm"
 msgid "Hard Disk"
 msgstr "Đĩa cứng"
 
-#: ../src/preferences.cpp:1079
-msgid "None (Not recommended with Avisynth)"
+#: ../src/preferences.cpp:1080
+msgid "None"
+msgstr "Không"
+
+#: ../src/provider_open_policy.cpp:14
+msgid "AviSynth scripts are no longer supported."
 msgstr ""
 
 #: ../src/preferences.cpp:1079
@@ -9329,14 +9333,6 @@ msgstr ""
 #: ../src/preferences.cpp:1085
 msgid "Cache memory max (MB)"
 msgstr "Lượng bộ nhớ đệm tối đa (MB)"
-
-#: ../src/preferences.cpp:1091
-msgid "Avisynth down-mixer"
-msgstr "Down-mix âm thanh bằng Avisynth "
-
-#: ../src/preferences.cpp:1092
-msgid "Force sample rate"
-msgstr "Tốc độ lấy mẫu bắt buộc"
 
 #: ../src/preferences.cpp:1098
 msgid "Abort"
@@ -9389,30 +9385,6 @@ msgstr "Trình cung cấp phụ đề"
 #: ../src/preferences.cpp:1156
 msgid "Frame cache memory max (MB)"
 msgstr ""
-
-#: ../src/preferences.cpp:1160
-msgid "Allow pre-2.56a Avisynth"
-msgstr "Cho phép dùng Avisynth bản 2.56a"
-
-#: ../src/preferences.cpp:1161
-msgid "Avisynth runtime library path"
-msgstr ""
-
-#: ../src/preferences.cpp:1163
-msgid "Dynamic libraries (*.dll)|*.dll|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1165
-msgid "Dynamic libraries (*.dylib)|*.dylib|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1167
-msgid "Shared objects (*.so;*.so.*)|*.so;*.so.*|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1170
-msgid "Avisynth memory limit"
-msgstr "Giới hạn bộ nhớ Avisynth"
 
 #: ../src/preferences.cpp:1178
 msgid "Debug log verbosity"
@@ -12415,9 +12387,6 @@ msgstr "Trình kiểm tra cập nhật:"
 #~ msgid "No timecodes to average"
 #~ msgstr "Không có mã thời gian để tính trung bình"
 
-#~ msgid "None"
-#~ msgstr "Không"
-
 #~ msgid "None (NOT RECOMMENDED)"
 #~ msgstr "Không (KHÔNG KHUYẾN NGHỊ)"
 
@@ -13303,3 +13272,15 @@ msgstr "Trình kiểm tra cập nhật:"
 
 #~ msgid "video"
 #~ msgstr "phim"
+
+#~ msgid "Avisynth down-mixer"
+#~ msgstr "Down-mix âm thanh bằng Avisynth "
+
+#~ msgid "Force sample rate"
+#~ msgstr "Tốc độ lấy mẫu bắt buộc"
+
+#~ msgid "Allow pre-2.56a Avisynth"
+#~ msgstr "Cho phép dùng Avisynth bản 2.56a"
+
+#~ msgid "Avisynth memory limit"
+#~ msgstr "Giới hạn bộ nhớ Avisynth"

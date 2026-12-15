@@ -7,7 +7,6 @@ param(
     [string]$Configuration = 'Release',
     [string]$Triplet = 'x64-windows-release',
     [string]$HostTriplet = '',
-    [string]$AviSynthIncludeDir = './include/avisynth',
     [string]$FFMS2IncludeDir = './include/ffms2',
     [string]$LibPlaceboIncludeDir = './include/libplacebo',
     [string]$LibassIncludeDir = './include',
@@ -109,8 +108,6 @@ function Configure-CMake([string]$CMakePath, [string]$GeneratorName) {
         '-DLUA_WITH_LUASOCKET=ON',
         '-DAEGISUB_LUAJIT_SHARED=ON',
         '-DXAUDIO2_REDIST=ON',
-        '-DWITH_AVISYNTH=ON',
-        "-DAviSynth_INCLUDE_DIR=$resolvedAviSynthIncludeDir",
         "-Dass_INCLUDE_DIR=$resolvedLibassIncludeDir",
         "-Dass_RUNTIME_LIBRARY=$resolvedLibassRuntimeLibrary",
         '-DWITH_FFMS2=ON',
@@ -198,7 +195,6 @@ else {
     ''
 }
 
-$resolvedAviSynthIncludeDir = Resolve-RepoPath $AviSynthIncludeDir
 $resolvedFFMS2IncludeDir = Resolve-RepoPath $FFMS2IncludeDir
 $resolvedLibPlaceboIncludeDir = Resolve-RepoPath $LibPlaceboIncludeDir
 $resolvedLibassIncludeDir = Resolve-RepoPath $LibassIncludeDir

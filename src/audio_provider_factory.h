@@ -20,6 +20,7 @@
 #include "provider_catalog.h"
 #include "provider_factory_entry.h"
 
+#include <libaegisub/audio/provider.h>
 #include <libaegisub/fs_fwd.h>
 
 #include <memory>
@@ -28,12 +29,13 @@
 #include <vector>
 
 namespace agi {
-	class AudioProvider;
 	class BackgroundRunner;
 	class NotificationSink;
 	class Path;
 	class SingleChoiceInteractionSink;
 }
+
+DEFINE_EXCEPTION(AudioNotSupported, agi::AudioProviderError);
 
 using AudioProviderCreate = std::unique_ptr<agi::AudioProvider> (*)(agi::fs::path const&,
                                                                     agi::BackgroundRunner *,

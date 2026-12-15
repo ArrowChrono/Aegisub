@@ -8,6 +8,24 @@
 
 namespace aegisub {
 
+bool IsScriptMediaReference(std::string const& reference) {
+	return agi::fs::HasExtension(agi::fs::PathFromString(reference), "avs");
+}
+
+void RelocateScriptMedia(ProjectProperties& properties,
+						 agi::fs::path const& source_directory,
+						 agi::fs::path const& destination_directory) {
+	if (source_directory == destination_directory) return;
+	for (auto *reference : {&properties.audio_file, &properties.video_file}) {
+		auto const path = agi::fs::PathFromString(*reference);
+		if (!path.is_relative() || !agi::fs::HasExtension(path, "avs")) continue;
+		// Missing scripts must remain recoverable, even across volumes.
+		auto const source = std::filesystem::absolute(source_directory / path).lexically_normal();
+		auto const destination = destination_directory.empty() ? std::filesystem::current_path() : std::filesystem::absolute(destination_directory);
+		*reference = agi::fs::PathToGenericString(source.lexically_proximate(destination.lexically_normal()));
+	}
+}
+
 void RelocateProjectReferences(ProjectProperties& properties,
 							   agi::Path const& source_paths,
 							   agi::fs::path const& destination_directory) {

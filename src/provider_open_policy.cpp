@@ -1,8 +1,19 @@
 #include "provider_open_policy.h"
 
+#include "translation_service.h"
+
+#include <libaegisub/fs.h>
+
 #include <utility>
 
 namespace aegisub::provider_catalog {
+
+std::optional<std::string> UnsupportedMediaReason(agi::fs::path const& path) {
+	// Reject before probing. A third-party decoder may execute a script.
+	if (agi::fs::HasExtension(path, "avs"))
+		return _("AviSynth scripts are no longer supported.");
+	return std::nullopt;
+}
 
 void RecordAttempt(provider_selection_diagnostics::SelectionReport& report,
                    char const* provider_name,

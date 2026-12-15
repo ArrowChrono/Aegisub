@@ -1077,21 +1077,13 @@ void BuildAdvancedAudioPage(OptionPage *p) {
 	binder->AddChoice(_("Audio player"), apl_choice, "Audio/Player");
 
 	binder->AddCategory(_("Cache"));
-	const wxString ct_arr[3] = {_("None (Not recommended with Avisynth)"), _("RAM"), _("Hard Disk")};
+	const wxString ct_arr[3] = {_("None"), _("RAM"), _("Hard Disk")};
 	wxArrayString ct_choice(3, ct_arr);
 	binder->AddChoice(_("Cache type"), ct_choice, "Audio/Cache/Type");
 	binder->AddDirectory(_("Path"), "Audio/Cache/HD/Location");
 
 	binder->AddCategory(_("Spectrum Cache"));
 	binder->AddInt(_("Cache memory max (MB)"), "Audio/Renderer/Spectrum/Memory Max", 2, 1024);
-
-#ifdef WITH_AVISYNTH
-	binder->AddCategory(wxS("Avisynth"));
-	const wxString adm_arr[4] = {wxS("None"), wxS("ConvertToMono"), wxS("GetLeftChannel"), wxS("GetRightChannel")};
-	wxArrayString adm_choice(4, adm_arr);
-	binder->AddChoice(_("Avisynth down-mixer"), adm_choice, "Audio/Downmixer");
-	binder->AddInt(_("Force sample rate"), "Provider/Audio/AVS/Sample Rate", 0, INT_MAX);
-#endif
 
 #ifdef WITH_FFMS2
 	binder->AddCategory(wxS("FFmpegSource"));
@@ -1155,21 +1147,6 @@ void BuildAdvancedVideoPage(OptionPage *p) {
 
 	binder->AddCategory(_("Video"));
 	binder->AddInt(_("Frame cache memory max (MB)"), "Provider/Video/Cache/Size", 0, INT_MAX);
-
-#ifdef WITH_AVISYNTH
-	binder->AddCategory(wxS("Avisynth"));
-	binder->AddBool(_("Allow pre-2.56a Avisynth"), "Provider/Avisynth/Allow Ancient");
-	binder->AddFile(_("Avisynth runtime library path"), "Provider/Avisynth/Runtime Path",
-#ifdef _WIN32
-					_("Dynamic libraries (*.dll)|*.dll|All files (*.*)|*.*")
-#elif defined(__APPLE__)
-					_("Dynamic libraries (*.dylib)|*.dylib|All files (*.*)|*.*")
-#else
-					_("Shared objects (*.so;*.so.*)|*.so;*.so.*|All files (*.*)|*.*")
-#endif
-	);
-	binder->AddInt(_("Avisynth memory limit"), "Provider/Avisynth/Memory Max", 0, INT_MAX);
-#endif
 
 #ifdef WITH_FFMS2
 	binder->AddCategory(wxS("FFmpegSource"));

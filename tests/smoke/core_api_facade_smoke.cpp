@@ -63,6 +63,9 @@ void WriteSmokeAss(std::filesystem::path const& path) {
 		"PlayResX: 1280\n"
 		"PlayResY: 720\n"
 		"\n"
+		"[Aegisub Project Garbage]\n"
+		"Audio File: sound.avs\n"
+		"Video File: picture.AVS\n\n"
 		"[V4+ Styles]\n"
 		"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
 		"Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
@@ -174,6 +177,9 @@ void RequireCatalog(aegisub::core_api::Context& context,
 	RequireStatus(aegisub::core_api::GetProviderCatalog(context, kind, preferred, catalog),
 		aegisub::core_api::Status::Ok,
 		context_name);
+	for (auto const& provider : catalog.providers)
+		if (provider.name == "Avisynth")
+			throw std::runtime_error(std::string(context_name) + " contains Avisynth");
 	if (catalog.preferred_provider != preferred)
 		throw std::runtime_error(std::string(context_name) + " did not preserve preferred provider");
 	if (!HasProvider(catalog, required_name, hidden, true))
@@ -182,10 +188,10 @@ void RequireCatalog(aegisub::core_api::Context& context,
 		throw std::runtime_error(std::string(context_name) + " left stale last_error after success");
 }
 
-void CheckVideoOpen(aegisub::core_api::Context& context) {
+void CheckVideoOpen(aegisub::core_api::Context& context, std::string const& preferred, std::string const& expected) {
 	aegisub::core_api::VideoOpenOptions options;
 	options.path = "?dummy:24:2:16:8:10:20:30:";
-	options.preferred_provider = "Dummy";
+	options.preferred_provider = preferred;
 
 	std::unique_ptr<aegisub::core_api::VideoSession> session;
 	RequireStatus(aegisub::core_api::OpenVideo(context, options, session),
@@ -228,7 +234,10 @@ void CheckVideoOpen(aegisub::core_api::Context& context) {
 	RequireStatus(aegisub::core_api::GetLastProviderOpenReport(context, aegisub::core_api::ProviderKind::Video, report),
 		aegisub::core_api::Status::Ok,
 		"dummy video provider open report");
-	if (report.preferred_provider != "Dummy"
+	for (auto const& attempt : report.attempts)
+		if (attempt.provider_name == "Avisynth")
+			throw std::runtime_error("attempted a retired provider");
+	if (report.preferred_provider != expected
 		|| report.selected_provider != "Dummy"
 		|| report.attempts.empty()
 		|| report.attempts.back().provider_name != "Dummy"
@@ -236,10 +245,10 @@ void CheckVideoOpen(aegisub::core_api::Context& context) {
 		throw std::runtime_error("dummy video provider open report was not stable");
 }
 
-void CheckAudioOpen(aegisub::core_api::Context& context) {
+void CheckAudioOpen(aegisub::core_api::Context& context, std::string const& preferred, std::string const& expected) {
 	aegisub::core_api::AudioOpenOptions options;
 	options.path = "dummy-audio:";
-	options.preferred_provider = "Dummy";
+	options.preferred_provider = preferred;
 
 	std::unique_ptr<aegisub::core_api::AudioSession> session;
 	RequireStatus(aegisub::core_api::OpenAudio(context, options, session),
@@ -265,7 +274,10 @@ void CheckAudioOpen(aegisub::core_api::Context& context) {
 	RequireStatus(aegisub::core_api::GetLastProviderOpenReport(context, aegisub::core_api::ProviderKind::Audio, report),
 		aegisub::core_api::Status::Ok,
 		"dummy audio provider open report");
-	if (report.preferred_provider != "Dummy"
+	for (auto const& attempt : report.attempts)
+		if (attempt.provider_name == "Avisynth")
+			throw std::runtime_error("attempted a retired provider");
+	if (report.preferred_provider != expected
 		|| report.selected_provider != "Dummy"
 		|| report.attempts.empty()
 		|| report.attempts.back().provider_name != "Dummy"
@@ -709,6 +721,10 @@ void CheckSubtitleOpen(aegisub::core_api::Context& context) {
 	}
 	if (!context.LastError().empty())
 		throw std::runtime_error("subtitle save left stale last_error after success");
+	std::ifstream saved(saved_path.get(), std::ios::binary);
+	std::string const contents(std::istreambuf_iterator<char>(saved), {});
+	if (contents.find("Audio File: sound.avs") == std::string::npos || contents.find("Video File: picture.AVS") == std::string::npos)
+		throw std::runtime_error("saving a copy lost linked script references");
 	state = session->State();
 	if (state.revision != 5
 		|| state.row_change_revision != 5
@@ -817,8 +833,28 @@ int main() {
 		RequireCatalog(*context, aegisub::core_api::ProviderKind::Audio, "Dummy", "Dummy", true, "audio provider catalog");
 		RequireCatalog(*context, aegisub::core_api::ProviderKind::Video, "Dummy", "Dummy", true, "video provider catalog");
 		RequireCatalog(*context, aegisub::core_api::ProviderKind::Subtitles, "libass", "libass", false, "subtitle provider catalog");
-		CheckVideoOpen(*context);
-		CheckAudioOpen(*context);
+		for (auto path : {"missing.avs", "missing.AVS"}) {
+			using namespace aegisub::core_api;
+			VideoOpenOptions video;
+			AudioOpenOptions audio;
+			video.path = audio.path = path;
+			std::unique_ptr<VideoSession> vs;
+			std::unique_ptr<AudioSession> as;
+			RequireStatus(OpenVideo(*context, video, vs), Status::NotSupported, "script video");
+			RequireStatus(OpenAudio(*context, audio, as), Status::NotSupported, "script audio");
+			for (auto kind : {ProviderKind::Video, ProviderKind::Audio}) {
+				ProviderOpenReportSnapshot report;
+				RequireStatus(GetLastProviderOpenReport(*context, kind, report), Status::Ok, "script report");
+				if (!report.attempts.empty() || !report.selected_provider.empty())
+					throw std::runtime_error("script reached a media provider");
+			}
+		}
+		CheckVideoOpen(*context, "aVs", "Avisynth");
+		CheckAudioOpen(*context, "AVISYNTH", "Avisynth");
+		CheckVideoOpen(*context, "Unknown", "Unknown");
+		CheckAudioOpen(*context, "Unknown", "Unknown");
+		CheckVideoOpen(*context, "Dummy", "Dummy");
+		CheckAudioOpen(*context, "Dummy", "Dummy");
 		CheckHeadlessSubtitleFps(*context);
 		CheckSubtitleOpen(*context);
 		CheckTextSubtitleOpenWithoutAppOptions(*context);

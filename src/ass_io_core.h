@@ -22,6 +22,7 @@
 #include <string>
 
 class AssFile;
+struct ProjectProperties;
 namespace agi { namespace vfr { class Framerate; } }
 
 struct AssWriteOptions {
@@ -30,6 +31,7 @@ struct AssWriteOptions {
 	bool write_project_garbage = false;
 	bool write_ui_state = false;
 	bool write_extradata = false;
+	ProjectProperties const *project_override = nullptr;
 };
 
 void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding);

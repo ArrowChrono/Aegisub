@@ -205,7 +205,9 @@ void WriteAssFileForCore(const AssFile *src, agi::fs::path const& filename, agi:
 	Writer writer(filename, encoding, options);
 	writer.fps = fps.IsLoaded() ? &fps : nullptr;
 	writer.Write(src->Info);
-	if (options.write_project_garbage)
+	if (options.project_override)
+		writer.Write(*options.project_override);
+	else if (options.write_project_garbage)
 		writer.Write(src->Properties);
 	writer.Write(src->Styles);
 	writer.Write(src->Attachments);

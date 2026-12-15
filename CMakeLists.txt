@@ -479,18 +479,6 @@ if(WITH_LIBPLACEBO)
     set(HAVE_LIBPLACEBO ON)
     message(STATUS "Found libplacebo headers: ${LibPlacebo_INCLUDE_DIR}")
 endif()
-option(WITH_AVISYNTH "Enable AviSynth support" ON)
-if(WITH_AVISYNTH)
-    find_package(AviSynth QUIET)
-    if(NOT AviSynth_FOUND)
-        message(FATAL_ERROR
-            "WITH_AVISYNTH is ON, but AviSynth headers were not found.\n"
-            "Install AviSynth development headers or pass -DAviSynth_INCLUDE_DIR=/path/to/include.\n"
-            "Set -DWITH_AVISYNTH=OFF to configure without AviSynth."
-        )
-    endif()
-    set(HAVE_AVISYNTH ON)
-endif()
 option(WITH_CSRI "Enable CSRI support" ON)
 option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
@@ -975,14 +963,13 @@ set(AEGISUB_CORE_SOURCES
     #   dependencies are wx-free track-choice/background seams, runtime loading,
     #   optional SceneChange keyframe generation, and index cache.
     # - core-owned now: audio/video provider managers select from core-owned
-    #   built-ins/FFMS/LSMAS/AVS plus host-registered providers.
+    #   built-ins/FFMS/LSMAS plus host-registered providers.
     # - host-owned for now: playback/controllers/render display pieces which
     #   coordinate UI lifetime, audio controller, and visible windows.
     # libass/plugin subtitle providers are wx-free and form the first concrete
     # provider cluster owned by aegisub_core. Built-in Dummy/YUV4MPEG plus
-    # FFMS/LSMAS/AVS and provider managers are concrete video/audio provider
-    # clusters owned by aegisub_core. AVS still registers at the host edge so
-    # app startup controls provider availability and registry finalization.
+    # FFMS/LSMAS and provider managers are concrete video/audio provider
+    # clusters owned by aegisub_core. The host controls registry finalization.
     src/audio_provider_factory.cpp
     src/pgs_sup_packet_stream.cpp
     src/vobsub_packet_stream.cpp
@@ -1083,23 +1070,6 @@ target_sources(aegisub_core PRIVATE
 # CSRI support - subtitles_provider_csri.cpp has no wx dependencies
 if(WITH_CSRI)
     target_sources(aegisub_core PRIVATE src/subtitles_provider_csri.cpp)
-endif()
-
-if(WITH_AVISYNTH AND HAVE_AVISYNTH)
-    target_compile_definitions(aegisub_core PRIVATE WITH_AVISYNTH)
-    target_include_directories(aegisub_core PRIVATE "${AviSynth_INCLUDE_DIR}")
-    if(WIN32)
-        target_compile_definitions(aegisub_core PRIVATE "AVISYNTH_SO=\"AviSynth.dll\"")
-        target_link_libraries(aegisub_core PRIVATE Vfw32)
-    else()
-        target_compile_definitions(aegisub_core PRIVATE "AVISYNTH_SO=\"libavisynth.so\"")
-    endif()
-    target_sources(aegisub_core PRIVATE
-        src/audio_provider_avs.cpp
-        src/avisynth_legacy_path.cpp
-        src/avisynth_wrap.cpp
-        src/video_provider_avs.cpp
-    )
 endif()
 
 target_compile_features(aegisub_core PUBLIC cxx_std_20)
@@ -1674,19 +1644,6 @@ if(WITH_ALSA)
     target_sources(Aegisub PRIVATE src/audio_player_alsa.cpp)
 endif()
 
-# AviSynth+: option/find_package/HAVE_AVISYNTH live in the shared discovery
-# block above. Provider implementation is compiled into aegisub_core; the wx
-# host keeps only the explicit registration decision during startup.
-if(WITH_AVISYNTH AND HAVE_AVISYNTH)
-    target_compile_definitions(Aegisub PRIVATE WITH_AVISYNTH)
-    target_include_directories(Aegisub PRIVATE "${AviSynth_INCLUDE_DIR}")
-    if(WIN32)
-        target_compile_definitions(Aegisub PRIVATE "AVISYNTH_SO=\"AviSynth.dll\"")
-    else()
-        target_compile_definitions(Aegisub PRIVATE "AVISYNTH_SO=\"libavisynth.so\"")
-    endif()
-endif()
-
 # CSRI option is defined in the shared discovery block; the provider source is
 # compiled into aegisub_core so it is not also added to the executable.
 
@@ -2189,7 +2146,6 @@ message(STATUS "\n"
     "  Subtitle grid Skia:    ${WITH_SKIA_SUBTITLE_GRID}\n"
     "\n"
     "Dynamic Loading\n"
-    "  AviSynth:              ${HAVE_AVISYNTH}\n"
     "  FFMS2:                 ${HAVE_FFMS2}\n"
     "  LsmasNative:           ${HAVE_LSMASNATIVE}\n"
     "  SceneChange:           ${HAVE_SCENECHANGE}\n"

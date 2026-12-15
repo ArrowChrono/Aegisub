@@ -2,17 +2,6 @@
   "dependency": [
     {
       "sourceType": "archive",
-      "name": "avisynth",
-      "url": "https://github.com/AviSynth/AviSynthPlus/releases/download/v3.7.5/AviSynthPlus_3.7.5_20250420-filesonly.7z",
-      "path": [
-        {
-          "source": "AviSynthPlus_3.7.5_20250420-filesonly/arm64/include/avisynth/*",
-          "target": "include/avisynth/*"
-        }
-      ]
-    },
-    {
-      "sourceType": "archive",
       "name": "ffms2",
       "url": "https://github.com/FFMS/ffms2/releases/download/5.0/ffms2-5.0-msvc.7z",
       "path": [
@@ -170,20 +159,6 @@
         {
           "source": "x64/VSFilterMod.dll",
           "target": "csri/VSFilterMod.dll"
-        }
-      ]
-    },
-    {
-      "sourceType": "archive",
-      "name": "avisynth",
-      "path": [
-        {
-          "source": "AviSynthPlus_3.7.5_20250420-filesonly/x64/Avisynth.dll",
-          "target": "runtimes/AviSynth.dll"
-        },
-        {
-          "source": "AviSynthPlus_3.7.5_20250420-filesonly/x64/plugins/DirectShowSource.dll",
-          "target": "runtimes/avs-plugins/DirectShowSource.dll"
         }
       ]
     },

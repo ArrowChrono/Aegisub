@@ -355,8 +355,8 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 		autosaved_commit_id = history.CurrentRevision();
 		history.MarkSaved(autosaved_commit_id);
 
-		// Have to set this now for the sake of things that want to save paths
-		// relative to the script in the header
+		aegisub::RelocateScriptMedia(core.ass->Properties, old_filename.parent_path(), filename.parent_path());
+		// Set the destination before listeners update paths relative to the script.
 		this->filename = filename;
 		core.path->SetToken("?script", filename.parent_path());
 		UpdateProperties();

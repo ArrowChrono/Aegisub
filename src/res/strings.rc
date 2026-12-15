@@ -28,7 +28,7 @@ BEGIN
 	10108 "Aegisub media file"
 	// Association name for .mka, .mp3, .aac, .m4a, .wav, other audio formats
 	10109 "Aegisub audio file"
-	// Association name for .mkv, .avi, .avs, other video formats
+	// Association name for .mkv, .avi, other video formats
 	10110 "Aegisub video file"
 END
 

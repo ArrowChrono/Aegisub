@@ -195,11 +195,14 @@ std::unique_ptr<AudioProvider> OpenAudioProviderWithPreferred(fs::path const& fi
                                                               std::shared_ptr<SingleChoiceInteractionSink> choice_sink,
                                                               bool& source_needs_cache) {
 	auto preferred = aegisub::provider_selection_diagnostics::CanonicalizeProviderName(preferred_provider);
-	auto providers = ProviderFactories();
-	auto sorted = aegisub::provider_catalog::SortFactories(providers, preferred, aegisub::provider_catalog::DescribeProviderFactoryEntry<AudioProviderCreate>);
 	aegisub::provider_selection_diagnostics::SelectionReport diagnostics;
 	diagnostics.preferred_provider = preferred;
 	last_audio_provider_selection_report = diagnostics;
+	if (auto reason = aegisub::provider_catalog::UnsupportedMediaReason(filename))
+		throw AudioNotSupported(*reason);
+
+	auto providers = ProviderFactories();
+	auto sorted = aegisub::provider_catalog::SortFactories(providers, preferred, aegisub::provider_catalog::DescribeProviderFactoryEntry<AudioProviderCreate>);
 	std::unique_ptr<AudioProvider> provider;
 	aegisub::provider_catalog::AudioProviderOpenFailureReport open_failures;
 

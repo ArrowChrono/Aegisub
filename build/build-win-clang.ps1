@@ -93,7 +93,6 @@ if ($Mode -in @('configure', 'all')) {
         '-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /DUNICODE /D_UNICODE',
         '-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc /DUNICODE /D_UNICODE',
         '-DXAUDIO2_REDIST=ON', '-DAEGISUB_LUAJIT_SHARED=ON', '-DLUA_WITH_LUASOCKET=ON',
-        '-DWITH_AVISYNTH=ON', '-DAviSynth_INCLUDE_DIR=include/avisynth',
         '-DWITH_FFMS2=ON', '-DFFMS2_INCLUDE_DIR=include/ffms2',
         '-DWITH_LIBPLACEBO=ON', '-DLibPlacebo_INCLUDE_DIR=include',
         '-Dass_INCLUDE_DIR=include',

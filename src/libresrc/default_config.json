@@ -61,7 +61,6 @@
 			},
 			"Waveform Style" : 0
 		},
-		"Downmixer" : "ConvertToMono",
 		"Drag Dead Zone" : 5,
 		"Drag Timing" : true,
 		"Inactive Lines Display Mode" : 3,
@@ -389,9 +388,6 @@
 
 	"Provider" : {
 		"Audio" : {
-			"AVS" : {
-				"Sample Rate" : 0
-			},
 			"FFmpegSource" : {
 				"Decode Error Handling" : "ignore",
 				"Downmix" : true
@@ -399,11 +395,6 @@
 			"LsmasNative" : {
 				"Downmix" : false
 			}
-		},
-		"Avisynth" : {
-			"Allow Ancient" : false,
-			"Memory Max" : 64,
-			"Runtime Path" : ""
 		},
 		"FFmpegSource" : {
 			"Cache" : {

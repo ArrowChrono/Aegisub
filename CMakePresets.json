@@ -21,8 +21,6 @@
         "XAUDIO2_REDIST": "ON",
         "AEGISUB_LUAJIT_SHARED": "ON",
         "LUA_WITH_LUASOCKET": "ON",
-        "WITH_AVISYNTH": "ON",
-        "AviSynth_INCLUDE_DIR": "${sourceDir}/include/avisynth",
         "WITH_FFMS2": "ON",
         "FFMS2_INCLUDE_DIR": "${sourceDir}/include/ffms2",
         "WITH_LSMASNATIVE": "ON",

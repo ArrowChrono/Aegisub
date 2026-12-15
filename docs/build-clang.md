@@ -11,6 +11,11 @@ For offline builds, populate the build account's NuGet cache first. CMake stages
 `Aegisub.Runtime.dll` on Windows or `libAegisub.Runtime.so` on Linux beside the
 executable even with SceneChange disabled.
 
+Remove obsolete `WITH_AVISYNTH`, `AviSynth_INCLUDE_DIR` and `-AviSynthIncludeDir`
+arguments from external build scripts. After upgrading an existing build tree,
+use the regenerated solution. CMake may leave unreferenced projects from the
+previous build on disk. See [media migration](avisynth-retirement.md).
+
 ## Windows: clang-cl, Ninja and vcpkg
 
 This is an MSVC-ABI build, not a MinGW build. It still needs MSVC headers,
@@ -36,7 +41,7 @@ cache. Do not share its installed directory with the MSVC triplet.
   ```
 
   This file-based script requires SDK 10 or later. The vcpkg
-  manifest alone does not supply libass, FFMS2 or AviSynth+ headers. Prepared
+  manifest alone does not supply libass or FFMS2 headers. Prepared
   files belong under the repository's `include` and runtime staging directories;
   do not put machine-local paths into checked-in scripts.
 - RagBag's public plugin ABI header at `include/ragbag/subtitle_plugin_api.h`.
@@ -94,7 +99,7 @@ Additional configure options can be passed from PowerShell:
 ### Settings carried over from build-dir-clang
 
 - `Ninja`, `Release`, `x64-windows-clang-cl` for both target and host triplets.
-- Shared bundled LuaJIT, LuaSocket, AviSynth+, FFMS2, LsmasNative, SceneChange,
+- Shared bundled LuaJIT, LuaSocket, FFMS2, LsmasNative, SceneChange,
   libplacebo, FFTW3/PFFFT and Matroska parsing enabled.
 - Skia drawing, audio and grid enabled.
 - Release IPO/LTO disabled. CMake checks Release IPO even when configuring
@@ -150,10 +155,8 @@ Use the native clang drivers, not clang-cl, and do not inherit the Windows
 presets/triplets. The default script uses distro packages, Ninja and
 `RelWithDebInfo`; it does not invoke vcpkg. Bundled LuaJIT is built from source;
 system Lua/LuaJIT is not a replacement for it.
-The script disables AviSynth by default because the distro package baseline
-does not include AviSynth+ development headers. To enable it, install those
-headers and pass `-DWITH_AVISYNTH=ON` with `-DAviSynth_INCLUDE_DIR` as needed.
-The distro baseline also disables libplacebo: Ubuntu 24.04's libplacebo 6 headers
+
+The distro baseline disables libplacebo: Ubuntu 24.04's libplacebo 6 headers
 do not provide `PL_ALPHA_NONE`, which the current renderer uses. With compatible
 newer headers and runtime, pass `-DWITH_LIBPLACEBO=ON` explicitly. A successful
 baseline build does not validate this optional renderer.
@@ -262,7 +265,7 @@ cmake -S . -B build-dir-linux-clang -G Ninja \
     -DCMAKE_CXX_CLANG_TIDY= \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DSTRINGZILLA_INCLUDE_DIRS="$PWD/include" \
-    -DWITH_AVISYNTH=OFF -DWITH_LIBPLACEBO=OFF \
+    -DWITH_LIBPLACEBO=OFF \
     -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
 cmake --build build-dir-linux-clang --parallel --target Aegisub gtest-run font-collector-state-test
 timeout --kill-after=5s 900s ctest --test-dir build-dir-linux-clang -L gtest --no-tests=error --timeout 60 \

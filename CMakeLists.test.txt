@@ -110,8 +110,6 @@ if(GTEST_FOUND)
         tests/tests/app_launch_plan.cpp
         tests/tests/fontcollector_cli_encoding.cpp
         tests/tests/headless_service_output.cpp
-        tests/tests/avisynth_legacy_path.cpp
-        tests/tests/avisynth_runtime_policy.cpp
         tests/tests/bgra_transform_test.cpp
         tests/tests/automation_debug_adapter.cpp
         tests/tests/automation_debug_session.cpp
@@ -193,7 +191,6 @@ if(GTEST_FOUND)
         src/async_video_trace.cpp
         src/audio_controller_timer.cpp
         src/audio_levels.cpp
-        src/avisynth_legacy_path.cpp
         src/charset_choice.cpp
         src/compat.cpp
         src/core_host_context.cpp
@@ -533,12 +530,6 @@ if(GTEST_FOUND)
         target_sources(gtest-run PRIVATE
             tests/tests/lsmas_provider_common.cpp
         )
-        target_link_libraries(gtest-run PRIVATE aegisub_core)
-    endif()
-    if(WITH_AVISYNTH AND HAVE_AVISYNTH)
-        target_sources(gtest-run PRIVATE tests/tests/audio_provider_avs.cpp)
-        target_compile_definitions(gtest-run PRIVATE WITH_AVISYNTH)
-        target_include_directories(gtest-run PRIVATE "${AviSynth_INCLUDE_DIR}")
         target_link_libraries(gtest-run PRIVATE aegisub_core)
     endif()
     target_sources(gtest-run PRIVATE

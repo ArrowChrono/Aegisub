@@ -4,6 +4,7 @@
 #include "provider_catalog.h"
 #include "provider_selection_diagnostics.h"
 
+#include <libaegisub/fs_fwd.h>
 #include <libaegisub/keyframe.h>
 
 #include <cstddef>
@@ -298,6 +299,7 @@ public:
 class SubtitleSession {
 	std::unique_ptr<AssFile> file;
 	SubtitleInfoSnapshot info;
+	agi::fs::path source_directory;
 	// Borrowed pointers into file->Events (an intrusive list). Every structural
 	// mutation (InsertRow/DeleteRows/MoveSelectedRows/DuplicateSelectedRows/
 	// SortRows/PasteOverRows) MUST be followed by RefreshRows(), otherwise these
@@ -320,7 +322,7 @@ class SubtitleSession {
 public:
 	SubtitleSession(std::unique_ptr<AssFile> file,
 	                SubtitleInfoSnapshot info,
-	                std::vector<AssDialogue *> rows);
+	                std::vector<AssDialogue *> rows, agi::fs::path source_directory);
 	~SubtitleSession();
 
 	SubtitleInfoSnapshot const& Info() const;

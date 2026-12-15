@@ -815,8 +815,8 @@ AEGISUB_CORE_API void AEGISUB_CORE_CALL aegisub_core_context_destroy(aegisub_cor
  * Last-error text is diagnostic only; branch on aegisub_core_status values. */
 AEGISUB_CORE_API aegisub_core_owned_string AEGISUB_CORE_CALL aegisub_core_context_last_error(aegisub_core_context *context);
 
-/* Registers optional provider factories compiled into the core library, such
- * as AviSynth when WITH_AVISYNTH is enabled.
+/* Completes the built-in provider registration step. Compiled-in decoders
+ * such as FFMS2 and LsmasNative are already visible in the catalog.
  *
  * This is explicit because provider selection is host startup policy: a wx,
  * Avalonia, CLI, or embedded host may choose which built-in and plugin

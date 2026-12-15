@@ -4,6 +4,7 @@
 #include "../../src/ass_parse_error.h"
 #include "../../src/ass_parser.h"
 #include "../../src/ass_style.h"
+#include "../../src/project_save_references.h"
 #include "../../src/subtitle_format.h"
 
 #include <libaegisub/fs.h>
@@ -18,6 +19,18 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+TEST(ass_project_garbage, save_as_keeps_unopened_scripts_relative_to_their_source) {
+	ProjectProperties properties;
+	properties.audio_file = "sound.avs";
+	properties.video_file = "../media/picture.AVS";
+	auto const source = std::filesystem::current_path() / "subtitles";
+	aegisub::RelocateScriptMedia(properties, source, source);
+	EXPECT_EQ("../media/picture.AVS", properties.video_file);
+	aegisub::RelocateScriptMedia(properties, source, source / "copies");
+	EXPECT_EQ("../sound.avs", properties.audio_file);
+	EXPECT_EQ("../../media/picture.AVS", properties.video_file);
+}
 
 namespace {
 ProjectProperties SampleProjectProperties() {

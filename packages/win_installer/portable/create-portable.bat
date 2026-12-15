@@ -8,8 +8,6 @@ xcopy ..\..\..\bin\aegisub32.exe aegisub-portable\ > NUL
 xcopy ..\..\..\bin\ffms2.dll aegisub-portable\ > NUL
 xcopy ..\src\ASSDraw3.chm aegisub-portable\ > NUL
 xcopy ..\src\ASSDraw3.exe aegisub-portable\ > NUL
-xcopy ..\src\DirectShowSource.dll aegisub-portable\ > NUL
-xcopy ..\src\avisynth.dll aegisub-portable\ > NUL
 xcopy ..\src\devil.dll aegisub-portable\ > NUL
 xcopy ..\src\dictionaries\en_US.aff aegisub-portable\dictionaries\ > NUL
 xcopy ..\src\dictionaries\en_US.dic aegisub-portable\dictionaries\ > NUL

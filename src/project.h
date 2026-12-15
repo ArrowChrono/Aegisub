@@ -94,7 +94,8 @@ class Project {
 #endif
 
 	void LoadUnloadFiles(ProjectProperties properties);
-	void UpdateRelativePaths();
+	void UpdateRelativePaths(agi::fs::path const& changed);
+	bool RejectScript(agi::fs::path const& path);
 	void RefreshSubtitlesProvider(bool recreate_provider);
 	void RefreshVideoFrameForTimecodesChange();
 	void ReloadAudio();

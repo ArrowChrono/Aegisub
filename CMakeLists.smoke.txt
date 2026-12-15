@@ -408,40 +408,6 @@ if(WITH_LIBPLACEBO)
 
 endif()
 
-if(WITH_AVISYNTH)
-    add_executable(avisynth-autoload-runtime-smoke EXCLUDE_FROM_ALL
-        tests/smoke/avisynth_autoload_runtime_smoke.cpp
-        tests/support/src_config_stubs.cpp
-        src/avisynth_legacy_path.cpp
-        src/avisynth_wrap.cpp
-        libaegisub/common/native_library.cpp
-    )
-    target_compile_definitions(avisynth-autoload-runtime-smoke PRIVATE
-        CMAKE_BUILD
-        WITH_AVISYNTH
-        NOMINMAX
-    )
-    target_include_directories(avisynth-autoload-runtime-smoke PRIVATE ${AviSynth_INCLUDE_DIR})
-    target_link_libraries(avisynth-autoload-runtime-smoke PRIVATE libaegisub)
-    if(WIN32)
-        target_link_libraries(avisynth-autoload-runtime-smoke PRIVATE Psapi)
-    endif()
-
-    add_executable(avisynth-provider-registration-smoke EXCLUDE_FROM_ALL
-        tests/smoke/avisynth_provider_registration_smoke.cpp
-    )
-    target_compile_definitions(avisynth-provider-registration-smoke PRIVATE
-        CMAKE_BUILD
-        WITH_AVISYNTH
-        NOMINMAX
-    )
-    target_include_directories(avisynth-provider-registration-smoke PRIVATE ${AviSynth_INCLUDE_DIR})
-    target_link_libraries(avisynth-provider-registration-smoke PRIVATE aegisub_core libaegisub)
-    if(WIN32)
-        target_link_libraries(avisynth-provider-registration-smoke PRIVATE Vfw32 Psapi)
-    endif()
-endif()
-
 if(WIN32)
     find_package(OpenGL REQUIRED)
     add_executable(video-overlay-text-smoke EXCLUDE_FROM_ALL

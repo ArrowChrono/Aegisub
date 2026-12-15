@@ -189,11 +189,14 @@ std::unique_ptr<VideoProvider> VideoProviderFactory::GetProviderWithPreferred(
 	std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink,
 	std::optional<size_t> max_cache_size_bytes) {
 	auto preferred = aegisub::provider_selection_diagnostics::CanonicalizeProviderName(preferred_provider);
-	auto providers = ProviderFactories();
-	auto sorted = aegisub::provider_catalog::SortFactories(providers, preferred, aegisub::provider_catalog::DescribeProviderFactoryEntry<VideoProviderCreate>);
 	aegisub::provider_selection_diagnostics::SelectionReport diagnostics;
 	diagnostics.preferred_provider = preferred;
 	last_video_provider_selection_report = diagnostics;
+	if (auto reason = aegisub::provider_catalog::UnsupportedMediaReason(filename))
+		throw VideoNotSupported(*reason);
+
+	auto providers = ProviderFactories();
+	auto sorted = aegisub::provider_catalog::SortFactories(providers, preferred, aegisub::provider_catalog::DescribeProviderFactoryEntry<VideoProviderCreate>);
 
 	aegisub::provider_catalog::VideoProviderOpenFailureReport open_failures;
 	open_failures.errors.reserve(1024);

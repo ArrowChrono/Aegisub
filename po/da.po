@@ -9705,8 +9705,12 @@ msgstr "Cache type"
 msgid "Hard Disk"
 msgstr "Harddisk"
 
-#: ../src/preferences.cpp:1079
-msgid "None (Not recommended with Avisynth)"
+#: ../src/preferences.cpp:1080
+msgid "None"
+msgstr ""
+
+#: ../src/provider_open_policy.cpp:14
+msgid "AviSynth scripts are no longer supported."
 msgstr ""
 
 #: ../src/preferences.cpp:1079
@@ -9725,14 +9729,6 @@ msgstr ""
 #, fuzzy
 msgid "Cache memory max (MB)"
 msgstr "Spektrogram-cache størrelsesgrænse (MB)"
-
-#: ../src/preferences.cpp:1091
-msgid "Avisynth down-mixer"
-msgstr "Avisynth nedmiks-filter"
-
-#: ../src/preferences.cpp:1092
-msgid "Force sample rate"
-msgstr ""
 
 #: ../src/preferences.cpp:1098
 msgid "Abort"
@@ -9785,30 +9781,6 @@ msgstr "Undertekst-gengiver"
 #: ../src/preferences.cpp:1156
 msgid "Frame cache memory max (MB)"
 msgstr ""
-
-#: ../src/preferences.cpp:1160
-msgid "Allow pre-2.56a Avisynth"
-msgstr "Tillad Avisynth ældre end 2.56a"
-
-#: ../src/preferences.cpp:1161
-msgid "Avisynth runtime library path"
-msgstr ""
-
-#: ../src/preferences.cpp:1163
-msgid "Dynamic libraries (*.dll)|*.dll|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1165
-msgid "Dynamic libraries (*.dylib)|*.dylib|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1167
-msgid "Shared objects (*.so;*.so.*)|*.so;*.so.*|All files (*.*)|*.*"
-msgstr ""
-
-#: ../src/preferences.cpp:1170
-msgid "Avisynth memory limit"
-msgstr "Avisynth hukommelsesgrænse"
 
 #: ../src/preferences.cpp:1178
 msgid "Debug log verbosity"
@@ -12939,3 +12911,12 @@ msgstr "Stavekontrol"
 
 #~ msgid "video"
 #~ msgstr "video"
+
+#~ msgid "Avisynth down-mixer"
+#~ msgstr "Avisynth nedmiks-filter"
+
+#~ msgid "Allow pre-2.56a Avisynth"
+#~ msgstr "Tillad Avisynth ældre end 2.56a"
+
+#~ msgid "Avisynth memory limit"
+#~ msgstr "Avisynth hukommelsesgrænse"

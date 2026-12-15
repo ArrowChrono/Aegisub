@@ -140,7 +140,7 @@ public:
 	/// @brief Use this to set any post-loading warnings, such as "being loaded with unreliable seeking"
 	virtual std::string GetWarning() const { return ""; }
 
-	/// @brief Name of decoder, e.g. "Avisynth/FFMpegSource"
+	/// @brief Name of decoder, e.g. "FFmpegSource"
 	virtual std::string GetDecoderName() const = 0;
 
 	/// @brief Does this provider want Aegisub to cache video frames?

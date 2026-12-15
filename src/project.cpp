@@ -33,7 +33,9 @@
 #ifdef WITH_SCENECHANGE
 #include "provider_index_cache.h"
 #endif
+#include "provider_open_policy.h"
 #include "provider_selection_diagnostics.h"
+#include "project_save_references.h"
 #include "project_session_ops.h"
 #include "subs_controller.h"
 #include "transient_font_set.h"
@@ -362,12 +364,6 @@ Project::Project(agi::Context *c)
 		OPT_SUB("Provider/Audio/FFmpegSource/Decode Error Handling", &Project::ReloadAudio, this),
 		OPT_SUB("Provider/Audio/FFmpegSource/Downmix", &Project::ReloadAudio, this),
 		OPT_SUB("Provider/Audio/LsmasNative/Downmix", &Project::ReloadAudio, this),
-		OPT_SUB("Provider/Avisynth/Allow Ancient", &Project::ReloadVideo, this),
-		OPT_SUB("Provider/Avisynth/Allow Ancient", &Project::ReloadAudio, this),
-		OPT_SUB("Provider/Avisynth/Memory Max", &Project::ReloadVideo, this),
-		OPT_SUB("Provider/Avisynth/Memory Max", &Project::ReloadAudio, this),
-		OPT_SUB("Provider/Avisynth/Runtime Path", &Project::ReloadVideo, this),
-		OPT_SUB("Provider/Avisynth/Runtime Path", &Project::ReloadAudio, this),
 		OPT_SUB("Provider/Video/FFmpegSource/Decoding Threads", &Project::ReloadVideo, this),
 		OPT_SUB("Provider/Video/FFmpegSource/Unsafe Seeking", &Project::ReloadVideo, this),
 		OPT_SUB("Provider/Video/LsmasNative/Decoding Threads", &Project::ReloadVideo, this),
@@ -400,16 +396,22 @@ bool Project::CanLoadBitmapSubtitlesFromVideo(MkvBitmapSubtitleCodec codec) cons
 	return false;
 }
 
-void Project::UpdateRelativePaths() {
+void Project::UpdateRelativePaths(agi::fs::path const& changed) {
 	auto core = context->GetCore();
-	core.ass->Properties.audio_file     = agi::fs::PathToGenericString(core.path->MakeRelative(audio_file, "?script"));
-	core.ass->Properties.video_file     = agi::fs::PathToGenericString(core.path->MakeRelative(video_file, "?script"));
+	// A failed linked open can leave a different document's media active.
+	auto update_media = [&](std::string& reference, agi::fs::path const& active) {
+		if ((&changed != &active || active.empty()) && aegisub::IsScriptMediaReference(reference))
+			return;
+		reference = agi::fs::PathToGenericString(core.path->MakeRelative(active, "?script"));
+	};
+	update_media(core.ass->Properties.audio_file, audio_file);
+	update_media(core.ass->Properties.video_file, video_file);
 	core.ass->Properties.timecodes_file = agi::fs::PathToGenericString(core.path->MakeRelative(timecodes_file, "?script"));
 	core.ass->Properties.keyframes_file = agi::fs::PathToGenericString(core.path->MakeRelative(keyframes_file, "?script"));
 }
 
 void Project::ReloadAudio() {
-	if (AudioProvider())
+	if (AudioProvider() && !aegisub::IsScriptMediaReference(context->GetCore().ass->Properties.audio_file))
 		LoadAudio(audio_file);
 }
 
@@ -456,7 +458,7 @@ void Project::RefreshVideoFrameForTimecodesChange() {
 }
 
 void Project::ReloadVideo() {
-	if (video_provider) {
+	if (video_provider && !aegisub::IsScriptMediaReference(context->GetCore().ass->Properties.video_file)) {
 		DoLoadVideo(video_file);
 		auto core = context->GetCore();
 		core.videoController->JumpToFrame(core.videoController->GetFrameN());
@@ -488,7 +490,7 @@ void Project::SetPath(agi::fs::path& var, const char *token, const char *mru, ag
 		core.path->SetToken(token, value);
 	if (*mru)
 		config::mru->Add(mru, value);
-	UpdateRelativePaths();
+	UpdateRelativePaths(var);
 }
 
 bool Project::DoLoadSubtitles(agi::fs::path const& path, std::string encoding, ProjectProperties &properties, bool is_reload) {
@@ -624,7 +626,7 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 			}
 			else if (audio == video) {
 				std::string ignored_error;
-				skip_duplicate_audio_error = !try_check_readable_media_path(video, ignored_error);
+				skip_duplicate_audio_error = agi::fs::HasExtension(video, "avs") || !try_check_readable_media_path(video, ignored_error);
 			}
 		}
 	}
@@ -646,7 +648,17 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 		DoLoadAudio(video, true);
 }
 
+bool Project::RejectScript(agi::fs::path const& path) {
+	auto const reason = aegisub::provider_catalog::UnsupportedMediaReason(path);
+	if (!reason) return false;
+	ShowError(*reason);
+	return true;
+}
+
 void Project::DoLoadAudio(agi::fs::path const& path, bool quiet) {
+	if (RejectScript(path)) return;
+	if (quiet && aegisub::IsScriptMediaReference(context->GetCore().ass->Properties.audio_file))
+		return;
 	auto remove_mru = [](char const* category, agi::fs::path const& candidate) {
 		config::mru->Remove(category, candidate);
 	};
@@ -702,6 +714,7 @@ void Project::CloseAudio() {
 }
 
 bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops::OpenedVideoSummary* summary) {
+	if (RejectScript(path)) return false;
 	std::string access_error;
 	if (!try_check_readable_media_path(path, access_error)) {
 		return aegisub::video_session_ops::HandleUnreadableVideoOpenPath(
@@ -1055,8 +1068,6 @@ void Project::LoadList(std::vector<agi::fs::path> const& files) {
 	const char *videoList[] = {
 		".asf",
 		".avi",
-		".avs",
-		".d2v",
 		".h264",
 		".hevc",
 		".m2ts",
@@ -1111,6 +1122,7 @@ void Project::LoadList(std::vector<agi::fs::path> const& files) {
 
 	agi::fs::path audio, video, subs, timecodes, keyframes;
 	for (auto file : files) {
+		if (RejectScript(file)) continue;
 		if (file.is_relative()) file = absolute(file);
 		if (!agi::fs::FileExists(file)) continue;
 
