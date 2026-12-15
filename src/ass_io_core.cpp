@@ -200,13 +200,27 @@ struct Writer {
 };
 }
 
-void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding) {
+void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding,
+                        AssReadOptions options) {
 	int version = !agi::fs::HasExtension(filename, "ssa");
 
 	TextFileReader file(filename, encoding);
 	AssParser parser(target, version);
-	while (file.HasMoreLines())
+	// Intrusive lists have linear size(). Only the parser knows which lines append records.
+	auto last = [](auto const& entries) { return entries.empty() ? nullptr : &entries.back(); };
+	auto style = last(target->Styles);
+	auto event = last(target->Events);
+	for (int row = 0; file.HasMoreLines(); ++row) {
 		parser.AddLine(file.ReadLineFromFile());
+		if (options.style_lines && style != last(target->Styles)) {
+			style = last(target->Styles);
+			options.style_lines->push_back(row + 1);
+		}
+		if (options.set_source_rows && event != last(target->Events)) {
+			event = last(target->Events);
+			target->Events.back().Row = row;
+		}
+	}
 	parser.Finish();
 }
 

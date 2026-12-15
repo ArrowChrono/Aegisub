@@ -135,6 +135,49 @@ int main() {
 	};
 	auto encoded_path = encode(input_path);
 
+	auto const mixed_path = fixture_root / "mixed.ssa";
+	{
+		std::ofstream mixed(mixed_path, std::ios::binary);
+		mixed << "[Script Info]\nTitle: Source lines\n\n"
+		         "[Aegisub Project Garbage]\nVideo Position: 12\n"
+		         "[V4 Styles]\n"
+		         "Style: Dup,MissingR18A,20,16777215,0,0,0,0,0,1,2,2,2,10,10,10,0,1\n"
+		         "[Events]\n; ignored\n"
+		         "Comment: 0,0:00:00.00,0:00:01.00,Dup,,0,0,0,,{\\fnMissingR18B}comment\n"
+		         "[V4+ Styles]\n\n"
+		         "Style: Dup,MissingR18C,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+		         "[Other]\nDialogue: ignored\nStyle: ignored\n[Events]\n"
+		         "Dialogue: 0,0:00:00.00,0:00:01.00,Dup,,0,0,0,,{\\fnMissingR18D}text\n";
+		mixed.close();
+		if (!mixed)
+			return 19;
+	}
+	auto const mixed_input = encode(mixed_path);
+	request.input_path = mixed_input.c_str();
+	request.encoding = "UTF-8";
+	request.target = AEGISUB_FONT_NAME_TARGET_ENGLISH_WIN32;
+	struct Locations {
+		std::array<int, 2> styles{};
+		int comment = 0;
+		int dialogue = 0;
+	} locations;
+	auto record = [](AegisubFontNameNormalizationChange const *change, void *data) {
+		auto& lines = *static_cast<Locations *>(data);
+		if (change->source_kind == AEGISUB_FONT_NAME_SOURCE_STYLE) {
+			if (Contains(change->current_name, "MissingR18A")) lines.styles[0] = change->line;
+			if (Contains(change->current_name, "MissingR18C")) lines.styles[1] = change->line;
+		}
+		else if (change->comment)
+			lines.comment = change->line;
+		else
+			lines.dialogue = change->line;
+	};
+	result = aegisub_fontcollector_build_normalization_plan(
+		&request, record, &locations, &summary, error.data(), error.size());
+	if (result != AEGISUB_FONTCOLLECTOR_OK || summary.finding_count != 4 ||
+	    locations.styles != std::array{7, 13} || locations.comment != 10 || locations.dialogue != 18)
+		return 20;
+
 	session_options = {};
 	session_options.struct_size = sizeof(session_options);
 	session_options.matcher = AEGISUB_FONTCOLLECTOR_MATCHER_PLATFORM;
@@ -168,14 +211,26 @@ int main() {
 	std::array<char, 256> collect_error = {};
 	collect_item.error_buffer = collect_error.data();
 	collect_item.error_buffer_size = collect_error.size();
+	std::array batch{collect_item, collect_item};
+	batch[1].request.input_path = mixed_input.c_str();
+	batch[1].summary = nullptr;
+	std::array<int, 2> usage_lines{};
+	for (size_t i = 0; i < batch.size(); ++i) {
+		batch[i].usage_user_data = &usage_lines[i];
+		batch[i].usage_callback = [](AegisubFontCollectorFontUsage const *usage, void *data) {
+			if (usage->line_count == 1)
+				*static_cast<int *>(data) = usage->lines[0];
+		};
+	}
 	result = aegisub_fontcollector_session_collect_batch(
 		session,
-		&collect_item,
-		1,
+		batch.data(),
+		batch.size(),
 		collect_error.data(),
 		collect_error.size());
 	if (result != AEGISUB_FONTCOLLECTOR_OK ||
-	    collect_item.result != AEGISUB_FONTCOLLECTOR_OK)
+	    batch[0].result != AEGISUB_FONTCOLLECTOR_OK || batch[1].result != AEGISUB_FONTCOLLECTOR_OK ||
+	    usage_lines != std::array{10, 18})
 		return 11;
 
 	struct Counts {

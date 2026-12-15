@@ -20,10 +20,18 @@
 #include <libaegisub/fs_fwd.h>
 
 #include <string>
+#include <vector>
 
 class AssFile;
 struct ProjectProperties;
 namespace agi { namespace vfr { class Framerate; } }
+
+struct AssReadOptions {
+	/// Set each parsed event's Row to its zero-based physical line instead of leaving it unset.
+	bool set_source_rows = false;
+	/// Append one-based physical lines in parsed style order, including duplicate names.
+	std::vector<int> *style_lines = nullptr;
+};
 
 struct AssWriteOptions {
 	bool write_generator = false;
@@ -34,7 +42,8 @@ struct AssWriteOptions {
 	ProjectProperties const *project_override = nullptr;
 };
 
-void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding);
+void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding,
+                        AssReadOptions options = {});
 AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding);
 
 char const* AssStorageLineBreak();

@@ -3,21 +3,17 @@
 #include <aegisub/fontcollector/fontcollector.h>
 
 #include "ass_file.h"
-#include "ass_style.h"
 #include "ass_io_core.h"
-#include "ass_dialogue.h"
 #include "fontcollector_batch.h"
 #include "font_family_catalog.h"
 #include "font_file_lister.h"
 #include "font_name_normalization.h"
-#include "text_file_reader.h"
 
 #include <libaegisub/charset.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -25,7 +21,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace {
@@ -87,81 +82,6 @@ void WriteError(char *buffer, size_t buffer_size, std::string const& message) {
 		return;
 
 	std::snprintf(buffer, buffer_size, "%s", message.c_str());
-}
-
-bool StartsWith(std::string_view value, std::string_view prefix) {
-	return value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0;
-}
-
-bool IsEventLine(std::string_view line) {
-	return StartsWith(line, "Dialogue:") || StartsWith(line, "Comment:");
-}
-
-std::string_view TrimAsciiWhitespace(std::string_view line) {
-	while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front())))
-		line.remove_prefix(1);
-	while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
-		line.remove_suffix(1);
-	return line;
-}
-
-bool IsSectionHeader(std::string_view line) {
-	return line.size() >= 2 && line.front() == '[' && line.back() == ']';
-}
-
-enum class SourceSection {
-	Other,
-	Styles,
-	Events
-};
-
-std::string LowerAscii(std::string_view value) {
-	std::string result(value);
-	std::transform(result.begin(), result.end(), result.begin(), [](unsigned char ch) {
-		return static_cast<char>(std::tolower(ch));
-	});
-	return result;
-}
-
-std::vector<int> AssignSourceLineNumbers(
-	AssFile& subs,
-	agi::fs::path const& input_path,
-	std::string const& encoding)
-{
-	TextFileReader reader(input_path, encoding);
-	auto style = subs.Styles.begin();
-	auto event = subs.Events.begin();
-	SourceSection section = SourceSection::Other;
-	std::vector<int> style_lines;
-	style_lines.reserve(subs.Styles.size());
-	for (int line_number = 1; reader.HasMoreLines(); ++line_number) {
-		auto line = reader.ReadLineFromFile();
-		auto const trimmed_line = TrimAsciiWhitespace(line);
-		if (IsSectionHeader(trimmed_line)) {
-			auto const header = LowerAscii(trimmed_line);
-			if (header == "[v4 styles]" || header == "[v4+ styles]")
-				section = SourceSection::Styles;
-			else if (header == "[events]")
-				section = SourceSection::Events;
-			else
-				section = SourceSection::Other;
-			continue;
-		}
-
-		if (section == SourceSection::Styles && StartsWith(line, "Style:")) {
-			if (style != subs.Styles.end()) {
-				style_lines.push_back(line_number);
-				++style;
-			}
-			continue;
-		}
-
-		if (section == SourceSection::Events && IsEventLine(line) && event != subs.Events.end()) {
-			event->Row = line_number - 1;
-			++event;
-		}
-	}
-	return style_lines;
 }
 
 bool IsNormalizationTargetValid(AegisubFontNameNormalizationTarget target) {
@@ -264,8 +184,9 @@ int BuildNormalizationPlanWithCatalog(
 		auto encoding = request->encoding && *request->encoding
 			? std::string(request->encoding)
 			: agi::charset::Detect(input_path);
-		auto subs = ReadAssFileForCore(input_path, encoding);
-		auto style_source_lines = AssignSourceLineNumbers(subs, input_path, encoding);
+		AssFile subs;
+		std::vector<int> style_source_lines;
+		ReadAssFileForCore(&subs, input_path, encoding, {.set_source_rows = true, .style_lines = &style_source_lines});
 		auto plan = BuildFontNameNormalizationPlan(
 			subs,
 			catalog,
@@ -728,8 +649,8 @@ int CollectFontBatch(AegisubFontCollectorSession *session, AegisubFontCollectorB
 			BatchLoadedItem loaded;
 			loaded.item = &item;
 			loaded.destination = std::move(destination);
-			loaded.subs = std::make_unique<AssFile>(ReadAssFileForCore(input_path, encoding));
-			AssignSourceLineNumbers(*loaded.subs, input_path, encoding);
+			loaded.subs = std::make_unique<AssFile>();
+			ReadAssFileForCore(loaded.subs.get(), input_path, encoding, {.set_source_rows = true});
 			loaded_items.push_back(std::move(loaded));
 		}
 		catch (agi::Exception const& e) {

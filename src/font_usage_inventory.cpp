@@ -1,15 +1,13 @@
 #include "font_usage_inventory.h"
 
-#include "ass_dialogue.h"
 #include "ass_file.h"
-#include "ass_parser.h"
+#include "ass_io_core.h"
 #include "font_collector_core.h"
 #include "font_collector_unicode.h"
 #include "font_family_catalog.h"
 #include "font_family_catalog_cache.h"
 #include "font_file_lister.h"
 #include "fontcollector_cli_encoding.h"
-#include "text_file_reader.h"
 
 #include <libaegisub/charset.h>
 #include <libaegisub/charset_conv.h>
@@ -254,18 +252,7 @@ std::unique_ptr<AssFile> ReadFile(agi::fs::path const& path, std::string encodin
 	if (encoding.empty()) encoding = aegisub::fontcollector_cli::PreferredAutomaticEncoding(path);
 	if (encoding.empty()) encoding = agi::charset::Detect(path);
 	auto file = std::make_unique<AssFile>();
-	TextFileReader reader(path, encoding);
-	AssParser parser(file.get(), 1);
-	int line_number = 0;
-	while (reader.HasMoreLines()) {
-		++line_number;
-		auto const line = reader.ReadLineFromFile();
-		auto *previous = file->Events.empty() ? nullptr : &file->Events.back();
-		parser.AddLine(line);
-		if (!file->Events.empty() && &file->Events.back() != previous)
-			file->Events.back().Row = line_number - 1;
-	}
-	parser.Finish();
+	ReadAssFileForCore(file.get(), path, encoding, {.set_source_rows = true});
 	return file;
 }
 
