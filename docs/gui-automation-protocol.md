@@ -38,6 +38,11 @@ run's artifacts directory. It fails rather than publishing an all-black image
 when the platform does not expose a printable wx client surface. Windows CI
 uses the external UIA correctness driver for reliable full-window evidence.
 
+For a `run_automation` macro step, both hosts report success even when the
+macro makes no edits. A Lua runtime error exits with code 41 and cancellation
+exits with code 43. Both outcomes mark the step as failed, set `passed` to
+`false` on the step and scenario, and skip writing the requested subtitle.
+
 ## Timeouts
 
 Supervisor budgets are separate:

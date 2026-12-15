@@ -135,10 +135,11 @@ class WxMacro final : public cmd::Command {
 		WxSelection selection(context->GetCore().selectionController.get());
 		return macro.IsActive(MakeContext(context, selection, bound_host));
 	}
-	void operator()(agi::Context *context) override {
+	AutomationInvocationOutcome Run(agi::Context *context) {
 		WxSelection selection(context->GetCore().selectionController.get(), context->GetUI().frame);
-		macro.Run(MakeContext(context, selection, bound_host));
+		return macro.Run(MakeContext(context, selection, bound_host));
 	}
+	void operator()(agi::Context *context) override { Run(context); }
 };
 
 class WxExportFilter final : public ExportFilter {
@@ -266,6 +267,14 @@ std::shared_ptr<AutomationRuntimeServices> CreateWxAutomationRuntimeServices() {
 
 std::unique_ptr<Script> CreateWxAutomationScript(std::unique_ptr<AutomationScriptInstance> runtime) {
 	return runtime ? std::make_unique<WxScript>(std::move(runtime)) : nullptr;
+}
+
+AutomationInvocationOutcome RunAutomationMacro(cmd::Command& command, agi::Context *context) {
+	auto *adapter = dynamic_cast<WxMacro *>(&command);
+	if (adapter == nullptr) {
+		throw AutomationError("The selected command is not an automation macro");
+	}
+	return adapter->Run(context);
 }
 
 std::string_view GetLuaMacroExecutionId(cmd::Command const *command) {

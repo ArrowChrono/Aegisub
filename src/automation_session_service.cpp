@@ -29,6 +29,7 @@
 #include "subtitle_format.h"
 #include "subs_controller.h"
 #include "ui_services.h"
+#include "wx_automation_runtime.h"
 
 #include "automation/automation_live_host.h"
 #include "automation/automation_debug_session.h"
@@ -710,8 +711,17 @@ class Runner final {
 		}
 
 		AppendHostLog("macro.run.begin");
-		(*macro)(context);
+		auto const outcome = Automation4::RunAutomationMacro(*macro, context);
 		AppendHostLog("macro.run.end");
+		if (outcome == Automation4::AutomationInvocationOutcome::Cancelled) {
+			Finish(43, "automation session cancelled");
+			return;
+		}
+		if (outcome != Automation4::AutomationInvocationOutcome::Completed) {
+			Finish(41, "automation macro failed");
+			return;
+		}
+
 		output_summary = SummarizeAssFile(*runtime.GetCore().ass);
 
 		if (!request.output_subtitle_path.empty()) {
