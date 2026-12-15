@@ -912,10 +912,9 @@ struct AudioDisplay::AnalysisQueue {
 	std::shared_ptr<AudioSpectrumRenderer::Rasterizer const> rasterizer;
 	std::vector<unsigned> styles;
 	int origin = 0;
-	size_t windows = 0;
 
-	// Keep the FFT and UI busy in parallel. When uploads fall behind, spend
-	// spare worker time on RGB. Multi-window columns have less time to spare.
+	// Keep FFT and UI work in parallel. Spend worker time on coloring only
+	// when the UI still has another tile to upload.
 	bool Push(AudioAnalysisSession& session, uint64_t id, int first, int count) {
 		constexpr int width = AudioAnalysisBlock::width;
 		std::unique_lock lock(mutex);
@@ -923,7 +922,7 @@ struct AudioDisplay::AnalysisQueue {
 			return false;
 		}
 		Tile tile{.first = first, .count = count};
-		auto const mask = rasterizer && tiles.size() >= windows ? styles[(first - origin) / width] : 0U;
+		auto const mask = rasterizer && !tiles.empty() ? styles[(first - origin) / width] : 0U;
 		auto const cost = mask == 0 ? 0 : static_cast<size_t>(rasterizer->Height()) * width * 3 * std::popcount(mask);
 		if (cost != 0 && bytes + cost <= limit) {
 			// Pin under the same lock as Submit. The next view may use
@@ -1025,7 +1024,12 @@ void AudioDisplay::RequestAnalysis() {
 	std::shared_ptr<AudioSpectrumRenderer::Rasterizer const> rasterizer;
 	std::vector<unsigned> styles;
 	auto const tiles = (request.count + width - 1) / width;
-	if (request.spectrum && audio_height > 0 && !style_ranges.empty() && !reveal) {
+	request.pixel_ms = ms_per_pixel;
+	request.zoom_factor = GetZoomLevelFactor(zoom_level);
+	// For multi-window columns FFT is already the limiting stage. Putting
+	// RGB on the same worker would delay the next tile's analysis.
+	if (request.spectrum && audio_height > 0 && !style_ranges.empty() && !reveal &&
+		request.SpectrumWindowsPerColumn(provider->GetSampleRate()) == 1) {
 		auto& spectrum = static_cast<AudioSpectrumRenderer&>(*audio_renderer_provider);
 		rasterizer = spectrum.GetRasterizer(audio_height);
 		styles.resize(tiles);
@@ -1051,8 +1055,6 @@ void AudioDisplay::RequestAnalysis() {
 				}
 			});
 	}
-	request.pixel_ms = ms_per_pixel;
-	request.zoom_factor = GetZoomLevelFactor(zoom_level);
 	// The session joins this worker before releasing the source. Only the
 	// UI thread locks the weak window callback or touches native bitmaps.
 	auto queue = analysis_queue;
@@ -1070,7 +1072,6 @@ void AudioDisplay::RequestAnalysis() {
 	queue->rasterizer = std::move(rasterizer);
 	queue->styles = std::move(styles);
 	queue->origin = request.first;
-	queue->windows = request.spectrum ? static_cast<size_t>(request.SpectrumWindowsPerColumn(provider->GetSampleRate())) : 0;
 	analysis_serial = analysis->Submit(request, std::move(ready), std::move(cached));
 	if (queue->serial != analysis_serial) {
 		queue->serial = analysis_serial;
