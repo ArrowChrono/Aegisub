@@ -133,7 +133,12 @@ aegisub.register_filter("Native Neutral Export", "Native export configuration an
             assert(aegisub.file_name() == "second.ass", "Wrong export execution host")
             aegisub.progress.task("Waiting for export cancellation")
             local deadline = os.time() + 25
+            local announced = false
             while os.time() < deadline do
+                if not announced and os.time() >= deadline - 22 then
+                    aegisub.progress.task("Export still running")
+                    announced = true
+                end
                 if aegisub.progress.is_cancelled() then aegisub.cancel() end
             end
             error("Export cancellation timed out")

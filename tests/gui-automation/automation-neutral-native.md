@@ -19,6 +19,7 @@ all commands, and these unrelated paste validators otherwise probe the shared
 window-station clipboard. Automation and Undo retain normal menu behavior.
 The default application configuration and user profile are untouched.
 
+Each headless comparison has a 30-second process deadline.
 The driver has a 180-second watchdog and the helper supervises it with a
 210-second process limit. Normal waits have ten-second deadlines, host
 readiness has a twenty-second deadline, native synchronous messages have
@@ -42,9 +43,10 @@ and exported event files are explicit fixtures, independent of the driver.
 | `RuntimeFailureRollsBack` | Lua stages changes and raises a distinct error. The actual progress log must contain that error before the driver closes it. The complete rollback comparisons repeat. |
 | `UndoAndSave` | Exactly one ordinary Undo consumes the accepted macro entry. Save restores every original event field; validation/help/toggle revert. Another real Lua invocation inspects the restored data and presents its success acknowledgement. |
 | `ExportConfigurationAndExecution` | The real Export dialog edits the fixture filter's delimiter-rich UTF-8 prefix, integer, and boolean. The saved order overrides registration priority and skips an unavailable filter. The first export matches all expected event fields and preserves the comment. Saving the live document proves copy isolation and unchanged undo history. Reopening Export reconstructs the dialog from serialized accepted settings; the controls and a second identical export prove readback. After unloading the script and reopening the saved project, a third export verifies disk restoration. |
-| `SingleFilterSession` | A fresh project selects only Native Finalize. The same input and script run through `headless run` with a case-insensitive name. Require an empty Lua table, all four expected events, matching summary counts and identical ASS bytes. |
+| `SingleFilterSession` | A fresh project selects only Native Finalize. The same input and script run through `headless run` with a case-insensitive name. Require an empty Lua table, all four expected events, matching summary counts and identical ASS bytes. Also check summary-only runs, missing filters, mandatory configuration, unknown extensions and a locked target. |
+| `LegacyFilterNames` | Close the owner first, then load two scripts in each order. Verify the callback and parameter chosen by the same suffixed record, the unresolved pipe tokens and their ordinary save. |
 
-`result.json` has these eight stable names, explicit case outcomes, and the
+`result.json` has these nine stable names, explicit case outcomes, and the
 individual checks. A zero driver exit requires every expected case to contain
 at least one check and pass; the driver parses the completed result before
 returning zero. Previous completed cases remain distinguishable from an
@@ -65,12 +67,16 @@ The first project owns the local Lua script. A second project without a
 script reference uses the same registered filter. The configuration label
 reports the current project filename and Lua checks it again during the slow
 export. Both project frames must be disabled during configuration, file
-selection and execution. The driver cancels through the progress dialog,
-checks the second project's save, closes that window first and verifies the
-first project's accepted settings. It never posts commands to disabled frames.
+selection and execution. Modal loops still dispatch file-watch notifications.
+While the second project runs the filter, the driver modifies the owner's ASS
+on disk. It checks that the reload prompt stays out of the running filter,
+cancels through the progress dialog and accepts the deferred prompt after
+both dialogs close. It checks the second project's save, closes that window
+first and verifies the owner's accepted settings. It never posts commands to
+disabled frames. The reverse close order is exercised in LegacyFilterNames.
 
-The native scenario does not exercise Workspace active-session or script
-replacement guards. Modal disabling alone does not prove those contracts;
+The native host does not load startup autoload scripts or exercise the
+Workspace session guard. Modal disabling alone does not prove those contracts;
 the separate neutral runtime E2E owns those checks. Existing
 `local-script-references-native.cs` owns loading failure, metadata, manager
 add/remove/reload, feature publication, and reference save/reopen behavior.
