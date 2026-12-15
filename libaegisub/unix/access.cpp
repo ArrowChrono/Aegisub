@@ -20,6 +20,7 @@
 
 #include "libaegisub/fs.h"
 
+#include <system_error>
 #include <sys/stat.h>
 #include <errno.h>
 #include <unistd.h>
@@ -33,13 +34,18 @@ void Check(agi::fs::path const& file, acs::Type type) {
 	int file_status = stat(file.c_str(), &file_stat);
 
 	if (file_status != 0) {
-		switch (errno) {
+		switch (int error = errno) {
 			case ENOENT:
 				throw fs::FileNotFound(file);
+			case ENOTDIR:
+				throw fs::NotADirectory(file);
 			case EACCES:
 				throw fs::ReadDenied(file);
 			case EIO:
 				throw fs::FileSystemUnknownError("Fatal I/O error in 'stat' on path: " + fs::PathToString(file));
+			default:
+				throw fs::FileSystemUnknownError("stat failed for '" + fs::PathToString(file) + "': " +
+					std::error_code(error, std::generic_category()).message());
 		}
 	}
 

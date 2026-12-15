@@ -55,6 +55,14 @@ TEST(lagi_acs, CheckFileRead) {
 	EXPECT_NO_THROW(CheckFileRead("data/file"));
 }
 
+#ifndef _WIN32
+EX_NotADirectory(CheckFileRead, "data/file/child", "data/file")
+
+TEST(lagi_acs, CheckFileReadNameTooLong) {
+	EXPECT_THROW(CheckFileRead(std::string(8192, 'x')), FileSystemUnknownError);
+}
+#endif
+
 EX_FileNotFound(CheckFileWrite, "data/file")
 EX_Read(CheckFileWrite, "data/file_access_denied", "data/file")
 EX_NotAFile(CheckFileWrite, "data/dir", "data/file")
