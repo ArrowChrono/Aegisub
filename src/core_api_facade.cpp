@@ -861,6 +861,17 @@ Status TryCreateContext(ContextOptions options, std::unique_ptr<Context>& contex
 	}
 }
 
+static Status RegistryError(Context& context, Status status, char const* message) {
+	try {
+		context.SetLastError(message);
+	}
+	catch (std::bad_alloc const&) {
+		// The status remains authoritative if the diagnostic cannot be allocated.
+		context.ClearLastError();
+	}
+	return status;
+}
+
 Status RegisterBuiltinProviderFactories(Context& context) {
 	// Built-ins are already present. Keep the startup contract for SDK hosts.
 	if (!AreProviderFactoryRegistriesFinalized()) {
@@ -868,14 +879,7 @@ Status RegisterBuiltinProviderFactories(Context& context) {
 		return Status::Ok;
 	}
 
-	try {
-		context.SetLastError("provider registry is finalized");
-	}
-	catch (std::bad_alloc const&) {
-		// The status remains authoritative if the diagnostic cannot be allocated.
-		context.ClearLastError();
-	}
-	return Status::RegistryFinalized;
+	return RegistryError(context, Status::RegistryFinalized, "provider registry is finalized");
 }
 
 Status FinalizeProviderRegistry(Context& context) {
@@ -885,16 +889,13 @@ Status FinalizeProviderRegistry(Context& context) {
 		return Status::Ok;
 	}
 	catch (core::CoreHostTimeoutError const& err) {
-		context.SetLastError(err.what());
-		return Status::TimedOut;
+		return RegistryError(context, Status::TimedOut, err.what());
 	}
 	catch (std::exception const& err) {
-		context.SetLastError(err.what());
-		return Status::Error;
+		return RegistryError(context, Status::Error, err.what());
 	}
 	catch (...) {
-		context.SetLastError("unknown provider registry finalization error");
-		return Status::Error;
+		return RegistryError(context, Status::Error, "unknown provider registry finalization error");
 	}
 }
 

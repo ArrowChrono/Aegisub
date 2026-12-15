@@ -2511,6 +2511,14 @@ int main() {
 		RequireStatus(aegisub_core_register_builtin_provider_factories(context),
 			AEGISUB_CORE_STATUS_REGISTRY_FINALIZED,
 			"post-finalize builtin provider factory registration");
+		if (TakeString(aegisub_core_context_last_error(context)).empty()) {
+			throw std::runtime_error("post-finalize registration did not set last_error");
+		}
+		RequireStatus(aegisub_core_finalize_provider_registry(context),
+			AEGISUB_CORE_STATUS_OK, "repeat provider registry finalization");
+		if (!TakeString(aegisub_core_context_last_error(context)).empty()) {
+			throw std::runtime_error("repeat finalization left a stale error");
+		}
 		RequireCatalog(context, AEGISUB_CORE_PROVIDER_AUDIO, "Dummy", "Dummy", 1, "post-finalize audio provider catalog");
 
 		aegisub_core_context_destroy(context);
