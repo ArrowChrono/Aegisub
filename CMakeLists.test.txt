@@ -760,16 +760,15 @@ if(GTEST_FOUND)
         luajit
         "GTest::GTest"
         "GTest::Main"
+        # The ZIP round-trip test reads the archive with wxBase streams.
+        ${wxWidgets_LIBRARIES}
     )
     if(WIN32)
         target_sources(font-collector-state-test PRIVATE
             src/perf_trace.cpp
             src/app_process_config.cpp
         )
-        target_link_libraries(font-collector-state-test PRIVATE
-            ${wxWidgets_LIBRARIES}
-            Psapi
-        )
+        target_link_libraries(font-collector-state-test PRIVATE Psapi)
     endif()
     if(BUILD_TESTING)
         add_test(
