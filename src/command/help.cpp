@@ -70,7 +70,7 @@ struct help_contents final : public Command {
 	STR_HELP("Help topics")
 
 	void operator()(agi::Context *) override {
-		wxLaunchDefaultBrowser(wxS("https://mirimirim.github.io/aegisite/docs"), wxBROWSER_NEW_WINDOW);
+		wxLaunchDefaultBrowser(wxS("https://arrowchrono.github.io/aegisite/docs/"), wxBROWSER_NEW_WINDOW);
 	}
 };
 
