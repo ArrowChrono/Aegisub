@@ -40,6 +40,7 @@
 #include "validators.h"
 
 #include <libaegisub/string_utils.h>
+#include <functional>
 #include <vector>
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -54,28 +55,28 @@ class DialogProperties {
 	wxDialog d;
 	agi::Context *c; ///< Project this dialog is adjusting the properties of
 
-	/// Pairs of a script property and a text control for that property
-	std::vector<std::pair<std::string, wxTextCtrl*>> properties;
+	struct Property {
+		std::string key;
+		std::string initial;
+		std::function<std::string()> read;
+	};
+	std::vector<Property> properties;
 
-	// Things that effect rendering
-	wxComboBox *WrapStyle;   ///< Wrapping style for long lines
+	void Track(std::string const& key, std::function<std::string()> read) {
+		// A control's initial selection can represent an absent or noncanonical value.
+		properties.push_back({.key = key, .initial = read(), .read = std::move(read)});
+	}
+
 	wxTextCtrl *PlayResX;
 	wxTextCtrl *PlayResY;
 	wxTextCtrl *LayoutResX;
 	wxTextCtrl *LayoutResY;
 	wxStaticText *EffectiveResolution;
-	wxCheckBox *ScaleBorder; ///< If script resolution != video resolution how should borders be handled
-	wxComboBox *YCbCrMatrix;
 
 	/// OK button handler
 	void OnOK(wxCommandEvent &event);
 	void OnSetPlayResFromVideo(wxCommandEvent &event);
 	void OnSetLayoutResFromVideo(wxCommandEvent &event);
-	/// Set a script info field
-	/// @param key Name of field
-	/// @param value New value
-	/// @return Did the value actually need to be changed?
-	int SetInfoIfDifferent(std::string const& key, std::string const& value);
 
 	/// Add a property with label and text box for updating the property
 	/// @param sizer Sizer to add the label and control to
@@ -123,10 +124,16 @@ DialogProperties::DialogProperties(agi::Context *c)
 	TopSizer->Add(TopSizerGrid,1,wxALL | wxEXPAND,0);
 
 	// Resolution box
-	PlayResX = new wxTextCtrl(&d,-1,wxEmptyString,wxDefaultPosition,wxDefaultSize,0,IntValidator(core.ass->GetScriptInfoAsInt("PlayResX")));
-	PlayResY = new wxTextCtrl(&d,-1,wxEmptyString,wxDefaultPosition,wxDefaultSize,0,IntValidator(core.ass->GetScriptInfoAsInt("PlayResY")));
-	LayoutResX = new wxTextCtrl(&d,-1,wxEmptyString,wxDefaultPosition,wxDefaultSize,0,IntValidator(core.ass->GetScriptInfoAsInt("LayoutResX")));
-	LayoutResY = new wxTextCtrl(&d,-1,wxEmptyString,wxDefaultPosition,wxDefaultSize,0,IntValidator(core.ass->GetScriptInfoAsInt("LayoutResY")));
+	auto resolution = [&](std::string const& key) {
+		auto *ctrl = new wxTextCtrl(&d, -1, to_wx(core.ass->GetScriptInfo(key)),
+			wxDefaultPosition, wxDefaultSize, 0, IntValidator(std::nullopt));
+		Track(key, [ctrl] { return from_wx(ctrl->GetValue()); });
+		return ctrl;
+	};
+	PlayResX = resolution("PlayResX");
+	PlayResY = resolution("PlayResY");
+	LayoutResX = resolution("LayoutResX");
+	LayoutResY = resolution("LayoutResY");
 
 	wxButton *PlayResFromVideo = new wxButton(&d,-1,_("From &video"));
 	wxButton *LayoutResFromVideo = new wxButton(&d,-1,_("From v&ideo"));
@@ -155,8 +162,14 @@ DialogProperties::DialogProperties(agi::Context *c)
 
 	EffectiveResolution = new wxStaticText(&d, -1, GetEffectiveResolutionText());
 
-	YCbCrMatrix = new wxComboBox(&d, -1, to_wx(core.ass->GetScriptInfo("YCbCr Matrix")),
-		 wxDefaultPosition, wxDefaultSize, to_wx(MatrixNames()), wxCB_READONLY);
+	auto matrix = to_wx(core.ass->GetScriptInfo("YCbCr Matrix"));
+	auto *YCbCrMatrix = new wxComboBox(&d, -1, wxEmptyString,
+		wxDefaultPosition, wxDefaultSize, to_wx(MatrixNames()), wxCB_READONLY);
+	auto selection = YCbCrMatrix->FindString(matrix, true);
+	if (selection == wxNOT_FOUND && !matrix.empty())
+		selection = YCbCrMatrix->Append(matrix);
+	YCbCrMatrix->SetSelection(selection);
+	Track("YCbCr Matrix", [YCbCrMatrix] { return from_wx(YCbCrMatrix->GetStringSelection()); });
 
 	auto matrix_sizer = new wxBoxSizer(wxHORIZONTAL);
 	matrix_sizer->Add(new wxStaticText(&d, -1, wxS("YCbCr Matrix:")), wxSizerFlags().Center());
@@ -176,14 +189,17 @@ DialogProperties::DialogProperties(agi::Context *c)
 		_("2: No word wrapping, both \\n and \\N break"),
 		_("3: Smart wrapping, bottom line is wider")
 	};
-	WrapStyle = new wxComboBox(&d, -1, wxEmptyString, wxDefaultPosition, wxDefaultSize, 4, wrap_opts, wxCB_READONLY);
-	WrapStyle->SetSelection(core.ass->GetScriptInfoAsInt("WrapStyle"));
+	auto *WrapStyle = new wxComboBox(&d, -1, wxEmptyString, wxDefaultPosition, wxDefaultSize, 4, wrap_opts, wxCB_READONLY);
+	auto wrap = core.ass->GetScriptInfoAsInt("WrapStyle");
+	WrapStyle->SetSelection(wrap >= 0 && wrap < 4 ? wrap : wxNOT_FOUND);
+	Track("WrapStyle", [WrapStyle] { return std::to_string(WrapStyle->GetSelection()); });
 	optionsGrid->Add(new wxStaticText(&d,-1,_("Wrap Style: ")),0,wxALIGN_CENTER_VERTICAL,0);
 	optionsGrid->Add(WrapStyle,1,wxEXPAND,0);
 
-	ScaleBorder = new wxCheckBox(&d,-1,_("Scale Border and Shadow"));
+	auto *ScaleBorder = new wxCheckBox(&d,-1,_("Scale Border and Shadow"));
 	ScaleBorder->SetToolTip(_("Scale border and shadow together with script/render resolution. If this is unchecked, relative border and shadow size will depend on renderer."));
 	ScaleBorder->SetValue(agi::util::strings::iequals(core.ass->GetScriptInfo("ScaledBorderAndShadow"), "yes"));
+	Track("ScaledBorderAndShadow", [ScaleBorder] { return ScaleBorder->GetValue() ? "yes" : "no"; });
 	optionsGrid->AddSpacer(0);
 	optionsGrid->Add(ScaleBorder,1,wxEXPAND,0);
 	optionsGrid->AddGrowableCol(1,1);
@@ -204,35 +220,23 @@ void DialogProperties::AddProperty(wxSizer *sizer, wxString const& label, std::s
 	wxTextCtrl *ctrl = new wxTextCtrl(&d, -1, to_wx(c->GetCore().ass->GetScriptInfo(property)));
 	sizer->Add(new wxStaticText(&d, -1, label), wxSizerFlags().Center().Left());
 	sizer->Add(ctrl, wxSizerFlags(1).Expand());
-	properties.push_back({property, ctrl});
+	Track(property, [ctrl] { return from_wx(ctrl->GetValue()); });
 }
 
 void DialogProperties::OnOK(wxCommandEvent &) {
-	int count = 0;
-	for (auto const& prop : properties)
-		count += SetInfoIfDifferent(prop.first, from_wx(prop.second->GetValue()));
-
-	count += SetInfoIfDifferent("PlayResX", from_wx(PlayResX->GetValue()));
-	count += SetInfoIfDifferent("PlayResY", from_wx(PlayResY->GetValue()));
-	count += SetInfoIfDifferent("LayoutResX", from_wx(LayoutResX->GetValue()));
-	count += SetInfoIfDifferent("LayoutResY", from_wx(LayoutResY->GetValue()));
-	count += SetInfoIfDifferent("WrapStyle", std::to_string(WrapStyle->GetSelection()));
-	count += SetInfoIfDifferent("ScaledBorderAndShadow", ScaleBorder->GetValue() ? "yes" : "no");
-	count += SetInfoIfDifferent("YCbCr Matrix", from_wx(YCbCrMatrix->GetValue()));
-
-	if (count)
-		c->GetCore().ass->Commit(from_wx(_("property changes")), AssFile::COMMIT_SCRIPTINFO);
-
-	d.EndModal(!!count);
-}
-
-int DialogProperties::SetInfoIfDifferent(std::string const& key, std::string const&value) {
-	auto core = c->GetCore();
-	if (core.ass->GetScriptInfo(key) != value) {
-		core.ass->SetScriptInfo(key, value);
-		return 1;
+	auto& ass = *c->GetCore().ass;
+	bool changed = false;
+	for (auto const& prop : properties) {
+		auto value = prop.read();
+		if (value != prop.initial && value != ass.GetScriptInfo(prop.key)) {
+			ass.SetScriptInfo(prop.key, value);
+			changed = true;
+		}
 	}
-	return 0;
+	if (changed)
+		ass.Commit(from_wx(_("property changes")), AssFile::COMMIT_SCRIPTINFO);
+
+	d.EndModal(changed);
 }
 
 wxString DialogProperties::GetEffectiveResolutionText() const {

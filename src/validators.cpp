@@ -46,7 +46,7 @@ bool is_blank(wxString text) {
 }
 }
 
-IntValidator::IntValidator(int val, bool allow_negative)
+IntValidator::IntValidator(std::optional<int> val, bool allow_negative)
 : value(val)
 , allow_negative(allow_negative)
 {
@@ -63,7 +63,8 @@ IntValidator::IntValidator(IntValidator const& rgt)
 }
 
 bool IntValidator::TransferToWindow() {
-	static_cast<wxTextCtrl *>(GetWindow())->SetValue(std::to_wstring(value));
+	if (value)
+		static_cast<wxTextCtrl *>(GetWindow())->SetValue(std::to_wstring(*value));
 	return true;
 }
 

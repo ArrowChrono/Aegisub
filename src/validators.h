@@ -16,6 +16,7 @@
 
 #include <libaegisub/exception.h>
 
+#include <optional>
 #include <string>
 #include <wx/combo.h>
 #include <wx/combobox.h>
@@ -23,7 +24,7 @@
 #include <wx/validate.h>
 
 class IntValidator final : public wxValidator {
-	int value;
+	std::optional<int> value;
 	bool allow_negative;
 
 	bool CheckCharacter(int chr, bool is_first) const;
@@ -37,7 +38,8 @@ class IntValidator final : public wxValidator {
 	IntValidator(IntValidator const& rgt);
 
 public:
-	explicit IntValidator(int val=0, bool allow_negative=false);
+	/// With no initial value, filter input without replacing the control text.
+	explicit IntValidator(std::optional<int> val = 0, bool allow_negative=false);
 };
 
 class DoubleValidator final : public wxValidator {
