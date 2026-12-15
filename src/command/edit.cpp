@@ -54,6 +54,7 @@
 #include "../initial_line_state.h"
 #include "../libresrc/libresrc.h"
 #include "../options.h"
+#include "../paste_over_policy.h"
 #include "../project.h"
 #include "../selection_controller.h"
 #include "../subtitle_edit_ops.h"
@@ -294,15 +295,6 @@ bool confirm_paste_over_count_mismatch(wxWindow *parent, wxString const& message
 	return dialog.ShowModal() == wxID_YES;
 }
 
-constexpr size_t PASTE_OVER_FIELD_COUNT = 11;
-
-void normalize_paste_over_options(std::vector<bool>& options) {
-	if (options.size() == PASTE_OVER_FIELD_COUNT - 1)
-		options.insert(options.begin(), false);
-	if (options.size() < PASTE_OVER_FIELD_COUNT)
-		options.resize(PASTE_OVER_FIELD_COUNT, false);
-}
-
 struct validate_sel_nonempty : public Command {
 	CMD_TYPE(COMMAND_VALIDATE)
 	bool Validate(const agi::Context *c) override {
@@ -401,21 +393,22 @@ void paste_lines(agi::Context *c, bool paste_over, Paster&& paste_line) {
 AssDialogue *paste_over(wxWindow *parent, std::vector<bool>& pasteOverOptions, AssDialogue *new_line, AssDialogue *old_line) {
 	if (pasteOverOptions.empty()) {
 		if (!ShowPasteOverDialog(parent)) return nullptr;
-		pasteOverOptions = OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool();
+		pasteOverOptions = aegisub::paste_over_policy::NormalizeFields(
+			OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool());
 	}
-	normalize_paste_over_options(pasteOverOptions);
 
-	if (pasteOverOptions[0])  old_line->Comment   = new_line->Comment;
-	if (pasteOverOptions[1])  old_line->Layer     = new_line->Layer;
-	if (pasteOverOptions[2])  old_line->Start     = new_line->Start;
-	if (pasteOverOptions[3])  old_line->End       = new_line->End;
-	if (pasteOverOptions[4])  old_line->Style     = new_line->Style;
-	if (pasteOverOptions[5])  old_line->Actor     = new_line->Actor;
-	if (pasteOverOptions[6])  old_line->Margin[0] = new_line->Margin[0];
-	if (pasteOverOptions[7])  old_line->Margin[1] = new_line->Margin[1];
-	if (pasteOverOptions[8])  old_line->Margin[2] = new_line->Margin[2];
-	if (pasteOverOptions[9])  old_line->Effect    = new_line->Effect;
-	if (pasteOverOptions[10]) old_line->Text      = new_line->Text;
+	using aegisub::paste_over_policy::FieldIndex;
+	if (pasteOverOptions[FieldIndex::Comment])        old_line->Comment   = new_line->Comment;
+	if (pasteOverOptions[FieldIndex::Layer])          old_line->Layer     = new_line->Layer;
+	if (pasteOverOptions[FieldIndex::StartTime])      old_line->Start     = new_line->Start;
+	if (pasteOverOptions[FieldIndex::EndTime])        old_line->End       = new_line->End;
+	if (pasteOverOptions[FieldIndex::Style])          old_line->Style     = new_line->Style;
+	if (pasteOverOptions[FieldIndex::Actor])          old_line->Actor     = new_line->Actor;
+	if (pasteOverOptions[FieldIndex::MarginLeft])     old_line->Margin[0] = new_line->Margin[0];
+	if (pasteOverOptions[FieldIndex::MarginRight])    old_line->Margin[1] = new_line->Margin[1];
+	if (pasteOverOptions[FieldIndex::MarginVertical]) old_line->Margin[2] = new_line->Margin[2];
+	if (pasteOverOptions[FieldIndex::Effect])         old_line->Effect    = new_line->Effect;
+	if (pasteOverOptions[FieldIndex::Text])           old_line->Text      = new_line->Text;
 
 	return old_line;
 }
