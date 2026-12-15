@@ -629,10 +629,14 @@ add_custom_command(
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc"
 )
 
+set(bitmap_manifest "${PROJECT_SOURCE_DIR}/src/bitmaps/manifest.respack")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${bitmap_manifest}")
+file(STRINGS "${bitmap_manifest}" bitmap_inputs REGEX ".+")
+list(TRANSFORM bitmap_inputs PREPEND "${PROJECT_SOURCE_DIR}/src/bitmaps/")
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
     DEPENDS
-        "${PROJECT_SOURCE_DIR}/src/bitmaps/manifest.respack"
+        "${bitmap_manifest}" ${bitmap_inputs}
         "${PROJECT_SOURCE_DIR}/tools/respack.lua"
     COMMAND luajit-minilua ../../tools/respack.lua manifest.respack "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/src/bitmaps
