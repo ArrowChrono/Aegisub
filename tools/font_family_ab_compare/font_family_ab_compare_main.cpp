@@ -686,13 +686,24 @@ int main(int argc, char** argv) {
 
 	auto const compare = CompareCatalogs(legacy, modern);
 
-	fs::path const summary_path = out_dir / "summary.txt";
-	fs::path const diff_path = out_dir / "diff.txt";
-	fs::path const meta_path = out_dir / "meta.txt";
-	fs::path const alias_path = out_dir / "alias-validation.txt";
+	bool const ok = compare.differing == 0 && compare.only_legacy == 0 &&
+		compare.only_modern == 0 && compare.legacy_count == compare.modern_count &&
+		alias_validation.mismatching_probes == 0;
+	auto const write_report = [&out_dir](char const* name, auto write) {
+		auto const path = out_dir / name;
+		std::ofstream report(path, std::ios::binary);
+		if (report) {
+			write(report);
+			report.close();
+			if (report) {
+				return true;
+			}
+		}
+		std::cerr << "font-family-ab-compare: cannot write report: " << path.string() << '\n';
+		return false;
+	};
 
-	{
-		std::ofstream meta(meta_path, std::ios::binary);
+	if (!write_report("meta.txt", [&](std::ostream& meta) {
 		meta << "locale=" << locale << '\n'
 		     << "provider_fingerprint=" << manifest.provider_fingerprint << '\n'
 		     << "os_build_fingerprint=" << manifest.os_build_fingerprint << '\n'
@@ -730,24 +741,11 @@ int main(int argc, char** argv) {
 		     << "phase_f_stringpool_action="
 		     << (save_us >= 0 && save_us < 50'000 ? "close_no_change" : "consider_optimize")
 		     << '\n';
+	})) {
+		return 2;
 	}
 
-	{
-		std::ofstream summary(summary_path, std::ios::binary);
-		bool const ok = compare.differing == 0 && compare.only_legacy == 0 &&
-			compare.only_modern == 0 && compare.legacy_count == compare.modern_count &&
-			alias_validation.mismatching_probes == 0;
-		summary << (ok ? "MATCH\n" : "DIFF\n")
-		        << "legacy_families=" << compare.legacy_count << '\n'
-		        << "modern_families=" << compare.modern_count << '\n'
-		        << "matched=" << compare.matched << '\n'
-		        << "differing=" << compare.differing << '\n'
-		        << "only_legacy=" << compare.only_legacy << '\n'
-		        << "only_modern=" << compare.only_modern << '\n';
-	}
-
-	{
-		std::ofstream aliases(alias_path, std::ios::binary);
+	if (!write_report("alias-validation.txt", [&](std::ostream& aliases) {
 		aliases << "candidates=" << alias_validation.candidate_count << '\n'
 		        << "over_gdi_limit=" << alias_validation.over_gdi_limit << '\n'
 		        << "eligible=" << alias_validation.eligible_candidates() << '\n'
@@ -762,20 +760,32 @@ int main(int argc, char** argv) {
 		else
 			for (auto const& detail : alias_validation.details)
 				aliases << detail << '\n';
+	})) {
+		return 2;
 	}
 
-	{
-		std::ofstream diff(diff_path, std::ios::binary);
+	if (!write_report("diff.txt", [&](std::ostream& diff) {
 		if (compare.diff_lines.empty())
 			diff << "(no structural differences; entity_token absolute values not compared)\n";
 		else
 			for (auto const& line : compare.diff_lines)
 				diff << line << '\n';
+	})) {
+		return 2;
 	}
 
-	bool const ok = compare.differing == 0 && compare.only_legacy == 0 &&
-		compare.only_modern == 0 && compare.legacy_count == compare.modern_count &&
-		alias_validation.mismatching_probes == 0;
+	if (!write_report("summary.txt", [&](std::ostream& summary) {
+		summary << (ok ? "MATCH\n" : "DIFF\n")
+		        << "legacy_families=" << compare.legacy_count << '\n'
+		        << "modern_families=" << compare.modern_count << '\n'
+		        << "matched=" << compare.matched << '\n'
+		        << "differing=" << compare.differing << '\n'
+		        << "only_legacy=" << compare.only_legacy << '\n'
+		        << "only_modern=" << compare.only_modern << '\n';
+	})) {
+		return 2;
+	}
+
 	std::cout << "font-family-ab-compare: "
 	          << (ok ? "MATCH" : "DIFF")
 	          << " matched=" << compare.matched

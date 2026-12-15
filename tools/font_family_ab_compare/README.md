@@ -50,9 +50,9 @@ Exit codes:
 | `alias-validation.txt` | Live four-way GDI check for every Derive-eligible alias |
 | `meta.txt` | Locale, discovery fingerprints, alias counts, timings |
 
-**Authoritative status:** read `build-dir/font-family-ab/summary.txt` (or the
-`--out-dir` you chose) after each run. Do not treat historical family counts as
-a permanent golden master — installed fonts differ by machine and over time.
+Read `summary.txt` in the report directory only after exit 0 or 1. The tool
+writes it last. After exit 2, reports may be incomplete or left over from an
+earlier run. Installed fonts differ by machine and over time.
 
 ## Comparison rules
 
