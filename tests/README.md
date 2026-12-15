@@ -1,7 +1,10 @@
 # Tests
 
 - `tests/` contains the GoogleTest suite built as `gtest-run` and executed by
-  `test-aegisub`.
+  `test-aegisub`. With `WITH_TEST=ON`, missing GTest makes `test-aegisub`
+  and `test-aegisub-all` fail when built. You can still build `test-automation`
+  separately. For CTest, use `-L gtest --no-tests=error` to reject an empty
+  selection.
 - `smoke/` contains native process and integration checks. The available
   targets are conditional on platform and optional backends; graphical checks
   require a usable Windows desktop and are intentionally separate from the

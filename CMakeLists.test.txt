@@ -779,7 +779,12 @@ if(GTEST_FOUND)
         set_tests_properties(font_collector_state PROPERTIES LABELS "gtest")
     endif()
 else()
-    add_custom_target(test-aegisub)
+    add_custom_target(test-aegisub
+        COMMAND "${CMAKE_COMMAND}" -E echo
+            "test-aegisub requires GTest. Install GoogleTest or set GTest_DIR and reconfigure."
+        COMMAND "${CMAKE_COMMAND}" -E false
+        VERBATIM
+    )
 endif()
 # Aggregate target shared with smoke when both options are enabled.
 if(NOT TARGET test-aegisub-all)
