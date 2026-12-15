@@ -31,6 +31,7 @@ local summary_utf8_exact = {class = "info", key = "limit", value = string.rep("Q
 local summary_utf8_over = {class = "info", key = "limit", value = string.rep("Q", 46) .. "中"}
 local summary_escape_exact = {class = "info", key = "limit", value = string.rep("Q", 44) .. string.char(0xFF)}
 local summary_escape_over = {class = "info", key = "limit", value = string.rep("Q", 45) .. string.char(0xFF)}
+local aegisub = {extension = true, set_status_text = print, get_visual_guides = print, progress = {}}
 local total = values["k\0a"] + values["k\0b"] + values["\255"] + values["k\\x00a"]
 assert(tostring_calls == 0)
 return total

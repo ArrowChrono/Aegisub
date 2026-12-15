@@ -610,6 +610,9 @@ json::Object RunControlledCase(ControlledCase kind, fs::path const& fixtures, fs
 			}
 			else if (display) {
 				auto const& locals = initial.frames[0].locals;
+				auto const& members = FindVariable(locals, "aegisub").children;
+				Require(std::ranges::equal(members, std::array{"progress", "get_visual_guides", "set_status_text", "extension"}, {}, &AutomationDebugVariable::name),
+						"Expected available aegisub members before extensions, without an unavailable dialog");
 				auto const& values = FindVariable(locals, "values");
 				CheckNumber(values.children, R"(["k\x00a"])", 1, "NUL table key a");
 				CheckNumber(values.children, R"(["k\x00b"])", 2, "NUL table key b");
