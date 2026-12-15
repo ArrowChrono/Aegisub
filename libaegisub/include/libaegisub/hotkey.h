@@ -74,11 +74,6 @@ private:
 	/// @param object  json::Object holding items for context being parsed.
 	void BuildHotkey(std::string const& context, const json::Object& object);
 
-	/// Write active Hotkey configuration to disk.
-	void Flush();
-
-	void UpdateStrMap();
-
 	/// Announce that the loaded hotkeys have been changed
 	agi::signal::Signal<> HotkeysChanged;
 public:
@@ -122,7 +117,7 @@ public:
 	/// Get the raw command name -> combo map for all registered hotkeys
 	HotkeyMap const& GetHotkeyMap() const { return cmd_map; }
 
-	/// Replace the loaded hotkeys with a new set
+	/// Save the new bindings before replacing the active set and notifying listeners.
 	void SetHotkeyMap(HotkeyMap new_map);
 
 	DEFINE_SIGNAL_ADDERS(HotkeysChanged, AddHotkeyChangeListener)

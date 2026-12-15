@@ -19,6 +19,7 @@
 #include "libaegisub/io.h"
 #include "libaegisub/json.h"
 #include "libaegisub/log.h"
+#include "libaegisub/scope_exit.h"
 
 #include <algorithm>
 #include <tuple>
@@ -26,10 +27,6 @@
 namespace agi { namespace hotkey {
 namespace {
 struct combo_cmp {
-	bool operator()(const Combo *a, const Combo *b) {
-		return a->Str() < b->Str();
-	}
-
 	bool operator()(const Combo *a, std::string const& b) {
 		return a->Str() < b;
 	}
@@ -38,6 +35,16 @@ struct combo_cmp {
 		return a < b->Str();
 	}
 };
+
+std::vector<const Combo *> BuildStrMap(Hotkey::HotkeyMap const& commands) {
+	std::vector<const Combo *> index;
+	index.reserve(commands.size());
+	for (auto const& combo : commands) {
+		index.push_back(&combo.second);
+	}
+	std::ranges::sort(index, {}, &Combo::Str);
+	return index;
+}
 
 struct hotkey_visitor : json::ConstVisitor {
 	std::string const& context;
@@ -92,7 +99,7 @@ Hotkey::Hotkey(fs::path const& file, std::pair<const char *, size_t> default_con
 	auto root = json_util::file(config_file, default_config);
 	for (auto const& hotkey_context : static_cast<json::Object const&>(root))
 		BuildHotkey(hotkey_context.first, hotkey_context.second);
-	UpdateStrMap();
+	str_map = BuildStrMap(cmd_map);
 }
 
 void Hotkey::BuildHotkey(std::string const& context, json::Object const& hotkeys) {
@@ -189,10 +196,11 @@ std::string Hotkey::GetHotkey(std::string const& context, std::string const& com
 	return ret;
 }
 
-void Hotkey::Flush() {
+void Hotkey::SetHotkeyMap(HotkeyMap new_map) {
+	auto new_index = BuildStrMap(new_map);
 	json::Object root;
 
-	for (auto const& combo : str_map) {
+	for (auto const& combo : new_index) {
 		auto const& keys = combo->Str();
 		if (keys.empty()) continue;
 
@@ -207,22 +215,14 @@ void Hotkey::Flush() {
 		fs::Copy(config_file, backup_file);
 
 	io::Save file(config_file);
+	auto cancel = agi::make_scope_exit([&] { file.Cancel(); });
 	JsonWriter::Write(root, file.Get());
-}
+	file.Close();
+	cancel.release();
 
-void Hotkey::UpdateStrMap() {
-	str_map.clear();
-	str_map.reserve(cmd_map.size());
-	for (auto const& combo : cmd_map)
-		str_map.push_back(&combo.second);
-
-	sort(begin(str_map), end(str_map), combo_cmp());
-}
-
-void Hotkey::SetHotkeyMap(HotkeyMap new_map) {
-	cmd_map = std::move(new_map);
-	UpdateStrMap();
-	Flush();
+	// Swapping the maps preserves the Combo pointers held by the new index.
+	cmd_map.swap(new_map);
+	str_map.swap(new_index);
 	HotkeysChanged();
 }
 

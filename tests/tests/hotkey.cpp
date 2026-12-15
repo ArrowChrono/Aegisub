@@ -16,7 +16,9 @@
 
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/scope_exit.h>
 
+#include <filesystem>
 #include <fstream>
 
 using namespace agi::hotkey;
@@ -203,6 +205,50 @@ TEST(lagi_hotkey, set_hotkey_map) {
 	}
 
 	EXPECT_EQ(2, Hotkey("data/hotkey_tmp", "{}").GetHotkeyMap().size());
+}
+
+TEST(lagi_hotkey, failed_replace_preserves_bindings) {
+	namespace fs = std::filesystem;
+	auto const dir = agi::fs::UniquePath("data/hotkeys-%%%%%%%%");
+	ASSERT_TRUE(fs::create_directory(dir));
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code ec;
+		fs::remove_all(dir, ec);
+		EXPECT_FALSE(ec) << ec.message();
+	});
+	auto const path = dir / "hotkeys.json";
+	ASSERT_TRUE(std::ofstream(path, std::ios::binary) << simple_valid_new);
+	Hotkey h(path, "{}");
+	int notifications = 0;
+	h.AddHotkeyChangeListener([&] { ++notifications; });
+	Hotkey::HotkeyMap replacement;
+	insert_combo(replacement, "Other", "cmd3", "X");
+
+#ifdef _WIN32
+	fs::permissions(path, fs::perms::owner_read);
+	auto restore = agi::make_scope_exit([&] {
+		std::error_code ec;
+		fs::permissions(path, fs::perms::owner_write, fs::perm_options::add, ec);
+		EXPECT_FALSE(ec) << ec.message();
+	});
+	auto const& original_path = path;
+#else
+	// POSIX permits replacing read-only files. Block the destination with a directory.
+	fs::create_directory(dir / "blocked");
+	fs::rename(path, dir / "blocked" / "original");
+	fs::rename(dir / "blocked", path);
+	auto const original_path = path / "original";
+#endif
+	EXPECT_THROW(h.SetHotkeyMap(replacement), agi::fs::FileSystemError);
+	EXPECT_EQ(0, notifications);
+	EXPECT_EQ("Q", h.GetHotkey("Other", "cmd3"));
+	EXPECT_EQ("cmd3", h.Scan("Other", "Q", false));
+	EXPECT_TRUE(h.ScanExact("Other", "X").empty());
+	std::ifstream original(original_path, std::ios::binary);
+	ASSERT_TRUE(original);
+	EXPECT_EQ(simple_valid_new, std::string(std::istreambuf_iterator<char>(original), {}));
+	for (auto const& entry : fs::directory_iterator(dir))
+		EXPECT_EQ(path, entry.path());
 }
 
 TEST(lagi_hotkey, combo_stuff) {
