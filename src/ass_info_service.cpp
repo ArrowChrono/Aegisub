@@ -33,9 +33,10 @@ AssInfoInspectResult Inspect(AssInfoInspectRequest const& request) {
 	AssInfoInspectResult result;
 	AssFile file;
 
-	auto const* reader = SubtitleFormat::GetReader(request.subtitle_path, request.encoding);
-
+	AssInfoSnapshot snapshot;
 	try {
+		auto const* reader = SubtitleFormat::GetReader(request.subtitle_path, request.encoding);
+		snapshot.format_name = reader->GetName();
 		reader->ReadFile(
 			&file,
 			request.subtitle_path,
@@ -52,9 +53,7 @@ AssInfoInspectResult Inspect(AssInfoInspectRequest const& request) {
 		return result;
 	}
 
-	AssInfoSnapshot snapshot;
 	snapshot.subtitle_path = request.subtitle_path;
-	snapshot.format_name = reader->GetName();
 	snapshot.title = file.GetScriptInfo("Title");
 	snapshot.script_type = file.GetScriptInfo("ScriptType");
 	snapshot.wrap_style = file.GetScriptInfo("WrapStyle");

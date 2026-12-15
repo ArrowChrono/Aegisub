@@ -113,7 +113,9 @@ public:
 	/// @param[out] target Destination to read lines into
 	/// @param filename File to load
 	/// @param encoding Encoding to use. May be ignored by the reader.
-	virtual void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}) const { }
+	virtual void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}) const {
+		throw UnknownSubtitleFormatError("Subtitle reader not implemented: " + name);
+	}
 
 	/// Synchronous save from a live document. Only a private copy may lose unused extradata.
 	void WriteFileWithCleanExtradata(AssFile const& src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const;
@@ -122,7 +124,9 @@ public:
 	/// @param src Data to write
 	/// @param filename File to write to
 	/// @param forceEncoding Encoding to use or empty string for default
-	virtual void WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding="", std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink = {}) const { }
+	virtual void WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding="", std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink = {}) const {
+		throw UnknownSubtitleFormatError("Subtitle writer not implemented: " + name);
+	}
 
 	/// Export a subtitle file
 	///

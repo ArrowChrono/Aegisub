@@ -183,6 +183,8 @@ typedef struct aegisub_core_owned_string {
 typedef int32_t aegisub_core_status;
 enum {
 	AEGISUB_CORE_STATUS_OK = 0,
+	/* Also returned when the host cannot supply a required choice, such
+	 * as a subtitle frame rate or one of several Matroska tracks. */
 	AEGISUB_CORE_STATUS_CANCELLED = 1,
 	AEGISUB_CORE_STATUS_INVALID_ARGUMENT = 2,
 	AEGISUB_CORE_STATUS_FILE_NOT_FOUND = 3,
@@ -985,7 +987,7 @@ AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_audio_info_g
  * call or before destroying the session if the host needs to keep them.
  * Saving clears dirty state but does not change row text storage. On open
  * failure, when session itself is non-NULL, *session is set to NULL before
- * validation/work starts. */
+ * validation/work starts. An unknown input format returns INVALID_ARGUMENT. */
 AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_subtitle_open(
 	aegisub_core_context *context,
 	aegisub_core_subtitle_open_options const *options,

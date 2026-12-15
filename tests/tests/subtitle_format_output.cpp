@@ -2,6 +2,8 @@
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
+#include "../../src/ass_info_service.h"
+#include "../../src/ass_parse_error.h"
 #include "../../src/ass_style.h"
 #include "../../src/subtitle_format_ebu3264.h"
 #include "../../src/ui_services.h"
@@ -363,6 +365,28 @@ TEST_F(SubtitleOutput, AssExportOmitsOnlyStructuredReferences) {
 	EXPECT_NE(std::string::npos, text.find(",filtered {=42}"));
 	EXPECT_EQ(&line, &file.Events.front());
 	EXPECT_EQ(1u, line.ExtradataIds.get().size());
+}
+
+TEST_F(SubtitleOutput, InspectReportsLookupAndReadFailures) {
+	std::ofstream(dir / "bad.srt") << "invalid\n";
+	std::ofstream(dir / "fps.sub") << "{10}{30}Hello\n";
+	for (auto name : {"unknown.xyz", "missing.sub", "bad.srt", "fps.sub"}) {
+		SCOPED_TRACE(name);
+		auto result = aegisub::ass_info_service::Inspect({.subtitle_path = dir / name, .encoding = "UTF-8"});
+		EXPECT_FALSE(result.snapshot);
+		EXPECT_FALSE(result.error.empty());
+	}
+}
+
+TEST_F(SubtitleOutput, MissingFormatImplementationFailsClosed) {
+	SubtitleFormat format("Incomplete");
+	auto path = dir / "out.fake";
+	EXPECT_THROW(format.ReadFile(&file, path, {}, "UTF-8", {}), UnknownSubtitleFormatError);
+	EXPECT_THROW(format.WriteFile(&file, path, {}), UnknownSubtitleFormatError);
+	EXPECT_FALSE(std::filesystem::exists(path));
+	std::ofstream(path) << "original";
+	EXPECT_THROW(format.ExportFile(&file, path, {}, "UTF-8"), UnknownSubtitleFormatError);
+	EXPECT_EQ("original", Read(path));
 }
 
 TEST_F(SubtitleOutput, InPlaceSaveProtectsEventFields) {

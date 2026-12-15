@@ -1,5 +1,6 @@
 #include "core_api_facade.h"
 #include "options.h"
+#include "subtitle_format.h"
 
 #include <libaegisub/fs.h>
 
@@ -283,6 +284,42 @@ void CheckAudioOpen(aegisub::core_api::Context& context, std::string const& pref
 		|| report.attempts.back().provider_name != "Dummy"
 		|| report.attempts.back().outcome != "opened")
 		throw std::runtime_error("dummy audio provider open report was not stable");
+}
+
+void CheckSubtitleErrors(aegisub::core_api::Context& context) {
+	using namespace aegisub::core_api;
+	std::unique_ptr<SubtitleSession> failed;
+	ScopedFile invalid(MakeTempAssPath().replace_extension("srt"));
+	std::ofstream(invalid.get()) << "invalid\n";
+	auto check = [&](std::filesystem::path const& path, Status expected, char const *encoding = "UTF-8") {
+		RequireStatus(OpenSubtitles(context, {.path = agi::fs::PathToString(path), .encoding = encoding}, failed), expected, "failed subtitle read");
+		if (failed || context.LastError().empty())
+			throw std::runtime_error("failed read published a session or omitted its diagnostic");
+	};
+	check(MakeTempAssPath().replace_extension("unknown"), Status::InvalidArgument);
+	check(MakeTempAssPath(), Status::FileNotFound);
+	check(invalid.get(), Status::InvalidArgument);
+	check(invalid.get(), Status::Error, "invalid-charset");
+
+	// This smoke owns its process registry. Do not replace any real format.
+	struct Incomplete : SubtitleFormat {
+		Incomplete() : SubtitleFormat("Incomplete") {}
+		[[nodiscard]] std::vector<std::string> GetReadWildcards() const override { return {"fake"}; }
+		[[nodiscard]] std::vector<std::string> GetWriteWildcards() const override { return {"fake"}; }
+	};
+	SubtitleFormat::RegisterFormat(std::make_unique<Incomplete>());
+	ScopedFile target(MakeTempAssPath().replace_extension("fake"));
+	check(target.get(), Status::InvalidArgument);
+	ScopedFile source(MakeTempAssPath());
+	WriteSmokeAss(source.get());
+	std::unique_ptr<SubtitleSession> session;
+	RequireStatus(OpenSubtitles(context, {.path = agi::fs::PathToString(source.get()), .encoding = "UTF-8"}, session), Status::Ok, "open for failed save");
+	session->SetRowText(0, "Changed");
+	for (auto const& path : {target.get(), MakeTempAssPath().replace_extension("unknown")}) {
+		RequireStatus(SaveSubtitles(context, *session, {.path = agi::fs::PathToString(path)}), Status::NotSupported, "unsupported writer");
+		if (!session->State().dirty || std::filesystem::exists(path) || context.LastError().empty())
+			throw std::runtime_error("unsupported writer changed session or output, or omitted its diagnostic");
+	}
 }
 
 void CheckHeadlessSubtitleFps(aegisub::core_api::Context& context) {
@@ -888,6 +925,7 @@ int main() {
 		CheckAssExtradata(*context);
 		CheckSubtitleOpen(*context);
 		CheckTextSubtitleOpenWithoutAppOptions(*context);
+		CheckSubtitleErrors(*context);
 
 		aegisub::core_api::ProviderCatalogSnapshot invalid_catalog;
 		RequireStatus(aegisub::core_api::GetProviderCatalog(

@@ -173,6 +173,7 @@ if(GTEST_FOUND)
         src/ass_dialogue.cpp
         src/ass_fixstyle_core.cpp
         src/ass_karaoke.cpp
+        src/ass_info_service.cpp
         src/ass_io_core.cpp
         src/ass_time_projection.cpp
         src/ass_entry.cpp

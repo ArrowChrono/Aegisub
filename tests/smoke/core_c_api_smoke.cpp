@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 extern "C" int aegisub_core_c_header_smoke(void);
@@ -556,6 +557,35 @@ void RequireDummyAudioOpen(aegisub_core_context *context) {
 		"dummy audio null info get");
 	aegisub_core_audio_destroy(session);
 	RequireProviderOpenReport(context, AEGISUB_CORE_PROVIDER_AUDIO, "Dummy", "dummy audio provider open report");
+}
+
+void RequireSubtitleReadFailures(aegisub_core_context *context) {
+	ScopedFile source(MakeTempAssPath().replace_extension("sub"));
+	auto check = [&](std::filesystem::path const& file, aegisub_core_status expected, std::string_view encoding = "UTF-8") {
+		auto path = PathToUtf8(file);
+		aegisub_core_subtitle_open_options options{};
+		options.abi_version = AEGISUB_CORE_ABI_VERSION;
+		options.path = {.data = path.data(), .size = path.size()};
+		options.encoding = {.data = encoding.data(), .size = encoding.size()};
+		aegisub_core_subtitle_session *session = nullptr;
+		RequireStatus(aegisub_core_subtitle_open(context, &options, &session), expected, "failed subtitle open");
+		if (session || TakeString(aegisub_core_context_last_error(context)).empty())
+			throw std::runtime_error("failed open published a session or omitted its diagnostic");
+	};
+	check(MakeTempAssPath().replace_extension("unknown"), AEGISUB_CORE_STATUS_INVALID_ARGUMENT);
+	check(MakeTempAssPath(), AEGISUB_CORE_STATUS_FILE_NOT_FOUND);
+	ScopedFile bad(MakeTempAssPath().replace_extension("srt"));
+	std::ofstream(bad.get()) << "invalid\n";
+	check(bad.get(), AEGISUB_CORE_STATUS_INVALID_ARGUMENT);
+	check(bad.get(), AEGISUB_CORE_STATUS_ERROR, "invalid-charset");
+	std::ofstream(source.get()) << "{10}{30}Hello\n";
+	check(source.get(), AEGISUB_CORE_STATUS_CANCELLED);
+	std::ofstream(source.get()) << "{1}{1}25\n{10}{30}Hello\n";
+	auto *session = OpenSubtitleForSmoke(context, source.get(), "MicroDVD with FPS");
+	if (!TakeString(aegisub_core_context_last_error(context)).empty())
+		throw std::runtime_error("successful MicroDVD open retained a diagnostic");
+	RequireTexts(session, {"Hello"}, "MicroDVD with FPS");
+	aegisub_core_subtitle_destroy(session);
 }
 
 void RequireSubtitleOpen(aegisub_core_context *context) {
@@ -1561,6 +1591,30 @@ void RequireSubtitleOpen(aegisub_core_context *context) {
 		|| state.dirty != 1)
 		throw std::runtime_error("subtitle same paste-over changed state");
 
+	for (auto extension : {"sub", "encore.txt", "transtation.txt", "unknown", "mkv"}) {
+		ScopedFile output(MakeTempAssPath().replace_extension(extension));
+		auto path_text = PathToUtf8(output.get());
+		aegisub_core_subtitle_save_options target{};
+		target.abi_version = AEGISUB_CORE_ABI_VERSION;
+		target.path = {.data = path_text.data(), .size = path_text.size()};
+		auto expected = output.get().extension() == ".unknown" || output.get().extension() == ".mkv"
+			? AEGISUB_CORE_STATUS_NOT_SUPPORTED : AEGISUB_CORE_STATUS_CANCELLED;
+		for (bool existing : {false, true}) {
+			if (existing) std::ofstream(output.get()) << "original";
+			RequireStatus(aegisub_core_subtitle_save(context, session, &target), expected, "unsupported or cancelled save");
+			if (TakeString(aegisub_core_context_last_error(context)).empty())
+				throw std::runtime_error("failed save omitted its diagnostic");
+			RequireStatus(aegisub_core_subtitle_state_get(session, &state), AEGISUB_CORE_STATUS_OK, "failed save state");
+			if (!state.dirty || std::filesystem::exists(output.get()) != existing)
+				throw std::runtime_error("failed save changed dirty state or destination");
+			if (existing) {
+				std::ifstream input(output.get(), std::ios::binary);
+				if (std::string(std::istreambuf_iterator<char>(input), {}) != "original")
+					throw std::runtime_error("failed save overwrote destination");
+			}
+		}
+	}
+
 	ScopedFile saved_path(MakeTempAssPath());
 	auto saved_path_text = PathToUtf8(saved_path.get());
 	aegisub_core_subtitle_save_options save_options{};
@@ -2342,6 +2396,7 @@ int main() {
 		RequireStructSizeEvolution(context);
 		RequireDummyVideoOpen(context);
 		RequireDummyAudioOpen(context);
+		RequireSubtitleReadFailures(context);
 		RequireSubtitleOpen(context);
 		RequireSubtitleEditorBlockOperations(context);
 
