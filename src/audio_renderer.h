@@ -112,7 +112,7 @@ private:
 
 	/// Return an invalid bitmap while analysis is pending. A ready bitmap can
 	/// be drawn even when it does not fit in the cache.
-	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style);
+	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing = false);
 	void ResetPaintState();
 
 public:
@@ -187,7 +187,10 @@ public:
 	void SetAudioProvider(agi::AudioProvider *provider);
 	void SetAnalysisSession(AudioAnalysisSession *session);
 	void SetAnalysisViewport(int first, int count);
-	[[nodiscard]] int FirstUncachedColumn(int first, int count, AudioRenderingStyle style) const;
+	[[nodiscard]] bool HasBitmap(int index, AudioRenderingStyle style) const;
+	/// Populate an already analyzed tile before moving the visible timeline.
+	[[nodiscard]] bool PrepareBitmap(int index, AudioRenderingStyle style);
+	[[nodiscard]] bool HasPendingBitmaps() const { return !pending_bitmaps.empty(); }
 	bool ConsumePending(int first) { return pending_bitmaps.erase(first / cache_bitmap_width) != 0; }
 	bool PinFirstBitmap(int first);
 	void ReleaseFirstBitmap();

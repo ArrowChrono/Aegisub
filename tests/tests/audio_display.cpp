@@ -1909,7 +1909,7 @@ TEST(lagi_audio_display, session_skips_cached_bitmaps_but_can_revisit_them_after
 	AudioAnalysisSession session(provider, 1);
 	session.SetBudget(1);
 	AudioAnalysisRequest view{.first = 32, .count = 64, .pixel_ms = 20, .spectrum = true};
-	auto const serial = session.Submit(view, events.Callback(), 64);
+	auto const serial = session.Submit(view, events.Callback(), {true, false});
 	ASSERT_TRUE(events.Wait(32));
 	ASSERT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
 	EXPECT_EQ(32U, session.Snapshot().transforms);
@@ -1922,6 +1922,22 @@ TEST(lagi_audio_display, session_skips_cached_bitmaps_but_can_revisit_them_after
 	session.Presented(serial, 32);
 	ASSERT_TRUE(events.Wait(96));
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
+}
+
+TEST(lagi_audio_display, session_skips_resident_islands_and_reopens_a_restyled_tile) {
+	RecoverableReadProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.first = 32, .count = 128, .pixel_ms = 20, .spectrum = true};
+	session.Submit(view, events.Callback(), {false, true, false, true});
+	ASSERT_TRUE(events.Wait(64));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(96, 32).status);
+	EXPECT_EQ(64u, session.Snapshot().transforms);
+	EXPECT_EQ(AudioAnalysisStatus::Pending, session.TryAcquire(64, 32).status);
+	ASSERT_TRUE(events.Wait(96));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
+	EXPECT_EQ(96u, session.Snapshot().transforms);
 }
 
 TEST(lagi_audio_display, session_revisits_evicted_columns_after_a_mid_read_budget_cut) {

@@ -258,6 +258,7 @@ struct AudioAnalysisSession::Impl {
 	int64_t decoded;
 	std::optional<Layout> current;
 	int cursor = 0;
+	std::vector<bool> cached;
 	uint64_t batch = 1;
 	int awaiting_presentation = -1;
 	bool stream_bitmaps = false;
@@ -507,9 +508,11 @@ struct AudioAnalysisSession::Impl {
 		auto const plan = *current;
 		auto const& v = plan.view;
 		auto const end = std::min(v.first + v.count, plan.end);
-		int first = cursor;
 		int neighbor = 0;
 		while (serial == id) {
+			while (cursor < end && !cached.empty() && cached[cursor / width - v.first / width])
+				cursor = std::min(end, cursor + width - cursor % width);
+			int first = cursor;
 			bool const prefetch = cursor >= end;
 			int limit = end;
 			if (prefetch) {
@@ -571,7 +574,6 @@ struct AudioAnalysisSession::Impl {
 			if (notify) notify(id, first, count);
 			if (yield) return;
 			lock.lock();
-			first += count;
 		}
 	}
 };
@@ -580,7 +582,7 @@ AudioAnalysisSession::AudioAnalysisSession(agi::AudioProvider& provider, uint64_
 AudioAnalysisSession::~AudioAnalysisSession() { Stop(); }
 uint64_t AudioAnalysisSession::Epoch() const { return impl->epoch; }
 
-uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, int first_needed) {
+uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, std::vector<bool> cached) {
 	auto& s = *impl;
 	std::scoped_lock lock(s.mutex);
 	if (s.stopped) throw std::logic_error("Audio source already stopped");
@@ -588,6 +590,8 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, in
 	auto const samples = s.provider.GetNumSamples();
 	if (rate <= 0 || samples < 0 || view.first < 0 || view.count <= 0 || view.first > std::numeric_limits<int>::max() - width - view.count || !(view.pixel_ms > 0) || !std::isfinite(view.pixel_ms) || view.zoom_factor < 0 || view.size < 4 || view.size > 11 || view.distance > view.size)
 		throw std::invalid_argument("Invalid audio analysis geometry");
+	if (!cached.empty() && cached.size() != static_cast<size_t>((view.first % width + view.count + width - 1) / width))
+		throw std::invalid_argument("Invalid audio bitmap coverage");
 	if (view.zoom_factor && view.pixel_ms != 2000.0 / view.zoom_factor)
 		throw std::invalid_argument("Inconsistent audio column width and zoom factor");
 	if (!view.spectrum) {
@@ -597,7 +601,7 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, in
 	auto const input = ResolveSpectrumInput(s.provider.GetChannels(), view.format, view.mix);
 	if (input.channels <= 0) throw std::invalid_argument("Invalid audio channel count");
 	view.mix = input.mix_mode;
-	if (s.current && s.current->view == view && s.errors.empty()) {
+	if (s.current && s.current->view == view && s.cached == cached && s.errors.empty()) {
 		s.ready = std::move(ready);
 		++s.stats.coalesced;
 		return s.serial;
@@ -615,7 +619,8 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, in
 	s.awaiting_presentation = -1;
 	// Keep the entire viewport addressable. If a cached bitmap is evicted or
 	// restyled before paint, TryAcquire rewinds this cursor on demand.
-	s.cursor = std::clamp(first_needed, view.first, view.first + view.count);
+	s.cursor = view.first;
+	s.cached = std::move(cached);
 	s.waiting_for = 0;
 	s.errors.clear();
 	++s.serial;
@@ -733,7 +738,9 @@ AudioAnalysisBlock AudioAnalysisSession::TryAcquire(int first, int count, bool c
 		auto entry = s.entries.find(plan.For(first + x));
 		if (entry == s.entries.end()) {
 			result.status = AudioAnalysisStatus::Pending;
-			if (consume && first < s.cursor && first >= plan.view.first && first < plan.view.first + plan.view.count) {
+			if (consume && first >= plan.view.first && first < plan.view.first + plan.view.count) {
+				if (!s.cached.empty()) s.cached[first / width - plan.view.first / width] = false;
+				if (first >= s.cursor) return result;
 				// An earlier completion may already have been evicted. Remember
 				// the gap even when Presented() owns the next worker wakeup.
 				s.cursor = first;

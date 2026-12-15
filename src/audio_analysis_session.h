@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace agi {
 class AudioProvider;
@@ -68,8 +69,9 @@ class AudioAnalysisSession {
 	AudioAnalysisSession(agi::AudioProvider& provider, uint64_t epoch);
 	~AudioAnalysisSession();
 	[[nodiscard]] uint64_t Epoch() const;
-	/// Start at the first missing bitmap. TryAcquire can still request earlier columns in the view.
-	uint64_t Submit(AudioAnalysisRequest view, Ready ready, int first_needed = 0);
+	/// Each true bit skips a resident bitmap, starting with the one containing view.first.
+	/// TryAcquire can request it again after eviction or a style change.
+	uint64_t Submit(AudioAnalysisRequest view, Ready ready, std::vector<bool> cached = {});
 	void UpdateDecoded(uint64_t epoch, int64_t frames);
 	void SetBudget(size_t bytes);
 	/// A budget cut can make one bitmap in a coalesced ready range block further work.

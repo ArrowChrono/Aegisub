@@ -375,8 +375,12 @@ TEST_F(SpectrumRendererTest, pending_analysis_never_populates_a_bitmap_or_reads_
 	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
 	EXPECT_EQ(0, cold);
 	auto const reads = source.reads.load();
-	EXPECT_GT(paint(AudioStyle_Normal), 0);
+	// A selection can split a tile. A late hit in the second style must not
+	// cancel the repaint still owed to the first style.
 	EXPECT_GT(paint(AudioStyle_Selected), 0);
+	EXPECT_TRUE(renderer.ConsumePending(0));
+	EXPECT_GT(paint(AudioStyle_Normal), 0);
+	EXPECT_FALSE(renderer.ConsumePending(0));
 	EXPECT_EQ(reads, source.reads.load());
 	EXPECT_EQ(0, source.ui_reads.load());
 }

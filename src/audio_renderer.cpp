@@ -248,12 +248,12 @@ void AudioRenderer::SetAnalysisViewport(int first, int count) {
 	pending_bitmaps.erase(pending_bitmaps.upper_bound((first + count - 1) / cache_bitmap_width), pending_bitmaps.end());
 }
 
-int AudioRenderer::FirstUncachedColumn(int first, int count, AudioRenderingStyle style) const {
-	auto const end = first + count;
-	while (first < end && bitmaps->Contains({.pixel_ms = pixel_ms, .index = first / cache_bitmap_width}, style)) {
-		first += std::min(cache_bitmap_width - (first % cache_bitmap_width), end - first);
-	}
-	return first;
+bool AudioRenderer::HasBitmap(int index, AudioRenderingStyle style) const {
+	return bitmaps->Contains({.pixel_ms = pixel_ms, .index = index}, style);
+}
+
+bool AudioRenderer::PrepareBitmap(int index, AudioRenderingStyle style) {
+	return GetCachedBitmap(index, index, style, true).IsOk() && HasBitmap(index, style);
 }
 
 bool AudioRenderer::PinFirstBitmap(int first) {
@@ -270,7 +270,7 @@ void AudioRenderer::ReleaseFirstBitmap() {
 	pinned = {};
 }
 
-wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle style) {
+wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing) {
 	assert(provider);
 	assert(renderer);
 
@@ -283,13 +283,16 @@ wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle sty
 	int const first = i * cache_bitmap_width;
 	AudioAnalysisBlock block;
 	if (analysis) {
-		block = first == pinned_first ? pinned : analysis->TryAcquire(first, cache_bitmap_width);
+		block = first == pinned_first ? pinned : analysis->TryAcquire(first, cache_bitmap_width, !preparing);
+		// Leave failures and missing-block bookkeeping to the actual paint.
+		if (preparing && block.status != AudioAnalysisStatus::Ready) return {};
 		if (block.error) std::rethrow_exception(block.error);
 		if (block.status != AudioAnalysisStatus::Ready) {
 			pending_bitmaps.insert(i);
 			return {};
 		}
-		pending_bitmaps.erase(i);
+		// Only the completion callback can retire a pending repaint. Another
+		// style in this tile may still be blank even if this segment is ready.
 	}
 
 	++bitmap_cache_misses;

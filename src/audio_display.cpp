@@ -406,7 +406,7 @@ public:
 		}
 		else if (event.LeftIsDown())
 		{
-			display->ScrollPixelToLeft(pixel_left - event.GetPosition().x + drag_lastpos.x);
+			display->ScrollBy(drag_lastpos.x - event.GetPosition().x);
 
 			drag_lastpos = event.GetPosition();
 			dragging = true;
@@ -651,12 +651,12 @@ AudioDisplay::~AudioDisplay()
 
 void AudioDisplay::ScrollBy(int pixel_amount)
 {
-	ScrollPixelToLeft(scroll_left + pixel_amount);
+	ScrollPixelToLeft(scroll_target + pixel_amount);
 }
 
 void AudioDisplay::ScrollBy(int pixel_amount, int mouse_x)
 {
-	ScrollPixelToLeft(scroll_left + pixel_amount);
+	ScrollPixelToLeft(scroll_target + pixel_amount);
 	UpdateTrackCursorFromMouse(mouse_x);
 }
 
@@ -666,19 +666,32 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 	const wxSize client_size = GetClientSize();
 	const int client_width = client_size.GetWidth();
 
-	if (pixel_position + client_width >= pixel_audio_width)
-		pixel_position = pixel_audio_width - client_width;
-	if (pixel_position < 0)
-		pixel_position = 0;
+	const int previous = scroll_target;
+	scroll_target = std::clamp(pixel_position, 0, std::max(0, pixel_audio_width - client_width));
+	const int delta = scroll_target - previous;
+	if (delta) request.direction = delta < 0 ? -1 : 1;
+	const auto serial = analysis_serial;
+	const bool defer = analysis && request.spectrum && request.pixel_ms == ms_per_pixel &&
+		scroll_target != scroll_left && !reveal && IsShownOnScreen() &&
+		provider->GetDecodedSamples() == provider->GetNumSamples();
+	RequestAnalysis();
+	// Keep the old timeline, markers and hit testing together until the new
+	// spectrum is drawable. A coalesced, already completed view won't notify again.
+	bool scrolled = false;
+	if (!defer || last_missing_bitmap < 0 || (serial == analysis_serial && previous == scroll_left))
+		scrolled = PresentScroll();
+	trace.SetDetails(std::abs(delta), scrolled ? 1 : 0);
+}
 
+bool AudioDisplay::PresentScroll()
+{
+	const int client_width = GetClientSize().GetWidth();
 	const int old_scroll_left = scroll_left;
-	scroll_left = pixel_position;
+	scroll_left = scroll_target;
 	scrollbar->SetPosition(scroll_left);
 	timeline->SetPosition(scroll_left);
 
 	const int scroll_delta = scroll_left - old_scroll_left;
-	if (scroll_delta) request.direction = scroll_delta < 0 ? -1 : 1;
-	RequestAnalysis();
 	visible_marker_rects_precise = UpdateVisibleMarkerRectsForScroll(old_scroll_left, scroll_delta, client_width);
 
 	const wxRect audio_bounds(0, audio_top, client_width, audio_height);
@@ -687,7 +700,8 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 		&& audio_bounds.GetHeight() > 0
 		&& scroll_delta > -audio_bounds.GetWidth()
 		&& scroll_delta < audio_bounds.GetWidth()
-		&& track_cursor_label.empty();
+		&& track_cursor_label.empty()
+		&& !audio_renderer->HasPendingBitmaps();
 	if (used_scroll_window)
 	{
 		ScrollWindow(-scroll_delta, 0, &audio_bounds);
@@ -702,10 +716,7 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 	{
 		Refresh();
 	}
-
-	trace.SetDetails(
-		scroll_delta >= 0 ? scroll_delta : -scroll_delta,
-		used_scroll_window ? 1 : 0);
+	return used_scroll_window;
 }
 
 void AudioDisplay::ScrollToTime(int time_ms)
@@ -723,7 +734,7 @@ void AudioDisplay::ScrollTimeRangeInView(const TimeRange &range)
 
 	// Remove 5 % from each side of the client area.
 	int leftadjust = client_width / 20;
-	int client_left = scroll_left + leftadjust;
+	int client_left = scroll_target + leftadjust;
 	client_width = client_width * 9 / 10;
 
 	// Is everything already in view?
@@ -768,7 +779,7 @@ void AudioDisplay::SetZoomLevel(int new_zoom_level)
 
 	int client_width = GetClientSize().GetWidth();
 	double cursor_pos = track_cursor_pos >= 0 ? track_cursor_pos - scroll_left : client_width / 2.0;
-	double cursor_time = (scroll_left + cursor_pos) * ms_per_pixel;
+	double cursor_time = (scroll_target + cursor_pos) * ms_per_pixel;
 
 	ms_per_pixel = new_ms_per_pixel;
 	pixel_audio_width = provider ? static_cast<int>(std::clamp<size_t>(GetAudioDisplayBlockCount(
@@ -859,6 +870,7 @@ void AudioDisplay::ReloadRenderingSettings()
 	scrollbar->SetColourScheme(colour_scheme_name);
 	timeline->SetColourScheme(colour_scheme_name);
 	RequestAnalysis();
+	if (scroll_target != scroll_left) PresentScroll();
 
 	Refresh();
 }
@@ -884,22 +896,46 @@ void AudioDisplay::UpdateAnalysisBudget() {
 	audio_renderer->SetCacheMaxSize(static_cast<size_t>(mib) * 1024 * 1024);
 }
 
+namespace {
+// Clip in absolute pixels so cache hints, staging and painting agree on the
+// styles needed by a tile straddling a selection or a viewport edge.
+template<class F>
+void ForEachAudioStyle(std::vector<std::pair<int, int>> const& ranges, double pixel_ms, int first, int end, F visit) {
+	auto it = std::upper_bound(ranges.begin(), ranges.end(), first,
+		[pixel_ms](int x, auto const& range) { return x < static_cast<int>(range.first / pixel_ms); });
+	if (it != ranges.begin()) --it;
+	while (it != ranges.end() && first < end) {
+		auto const style = static_cast<AudioRenderingStyle>(it->second);
+		int const next = ++it == ranges.end() ? end : std::min(end, static_cast<int>(it->first / pixel_ms));
+		if (first < next) visit(first, next, style);
+		first = next;
+	}
+}
+}
+
 void AudioDisplay::RequestAnalysis() {
+	last_missing_bitmap = -1;
 	if (!analysis || !analysis_ready || !provider || ms_per_pixel <= 0) return;
 	int const visible = GetClientSize().GetWidth();
 	if (visible <= 0) return;
 	constexpr int width = AudioRenderer::cache_bitmap_width;
-	request.first = scroll_left - scroll_left % width;
-	auto const end = static_cast<int64_t>(scroll_left) + visible + width - 1;
+	request.first = scroll_target - scroll_target % width;
+	auto const end = static_cast<int64_t>(scroll_target) + visible + width - 1;
 	request.count = static_cast<int>(std::min<int64_t>(pixel_audio_width, end - end % width) - request.first);
 	if (request.count <= 0) return;
 	audio_renderer->SetAnalysisViewport(request.first, request.count);
-	// A tile crossing a style boundary can need several bitmaps. Only skip
-	// analysis when one style covers the view and no first-frame pin is due.
-	int first_needed = request.first;
-	if (request.pixel_ms != ms_per_pixel && style_ranges.size() == 1 && !reveal && IsShownOnScreen()) {
-		auto const style = static_cast<AudioRenderingStyle>(style_ranges.front().second);
-		first_needed = audio_renderer->FirstUncachedColumn(request.first, request.count, style);
+	std::vector<bool> cached;
+	if (!style_ranges.empty() && !reveal && IsShownOnScreen()) {
+		cached.assign((request.count + width - 1) / width, true);
+		ForEachAudioStyle(style_ranges, ms_per_pixel, scroll_target, std::min(pixel_audio_width, scroll_target + visible),
+			[&](int first, int last, AudioRenderingStyle style) {
+				for (int i = first / width; i <= (last - 1) / width; ++i) {
+					if (!audio_renderer->HasBitmap(i, style)) {
+						cached[i - request.first / width] = false;
+						last_missing_bitmap = i;
+					}
+				}
+			});
 	}
 	request.pixel_ms = ms_per_pixel;
 	request.zoom_factor = GetZoomLevelFactor(zoom_level);
@@ -932,13 +968,32 @@ void AudioDisplay::RequestAnalysis() {
 				if (auto callback = weak.lock()) (*callback)(serial, begin, length);
 		});
 	};
-	analysis_serial = analysis->Submit(request, std::move(ready), first_needed);
+	analysis_serial = analysis->Submit(request, std::move(ready), std::move(cached));
 }
 
 void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 	if (serial != analysis_serial || !analysis) return;
 	auto const pending = analysis->PendingPresentation(serial, first, count);
 	auto const end = first + count;
+	if (scroll_target != scroll_left) {
+		constexpr int width = AudioRenderer::cache_bitmap_width;
+		bool ready = true;
+		ForEachAudioStyle(style_ranges, ms_per_pixel, std::max(first, scroll_target),
+			std::min(end, scroll_target + GetClientSize().GetWidth()), [&](int begin, int last, AudioRenderingStyle style) {
+				for (int i = begin / width; ready && i <= (last - 1) / width; ++i)
+					ready = audio_renderer->PrepareBitmap(i, style);
+			});
+		// A tiny budget or a failed read must still allow progressive painting.
+		if (!ready || (end - 1) / width >= last_missing_bitmap) {
+			PresentScroll();
+			if (track_cursor_pos >= 0) UpdateTrackCursorFromCurrentMouse();
+		}
+		if (pending) {
+			if (!ready) Update();
+			if (analysis && serial == analysis_serial) analysis->Presented(serial, *pending);
+		}
+		return;
+	}
 	int dirty_start = -1;
 	auto flush = [&](int right) {
 		if (dirty_start < 0) return;
@@ -1051,7 +1106,7 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 					std::max(0, TimeFromRelativeX(updrect.x - foot_size)),
 					std::max(0, TimeFromRelativeX(updrect.x + updrect.width + foot_size)));
 
-				PaintAudio(dc, updtime, updrect);
+				PaintAudio(dc, updrect);
 				PaintMarkers(dc, updtime);
 				PaintLabels(dc, updtime);
 			}
@@ -1116,34 +1171,15 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 	}
 }
 
-void AudioDisplay::PaintAudio(wxDC &dc, const TimeRange updtime, const wxRect updrect)
+void AudioDisplay::PaintAudio(wxDC &dc, const wxRect updrect)
 {
 	perf_trace::AudioUiDurationScope trace("audio_display.paint_audio");
-	auto pt = std::upper_bound(
-		begin(style_ranges),
-		end(style_ranges),
-		updtime.begin(),
-		[](int time, auto const& range) { return time < range.first; });
-	if (pt != begin(style_ranges))
-		--pt;
-	auto pe = end(style_ranges);
-
 	int rendered_segment_count = 0;
-	while (pt != pe && pt->first < updtime.end())
-	{
-		const auto range_style = static_cast<AudioRenderingStyle>(pt->second);
-		const int range_x1 = std::max(updrect.x, RelativeXFromTime(pt->first));
-		int range_x2 = updrect.x + updrect.width;
-		if (++pt != pe)
-			range_x2 = std::min(range_x2, RelativeXFromTime(pt->first));
-
-		if (range_x2 > range_x1) {
+	ForEachAudioStyle(style_ranges, ms_per_pixel, scroll_left + updrect.x, scroll_left + updrect.x + updrect.width,
+		[&](int first, int end, AudioRenderingStyle style) {
 			++rendered_segment_count;
-			audio_renderer->Render(dc, wxPoint(range_x1, audio_top),
-				range_x1 + scroll_left, range_x2 - range_x1, range_style);
-		}
-	}
-
+			audio_renderer->Render(dc, wxPoint(first - scroll_left, audio_top), first, end - first, style);
+		});
 	trace.SetDetails(updrect.width, rendered_segment_count);
 }
 
@@ -1812,7 +1848,9 @@ void AudioDisplay::OnSize(wxSizeEvent &)
 	audio_renderer->SetHeight(audio_height);
 
 	audio_top = timeline->GetHeight();
+	scroll_target = std::min(scroll_target, std::max(0, pixel_audio_width - size.x));
 	RequestAnalysis();
+	if (scroll_target != scroll_left) PresentScroll();
 	visible_marker_rects_precise = CaptureVisibleMarkerRects(visible_marker_rects);
 
 	Refresh();
@@ -1835,6 +1873,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 	load_timer.Stop();
 	audio_load_progress = 0.0;
 	analysis_ready.reset();
+	scroll_target = scroll_left;
 	if (analysis) analysis->Detach();
 	this->provider = provider;
 	analysis = provider ? context->GetCore().project->AudioAnalysis() : nullptr;

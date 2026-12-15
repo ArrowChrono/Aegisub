@@ -78,6 +78,8 @@ class AudioDisplay: public wxWindow {
 	std::shared_ptr<AudioAnalysisSession::Ready> analysis_ready;
 	std::function<void()> reveal;
 	void RequestAnalysis();
+	bool PresentScroll();
+	int last_missing_bitmap = -1;
 	void UpdateAnalysisBudget();
 	void OnAnalysisReady(uint64_t serial, int first, int count);
 
@@ -121,6 +123,8 @@ class AudioDisplay: public wxWindow {
 
 	/// Leftmost pixel in the virtual audio image being displayed
 	int scroll_left = 0;
+	/// Wheel and drag deltas accumulate here while the current frame stays interactive.
+	int scroll_target = 0;
 
 	/// Total width of the audio in pixels
 	int pixel_audio_width = 0;
@@ -174,9 +178,8 @@ class AudioDisplay: public wxWindow {
 
 	/// Paint the audio data for a time range
 	/// @param dc DC to paint to
-	/// @param updtime Time range to repaint
 	/// @param updrect Pixel range to repaint
-	void PaintAudio(wxDC &dc, TimeRange updtime, wxRect updrect);
+	void PaintAudio(wxDC &dc, wxRect updrect);
 
 	/// Paint the markers in a time range
 	/// @param dc DC to paint to
