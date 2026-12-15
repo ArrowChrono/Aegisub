@@ -353,13 +353,13 @@ struct ChunkTrackingMonoProvider final : agi::AudioProvider {
 	mutable std::atomic<int> fill_calls { 0 };
 	mutable std::atomic<int64_t> max_frames_requested { 0 };
 
-	ChunkTrackingMonoProvider() {
+	explicit ChunkTrackingMonoProvider(bool floating = false) {
 		channels = 1;
 		sample_rate = 96000;
 		num_samples = int64_t { 32 } * 2 * sample_rate;
 		decoded_samples = num_samples;
-		bytes_per_sample = sizeof(int16_t);
-		float_samples = false;
+		bytes_per_sample = floating ? sizeof(float) : sizeof(int16_t);
+		float_samples = floating;
 	}
 
 	void FillBuffer(void *buf, int64_t, int64_t count) const override {
@@ -368,7 +368,12 @@ struct ChunkTrackingMonoProvider final : agi::AudioProvider {
 		while (observed < count
 			&& !max_frames_requested.compare_exchange_weak(observed, count)) {
 		}
-		std::fill_n(static_cast<int16_t *>(buf), static_cast<size_t>(count), int16_t { 1234 });
+		if (float_samples) {
+			std::fill_n(static_cast<float *>(buf), static_cast<size_t>(count), 1234.F / 32768.F);
+		}
+		else {
+			std::fill_n(static_cast<int16_t *>(buf), static_cast<size_t>(count), int16_t { 1234 });
+		}
 	}
 };
 
@@ -424,6 +429,7 @@ struct SequencedBlockingMonoProvider final : agi::AudioProvider {
 	mutable std::mutex mutex;
 	mutable std::condition_variable condition;
 	mutable std::vector<int64_t> starts;
+	mutable std::vector<int64_t> ends;
 	mutable size_t released_calls = 0;
 	mutable bool released_all = false;
 
@@ -441,6 +447,7 @@ struct SequencedBlockingMonoProvider final : agi::AudioProvider {
 		{
 			std::unique_lock<std::mutex> lock(mutex);
 			starts.push_back(start);
+			ends.push_back(start + count);
 			call_number = starts.size();
 			condition.notify_all();
 			condition.wait(lock, [&] {
@@ -468,6 +475,17 @@ struct SequencedBlockingMonoProvider final : agi::AudioProvider {
 	std::vector<int64_t> ReadStarts() const {
 		std::scoped_lock lock(mutex);
 		return starts;
+	}
+
+	void ExpectContiguousReads(size_t first, size_t count, int64_t begin, int64_t end) const {
+		std::scoped_lock lock(mutex);
+		for (size_t i = first; i < first + count; ++i) {
+			EXPECT_EQ(begin, starts.at(i)) << i;
+			EXPECT_GT(ends[i], starts[i]);
+			EXPECT_LE(ends[i] - starts[i], 4096);
+			begin = ends[i];
+		}
+		EXPECT_EQ(end, begin);
 	}
 
 	void ReleaseThrough(size_t count) const {
@@ -1783,7 +1801,8 @@ TEST(lagi_audio_display, session_retains_the_same_inflight_frame_on_viewport_cha
 	EXPECT_EQ(0, old_view.columns);
 	EXPECT_EQ(serial, current.serial);
 	EXPECT_EQ(4u, session.Snapshot().transforms);
-	EXPECT_EQ(4, provider.fill_calls.load());
+	// One in-flight window, then one batch for the three new windows.
+	EXPECT_EQ(2, provider.fill_calls.load());
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 4).status);
 }
 
@@ -1983,7 +2002,8 @@ TEST(lagi_audio_display, session_releases_inflight_bitmap_when_paint_rewinds_aft
 		AudioAnalysisSession session(provider, 1);
 		// At 96 kHz each 10 ms segment fits in one window.
 		// Pause halfway through the second bitmap, before it can be presented.
-		auto const reads = 48U * windows;
+		// The first tile takes 8 or 16 batches including the padded head.
+		auto const reads = 12U * windows;
 		provider.ReleaseThrough(reads);
 		auto const serial = session.Submit({.count = 64, .pixel_ms = 10.0 * windows, .spectrum = true}, events.Callback());
 		bool const started = provider.WaitForCalls(reads + 1);
@@ -2007,9 +2027,11 @@ TEST(lagi_audio_display, session_prefetch_promotes_only_the_neighboring_centers)
 	AnalysisEvents first, next;
 	AudioAnalysisSession session(provider, 1);
 	AudioAnalysisRequest view{.count = 32, .pixel_ms = 10, .spectrum = true, .prefetch = true};
-	provider.ReleaseThrough(33);
+	// Eight visible batches and one prefetched batch cover four neighbors.
+	// Switch views while the fifth neighbor is waiting for the next batch.
+	provider.ReleaseThrough(9);
 	session.Submit(view, first.Callback());
-	bool const promoted = provider.WaitForCalls(34);
+	bool const promoted = provider.WaitForCalls(10);
 	view.first = 32;
 	view.prefetch = false;
 	session.Submit(view, next.Callback());
@@ -2017,14 +2039,13 @@ TEST(lagi_audio_display, session_prefetch_promotes_only_the_neighboring_centers)
 	ASSERT_TRUE(promoted);
 	ASSERT_TRUE(next.Wait(32));
 	EXPECT_EQ(32, first.columns);
-	auto const starts = provider.ReadStarts();
-	ASSERT_EQ(64u, starts.size());
-	// A 960-frame advance reuses the 64 overlapping frames, including on promotion.
-	EXPECT_EQ(0, starts[0]);
-	for (int i = 1; i < 64; ++i) EXPECT_EQ(i * 960, starts[i]);
+	ASSERT_EQ(16U, provider.ReadStarts().size());
+	// The rolling FFT retains the overlapping tail across promotion.
+	provider.ExpectContiguousReads(0, 8, 0, 32 * 960);
+	provider.ExpectContiguousReads(8, 8, 32 * 960, 64 * 960);
 	EXPECT_EQ(64u, session.Snapshot().transforms);
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
-	EXPECT_EQ(2u, session.Snapshot().consumed_prefetch);
+	EXPECT_EQ(5U, session.Snapshot().consumed_prefetch);
 }
 
 TEST(lagi_audio_display, session_prefetch_orders_both_neighbors_after_visible_columns) {
@@ -2033,25 +2054,23 @@ TEST(lagi_audio_display, session_prefetch_orders_both_neighbors_after_visible_co
 		SequencedBlockingMonoProvider provider;
 		AnalysisEvents visible;
 		AudioAnalysisSession session(provider, 1);
-		provider.ReleaseThrough(191);
+		// Each batch supplies four new 960-frame segments plus a partial tail.
+		constexpr size_t calls = 3 * 16;
+		provider.ReleaseThrough(calls - 1);
 		session.Submit({.first = 32, .count = 32, .pixel_ms = 20, .spectrum = true,
 			.direction = direction, .prefetch = true}, visible.Callback());
-		auto const reached_last = provider.WaitForCalls(192);
+		auto const reached_last = provider.WaitForCalls(calls);
 		auto const progress = session.Snapshot();
 		provider.ReleaseAll();
 		ASSERT_TRUE(reached_last) << "direction=" << direction << " dispatches=" << progress.dispatches
 			<< " queued_us=" << progress.queued_us << " transforms=" << progress.transforms
 			<< " prefetch_requests=" << progress.prefetch_requests;
-		auto const starts = provider.ReadStarts();
-		ASSERT_EQ(192u, starts.size());
-		// Two 960-frame segments per column. Only the first window after
-		// a jump must read the 64 frames overlapping the preceding segment.
-		for (int i = 0; i < 96; ++i) {
-			int const column = (i < 32 ? 32 : 32 + (i < 64 ? direction : -direction) * 32) + i % 32;
-			int const overlap = i == 0 || i == 64 || (i == 32 && direction < 0) ? 64 : 0;
-			EXPECT_EQ(std::max(0, column * 1920 - overlap), starts[2 * i]) << i;
-			EXPECT_EQ(column * 1920 + 960, starts[2 * i + 1]) << i;
-		}
+		ASSERT_EQ(calls, provider.ReadStarts().size());
+		constexpr int tile = 32 * 1920;
+		provider.ExpectContiguousReads(0, 16, tile - 64, 2 * tile);
+		provider.ExpectContiguousReads(direction < 0 ? 16 : 32, 16, 0, tile);
+		// Only forward prefetch can reuse the visible tile's final 64 frames.
+		provider.ExpectContiguousReads(direction > 0 ? 16 : 32, 16, (2 * tile) - (direction > 0 ? 0 : 64), 3 * tile);
 		session.Stop();
 		EXPECT_EQ(32, visible.columns);
 		EXPECT_EQ(2u, session.Snapshot().prefetch_requests);
@@ -2349,6 +2368,31 @@ TEST(lagi_audio_display, session_finishes_a_distant_spectrum_view_without_waitin
 	auto const stats = session.Snapshot();
 	EXPECT_EQ(96U * 5 * 2, stats.transforms);
 	EXPECT_LE(stats.peak_bytes, stats.budget);
+}
+
+namespace {
+void CheckBatchedSpectrum(AudioSpectrumInputFormat format, bool floating) {
+	ChunkTrackingMonoProvider provider(floating);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	// Each column spans 960 frames. Only the first window needs left padding.
+	session.Submit({.count = 32, .pixel_ms = 10, .spectrum = true, .format = format}, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	auto const tile = session.TryAcquire(0, 32);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, tile.status);
+	EXPECT_LT(provider.fill_calls.load(), 32);
+	EXPECT_LE(provider.max_frames_requested.load(), floating ? 2048 : 4096);
+	for (int i = 0; i < 32; ++i) {
+		float const dc = (i == 0 ? 960.F : 1024.F) * (1234.F / 32768.F);
+		EXPECT_NEAR(dc * dc, tile.power[i][0], 0.001F) << i;
+	}
+}
+}
+
+TEST(lagi_audio_display, session_batches_mono_spectrum_reads_without_changing_window_power) {
+	CheckBatchedSpectrum(AudioSpectrumInputFormat::Int16Mono, false);
+	CheckBatchedSpectrum(AudioSpectrumInputFormat::Float32, false);
+	CheckBatchedSpectrum(AudioSpectrumInputFormat::Float32, true);
 }
 
 TEST(lagi_audio_display, session_shares_interleaved_samples_across_channels_and_overlapping_windows) {

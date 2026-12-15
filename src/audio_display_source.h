@@ -20,8 +20,8 @@ public:
 };
 
 std::unique_ptr<AudioDisplaySource> CreateAudioDisplaySource(agi::AudioProvider *provider);
-/// Worker-only PCM16 channel reads. The worker owns read_end and updates it
+/// Worker-only spectrum reads. The worker owns read_end and updates it
 /// to the checked dependency of each bitmap. It must outlive the source.
-std::unique_ptr<AudioDisplaySource> CreateBatchedAudioDisplaySource(agi::AudioProvider& provider, int64_t& read_end, size_t window);
+std::unique_ptr<AudioDisplaySource> CreateBatchedAudioDisplaySource(agi::AudioProvider& provider, int64_t& read_end, size_t window, bool int16_mono);
 std::unique_ptr<AudioDisplaySource> CreateInt16MonoAudioDisplaySource(agi::AudioProvider *provider);
 std::unique_ptr<AudioDisplaySource> CreateSingleChannelAudioDisplaySource(AudioDisplaySource *source, int channel);

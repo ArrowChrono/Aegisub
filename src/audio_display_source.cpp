@@ -52,19 +52,27 @@ void ExtractInterleavedChannel(const float *src, int channels, int channel, int6
 		dst[i] = *cur;
 }
 
-class AudioProviderDisplaySource final : public AudioDisplaySource {
-	agi::AudioProvider *provider;
+// The worker may read ahead only within the decoded dependency of this tile.
+// Use the session's double-per-sample scratch allowance, capped at 64 KiB.
+template<class Sample>
+class ReadBuffer {
 	int64_t const *read_end;
 	int64_t max_frames;
-	mutable std::unique_ptr<int16_t[]> interleaved;
+	mutable std::unique_ptr<Sample[]> samples;
 	mutable int64_t first_frame = 0, buffered_frames = 0;
 
-	const int16_t *ReadInterleaved16(int64_t start, int64_t count, int channels) const {
+public:
+	ReadBuffer(int64_t const *read_end, size_t window, int channels)
+	: read_end(read_end)
+	, max_frames(std::min<size_t>(window * sizeof(double), 64 * 1024 / channels) / sizeof(Sample)) {}
+
+	template<class Read>
+	Sample const *Get(agi::AudioProvider *provider, int64_t start, int64_t count, int channels,
+		std::vector<Sample>& scratch, Read read) const {
 		if (read_end == nullptr || count > max_frames) {
-			auto& buffer = GetAudioDecodeScratch().s16_buffer;
-			buffer.resize(static_cast<size_t>(count) * channels);
-			ReadDisplayAudio(provider, buffer.data(), start, count);
-			return buffer.data();
+			scratch.resize(static_cast<size_t>(count) * channels);
+			read(provider, scratch.data(), start, count);
+			return scratch.data();
 		}
 
 		// A padded first window may start below zero. Subtract unsigned so
@@ -72,10 +80,10 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 		auto const offset = static_cast<uint64_t>(start) - static_cast<uint64_t>(first_frame);
 		auto kept = std::cmp_less(offset, buffered_frames) ? buffered_frames - static_cast<int64_t>(offset) : 0;
 		if (count <= kept) {
-			return interleaved.get() + (offset * channels);
+			return samples.get() + (offset * channels);
 		}
-		if (!interleaved) {
-			interleaved = std::make_unique_for_overwrite<int16_t[]>(max_frames * channels);
+		if (!samples) {
+			samples = std::make_unique_for_overwrite<Sample[]>(max_frames * channels);
 		}
 		// Only the current window may need zero padding beyond the file.
 		auto const frames = start <= *read_end - max_frames ? max_frames : std::max(count, *read_end - start);
@@ -87,13 +95,20 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 			kept = 0;
 		}
 		if (kept > 0) {
-			std::memmove(interleaved.get(), interleaved.get() + (offset * channels), kept * channels * sizeof(int16_t));
+			std::memmove(samples.get(), samples.get() + (offset * channels), kept * channels * sizeof(Sample));
 		}
-		ReadDisplayAudio(provider, interleaved.get() + (kept * channels), start + kept, frames - kept);
+		read(provider, samples.get() + (kept * channels), start + kept, frames - kept);
 		first_frame = start;
 		buffered_frames = frames;
-		return interleaved.get();
+		return samples.get();
 	}
+};
+
+class AudioProviderDisplaySource final : public AudioDisplaySource {
+	agi::AudioProvider *provider;
+	ReadBuffer<int16_t> pcm;
+	ReadBuffer<float> floats;
+	bool batch_float;
 
 	static float DecodeUInt8(uint8_t sample) {
 		return static_cast<float>(static_cast<int>(sample) - 128) / 128.0f;
@@ -109,8 +124,11 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 	}
 
 	public:
-	AudioProviderDisplaySource(agi::AudioProvider *provider, int64_t const *read_end = nullptr, int64_t max_frames = 0)
-		: provider(provider), read_end(read_end), max_frames(max_frames) {}
+	AudioProviderDisplaySource(agi::AudioProvider *provider, int64_t const *read_end = nullptr, size_t window = 0)
+		: provider(provider)
+		, pcm(read_end, window, std::max(1, provider->GetChannels()))
+		, floats(read_end, window, std::max(1, provider->GetChannels()))
+		, batch_float(read_end != nullptr && provider->GetChannels() == 1) {}
 
 	int64_t GetNumSamples() const override {
 		return provider ? provider->GetNumSamples() : 0;
@@ -139,7 +157,13 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 		size_t sample_count = static_cast<size_t>(count) * channels;
 		if (provider->AreSamplesFloat()) {
 			if (bytes_per_sample == 4) {
-				ReadDisplayAudio(provider, buf, start, count);
+				if (batch_float) {
+					auto const *data = floats.Get(provider, start, count, channels, scratch.f32_buffer, ReadDisplayAudio);
+					std::copy_n(data, sample_count, buf);
+				}
+				else {
+					ReadDisplayAudio(provider, buf, start, count);
+				}
 			}
 			else if (bytes_per_sample == 8) {
 				scratch.f64_buffer.resize(sample_count);
@@ -157,11 +181,11 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 					ReadDisplayAudio(provider, scratch.raw_buffer.data(), start, count);
 					aegisub::simd::DecodeUInt8ToFloat(reinterpret_cast<uint8_t const*>(scratch.raw_buffer.data()), sample_count, buf);
 					break;
-				case 2:
-					scratch.s16_buffer.resize(sample_count);
-					ReadDisplayAudio(provider, scratch.s16_buffer.data(), start, count);
-					aegisub::simd::DecodeInt16ToFloat(scratch.s16_buffer.data(), sample_count, buf);
+				case 2: {
+					auto const *data = pcm.Get(provider, start, count, channels, scratch.s16_buffer, ReadDisplayAudio);
+					aegisub::simd::DecodeInt16ToFloat(data, sample_count, buf);
 					break;
+				}
 				case 3:
 					scratch.raw_buffer.resize(sample_count * bytes_per_sample);
 					ReadDisplayAudio(provider, scratch.raw_buffer.data(), start, count);
@@ -229,7 +253,7 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 				return true;
 			}
 			case 2: {
-				const int16_t *src = ReadInterleaved16(start, count, channels) + channel;
+				const int16_t *src = pcm.Get(provider, start, count, channels, scratch.s16_buffer, ReadDisplayAudio) + channel;
 				for (int64_t i = 0; i < count; ++i, src += channels)
 					buf[i] = static_cast<float>(*src) / 32768.0f;
 				return true;
@@ -259,10 +283,11 @@ class AudioProviderDisplaySource final : public AudioDisplaySource {
 
 class Int16MonoAudioDisplaySource final : public AudioDisplaySource {
 	agi::AudioProvider *provider;
+	ReadBuffer<int16_t> pcm;
 
 public:
-	Int16MonoAudioDisplaySource(agi::AudioProvider *provider)
-	: provider(provider) {
+	Int16MonoAudioDisplaySource(agi::AudioProvider *provider, int64_t const *read_end = nullptr, size_t window = 0)
+	: provider(provider), pcm(read_end, window, 1) {
 	}
 
 	int64_t GetNumSamples() const override {
@@ -286,10 +311,8 @@ public:
 		if (!provider || !buf || count <= 0)
 			return;
 
-		auto &scratch = GetAudioDecodeScratch();
-		scratch.s16_buffer.resize(static_cast<size_t>(count));
-		ReadDisplayMonoAudio(provider, scratch.s16_buffer.data(), start, count);
-		aegisub::simd::DecodeInt16ToFloat(scratch.s16_buffer.data(), static_cast<size_t>(count), buf);
+		auto const *data = pcm.Get(provider, start, count, 1, GetAudioDecodeScratch().s16_buffer, ReadDisplayMonoAudio);
+		aegisub::simd::DecodeInt16ToFloat(data, static_cast<size_t>(count), buf);
 	}
 
 	bool GetInt16MonoAudio(int16_t *buf, int64_t start, int64_t count) const override {
@@ -307,14 +330,14 @@ std::unique_ptr<AudioDisplaySource> CreateAudioDisplaySource(agi::AudioProvider 
 	return agi::make_unique<AudioProviderDisplaySource>(provider);
 }
 
-std::unique_ptr<AudioDisplaySource> CreateBatchedAudioDisplaySource(agi::AudioProvider& provider, int64_t& read_end, size_t window) {
-	// Fit PCM16 in the session's existing double-per-sample conversion
-	// allowance, with at most 64 KiB of interleaved data per provider call.
+std::unique_ptr<AudioDisplaySource> CreateBatchedAudioDisplaySource(agi::AudioProvider& provider, int64_t& read_end, size_t window, bool int16_mono) {
 	if (provider.GetChannels() <= 0) {
 		throw std::invalid_argument("Invalid audio channel count");
 	}
-	auto const max_frames = std::min<size_t>(window * sizeof(double), 64 * 1024 / provider.GetChannels()) / sizeof(int16_t);
-	return agi::make_unique<AudioProviderDisplaySource>(&provider, &read_end, max_frames);
+	if (int16_mono) {
+		return agi::make_unique<Int16MonoAudioDisplaySource>(&provider, &read_end, window);
+	}
+	return agi::make_unique<AudioProviderDisplaySource>(&provider, &read_end, window);
 }
 
 std::unique_ptr<AudioDisplaySource> CreateInt16MonoAudioDisplaySource(agi::AudioProvider *provider) {

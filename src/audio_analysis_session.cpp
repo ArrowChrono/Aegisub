@@ -365,12 +365,13 @@ struct AudioAnalysisSession::Impl {
 			fft.clear();
 			channels.clear();
 			waveform = {};
-			if (v.spectrum && !mixed)
-				source = CreateBatchedAudioDisplaySource(provider, read_end, size_t{2} << v.size);
-			else if (v.format == AudioSpectrumInputFormat::Float32)
-				source = CreateAudioDisplaySource(&provider);
-			else
+			if (v.spectrum) {
+				source = CreateBatchedAudioDisplaySource(provider, read_end, size_t{2} << v.size,
+					v.format == AudioSpectrumInputFormat::Int16Mono);
+			}
+			else {
 				source = CreateInt16MonoAudioDisplaySource(&provider);
+			}
 			if (v.spectrum) {
 				for (int i = 0; i < (mixed ? 1 : plan.channels); ++i) {
 					if (!mixed) channels.push_back(CreateSingleChannelAudioDisplaySource(source.get(), i));
