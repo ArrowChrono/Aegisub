@@ -63,11 +63,13 @@ public:
 	static void ConvertNewlines(AssFile &file, std::string const& newline, bool mergeLineBreaks = true);
 	/// Remove All commented and empty lines
 	static void StripComments(AssFile &file);
-	/// @brief Split and merge lines so there are no overlapping lines
+	/// Sort a disposable copy by start millisecond and split overlaps. The shared
+	/// interval uses the earlier row's style and later text + \N + earlier text.
+	/// The row ending last supplies the tail.
 	///
 	/// Algorithm described at http://devel.aegisub.org/wiki/Technical/SplitMerge
 	static void RecombineOverlaps(AssFile &file);
-	/// Merge sequential identical lines
+	/// Merge only touching intervals with identical text and style.
 	static void MergeIdentical(AssFile &file);
 
 	/// Prompt the user for a frame rate to use

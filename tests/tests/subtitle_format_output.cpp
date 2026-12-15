@@ -345,6 +345,55 @@ TEST_F(SubtitleOutput, OverlapHonorsSourceStyles) {
 			  data.substr(1040 + 256, 2));
 }
 
+TEST_F(SubtitleOutput, MillisecondBoundariesAndMergeConditions) {
+	SubtitleFormat::RecombineOverlaps(file);
+	SubtitleFormat::MergeIdentical(file);
+	EXPECT_TRUE(file.Events.empty());
+	Add(1000, 2000, "B");
+	Add(0, 1001, "A");
+	Add(2001, 3000, "B");
+	Add(3005, 4000, "B");
+	Add(4000, 5000, "B").Style = "Second";
+	Add(5000, 6000, "B").Style = "Second";
+	SubtitleFormat::RecombineOverlaps(file);
+	SubtitleFormat::MergeIdentical(file);
+	ASSERT_EQ(6u, file.Events.size());
+	auto it = std::next(file.Events.begin());
+	EXPECT_EQ(1000, it->Start.GetMillisecond());
+	EXPECT_EQ(1001, it->End.GetMillisecond());
+	EXPECT_EQ("B\\NA", it->Text.get());
+	EXPECT_EQ(4000, file.Events.back().Start.GetMillisecond());
+	EXPECT_EQ(6000, file.Events.back().End.GetMillisecond());
+}
+
+TEST_F(SubtitleOutput, PlainTextWriterBoundaries) {
+	auto sink = std::make_shared<FpsChoice>();
+	sink->choice = 3; // 25 fps
+	Add(0, 1000, "A\\n\\NB");
+	Add(0, 1000, "C");
+	Add(1000, 2000, "D");
+	auto write = [&](char const *name) {
+		auto path = dir / name;
+		SubtitleFormat::GetWriter(path)->WriteFile(&file, path, {}, "UTF-8", sink);
+		auto text = Read(path);
+		std::erase(text, '\r');
+		return text;
+	};
+	EXPECT_NE(std::string::npos, write("out.srt").find("C\nA\n\nB"));
+	EXPECT_NE(std::string::npos, write("out.sub").find("{0}{24}C|A|B\n{25}{49}D"));
+	EXPECT_NE(std::string::npos, write("out.encore.txt").find("1 00:00:00:00 00:00:01:00 C\nA\nB"));
+	// The inclusive end is projected from the preceding frame's midpoint.
+	EXPECT_NE(std::string::npos, write("out.transtation.txt").find("SUB[0 N 00:00:00:00>00:00:00:23]\nC\nA\nB"));
+	EXPECT_NE(std::string::npos, write("out.ttxt").find("sampleTime=\"00:00:02.000\""));
+	auto style = std::make_unique<AssStyle>();
+	style->name = "Top";
+	style->italic = true;
+	style->alignment = 7;
+	file.Styles.push_back(*style.release());
+	file.Events.front().Style = "Top";
+	EXPECT_NE(std::string::npos, write("styled.transtation.txt").find("SUB[9LI 00:00:00:00>00:00:00:23]"));
+}
+
 TEST_F(SubtitleOutput, MissingReferenceDoesNotResolveToNextDefinition) {
 	auto& line = Add(0, 1000, "caption");
 	file.Extradata.push_back({.id = 2, .key = "lua", .value = "unrelated"});
