@@ -181,31 +181,30 @@ struct Layout {
 	[[nodiscard]] Key SpectrumKey(int64_t center) const {
 		return {.position = center, .size = view.size, .format = view.format, .channel = -1 - static_cast<int>(view.mix)};
 	}
+	[[nodiscard]] int64_t SingleCenter(int column, SpectrumSegments const& segments) const {
+		// Keep the original floating-point hop at fine zoom when its window
+		// already covers the column. Empty sub-sample columns share that hop.
+		auto const start = static_cast<int64_t>(column * (view.pixel_ms * rate / 1000.0));
+		auto const center = (start >> view.distance) << view.distance;
+		if (segments.last - center <= segments.window / 2) return center;
+		return segments.Center(0);
+	}
 	[[nodiscard]] Key For(int column) const {
 		if (!view.spectrum)
 			return {.position = column / width, .size = 0, .format = AudioSpectrumInputFormat::Int16Mono, .channel = -1, .pixel_ms = view.pixel_ms, .zoom = view.zoom_factor};
-		if (view.continuous_spectrum) {
-			auto const segments = Segments(column);
-			if (segments.Count() == 1) return SpectrumKey(segments.Center(0));
-			if (segments.Count() > 1) {
-				// Only a reduced column depends on the display grid and alignment.
-				auto key = SpectrumKey(column);
-				key.pixel_ms = view.pixel_ms;
-				key.zoom = view.zoom_factor;
-				key.distance = view.distance;
-				return key;
-			}
-		}
-		// Q0 and in-file sub-sample columns use the legacy left edge.
-		auto const start = static_cast<int64_t>(column * (view.pixel_ms * rate / 1000.0));
-		return SpectrumKey((start >> view.distance) << view.distance);
+		auto const segments = Segments(column);
+		if (segments.Count() <= 1) return SpectrumKey(SingleCenter(column, segments));
+		// Only a reduced column depends on the display grid and alignment.
+		auto key = SpectrumKey(column);
+		key.pixel_ms = view.pixel_ms;
+		key.zoom = view.zoom_factor;
+		key.distance = view.distance;
+		return key;
 	}
 	[[nodiscard]] int64_t LastCenter(int column) const {
-		if (view.continuous_spectrum) {
-			auto const segments = Segments(column);
-			if (segments.Count()) return segments.Center(segments.Count() - 1);
-		}
-		return For(column).position;
+		if (!view.spectrum) return For(column).position;
+		auto const segments = Segments(column);
+		return segments.Count() <= 1 ? SingleCenter(column, segments) : segments.Center(segments.Count() - 1);
 	}
 	[[nodiscard]] bool Needs(Key const& key) const {
 		int lo = view.first;
@@ -239,8 +238,8 @@ struct Layout {
 		if (!view.spectrum)
 			return Boundary(first - first % width + width);
 		auto center = LastCenter(first + count - 1);
-		// A zero-width column may fall back to an earlier Q0 center.
-		if (view.continuous_spectrum && view.pixel_ms * rate < 1000)
+		// A zero-width column may fall back to an earlier hop.
+		if (view.pixel_ms * rate < 1000)
 			for (int x = first; x < first + count - 1; ++x) center = std::max(center, LastCenter(x));
 		return center + std::min<int64_t>(samples - center, int64_t{1} << view.size);
 	}
@@ -301,15 +300,18 @@ struct AudioAnalysisSession::Impl {
 			auto const count = spec.mix == AudioSpectrumMonoMixMode::MonoAverage ? 1 : current->channels;
 			// One complete bitmap plus one channel reduction must always be possible.
 			auto const slot = current->PayloadBytes() + index_cost;
-			minimum = (spec.spectrum ? width + count + spec.continuous_spectrum : 1) * slot;
+			minimum = (spec.spectrum ? width + count : 1) * slot;
 			auto const columns = static_cast<size_t>(spec.count);
 			auto const blocks = (spec.first % width + columns + width - 1) / width;
 			viewport = static_cast<double>(slot) * (spec.spectrum ? columns * (count + (count > 1)) : blocks);
-			if (spec.continuous_spectrum) {
+			if (spec.spectrum) {
 				// Under pressure, deliver each bitmap before later windows evict
 				// it. Include both the per-center frames and the reduced column.
 				auto const windows = std::ceil(spec.pixel_ms * current->rate / (1000.0 * (2u << spec.size)));
-				if (windows > 1) viewport = viewport * windows + slot * columns;
+				if (windows > 1) {
+					minimum += slot;
+					viewport = viewport * windows + slot * columns;
+				}
 			}
 		}
 		stats.effective_budget = std::max(stats.budget, minimum + stats.scratch_bytes);
@@ -348,12 +350,12 @@ struct AudioAnalysisSession::Impl {
 	void Configure(Layout const& plan) {
 		auto const& v = plan.view;
 		bool const mixed = v.mix == AudioSpectrumMonoMixMode::MonoAverage;
-		if (!active || active->spectrum != v.spectrum || active->format != v.format || active->size != v.size || active->continuous_spectrum != v.continuous_spectrum || (active->mix == AudioSpectrumMonoMixMode::MonoAverage) != mixed) {
+		if (!active || active->spectrum != v.spectrum || active->format != v.format || active->size != v.size || (active->mix == AudioSpectrumMonoMixMode::MonoAverage) != mixed) {
 			active.reset();
 			fft.clear();
 			channels.clear();
 			waveform = {};
-			if (v.continuous_spectrum && !mixed)
+			if (v.spectrum && !mixed)
 				source = CreateBatchedAudioDisplaySource(provider, read_end, size_t{2} << v.size);
 			else if (v.format == AudioSpectrumInputFormat::Float32)
 				source = CreateAudioDisplaySource(&provider);
@@ -488,7 +490,7 @@ struct AudioAnalysisSession::Impl {
 		}
 		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
 		bool const column = output && key.channel < 0;
-		bool const intermediate = plan.view.continuous_spectrum && !column;
+		bool const intermediate = !column;
 		auto& queue = intermediate ? intermediates : lru;
 		queue.push_front(key);
 		auto rollback = agi::make_scope_exit([&queue] { queue.pop_front(); });
@@ -594,10 +596,7 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, st
 		throw std::invalid_argument("Invalid audio bitmap coverage");
 	if (view.zoom_factor && view.pixel_ms != 2000.0 / view.zoom_factor)
 		throw std::invalid_argument("Inconsistent audio column width and zoom factor");
-	if (!view.spectrum) {
-		view.format = AudioSpectrumInputFormat::Int16Mono;
-		view.continuous_spectrum = false;
-	}
+	if (!view.spectrum) view.format = AudioSpectrumInputFormat::Int16Mono;
 	auto const input = ResolveSpectrumInput(s.provider.GetChannels(), view.format, view.mix);
 	if (input.channels <= 0) throw std::invalid_argument("Invalid audio channel count");
 	view.mix = input.mix_mode;

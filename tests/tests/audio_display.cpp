@@ -2,6 +2,8 @@
 
 #include <main.h>
 
+#include "../support/spectrum_test_signal.h"
+
 #include "../../src/audio_analysis_session.h"
 #include "../../src/audio_display_analysis.h"
 #include "../../src/audio_display_invalidation_planner.h"
@@ -1712,7 +1714,9 @@ TEST(lagi_audio_display, session_reuses_absolute_centers_across_zoom_and_mode_ch
 	AudioAnalysisSession session(provider, 1);
 	int total = 0;
 	uint64_t previous = 0;
-	for (auto [ms, expected] : std::vector<std::pair<int, int>>{{20,1152}, {40,576}, {100,805}, {40,0}, {20,0}}) {
+	// All three scales use the same 960-frame segments. Each wider view
+	// only needs the segments outside the previous view.
+	for (auto [ms, expected] : std::vector<std::pair<int, int>>{{20, 1152}, {40, 1152}, {100, 3456}, {40, 0}, {20, 0}}) {
 		// Keep the 60-second anchor at column 576, as in the paired zoom probe.
 		AudioAnalysisRequest view{.first = 60000 / ms - 576, .count = 1152, .pixel_ms = static_cast<double>(ms), .spectrum = true, .size = 9, .distance = 6};
 		session.Submit(view, events.Callback());
@@ -1972,16 +1976,16 @@ TEST(lagi_audio_display, session_revisits_evicted_columns_after_a_mid_read_budge
 
 TEST(lagi_audio_display, session_releases_inflight_bitmap_when_paint_rewinds_after_a_budget_cut) {
 	ScopedTestDeadline deadline("rewinding a bitmap still being built");
-	for (bool continuous : {true, false}) {
-		SCOPED_TRACE(continuous);
+	for (int windows : {2, 1}) {
+		SCOPED_TRACE(windows);
 		SequencedBlockingMonoProvider provider;
 		AnalysisEvents events;
 		AudioAnalysisSession session(provider, 1);
-		// At 96 kHz each 20 ms column takes two windows with coverage or one without.
+		// At 96 kHz each 10 ms segment fits in one window.
 		// Pause halfway through the second bitmap, before it can be presented.
-		auto const reads = 48U * (continuous ? 2U : 1U);
+		auto const reads = 48U * windows;
 		provider.ReleaseThrough(reads);
-		auto const serial = session.Submit({.count = 64, .pixel_ms = 20, .spectrum = true, .continuous_spectrum = continuous}, events.Callback());
+		auto const serial = session.Submit({.count = 64, .pixel_ms = 10.0 * windows, .spectrum = true}, events.Callback());
 		bool const started = provider.WaitForCalls(reads + 1);
 		session.SetBudget(0);
 		auto const status = session.TryAcquire(0, 32).status;
@@ -2017,7 +2021,7 @@ TEST(lagi_audio_display, session_prefetch_promotes_only_the_neighboring_centers)
 	ASSERT_EQ(64u, starts.size());
 	// A 960-frame advance reuses the 64 overlapping frames, including on promotion.
 	EXPECT_EQ(0, starts[0]);
-	for (int i = 1; i < 64; ++i) EXPECT_EQ((i - 1) * 960 + 512, starts[i]);
+	for (int i = 1; i < 64; ++i) EXPECT_EQ(i * 960, starts[i]);
 	EXPECT_EQ(64u, session.Snapshot().transforms);
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
 	EXPECT_EQ(2u, session.Snapshot().consumed_prefetch);
@@ -2029,20 +2033,24 @@ TEST(lagi_audio_display, session_prefetch_orders_both_neighbors_after_visible_co
 		SequencedBlockingMonoProvider provider;
 		AnalysisEvents visible;
 		AudioAnalysisSession session(provider, 1);
-		provider.ReleaseThrough(95);
+		provider.ReleaseThrough(191);
 		session.Submit({.first = 32, .count = 32, .pixel_ms = 20, .spectrum = true,
 			.direction = direction, .prefetch = true}, visible.Callback());
-		auto const reached_last = provider.WaitForCalls(96);
+		auto const reached_last = provider.WaitForCalls(192);
 		auto const progress = session.Snapshot();
 		provider.ReleaseAll();
 		ASSERT_TRUE(reached_last) << "direction=" << direction << " dispatches=" << progress.dispatches
 			<< " queued_us=" << progress.queued_us << " transforms=" << progress.transforms
 			<< " prefetch_requests=" << progress.prefetch_requests;
 		auto const starts = provider.ReadStarts();
-		ASSERT_EQ(96u, starts.size());
+		ASSERT_EQ(192u, starts.size());
+		// Two 960-frame segments per column. Only the first window after
+		// a jump must read the 64 frames overlapping the preceding segment.
 		for (int i = 0; i < 96; ++i) {
 			int const column = (i < 32 ? 32 : 32 + (i < 64 ? direction : -direction) * 32) + i % 32;
-			EXPECT_EQ(std::max(0, column * 1920 - 512), starts[i]) << i;
+			int const overlap = i == 0 || i == 64 || (i == 32 && direction < 0) ? 64 : 0;
+			EXPECT_EQ(std::max(0, column * 1920 - overlap), starts[2 * i]) << i;
+			EXPECT_EQ(column * 1920 + 960, starts[2 * i + 1]) << i;
 		}
 		session.Stop();
 		EXPECT_EQ(32, visible.columns);
@@ -2165,12 +2173,30 @@ TEST(lagi_audio_display, session_rejects_unrepresentable_column_boundaries) {
 	EXPECT_EQ(0, provider.fill_calls);
 }
 
-TEST(lagi_audio_display, q1_waits_for_the_last_full_window_and_reuses_exact_centers) {
+TEST(lagi_audio_display, session_covers_every_burst_in_its_own_spectrum_column) {
+	for (int ms : {20, 40, 100}) {
+		spectrum_test::BurstProvider provider(ms);
+		AnalysisEvents events;
+		AudioAnalysisSession session(provider, 1);
+		session.Submit({.count = 3 * ms, .pixel_ms = static_cast<double>(ms), .spectrum = true, .zoom_factor = 2000 / ms}, events.Callback());
+		ASSERT_TRUE(events.Wait(3 * ms));
+		int missed = 0;
+		for (int x = 1; x < 3 * ms; x += 3) {
+			auto const column = session.TryAcquire(x, 1);
+			ASSERT_EQ(AudioAnalysisStatus::Ready, column.status);
+			// Each 5 ms burst starts in this column. Bin 85 is nearest to 4 kHz.
+			if (column.power[0][85] == 0.f) ++missed;
+		}
+		EXPECT_EQ(0, missed) << ms << " ms per column";
+	}
+}
+
+TEST(lagi_audio_display, session_waits_for_the_last_full_window_and_reuses_exact_centers) {
 	ProgressiveMonoProvider provider(4000);
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 7);
 	// [0, 1920) splits into two 960-frame segments. Ties go left to 448 and 1408.
-	AudioAnalysisRequest view{.count = 1, .pixel_ms = 1920, .spectrum = true, .continuous_spectrum = true};
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 1920, .spectrum = true};
 	session.Submit(view, events.Callback());
 	provider.Publish(1919);
 	session.UpdateDecoded(7, 1919);
@@ -2195,7 +2221,7 @@ TEST(lagi_audio_display, q1_waits_for_the_last_full_window_and_reuses_exact_cent
 	EXPECT_EQ(0, provider.unread_requests.load());
 }
 
-TEST(lagi_audio_display, q1_preserves_unaligned_viewport_edges_and_clipped_tail) {
+TEST(lagi_audio_display, session_preserves_unaligned_viewport_edges_and_clipped_tail) {
 	// Exactly one window starting at 1025 must use center 1537, not 1536.
 	PatternMonoProvider provider(2049);
 	auto source = CreateInt16MonoAudioDisplaySource(&provider);
@@ -2204,7 +2230,7 @@ TEST(lagi_audio_display, q1_preserves_unaligned_viewport_edges_and_clipped_tail)
 	reference.SetResolution(9, 0);
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
-	session.Submit({.first = 1, .count = 2, .pixel_ms = 1025, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	session.Submit({.first = 1, .count = 2, .pixel_ms = 1025, .spectrum = true}, events.Callback());
 	ASSERT_TRUE(events.Wait(1));
 	auto const last = session.TryAcquire(1, 1);
 	ASSERT_EQ(AudioAnalysisStatus::Ready, last.status);
@@ -2215,11 +2241,11 @@ TEST(lagi_audio_display, q1_preserves_unaligned_viewport_edges_and_clipped_tail)
 	EXPECT_EQ(1u, session.Snapshot().transforms);
 }
 
-TEST(lagi_audio_display, q1_reuses_subsample_columns_and_pads_a_one_frame_file) {
+TEST(lagi_audio_display, session_reuses_subsample_columns_and_pads_a_one_frame_file) {
 	PatternMonoProvider provider(1);
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
-	session.Submit({.count = 5, .pixel_ms = 0.25, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	session.Submit({.count = 5, .pixel_ms = 0.25, .spectrum = true}, events.Callback());
 	ASSERT_TRUE(events.Wait(4));
 	auto const file = session.TryAcquire(0, 4);
 	ASSERT_EQ(AudioAnalysisStatus::Ready, file.status);
@@ -2229,12 +2255,12 @@ TEST(lagi_audio_display, q1_reuses_subsample_columns_and_pads_a_one_frame_file) 
 	EXPECT_EQ(1u, session.Snapshot().transforms);
 }
 
-TEST(lagi_audio_display, q1_uses_full_window_lookahead_beyond_the_segment_edge) {
+TEST(lagi_audio_display, session_uses_full_window_lookahead_beyond_the_segment_edge) {
 	ProgressiveMonoProvider provider(4000);
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
 	// The last midpoint of [0, 1800) rounds to 1344. Its full window ends at 1856.
-	session.Submit({.count = 1, .pixel_ms = 1800, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	session.Submit({.count = 1, .pixel_ms = 1800, .spectrum = true}, events.Callback());
 	provider.Publish(1855);
 	session.UpdateDecoded(1, 1855);
 	EXPECT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(0, 1).status);
@@ -2245,7 +2271,7 @@ TEST(lagi_audio_display, q1_uses_full_window_lookahead_beyond_the_segment_edge) 
 	EXPECT_EQ(0, provider.unread_requests.load());
 }
 
-TEST(lagi_audio_display, q1_uses_integer_column_edges_on_a_long_fractional_grid) {
+TEST(lagi_audio_display, session_uses_integer_column_edges_on_a_long_fractional_grid) {
 	constexpr int first = 1'500'000'000;
 	constexpr int64_t base = int64_t{first / 3} * 3074;
 	PatternMonoProvider provider(base + 3075, 1537);
@@ -2255,7 +2281,7 @@ TEST(lagi_audio_display, q1_uses_integer_column_edges_on_a_long_fractional_grid)
 	reference.SetResolution(9, 0);
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
-	AudioAnalysisRequest view{.first = first, .count = 4, .pixel_ms = 2000.0 / 3, .spectrum = true, .zoom_factor = 3, .continuous_spectrum = true};
+	AudioAnalysisRequest view{.first = first, .count = 4, .pixel_ms = 2000.0 / 3, .spectrum = true, .zoom_factor = 3};
 	session.Submit(view, events.Callback());
 	ASSERT_TRUE(events.Wait(4));
 	auto const block = session.TryAcquire(first, 4);
@@ -2281,13 +2307,13 @@ TEST(lagi_audio_display, q1_uses_integer_column_edges_on_a_long_fractional_grid)
 	EXPECT_EQ(AudioAnalysisStatus::Outside, session.TryAcquire(first + 4, 1).status);
 }
 
-TEST(lagi_audio_display, q1_keeps_reduced_columns_when_only_intermediate_frames_exceed_budget) {
+TEST(lagi_audio_display, session_keeps_reduced_columns_when_only_intermediate_frames_exceed_budget) {
 	CountingStereoProvider provider;
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
 	// Room for both completed bitmaps and scratch, but not all 320 stereo windows.
 	session.SetBudget(256u << 10);
-	AudioAnalysisRequest view{.count = 64, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .continuous_spectrum = true};
+	AudioAnalysisRequest view{.count = 64, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower};
 	auto const serial = session.Submit(view, events.Callback());
 	ASSERT_TRUE(events.Wait(32));
 	ASSERT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 32).status);
@@ -2301,11 +2327,11 @@ TEST(lagi_audio_display, q1_keeps_reduced_columns_when_only_intermediate_frames_
 	EXPECT_EQ(640u, stats.transforms);
 }
 
-TEST(lagi_audio_display, q1_shares_interleaved_samples_across_channels_and_overlapping_windows) {
+TEST(lagi_audio_display, session_shares_interleaved_samples_across_channels_and_overlapping_windows) {
 	CountingStereoProvider provider;
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
-	AudioAnalysisRequest view{.count = 1, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .continuous_spectrum = true};
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower};
 	session.Submit(view, events.Callback());
 	ASSERT_TRUE(events.Wait(1));
 	auto const average = session.TryAcquire(0, 1);
@@ -2324,7 +2350,7 @@ TEST(lagi_audio_display, q1_shares_interleaved_samples_across_channels_and_overl
 	EXPECT_EQ(10u, session.Snapshot().transforms);
 }
 
-TEST(lagi_audio_display, q1_waits_for_stereo_and_retries_a_failed_batch_without_publishing_partial_power) {
+TEST(lagi_audio_display, session_waits_for_stereo_and_retries_a_failed_batch_without_publishing_partial_power) {
 	struct ProgressiveStereo final : agi::AudioProvider {
 		mutable int failures = 2;
 		mutable int64_t last = 0;
@@ -2352,7 +2378,7 @@ TEST(lagi_audio_display, q1_waits_for_stereo_and_retries_a_failed_batch_without_
 	} provider;
 	AnalysisEvents events;
 	AudioAnalysisSession session(provider, 1);
-	session.Submit({.count = 1, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .continuous_spectrum = true}, events.Callback());
+	session.Submit({.count = 1, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower}, events.Callback());
 	ASSERT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(0, 1).status);
 	session.SetBudget(0);
 	provider.Publish();
@@ -2372,12 +2398,12 @@ TEST(lagi_audio_display, q1_waits_for_stereo_and_retries_a_failed_batch_without_
 	EXPECT_EQ(4800, provider.last);
 }
 
-TEST(lagi_audio_display, q1_replaces_an_inflight_view_and_streams_after_a_budget_cut) {
+TEST(lagi_audio_display, session_replaces_an_inflight_view_and_streams_after_a_budget_cut) {
 	ScopedTestDeadline deadline("replacing a stereo analysis batch");
 	BlockingSpectrumProvider provider;
 	AnalysisEvents previous, current;
 	AudioAnalysisSession session(provider, 1);
-	AudioAnalysisRequest view{.count = 64, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinMaxPower, .continuous_spectrum = true};
+	AudioAnalysisRequest view{.count = 64, .pixel_ms = 100, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinMaxPower};
 	session.Submit(view, previous.Callback());
 	bool const started = provider.WaitUntilEntered();
 	session.SetBudget(0);
@@ -2398,7 +2424,7 @@ TEST(lagi_audio_display, q1_replaces_an_inflight_view_and_streams_after_a_budget
 	EXPECT_LE(stats.peak_bytes, stats.effective_budget);
 }
 
-TEST(lagi_audio_display, q1_keeps_silent_channels_in_each_window_before_taking_the_peak) {
+TEST(lagi_audio_display, session_keeps_silent_channels_in_each_window_before_taking_the_peak) {
 	struct AlternatingChannels final : agi::AudioProvider {
 		AlternatingChannels() {
 			channels = 2;
@@ -2421,7 +2447,7 @@ TEST(lagi_audio_display, q1_keeps_silent_channels_in_each_window_before_taking_t
 	AudioAnalysisSession session(provider, 1);
 	session.SetBudget(1);
 	session.Submit({.count = 32, .pixel_ms = 2048, .spectrum = true, .format = AudioSpectrumInputFormat::Float32,
-		.mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .continuous_spectrum = true}, events.Callback());
+		.mix = AudioSpectrumMonoMixMode::PerBinAveragePower}, events.Callback());
 	ASSERT_TRUE(events.Wait(32));
 	auto const bitmap = session.TryAcquire(0, 32);
 	ASSERT_EQ(AudioAnalysisStatus::Ready, bitmap.status);
