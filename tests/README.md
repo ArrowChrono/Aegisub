@@ -127,6 +127,35 @@ CPU time. The original 15.51 ms wall / 4.53 ms CPU failure is consistent with
 scheduling contention, but the timing pair alone cannot distinguish preemption
 from blocking. The unrestricted build also increased CPU time on identical code.
 
+### Concurrent clang-tidy comparison (2026-12-15)
+
+The 2026-12-14 full runs recorded 8.85 and 8.42 ms per solve, compared with
+4.43 ms in isolation. All three recorded 4.53 ms of thread CPU time.
+Ten follow-up runs used one Windows x64 RelWithDebInfo binary with the same
+preview sources as `479ff4dee`. Runs 1–2 used default affinity during an
+external build. Runs 3–10 pinned the test to logical CPU 2.
+
+| Runs | Load | Wall ms/solve | Thread CPU ms/solve | Result |
+| --- | --- | ---: | ---: | --- |
+| 1–2 | External build | 4.29–4.55 | 4.06–4.22 | Both pass |
+| 3–4 | No compiler or clang-tidy observed | 2.49–2.52 | 2.34–2.50 | Both pass |
+| 5, 8 | clang-tidy on CPU 12 | 3.32–3.81 | 3.28 | Both pass |
+| 6–7 | clang-tidy on CPU 2 | 10.01–10.05 | 2.50–2.66 | Both fail |
+| 9–10 | One external compiler or analyzer | 2.85–3.17 | 2.81–2.97 | Both pass |
+
+Each controlled load started three clang-tidy 22.1.3 processes analyzing
+`perspective_apply_plan.cpp`, `perspective_tag_solver.cpp` and
+`perspective_forward.cpp`. Run 6 reused the workers from run 5. One worker
+finished around the end of run 6, interrupting process sampling after the
+XML was saved. Runs 7 and 8 each started fresh workers with one additional
+external build process present. One worker finished during run 7.
+
+Sharing CPU 2 added about 7.4–7.5 ms of wall time beyond thread CPU time.
+Scheduling contention can therefore exceed the budget without a comparable
+increase in solver CPU cost. The historical timings alone cannot identify
+what kept the thread off CPU. The test measures input preparation and solving
+with fixed text extents, excluding event dispatch and drawing.
+
 Keep the 8 ms wall-time gate on an idle runner. For an overrun, retain the
 failed XML and compare the same binary before, during and after a separate
 build. If the slowdown persists at idle, compare the candidate and baseline
