@@ -36,7 +36,11 @@
 
 #include "ass_export_filter.h"
 #include "ass_file.h"
+#include "auto4_base.h"
 #include "compat.h"
+#include "frame_main.h"
+#include "options.h"
+#include "subs_controller.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "project.h"
@@ -46,6 +50,8 @@
 
 #include <algorithm>
 #include <wx/sizer.h>
+
+AssExporter *AssExporter::active = nullptr;
 
 AssExporter::AssExporter(agi::Context *c) : c(c) {
 	for (auto& filter : *AssExportFilterChain::GetFilterList())
@@ -65,6 +71,27 @@ AssExporter::AssExporter(agi::Context *c) : c(c) {
 			++next;
 		}
 	}
+	active = this;
+}
+
+bool AssExporter::DeferExternalChange(agi::Context *context) {
+	if (!active) return false;
+	active->pending_changes[context] = context->GetUI().frame->GetAsyncUiLifetime();
+	return true;
+}
+
+AssExporter::~AssExporter() {
+	// The dialog and its validators are gone. Release the models before any
+	// nested event loop can replace the scripts that own these adapters.
+	for (auto& entry : entries)
+		entry.filter->ReleaseConfigDialog();
+	active = nullptr;
+	for (auto const& [context, lifetime] : pending_changes)
+		agi::ui::MainAsyncIfAlive(lifetime, [project = context] {
+			project->GetCore().subsController->ProcessPendingExternalChange();
+		});
+	if (config::global_scripts)
+		config::global_scripts->ProcessPendingReload();
 }
 
 std::string AssExporter::SelectedNames() const {

@@ -25,7 +25,7 @@ catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 sealed class Scenario(string[] args, PrivateDesktop isolation)
 {
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    static readonly string[] CaseNames = ["ValidationAndToggle", "DialogAcceptAndSelection", "DialogCancelRollsBack", "ProgressCancelRollsBack", "RuntimeFailureRollsBack", "UndoAndSave", "ExportConfigurationAndExecution"];
+    static readonly string[] CaseNames = ["ValidationAndToggle", "DialogAcceptAndSelection", "DialogCancelRollsBack", "ProgressCancelRollsBack", "RuntimeFailureRollsBack", "UndoAndSave", "ExportConfigurationAndExecution", "SingleFilterSession", "LegacyFilterNames"];
     readonly string artifacts = Path.GetFullPath(args[1]);
     readonly List<CheckResult> checks = [];
     readonly HashSet<string> completed = [];
@@ -115,6 +115,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 Acknowledge("Native baseline Lua inspection completed", "baseline-lua-verification");
             });
             Case(CaseNames[6], Export);
+            Case(CaseNames[7], CompareSingleFilter);
+            Case(CaseNames[8], CheckLegacyNames);
             Native.Post(main, 0x10, 0, 0);
             Require(app!.WaitForExit(10_000), "Host closes normally within ten seconds");
             Require(isolation.ExitCode(app) == 0, "Normal host exit code is zero");
@@ -151,7 +153,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 checks,
                 limitations = new[] {
                     "Workspace active-session and replacement guards require the separate neutral runtime E2E; this driver does not equate modal disabling with those guards.",
-                    "Export settings are checked through same-document dialog reconstruction and re-export; ASS reopen persistence is not claimed.",
                     "Dropdown and color controls retain their nontrivial defaults; native color-picker interaction is not exercised."
                 }
             });
@@ -344,35 +345,103 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(!Text(main).StartsWith('*'), "Native Save As clears document dirty state");
         return path;
     }
-    nint OpenExport()
+    void OpenProject(string path)
+    {
+        Command("File", "Open Subtitles...");
+        var picker = FileDialog("Open subtitles file");
+        FillFileDialog(picker, path);
+        Wait(() => !Windows().Contains(picker) && Native.IsWindowEnabled(main) && Text(main).Contains(Path.GetFileName(path), StringComparison.Ordinal), "Open " + path);
+    }
+    nint OpenExport(string? project)
     {
         Command("File", "Export Subtitles...");
         nint dialog = 0;
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Export" && HasButton(h, "Export...")); return dialog != 0; }, "Native Export dialog opens");
-        Require(Children(dialog).Any(h => Text(h) == "Native export settings"), "The fixture export filter is selected and its real configuration is visible");
+        if (project != null)
+            Require(Children(dialog).Any(h => Text(h) == "Native export settings: " + project), "Lua configuration reads the invoking project " + project);
         return dialog;
     }
-    void ExportTo(nint dialog, string filename)
+    void ExportTo(nint dialog, string filename, string[] expected)
     {
         var path = Path.Combine(documents, filename);
         Click(dialog, "Export...");
         var picker = FileDialog("Export subtitles file"); FillFileDialog(picker, path);
         Wait(() => File.Exists(path) && !Windows().Contains(dialog) && Native.IsWindowEnabled(main), "Lua export completes and writes output");
-        AssertEvents(path, exported, "Export transforms exactly the three dialogue events and preserves the comment");
+        Require(!File.ReadLines(path).Any(line => line == "[Aegisub Project Garbage]" || line.StartsWith("Automation Settings ", StringComparison.Ordinal)), "ASS export omits project metadata");
+        AssertEvents(path, expected, "Export transforms exactly the three dialogue events and preserves the comment");
+    }
+    void OpenSecondWindow()
+    {
+        var first = main;
+        Command("File", "New Window");
+        Wait(() => Windows().Any(h => h != first && PrivateDesktop.ClassName(h) == PrivateDesktop.ClassName(first)), "Second project window opens");
+        main = Windows().Single(h => h != first && PrivateDesktop.ClassName(h) == PrivateDesktop.ClassName(first));
+    }
+    void CheckSecondProject()
+    {
+        // Use the same registered adapter in both projects, with independent settings.
+        var second = Path.Combine(documents, "second.ass");
+        File.WriteAllLines(second, File.ReadLines(Path.Combine(documents, "fixture.ass"))
+            .Where(line => !line.StartsWith("Automation Scripts:", StringComparison.Ordinal)));
+        var first = main;
+        OpenSecondWindow();
+        OpenProject(second);
+        var dialog = OpenExport("second.ass");
+
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "Export blocks both project menus including script management");
+        SetEdit(dialog, "export-seed", "cancel-export");
+        Click(dialog, "Export...");
+        var picker = FileDialog("Export subtitles file");
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "File selection keeps both project menus disabled");
+        var target = Path.Combine(documents, "cancelled.ass");
+        FillFileDialog(picker, target);
+        Wait(() => !Native.IsWindow(picker), "File picker closes before inspecting progress controls");
+        var progress = DialogWithText("Waiting for export cancellation");
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "Running filter blocks project reload commands");
+        // The owner can receive file-watch callbacks through the nested progress loop.
+        var owner = Path.Combine(documents, "after-export.ass");
+        File.AppendAllText(owner, Environment.NewLine + "; external change" + Environment.NewLine);
+        Wait(() => Windows().Any(h => Text(h) == "Subtitle file changed")
+            || Children(progress).Any(h => Text(h) == "Export still running"), "Observe the live export after the file change");
+        Require(!Windows().Any(h => Text(h) == "Subtitle file changed"), "No reload prompt while Lua is running");
+        Click(progress, "Cancel");
+        Wait(() => !Native.IsWindow(dialog) && !Native.IsWindow(progress), "Progress and export controls close after cancellation");
+        nint prompt = 0;
+        Wait(() => (prompt = Windows().SingleOrDefault(h => Text(h) == "Subtitle file changed")) != 0, "Deferred owner reload prompt appears");
+        var yes = AutomationElement.FromHandle(prompt).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "CommandButton_6"));
+        var button = (nint)yes.Current.NativeWindowHandle;
+        isolation.VerifyWindow(button, app!);
+        Native.Post(button, 0xF5, 0, 0); // BM_CLICK on the observed Task Dialog button.
+        Wait(() => !Native.IsWindow(prompt) && Native.IsWindowEnabled(first) && Native.IsWindowEnabled(main), "Owner reload finishes after cancellation");
+        Require(!File.Exists(target) && !Text(main).StartsWith('*') && !UndoItem().Enabled, "Cancelled export writes nothing and leaves no history");
+        var saved = SaveAs("second-saved.ass");
+        AssertEvents(saved, baseline, "Cancellation preserves the second project");
+        Require(!File.ReadLines(saved).Any(line => line.StartsWith("Automation Settings ", StringComparison.Ordinal)), "Cancelled configuration stays out of the second project");
+        Native.Post(main, 0x10, 0, 0);
+        Wait(() => !Native.IsWindow(main) && Native.IsWindowEnabled(first), "Second project closes before the script owner");
+        main = first;
     }
     void Export()
     {
         var undo = UndoItem();
-        var dialog = OpenExport();
+        var dialog = OpenExport("undone.ass");
         SetEdit(dialog, "export-seed", "EXPORT:|,# café ");
         SetEdit(dialog, "11", "3");
         SetChecked(dialog, "Apply native export", true);
         Capture(dialog, "export-accepted-controls");
-        ExportTo(dialog, "export-first.ass");
-        AssertEvents(SaveAs("after-export.ass"), baseline, "Export operates on a copy and preserves the live document");
+        ExportTo(dialog, "export-first.ass", exported);
+        Require(!Text(main).StartsWith('*'), "Accepting settings leaves the live document clean");
+        var saved = SaveAs("after-export.ass");
+        AssertEvents(saved, baseline, "Export operates on a copy and preserves the live document");
+        var records = File.ReadAllLines(saved);
+        Require(records.Contains("Export Filters: Native Neutral Export|Unavailable|Native Finalize")
+            && records.Contains("Automation Settings Native Neutral Export: prefix:EXPORT#3A#7C#2C#23 caf#C3#A9#20|increment:3|enabled:1"),
+            "Ordinary save keeps the unavailable name in order and encodes the accepted settings once");
         var after = UndoItem();
         Require(after.Label == undo.Label && after.Enabled == undo.Enabled, "Export does not create subtitle undo history");
-        dialog = OpenExport();
+        CheckSecondProject();
+        dialog = OpenExport("after-export.ass");
         var edits = Children(dialog).Where(h => PrivateDesktop.ClassName(h) == "Edit").Select(Text).ToArray();
         Write("export-restored-controls.json", new { edit_values = edits });
         Require(edits.Contains("EXPORT:|,# café ") && edits.Contains("3") && !edits.Contains("export-seed"), "Reconstructed export dialog restores serialized accepted string and integer values");
@@ -380,8 +449,99 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         isolation.VerifyWindow(checkbox, app!);
         Require(Native.Send(checkbox, 0xF0, 0, 0) == 1, "Reconstructed export dialog restores the accepted boolean");
         Capture(dialog, "export-restored-controls");
-        ExportTo(dialog, "export-second.ass");
+        ExportTo(dialog, "export-second.ass", exported);
         AssertEvents(SaveAs("final.ass"), baseline, "Repeated export preserves the complete live subtitle document");
+
+        // Unload the owner before reopening so neither the Lua state nor its dialog can supply the values.
+        OpenProject(Path.Combine(documents, "second.ass"));
+        Require(!Menu("Automation").Any(item => item.Label == "Native Neutral Validate"), "Opening a script-free project removes the previous registration");
+        OpenProject(saved);
+        Require(Menu("Automation").Count(item => item.Label == "Native Neutral Validate") == 1, "Reopening publishes one fresh script");
+        ExportTo(OpenExport("after-export.ass"), "export-reopened.ass", exported);
+    }
+    void CompareSingleFilter()
+    {
+        var input = Path.Combine(documents, "single.ass");
+        File.WriteAllLines(input, File.ReadLines(Path.Combine(documents, "fixture.ass"))
+            .Select(line => line.StartsWith("Export Filters:", StringComparison.Ordinal) ? "Export Filters: Native Finalize" : line));
+        OpenProject(input);
+        var expected = File.ReadAllLines(Path.Combine(documents, "expected-single.events"));
+        ExportTo(OpenExport(null), "single-gui.ass", expected);
+
+        var output = Path.Combine(documents, "single-session.ass");
+        RunSession("single", input, "native finalize", output, 0, 4);
+        Require(File.ReadAllBytes(output).SequenceEqual(File.ReadAllBytes(Path.Combine(documents, "single-gui.ass"))),
+            "Interactive and headless single-filter exports match byte for byte");
+        RunSession("summary-only", input, "Native Finalize", null, 0, 4);
+        var invalid = Path.Combine(documents, "new-directory", "output.unknown");
+        RunSession("missing", input, "Unknown filter", invalid, 42, 0);
+        RunSession("requires-config", input, "Native Neutral Export", invalid, 43, 0);
+        Require(!Directory.Exists(Path.GetDirectoryName(invalid)), "Missing or failed filters never prepare the output directory");
+        RunSession("unknown-extension", input, "Native Finalize", invalid, 43, 4);
+        Require(Directory.Exists(Path.GetDirectoryName(invalid)) && !File.Exists(invalid), "Writer lookup follows processing and directory creation");
+        using (File.Open(output, FileMode.Open, FileAccess.Read, FileShare.Read))
+            RunSession("locked-target", input, "Native Finalize", output, 42, 4);
+        Require(File.ReadAllBytes(output).SequenceEqual(File.ReadAllBytes(Path.Combine(documents, "single-gui.ass"))),
+            "Failed replacement preserves the existing file");
+    }
+    void RunSession(string name, string input, string filter, string? output, int exitCode, int events)
+    {
+        var trace = Path.Combine(artifacts, name);
+        var step = new JsonObject { ["action"] = "run_automation", ["script"] = "script", ["subtitle"] = "subtitle", ["filter"] = filter };
+        if (output != null) step["output_subtitle"] = "output";
+        Write(name + ".json", new {
+            version = 1, name, hosts = new[] { "headless" }, default_timeout_ms = 20000,
+            resources = new { script = Path.Combine(documents, "runtime.lua"), subtitle = input, output = output ?? "" },
+            steps = new[] { step }
+        });
+        var start = new ProcessStartInfo(Path.GetFullPath(args[0])) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "headless", "run", "--scenario", Path.Combine(artifacts, name + ".json"), "--artifacts", trace }) start.ArgumentList.Add(arg);
+        using var session = Process.Start(start) ?? throw new InvalidOperationException("Headless session did not start");
+        if (!session.WaitForExit(30000))
+        {
+            session.Kill(entireProcessTree: true);
+            Require(session.WaitForExit(5000), "Timed-out session stopped");
+            throw new TimeoutException("Headless export exceeded thirty seconds");
+        }
+        var result = JsonNode.Parse(File.ReadAllText(Path.Combine(trace, "result.json")))!;
+        var observed = result["steps"]!.AsArray().Single()!;
+        Require(session.ExitCode == exitCode && result["exit_code"]!.GetValue<int>() == exitCode
+            && result["passed"]!.GetValue<bool>() == (exitCode == 0)
+            && observed["output_saved"]!.GetValue<bool>() == (exitCode == 0 && output != null), name + " reports the expected exit and save status");
+        var found = observed["feature_found"]!.GetValue<bool>();
+        Require(found == (name != "missing") && (!found || observed["feature_name"]!.GetValue<string>() == (filter == "native finalize" ? "Native Finalize" : filter)),
+            name + " resolves the requested filter");
+        var log = File.ReadAllLines(Path.Combine(trace, "automation-session-host.log"));
+        Require(log.Count(line => line == "filter.run.begin") == (found ? 1 : 0) && log.Count(line => line == "finish.end") == 1,
+            name + " invokes only a matched filter and completes exactly once");
+        var summary = File.ReadAllLines(Path.Combine(trace, "summary.txt"));
+        Require(summary.Contains("automation.output.event_count=" + events)
+            && (events == 0 || (summary.Contains("automation.output.dialogue_count=3") && summary.Contains("automation.output.comment_count=1"))),
+            name + " reports the expected processed events");
+    }
+    void CheckLegacyNames()
+    {
+        var owner = main;
+        OpenSecondWindow();
+        Native.Post(owner, 0x10, 0, 0);
+        Wait(() => !Native.IsWindow(owner) && Native.IsWindowEnabled(main), "Script owner closes before the second project");
+        var expected = File.ReadAllLines(Path.Combine(documents, "expected-single.events"));
+        foreach (var reverse in new[] { false, true })
+        {
+            var name = reverse ? "reverse" : "forward";
+            var input = Path.Combine(documents, name + ".ass");
+            var scripts = reverse ? "~duplicate.lua|~runtime.lua" : "~runtime.lua|~duplicate.lua";
+            const string selection = "Export Filters: Native Finalize (1)|One|Two";
+            const string settings = "Automation Settings Native Finalize (1): prefix:stored#3A";
+            File.WriteAllLines(input, File.ReadLines(Path.Combine(documents, "fixture.ass")).Select(line =>
+                line.StartsWith("Automation Scripts:", StringComparison.Ordinal) ? "Automation Scripts: " + scripts :
+                line.StartsWith("Export Filters:", StringComparison.Ordinal) ? selection + Environment.NewLine + settings : line));
+            OpenProject(input);
+            var events = reverse ? expected : expected.Select(line => line.Replace("final:", "stored:", StringComparison.Ordinal)).ToArray();
+            ExportTo(OpenExport(null), name + "-export.ass", events);
+            var saved = File.ReadAllLines(SaveAs(name + "-saved.ass"));
+            Require(saved.Contains(selection) && saved.Contains(settings), "Legacy names and settings survive " + name + " registration order");
+        }
     }
     void Capture(nint window, string label)
     {
@@ -401,7 +561,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var source = Path.GetFullPath("tests/gui-automation/automation-neutral-native");
         documents = Path.Combine(artifacts, "documents"); profile = Path.Combine(artifacts, "profile");
         Directory.CreateDirectory(documents); Directory.CreateDirectory(Path.Combine(profile, "user"));
-        foreach (var filename in new[] { "fixture.ass", "runtime.lua", "expected-accepted.events", "expected-export.events" }) File.Copy(Path.Combine(source, filename), Path.Combine(documents, filename));
+        foreach (var filename in new[] { "fixture.ass", "runtime.lua", "duplicate.lua", "expected-accepted.events", "expected-export.events", "expected-single.events" }) File.Copy(Path.Combine(source, filename), Path.Combine(documents, filename));
         baseline = Events(File.ReadAllLines(Path.Combine(documents, "fixture.ass")));
         accepted = Events(File.ReadAllLines(Path.Combine(documents, "expected-accepted.events")));
         exported = Events(File.ReadAllLines(Path.Combine(documents, "expected-export.events")));

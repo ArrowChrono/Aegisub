@@ -19,6 +19,7 @@
 
 #include "ass_attachment.h"
 #include "ass_dialogue.h"
+#include "ass_exporter.h"
 #include "ass_file.h"
 #include "ass_file_app.h"
 #include "ass_info.h"
@@ -335,6 +336,8 @@ void SubsController::InstallDocument(AssFile& candidate, agi::fs::path const& pa
 }
 
 ProjectProperties SubsController::Load(agi::fs::path const& filename, std::string charset, bool is_reload) {
+	if (AssExporter::IsActive())
+		throw agi::UserCancelException("Cannot change subtitles during export");
 	if (context->lua_workspace_invocation_active)
 		throw agi::UserCancelException("Wait for the Lua Workspace invocation to finish before changing subtitles");
 	auto *frame = context->GetUI().frame;
@@ -407,6 +410,8 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 }
 
 void SubsController::Close() {
+	if (AssExporter::IsActive())
+		throw agi::UserCancelException("Cannot change subtitles during export");
 	if (context->lua_workspace_invocation_active)
 		throw agi::UserCancelException("Wait for the Lua Workspace invocation to finish before changing subtitles");
 	auto *frame = context->GetUI().frame;
@@ -425,6 +430,7 @@ void SubsController::Close() {
 }
 
 int SubsController::TryToClose(bool allow_cancel) {
+	if (AssExporter::IsActive()) return wxCANCEL;
 	if (context->lua_workspace_invocation_active) {
 		context->ShowStatus("Wait for the Lua Workspace invocation to finish before closing subtitles.");
 		return wxCANCEL;
@@ -807,7 +813,7 @@ bool SubsController::HasFileChangedOnDisk() const {
 }
 
 void SubsController::OnWatchedFileChanged(agi::fs::path const&) {
-	if (context->lua_workspace_invocation_active) {
+	if (AssExporter::DeferExternalChange(context) || context->lua_workspace_invocation_active) {
 		external_file_change_pending = true;
 		return;
 	}

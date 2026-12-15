@@ -873,6 +873,9 @@ json::Object ExerciseFreshHosts(fs::path const& fixtures, fs::path const& artifa
 	results.Check("export_prefers_explicit_fresh_host", Line(exported, 0).Text.get() == "snapshot-fourth.ass|snapshot-fourth|1920|1080|50|200|Fourth storage" && Line(ass, 0).Text.get() == "snapshot-third.ass|snapshot-third|800|450|40|250|Third storage");
 	auto snapshot = script->TryGetRuntimeStateSnapshot();
 	results.Check("runtime_observation_matches_latest_export_host", snapshot && snapshot->context_snapshot.project.subtitle_file == "snapshot-fourth.ass" && snapshot->context_snapshot.media.video_width == 1920);
+	AssFile rebound(ass);
+	script->GetRuntimeFilters().front()->ProcessSubs(&rebound, {});
+	results.Check("export_restores_previous_script_host", Line(rebound, 0).Text.get() == "snapshot-third.ass|snapshot-third|800|450|40|250|Third storage");
 	SaveAndCompare(exported, artifacts / "host-snapshot.ass", results);
 	json::Object evidence;
 	evidence["macro_document_text"] = Line(ass, 0).Text.get();
@@ -1248,6 +1251,14 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	filter->LoadSettings(ass, *dialog);
 	filter->ProcessSubs(&rejected, host);
 	results.Check("filter_recovers_with_accepted_settings", DialogueData(rejected) == DialogueData(exported));
+
+	std::weak_ptr<AutomationDialog> released = dialog;
+	dialog.reset();
+	filter->ReleaseConfigDialog();
+	results.Check("closing_export_releases_configuration", released.expired());
+	AssFile unconfigured(ass);
+	filter->ProcessSubs(&unconfigured, host);
+	results.Check("execution_after_dialog_close_receives_empty_table", unconfigured.Events.back().Text.get() == "empty export configuration");
 
 	results.Begin("export_float_configuration_roundtrip");
 	auto float_script = AutomationEngineRegistry::CreateFromFile(fixtures / "float-config.lua", services);

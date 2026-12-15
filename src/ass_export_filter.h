@@ -79,6 +79,8 @@ public:
 	/// @param c Project context
 	virtual wxWindow *GetConfigDialogWindow(wxWindow *parent, agi::Context *c) { return nullptr; }
 
+	virtual void ReleaseConfigDialog() noexcept { }
+
 	/// Validate dialog settings and stage project metadata on the working copy.
 	virtual void LoadSettings(agi::Context *c, AssFile& working_copy) { }
 

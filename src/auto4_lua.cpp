@@ -628,6 +628,10 @@ namespace {
 		[[nodiscard]] std::string const& Description() const override { return description; }
 		[[nodiscard]] int Priority() const override { return priority; }
 		std::shared_ptr<AutomationDialog> GenerateConfigDialog(AutomationMacroContext const& context) override;
+		void ReleaseConfigDialog() noexcept override {
+			config_dialog.reset();
+			config_failed = false;
+		}
 		void ValidateConfig() const override;
 		void ProcessSubs(AssFile *subs, std::shared_ptr<AutomationHost> host, AutomationUiAnchor anchor) override;
 	};
@@ -2063,10 +2067,9 @@ namespace {
 		auto clear_debug_session = agi::make_scope_exit([&] {
 			FinalizeLuaDebugSession(L, debug_session);
 		});
-		if (host)
-			LuaScript::GetScriptObject(L)->SetAutomationHost(host);
-		else
-			host = LuaScript::GetScriptObject(L)->GetAutomationHost();
+		auto previous = LuaScript::GetScriptObject(L)->GetAutomationHost();
+		auto restore_host = agi::make_scope_exit([&] { LuaSetAutomationHost(L, previous); });
+		if (!host) host = previous;
 		LuaSetAutomationRuntimeState(L, host, invocation, {}, 0);
 		clear_pending_edit_box_request(L);
 
@@ -2116,7 +2119,9 @@ namespace {
 		config_dialog.reset();
 		config_failed = true;
 		auto invocation = MakeExportFilterConfigInvocation(Name());
-		auto host = EnsureLuaScriptHost(L, context);
+		auto previous = LuaScript::GetScriptObject(L)->GetAutomationHost();
+		auto restore_host = agi::make_scope_exit([&] { LuaSetAutomationHost(L, previous); });
+		auto host = context.host ? context.host : previous;
 		auto debug_session = PrepareLuaDebugSession(L, invocation);
 		auto clear_debug_session = agi::make_scope_exit([&] {
 			FinalizeLuaDebugSession(L, debug_session);
