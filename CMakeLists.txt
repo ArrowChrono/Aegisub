@@ -364,7 +364,6 @@ elseif(WIN32)
         libaegisub/windows/access.cpp
         libaegisub/windows/charset_conv_win.cpp
         libaegisub/windows/fs.cpp
-        libaegisub/windows/lagi_pre.cpp
         libaegisub/windows/log_win.cpp
         libaegisub/windows/path_win.cpp
         libaegisub/windows/util_win.cpp
@@ -1526,7 +1525,6 @@ if(MSVC)
     add_definitions("/DNOMINMAX /DINITGUID")
     target_link_libraries(Aegisub LINK_PRIVATE Usp10 dwrite)
     target_link_libraries(Aegisub PRIVATE Psapi)
-    #target_sources(Aegisub PRIVATE src/res/res.rc src/res/strings.rc src/crash_writer_minidump.cpp)
     target_sources(Aegisub PRIVATE src/res/res.rc src/res/strings.rc src/crash_writer.cpp src/dpi_aware.manifest)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT Aegisub)
 elseif(APPLE)
