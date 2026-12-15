@@ -54,13 +54,24 @@
 #include <wx/bitmap.h>
 #include <wx/dc.h>
 
-std::vector<unsigned char> AudioSpectrumRenderer::Rasterizer::Render(std::span<float const *const> columns, AudioRenderingStyle style) const {
+namespace {
+std::array<float const *, AudioAnalysisBlock::width> PowerColumns(AudioAnalysisBlock const& block) {
+	std::array<float const *, AudioAnalysisBlock::width> columns;
+	for (size_t i = 0; i < columns.size(); ++i) {
+		columns[i] = block.power[i].get();
+	}
+	return columns;
+}
+}
+
+void AudioSpectrumRenderer::Rasterizer::Render(std::span<float const *const> columns, AudioRenderingStyle style, Buffer& buffer) const {
 	auto const& palette = (*colors)[style];
 	auto const height = render_band_a.size();
 	auto const stride = columns.size() * 3;
-	std::vector<unsigned char> pixels(height * stride);
+	auto& [pixels, levels] = buffer;
+	pixels.resize(height * stride);
 	bool const interpolate = height > bins;
-	std::vector<float> levels(interpolate ? bins : height);
+	levels.resize(interpolate ? bins : height);
 	for (size_t x = 0; x < columns.size(); ++x) {
 		auto const *power = columns[x];
 		if (power != nullptr && (x == 0 || power != columns[x - 1])) {
@@ -90,15 +101,12 @@ std::vector<unsigned char> AudioSpectrumRenderer::Rasterizer::Render(std::span<f
 			palette.map(val * amplitude_scale, pixels.data() + ((height - 1 - y) * stride) + (x * 3));
 		}
 	}
-	return pixels;
 }
 
 std::vector<unsigned char> AudioSpectrumRenderer::Rasterizer::Render(AudioAnalysisBlock const& block, AudioRenderingStyle style) const {
-	std::array<float const *, AudioAnalysisBlock::width> columns;
-	for (size_t i = 0; i < columns.size(); ++i) {
-		columns[i] = block.power[i].get();
-	}
-	return Render(columns, style);
+	Buffer buffer;
+	Render(PowerColumns(block), style, buffer);
+	return std::move(buffer.pixels);
 }
 
 AudioSpectrumRenderer::AudioSpectrumRenderer(std::string const& color_scheme_name, std::function<void(int, int)> ready_callback)
@@ -391,8 +399,8 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 		power_columns[column] = dst;
 	}
 
-	auto pixels = GetRasterizer(bmp.GetHeight())->Render(power_columns, style);
-	AudioRenderer::DrawPixels(bmp, pixels);
+	GetRasterizer(bmp.GetHeight())->Render(power_columns, style, ui_buffer);
+	AudioRenderer::DrawPixels(bmp, ui_buffer.pixels);
 	channel_power_blocks.clear();
 	return true;
 }
@@ -400,8 +408,8 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 void AudioSpectrumRenderer::RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) {
 	if (!block.power.front() || bmp.GetWidth() != AudioAnalysisBlock::width)
 		throw std::logic_error("Invalid spectrum bitmap block");
-	auto pixels = GetRasterizer(bmp.GetHeight())->Render(block, style);
-	AudioRenderer::DrawPixels(bmp, pixels);
+	GetRasterizer(bmp.GetHeight())->Render(PowerColumns(block), style, ui_buffer);
+	AudioRenderer::DrawPixels(bmp, ui_buffer.pixels);
 }
 
 void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) {

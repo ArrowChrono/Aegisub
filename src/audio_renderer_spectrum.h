@@ -75,7 +75,11 @@ public:
 		Rasterizer(AudioSpectrumRenderer const& renderer, int height);
 		[[nodiscard]] int Height() const { return static_cast<int>(render_band_a.size()); }
 		[[nodiscard]] std::vector<unsigned char> Render(AudioAnalysisBlock const& block, AudioRenderingStyle style) const;
-		[[nodiscard]] std::vector<unsigned char> Render(std::span<float const *const> columns, AudioRenderingStyle style) const;
+		struct Buffer {
+			std::vector<unsigned char> pixels;
+			std::vector<float> levels;
+		};
+		void Render(std::span<float const *const> columns, AudioRenderingStyle style, Buffer& buffer) const;
 	};
 	[[nodiscard]] std::shared_ptr<Rasterizer const> GetRasterizer(int height);
 
@@ -126,6 +130,8 @@ private:
 
 	// ---- Per-frame scratch buffers ----
 	// Reused across Render() calls to avoid per-frame allocations.
+
+	Rasterizer::Buffer ui_buffer;
 
 	/// Adjacent columns can share the same projected FFT frame.
 	std::vector<const float *> power_columns;

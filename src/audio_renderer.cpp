@@ -52,6 +52,9 @@
 #include <wx/dc.h>
 #include <wx/dcmemory.h>
 #include <wx/image.h>
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
 namespace {
 	template<typename T>
@@ -262,9 +265,33 @@ void AudioRenderer::DrawPixels(wxBitmap& bitmap, std::span<unsigned char> pixels
 	if (pixels.size() != static_cast<size_t>(size.x) * size.y * 3) {
 		throw std::logic_error("Incorrect audio bitmap dimensions");
 	}
+	wxMemoryDC target(bitmap);
+#ifdef __WXMSW__
+	// A spectrum tile has DWORD-aligned scanlines. Upload top-down BGR
+	// directly to the cached bitmap, keeping its device-compatible format.
+	if (size.x % 4 == 0) {
+		auto bgr = std::make_unique_for_overwrite<unsigned char[]>(pixels.size());
+		for (size_t i = 0; i < pixels.size(); i += 3) {
+			bgr[i] = pixels[i + 2];
+			bgr[i + 1] = pixels[i + 1];
+			bgr[i + 2] = pixels[i];
+		}
+		BITMAPINFO info{};
+		auto& header = info.bmiHeader;
+		header.biSize = sizeof(header);
+		header.biWidth = size.x;
+		header.biHeight = -size.y;
+		header.biPlanes = 1;
+		header.biBitCount = 24;
+		header.biCompression = BI_RGB;
+		if (SetDIBitsToDevice(static_cast<HDC>(target.GetHandle()), 0, 0, size.x, size.y,
+			0, 0, 0, size.y, bgr.get(), &info, DIB_RGB_COLORS) == size.y) {
+			return;
+		}
+	}
+#endif
 	wxImage image(size.x, size.y, pixels.data(), true);
 	wxBitmap tile(image);
-	wxMemoryDC target(bitmap);
 	target.DrawBitmap(tile, 0, 0);
 }
 

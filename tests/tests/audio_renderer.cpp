@@ -157,6 +157,26 @@ protected:
 	}
 };
 
+TEST_F(AudioRendererBitmapTest, spectrum_upload_preserves_rgb_order_and_row_boundaries) {
+	for (int width : {31, 32}) {
+		wxBitmap bitmap(width, 7);
+		std::vector<unsigned char> pixels;
+		for (int y = 0; y < bitmap.GetHeight(); ++y) {
+			for (int x = 0; x < width; ++x) {
+				pixels.push_back(static_cast<unsigned char>(x));
+				pixels.push_back(static_cast<unsigned char>(y));
+				pixels.push_back(static_cast<unsigned char>(255 - x - y));
+			}
+		}
+		auto const expected = pixels;
+		AudioRenderer::DrawPixels(bitmap, pixels);
+		auto const image = bitmap.ConvertToImage();
+		ASSERT_TRUE(image.IsOk());
+		EXPECT_TRUE(std::equal(expected.begin(), expected.end(), image.GetData())) << width;
+		EXPECT_EQ(expected, pixels);
+	}
+}
+
 TEST_F(AudioRendererBitmapTest, reuses_wide_view_on_forward_and_reverse_scroll) {
 	EXPECT_EQ(120, Paint(0, 3840));
 	EXPECT_EQ(2, Paint(64, 3840));
