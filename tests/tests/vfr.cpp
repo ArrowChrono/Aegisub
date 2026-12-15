@@ -343,6 +343,18 @@ TEST(lagi_vfr, constructors_bad_v1) {
 	EXPECT_THROW(Framerate("data/vfr/in/v1_end_less_than_start.txt"), InvalidFramerate);
 }
 
+TEST(lagi_vfr, v1_range_limits) {
+	EXPECT_THROW(Framerate("data/vfr/in/v1_assume_underflow.txt"), InvalidFramerate);
+	EXPECT_THROW(Framerate("data/vfr/in/v1_duration_overflow.txt"), InvalidFramerate);
+	EXPECT_THROW(Framerate("data/vfr/in/v1_end_overflow.txt"), InvalidFramerate);
+	EXPECT_THROW(Framerate("data/vfr/in/v1_time_overflow.txt"), InvalidFramerate);
+	EXPECT_THROW(Framerate("data/vfr/in/v1_large_phase_overflow.txt"), InvalidFramerate);
+	// The timestamp fits in int, but its unrounded phase reaches 2^63.
+	EXPECT_THROW(Framerate("data/vfr/in/v1_phase_overflow.txt"), InvalidFramerate);
+	// The unrounded timestamp is INT_MAX + 0.25 ms and still rounds to INT_MAX.
+	EXPECT_EQ(INT_MAX, Framerate("data/vfr/in/v1_time_limit.txt").TimeAtFrame(1));
+}
+
 TEST(lagi_vfr, constructors_bad_v2) {
 	EXPECT_THROW(Framerate("data/vfr/in/v2_empty.txt"), InvalidFramerate);
 	EXPECT_THROW(Framerate("data/vfr/in/v2_out_of_order.txt"), InvalidFramerate);

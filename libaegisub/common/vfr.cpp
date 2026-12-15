@@ -88,8 +88,13 @@ TimecodeRange v1_parse_line(std::string const& str) {
 		throw InvalidFramerate("Cannot specify frame rate for negative frames.");
 	if (range.end < range.start)
 		throw InvalidFramerate("End frame must be greater than or equal to start frame");
-	if (range.fps <= 0.)
+	// The inclusive range needs a trailing timestamp, and the count must fit in int.
+	if (range.end > std::numeric_limits<int>::max() - 2) {
+		throw InvalidFramerate("Override range contains too many frames");
+	}
+	if (!std::isfinite(range.fps) || range.fps <= 0.) {
 		throw InvalidFramerate("FPS must be greater than zero");
+	}
 	if (range.fps > 1000.)
 		// This is our limitation, not mkvmerge's
 		// mkvmerge uses nanoseconds internally
@@ -102,10 +107,12 @@ TimecodeRange v1_parse_line(std::string const& str) {
 /// @param      line      Header of file with assumed fps
 /// @param[out] timecodes Vector filled with frame start times
 /// @param[out] last      Unrounded time of the last frame
-/// @return Assumed fps times one million
+/// @return Assumed fps scaled by default_denominator
 int64_t v1_parse(line_iterator<std::string> file, std::string line, std::vector<int> &timecodes, int64_t &last) {
 	double fps = atof(line.substr(7).c_str());
-	if (fps <= 0.) throw InvalidFramerate("Assumed FPS must be greater than zero");
+	if (!std::isfinite(fps) || fps < 1. / default_denominator) {
+		throw InvalidFramerate("Assumed FPS must be at least one unit of the timebase");
+	}
 	if (fps > 1000.) throw InvalidFramerate("Assumed FPS must not be greater than 1000");
 
 	std::vector<TimecodeRange> ranges;
@@ -117,27 +124,64 @@ int64_t v1_parse(line_iterator<std::string> file, std::string line, std::vector<
 
 	std::sort(begin(ranges), end(ranges));
 
-	if (!ranges.empty())
+	constexpr double time_limit = std::numeric_limits<int>::max() + 0.5;
+	auto for_each_span = [&](auto visit) {
+		int frame = 0;
+		auto span = [&](int end, double rate) {
+			if (frame == end) {
+				return;
+			}
+			if (rate < 1000. / time_limit) {
+				throw InvalidFramerate("Frame duration exceeds the supported time range");
+			}
+			visit(end - frame, 1000. / rate);
+			frame = end;
+		};
+		for (auto const& range : ranges) {
+			if (frame > range.start) {
+				throw InvalidFramerate("Override ranges must not overlap");
+			}
+			span(range.start, fps);
+			span(range.end + 1, range.fps);
+		}
+	};
+	auto checked_phase = [fps](double time) {
+		double const phase = time * fps * default_denominator;
+		// INT64_MAX rounds up to 2^63 in double, so the upper bound is exclusive.
+		if (phase >= 0x1p63) {
+			throw InvalidFramerate("Timecode phase exceeds the supported range");
+		}
+		return static_cast<int64_t>(phase);
+	};
+
+	// Round durations down to binary ticks before reserving. All tick counts
+	// within the time limit fit exactly in double, so this lower bound cannot
+	// reject a valid file due to differences between multiplication and repeated addition.
+	double min_time = 0.;
+	for_each_span([&](int count, double duration) {
+		constexpr double ticks_per_ms = 0x1p22; // 53 significant bits minus 31 for milliseconds
+		min_time += count * std::floor(duration * ticks_per_ms) / ticks_per_ms;
+		if (min_time >= time_limit) {
+			throw InvalidFramerate("Timecode exceeds the supported time range");
+		}
+	});
+	checked_phase(min_time);
+
+	if (!ranges.empty()) {
 		timecodes.reserve(ranges.back().end + 2);
-	double time = 0.;
-	int frame = 0;
-	for (auto const& range : ranges) {
-		if (frame > range.start) {
-			// mkvmerge allows overlapping timecode ranges, but does completely
-			// broken things with them
-			throw InvalidFramerate("Override ranges must not overlap");
-		}
-		for (; frame < range.start; ++frame) {
-			timecodes.push_back(int(time + .5));
-			time += 1000. / fps;
-		}
-		for (; frame <= range.end; ++frame) {
-			timecodes.push_back(int(time + .5));
-			time += 1000. / range.fps;
-		}
 	}
-	timecodes.push_back(int(time + .5));
-	last = int64_t(time * fps * default_denominator);
+	double time = 0.;
+	timecodes.push_back(0);
+	for_each_span([&](int count, double duration) {
+		for (int i = 0; i < count; ++i) {
+			time += duration;
+			if (time >= time_limit) {
+				throw InvalidFramerate("Timecode exceeds the supported time range");
+			}
+			timecodes.push_back(static_cast<int>(time + 0.5));
+		}
+	});
+	last = checked_phase(time);
 	return int64_t(fps * default_denominator);
 }
 }
