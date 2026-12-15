@@ -62,7 +62,11 @@ struct LuaLanguageEvent {
 	std::uint64_t request = 0;
 	std::size_t position = 0;
 	std::string text;
-	bool ready = false;
+	enum class Availability { Inactive, Starting, Ready, Unavailable };
+	Availability availability = Availability::Inactive;
+
+	bool Ready() const { return availability == Availability::Ready; }
+	bool UsesLocalHints() const { return availability == Availability::Unavailable; }
 	std::vector<LuaLanguageCompletion> completions;
 	std::vector<LuaLanguageDiagnostic> diagnostics;
 };

@@ -395,7 +395,8 @@ struct LuaLanguageServer::Impl {
 	bool initialized = false;
 	bool workspace_ready = false;
 	std::string server_name;
-	std::string last_status;
+	using Availability = LuaLanguageEvent::Availability;
+	LuaLanguageEvent last_status;
 	std::string uri;
 	std::string source;
 	std::string incoming;
@@ -433,9 +434,9 @@ struct LuaLanguageServer::Impl {
 		events.push_back(std::move(event));
 	}
 
-	void Status(std::string text, bool ready = false) {
-		last_status = text;
-		Emit({.kind = LuaLanguageEvent::Kind::Status, .generation = current.generation, .text = std::move(text), .ready = ready});
+	void Status(std::string text, Availability availability) {
+		last_status = {.kind = LuaLanguageEvent::Kind::Status, .generation = current.generation, .text = std::move(text), .availability = availability};
+		Emit(last_status);
 	}
 
 	void Send(json::Object message) {
@@ -580,7 +581,7 @@ struct LuaLanguageServer::Impl {
 		uri = current.document->filename.empty() ? "aegisub://workspace/" + PercentEncode(current.document->identity, false) + ".lua" : FileUri(current.document->filename);
 		initialize_id = SendRequest("initialize", std::move(params));
 		initialize_deadline = Clock::now() + 10s;
-		Status("LuaLS: starting...");
+		Status("LuaLS: starting...", Availability::Starting);
 	}
 
 	void SyncDocument(bool reopen = false) {
@@ -610,7 +611,7 @@ struct LuaLanguageServer::Impl {
 		}
 		pending.clear();
 		if (workspace_ready)
-			Status(server_name + ": ready", true);
+			Status(server_name + ": ready", Availability::Ready);
 		else {
 			if (ready_id) {
 				json::Object cancel;
@@ -620,7 +621,7 @@ struct LuaLanguageServer::Impl {
 			json::Object ready_params;
 			ready_params["textDocument"] = DocumentId();
 			ready_id = SendRequest("textDocument/documentSymbol", std::move(ready_params));
-			Status(server_name + ": indexing...");
+			Status(server_name + ": indexing...", Availability::Starting);
 		}
 	}
 
@@ -823,7 +824,7 @@ struct LuaLanguageServer::Impl {
 				SyncDocument(true);
 			}
 			else
-				Status(server_name + ": ready", true);
+				Status(server_name + ": ready", Availability::Ready);
 			return;
 		}
 		if (id == initialize_id) {
@@ -853,7 +854,7 @@ struct LuaLanguageServer::Impl {
 		if (request.request.generation != current.generation)
 			return;
 		if (auto error = Find<json::Object>(message, "error")) {
-			Status(server_name + ": " + String(*error, "message"), true);
+			Status(server_name + ": " + String(*error, "message"), Availability::Ready);
 			auto kind = request.request.kind == LuaLanguageRequest::Completion ? LuaLanguageEvent::Kind::Completion : request.request.kind == LuaLanguageRequest::Hover ? LuaLanguageEvent::Kind::Hover
 																																										: LuaLanguageEvent::Kind::Signature;
 			Emit({.kind = kind, .generation = request.request.generation, .request = request.request.id, .position = request.request.position});
@@ -912,12 +913,14 @@ struct LuaLanguageServer::Impl {
 				if (restart && current.document)
 					Start();
 				else if (!current.document && updated)
-					Status("LuaLS: inactive");
+					Status("LuaLS: inactive", Availability::Inactive);
 				else if (initialized && updated)
 					SyncDocument();
 				if (!process.ProcessId()) {
-					if (updated && current.document && !restart)
-						Status(last_status);
+					if (updated && current.document && !restart) {
+						last_status.generation = current.generation;
+						Emit(last_status);
+					}
 					continue;
 				}
 				if ((initialize_id || ready_id) && Clock::now() > initialize_deadline)
@@ -950,11 +953,11 @@ struct LuaLanguageServer::Impl {
 					Handle(std::move(*message));
 			}
 			catch (std::exception const& error) {
-				Status(std::string("LuaLS unavailable: ") + error.what());
+				Status(std::string("LuaLS unavailable: ") + error.what(), Availability::Unavailable);
 				Stop();
 			}
 			catch (...) {
-				Status("LuaLS unavailable: unexpected language service failure");
+				Status("LuaLS unavailable: unexpected language service failure", Availability::Unavailable);
 				Stop();
 			}
 		}

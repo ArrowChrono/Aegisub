@@ -1,6 +1,7 @@
 #include "../../../src/automation/karaoke_line_classifier.h"
 #include "../../../src/automation/lua_language_environment.h"
 #include "../../../src/automation/lua_language_server.h"
+#include "../../../src/automation/lua_language_server_process.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/cajun/elements.h>
@@ -109,7 +110,7 @@ std::string EventJson(LuaLanguageEvent const& event) {
 					   ",\"generation\":" + std::to_string(event.generation) +
 					   ",\"request\":" + std::to_string(event.request) +
 					   ",\"position\":" + std::to_string(event.position) +
-					   ",\"ready\":" + (event.ready ? "true" : "false") +
+					   ",\"ready\":" + (event.Ready() ? "true" : "false") +
 					   ",\"text\":" + Json(event.text) + ",\"completions\":[";
 	for (auto const& completion : event.completions) {
 		if (json.back() != '[')
@@ -200,7 +201,7 @@ struct Observer {
 	}
 
 	LuaLanguageEvent Ready(std::uint64_t generation) {
-		return Wait([&](auto const& event) { return event.kind == LuaLanguageEvent::Kind::Status && event.generation == generation && event.ready; },
+		return Wait([&](auto const& event) { return event.kind == LuaLanguageEvent::Kind::Status && event.generation == generation && event.Ready(); },
 					20s, "LuaLS ready generation " + std::to_string(generation));
 	}
 
@@ -355,7 +356,7 @@ int RunSilentServer(std::string_view mode) {
 		auto const number = static_cast<json::Integer const&>(id->second);
 		std::string response;
 		if (method == "initialize")
-			response = R"({"jsonrpc":"2.0","id":)" + std::to_string(number) + R"(,"result":{"capabilities":{"positionEncoding":"utf-16"}}})";
+			response = R"({"jsonrpc":"2.0","id":)" + std::to_string(number) + R"(,"result":{"capabilities":{"positionEncoding":"utf-16"},"serverInfo":{"name":"fixture","version":"unavailable"}}})";
 		else if (method == "textDocument/documentSymbol")
 			response = R"({"jsonrpc":"2.0","id":)" + std::to_string(number) + R"(,"result":[]})";
 		else if (method == "textDocument/hover" && mode == "presentation")
@@ -406,6 +407,10 @@ int main(int argc, char **argv) {
 		auto const marker = fs::current_path() / "main.lua";
 		if (fs::is_regular_file(marker)) {
 			auto const mode = ReadFile(marker);
+			if (mode == "blocked-pipes") {
+				std::this_thread::sleep_for(10s);
+				return 1;
+			}
 			if (mode == "startup-silence" || mode == "request-silence" || mode == "presentation")
 				return RunSilentServer(mode);
 		}
@@ -830,7 +835,7 @@ return unicode_prefix, completion_probe, selected_probe, called
 				return event.kind == LuaLanguageEvent::Kind::Status && event.generation == generation && event.text == "LuaLS: inactive";
 			},
 												12s, "null-document inactive status");
-			Require(!inactive.ready && generation > old_generation, "Null document did not disable the language session");
+			Require(!inactive.Ready() && !inactive.UsesLocalHints() && generation > old_generation, "Null document did not disable the language session");
 			Require(server.Request(LuaLanguageRequest::Completion, at, at, at) == 0, "Inactive document accepted a completion request");
 #ifdef _WIN32
 			Require(OwnedServerChildren(copied_executable).empty(), "Null document retained the verified LuaLS child");
@@ -852,18 +857,18 @@ return unicode_prefix, completion_probe, selected_probe, called
 			TerminateOwnedServer(copied_executable);
 			auto const failed = observer.Wait([&](auto const& event) {
 				return event.kind == LuaLanguageEvent::Kind::Status && event.generation == generation &&
-					   event.text.find("unavailable") != std::string::npos;
+					   event.UsesLocalHints();
 			},
 											  12s, "owned LuaLS child termination status");
-			Require(!failed.ready, "Terminated LuaLS child remained ready");
+			Require(!failed.Ready(), "Terminated LuaLS child remained ready");
 			auto const changed_source = ReplaceOnce(switched_source, "local result", "local encore = 1\r\nlocal result");
 			generation = server.Update(configuration, Document("copied/source", {}, changed_source, 3));
 			auto const retained_failure = observer.Wait([&](auto const& event) {
 				return event.kind == LuaLanguageEvent::Kind::Status && event.generation == generation &&
-					   event.text.find("unavailable") != std::string::npos;
+					   event.UsesLocalHints();
 			},
 														8s, "failed LuaLS state after source edit");
-			Require(!retained_failure.ready && OwnedServerChildren(copied_executable).empty(),
+			Require(!retained_failure.Ready() && OwnedServerChildren(copied_executable).empty(),
 					"Source edit silently restarted the failed LuaLS session");
 			WriteFile(artifacts / "after-terminated-server-edit.lua", changed_source);
 			generation = server.Update(configuration, std::nullopt);
@@ -898,9 +903,12 @@ return unicode_prefix, completion_probe, selected_probe, called
 				fs::create_directories(missing_config.cache_directory);
 				auto bad_generation = broken.Update(missing_config, Document(name, {}, "return 'unavailable'"));
 				auto request = broken.Request(LuaLanguageRequest::Completion, 0, 0, 0);
-				auto status = observation.Wait([&](auto const& event) { return event.kind == LuaLanguageEvent::Kind::Status && event.generation == bad_generation && event.text.find("unavailable") != std::string::npos; },
+				auto status = observation.Wait([&](auto const& event) { return event.kind == LuaLanguageEvent::Kind::Status && event.generation == bad_generation && event.UsesLocalHints(); },
 											   8s, name + " server unavailable status");
-				Require(!status.ready && request != 0, "Missing server incorrectly reported ready or rejected the guarded request");
+				Require(status.text.starts_with("LuaLS unavailable:"), "Missing server lost its visible error prefix");
+				status.text = "Service offline";
+				Require(status.UsesLocalHints(), "Local hints depend on the failure wording");
+				Require(!status.Ready() && request != 0, "Missing server incorrectly reported ready or rejected the guarded request");
 				observation.Pump();
 				Require(std::ranges::none_of(observation.history, [&](auto const& event) { return event.kind == LuaLanguageEvent::Kind::Completion && event.request == request; }),
 						"Missing server returned fallback completion");
@@ -985,8 +993,22 @@ return unicode_prefix, completion_probe, selected_probe, called
 			}
 			Require(!copied.empty(), "Native E2E runtime DLL list is empty");
 			WriteFile(directory / "copied-runtime-dlls.txt", copied);
-			WriteFile(release / "main.lua", mode);
 			auto const fake_executable = fs::absolute(release / "bin/lua-language-server.exe");
+			if (mode == "startup-silence") {
+				WriteFile(release / "main.lua", "blocked-pipes");
+				Automation4::LuaLanguageServerProcess process;
+				std::string bytes, error;
+				for (int cycle = 0; cycle < 2; ++cycle) {
+					Require(process.Start(fake_executable, {}, release, {}, error), "Could not start blocked pipe fixture");
+					Require(process.Read(bytes, 0ms, error) == Automation4::LuaLanguageServerProcess::ReadState::Timeout, "Expected a pending read");
+					Require(!process.Write(std::string(1024 * 1024, 'x'), 10ms, error) && error.starts_with("Timed out"), "Expected a blocked write");
+					process.Stop();
+					process.Stop();
+					Require(!process.ProcessId(), "Stopped fixture retained its process ID");
+					WaitOwnedChildExit(fake_executable, deadline);
+				}
+			}
+			WriteFile(release / "main.lua", mode);
 			auto const input_file = directory / "timeout-source.lua";
 			WriteFile(input_file, switched_source);
 			fs::create_directories(directory / "cache");
@@ -995,17 +1017,18 @@ return unicode_prefix, completion_probe, selected_probe, called
 			LuaLanguageConfiguration fake_configuration{.directory = release, .cache_directory = directory / "cache"};
 			auto observed_generation = timeout_server.Update(fake_configuration, Document("timeout/source", input_file, switched_source));
 			if (mode == "request-silence") {
-				timeout_observer.Ready(observed_generation);
+				auto const ready = timeout_observer.Ready(observed_generation);
+				Require(ready.text.starts_with("LuaLS unavailable:") && !ready.UsesLocalHints(), "Server version incorrectly enabled local hints");
 				Require(OwnedServerChildren(fake_executable).size() == 1, "Ready fake request server is not the verified E2E child");
 				auto const signature_at = After(switched_source, "local called = object:scale(");
 				auto const signature_request = timeout_server.Request(LuaLanguageRequest::Signature, signature_at, signature_at, signature_at);
 				Require(signature_request != 0, "Controlled signature-error request was rejected");
 				auto const error = timeout_observer.Wait([&](auto const& event) {
-					return event.kind == LuaLanguageEvent::Kind::Status && event.generation == observed_generation && event.ready &&
+					return event.kind == LuaLanguageEvent::Kind::Status && event.generation == observed_generation && event.Ready() &&
 						   event.text.find("controlled signature failure") != std::string::npos;
 				},
 														 4s, "controlled signature request-level error status");
-				Require(error.ready, "Request-level error changed the ready session into a failed session");
+				Require(error.Ready() && !error.UsesLocalHints(), "Request-level error changed the ready session into a failed session");
 				auto const signature = timeout_observer.Response(LuaLanguageEvent::Kind::Signature, observed_generation, signature_request);
 				Require(signature.text.empty(), "Request-level signature error returned fabricated language content");
 				auto const at = After(switched_source, "local addon = object.");
@@ -1020,7 +1043,7 @@ return unicode_prefix, completion_probe, selected_probe, called
 			},
 													  15s, std::string(mode) + " bounded unavailable status");
 			auto const elapsed = Clock::now() - begun;
-			Require(!failed.ready && elapsed <= (mode == "startup-silence" ? 14s : 9s), "Silent server did not degrade within its timeout bound");
+			Require(failed.UsesLocalHints() && elapsed <= (mode == "startup-silence" ? 14s : 9s), "Silent server did not degrade within its timeout bound");
 			WaitOwnedChildExit(fake_executable, deadline);
 			auto const observed = ReadFile(release / "observed.ndjson");
 			Require(observed.find("\"initialize\"") != std::string::npos, "Silent server did not receive initialize");
@@ -1033,7 +1056,7 @@ return unicode_prefix, completion_probe, selected_probe, called
 					   event.text.find(expected_error) != std::string::npos;
 			},
 														3s, std::string(mode) + " retained failure after edit");
-			Require(!retained.ready && OwnedServerChildren(fake_executable).empty(), "Editing silently restarted a timed-out server");
+			Require(retained.UsesLocalHints() && OwnedServerChildren(fake_executable).empty(), "Editing silently restarted a timed-out server");
 			WriteFile(directory / "after-timeout-edit.lua", changed);
 			observed_generation = timeout_server.Update(fake_configuration, std::nullopt);
 			timeout_observer.Wait([&](auto const& event) {

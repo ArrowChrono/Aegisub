@@ -548,7 +548,7 @@ void LuaWorkspaceLanguage::OnTimer(wxTimerEvent&) {
 		if (event.generation != generation || !active || !enabled || !document)
 			continue;
 		if (event.kind == LuaLanguageEvent::Kind::Status) {
-			bool next_local = event.text.starts_with("LuaLS unavailable:");
+			bool next_local = event.UsesLocalHints();
 			bool was_local = local_available;
 			if (local_available && !next_local) {
 				completion_request = 0;
@@ -563,7 +563,7 @@ void LuaWorkspaceLanguage::OnTimer(wxTimerEvent&) {
 				status_text += _("; local host hints (limited)");
 			status->SetLabel(status_text);
 			status->SetToolTip(status_text);
-			if (!event.ready && (!next_local || !was_local)) {
+			if (!event.Ready() && (!next_local || !was_local)) {
 				completion.reset();
 				editor->AutoCompCancel();
 				editor->CallTipCancel();

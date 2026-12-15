@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <string>
 #include <thread>
@@ -86,25 +87,45 @@ DWORD WaitMilliseconds(std::chrono::milliseconds timeout) {
 	return static_cast<DWORD>(std::clamp<std::int64_t>(timeout.count(), 0, MAXDWORD - 1));
 }
 
-struct PendingConnect {
+struct PipeOperation {
 	OVERLAPPED operation{};
-	HANDLE event = nullptr;
+	std::string buffer;
+	bool pending = false;
+	HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	PTP_WAIT wait = event ? CreateThreadpoolWait(Completed, this, nullptr) : nullptr;
+
+	PipeOperation() = default;
+	PipeOperation(PipeOperation const&) = delete;
+	PipeOperation& operator=(PipeOperation const&) = delete;
+
+	~PipeOperation() {
+		if (wait)
+			CloseThreadpoolWait(wait);
+		Close(event);
+	}
+
+	static void CALLBACK Completed(PTP_CALLBACK_INSTANCE, void *context, PTP_WAIT, TP_WAIT_RESULT result) {
+		if (result != WAIT_OBJECT_0)
+			std::terminate();
+		std::unique_ptr<PipeOperation> completed(static_cast<PipeOperation *>(context));
+	}
 };
 
-DWORD WINAPI RetireConnect(LPVOID context) {
-	std::unique_ptr<PendingConnect> pending(static_cast<PendingConnect *>(context));
-	WaitForSingleObject(pending->event, INFINITE);
-	CloseHandle(pending->event);
-	return 0;
+void Retire(std::unique_ptr<PipeOperation> io) {
+	if (!io || !io->pending)
+		return;
+	// Reserve the wait before issuing I/O. Arming it cannot fail or time out,
+	// and the callback may destroy the operation before SetThreadpoolWait returns.
+	auto *pending = io.release();
+	SetThreadpoolWait(pending->wait, pending->event, nullptr);
 }
 
-void RetirePendingConnect(PendingConnect *pending) {
-	HANDLE thread = CreateThread(nullptr, 0, RetireConnect, pending, 0, nullptr);
-	if (thread)
-		CloseHandle(thread);
-}
-
-bool CreateOverlappedPipe(bool parent_reads, HANDLE& parent, HANDLE& child, std::string& error) {
+bool CreateOverlappedPipe(bool parent_reads, HANDLE& parent, HANDLE& child, std::unique_ptr<PipeOperation>& io, std::string& error) {
+	io = std::make_unique<PipeOperation>();
+	if (!io->wait) {
+		error = WindowsError("Could not initialize LuaLS pipe completion wait");
+		return false;
+	}
 	static std::atomic<unsigned long long> next_pipe{0};
 	std::wstring const name = L"\\\\.\\pipe\\aegisub-luals-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++next_pipe);
 	parent = CreateNamedPipeW(name.c_str(),
@@ -122,29 +143,22 @@ bool CreateOverlappedPipe(bool parent_reads, HANDLE& parent, HANDLE& child, std:
 		error = WindowsError("Could not open LuaLS pipe");
 		return false;
 	}
-	auto pending = std::make_unique<PendingConnect>();
-	pending->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-	if (!pending->event) {
-		error = WindowsError("Could not connect LuaLS pipe");
-		return false;
-	}
-	pending->operation.hEvent = pending->event;
-	BOOL connected = ConnectNamedPipe(parent, &pending->operation);
+	io->operation.hEvent = io->event;
+	BOOL connected = ConnectNamedPipe(parent, &io->operation);
 	DWORD const status = connected ? ERROR_SUCCESS : GetLastError();
 	if (status == ERROR_IO_PENDING) {
-		if (WaitForSingleObject(pending->event, 1000) != WAIT_OBJECT_0) {
-			CancelIoEx(parent, &pending->operation);
-			Close(parent);
-			RetirePendingConnect(pending.release());
-			error = "Timed out connecting LuaLS pipe";
+		io->pending = true;
+		DWORD const result = WaitForSingleObject(io->event, 1000);
+		if (result != WAIT_OBJECT_0) {
+			error = result == WAIT_TIMEOUT ? "Timed out connecting LuaLS pipe" : WindowsError("Could not wait for LuaLS pipe");
 			return false;
 		}
+		io->pending = false;
 		DWORD transferred = 0;
-		connected = GetOverlappedResult(parent, &pending->operation, &transferred, FALSE);
+		connected = GetOverlappedResult(parent, &io->operation, &transferred, FALSE);
 	}
 	else
 		connected = connected || status == ERROR_PIPE_CONNECTED;
-	CloseHandle(pending->event);
 	if (!connected) {
 		error = WindowsError("Could not connect LuaLS pipe");
 		return false;
@@ -181,28 +195,11 @@ struct LuaLanguageServerProcess::Impl {
 	HANDLE child_stderr = nullptr;
 	HANDLE process = nullptr;
 	HANDLE job = nullptr;
-	HANDLE read_event = nullptr;
-	HANDLE write_event = nullptr;
-	OVERLAPPED read_operation{};
-	OVERLAPPED write_operation{};
-	bool read_pending = false;
-	bool write_pending = false;
+	std::unique_ptr<PipeOperation> read;
+	std::unique_ptr<PipeOperation> write;
 	bool write_faulted = false;
 	bool read_closed = false;
 	DWORD pid = 0;
-	std::array<char, kReadChunk> read_buffer{};
-	std::string write_buffer;
-
-	static DWORD WINAPI Retire(LPVOID context) {
-		std::unique_ptr<Impl> pending(static_cast<Impl *>(context));
-		if (pending->read_pending)
-			WaitForSingleObject(pending->read_event, INFINITE);
-		if (pending->write_pending)
-			WaitForSingleObject(pending->write_event, INFINITE);
-		Close(pending->read_event);
-		Close(pending->write_event);
-		return 0;
-	}
 #else
 	int stdin_socket = -1;
 	int stdout_socket = -1;
@@ -214,10 +211,10 @@ struct LuaLanguageServerProcess::Impl {
 
 	void Stop() {
 #ifdef _WIN32
-		if (stdin_pipe && write_pending)
-			CancelIoEx(stdin_pipe, &write_operation);
-		if (stdout_pipe && read_pending)
-			CancelIoEx(stdout_pipe, &read_operation);
+		if (write && write->pending)
+			CancelIoEx(stdin_pipe, &write->operation);
+		if (read && read->pending)
+			CancelIoEx(stdout_pipe, &read->operation);
 		Close(stdin_pipe);
 		Close(child_stdin);
 		Close(child_stdout);
@@ -229,19 +226,8 @@ struct LuaLanguageServerProcess::Impl {
 		Close(job);
 		Close(process);
 		Close(stdout_pipe);
-		if (read_pending && WaitForSingleObject(read_event, 100) == WAIT_OBJECT_0)
-			read_pending = false;
-		if (write_pending && WaitForSingleObject(write_event, 100) == WAIT_OBJECT_0)
-			write_pending = false;
-		if (!read_pending) {
-			Close(read_event);
-			read_operation = {};
-		}
-		if (!write_pending) {
-			Close(write_event);
-			write_operation = {};
-			write_buffer.clear();
-		}
+		Retire(std::move(read));
+		Retire(std::move(write));
 		write_faulted = false;
 		read_closed = false;
 		pid = 0;
@@ -292,8 +278,6 @@ bool LuaLanguageServerProcess::Start(agi::fs::path const& executable,
 									 std::vector<std::string> const& arguments, agi::fs::path const& working_directory,
 									 agi::fs::path const& stderr_log, std::string& error) {
 	Stop();
-	if (!impl)
-		impl = std::make_unique<Impl>();
 	error.clear();
 	if (executable.empty() || working_directory.empty()) {
 		error = "LuaLS executable and working directory are required";
@@ -310,7 +294,7 @@ bool LuaLanguageServerProcess::Start(agi::fs::path const& executable,
 		command_line.push_back(L' ');
 		command_line += QuoteArgument(wide);
 	}
-	if (!CreateOverlappedPipe(false, impl->stdin_pipe, impl->child_stdin, error) || !CreateOverlappedPipe(true, impl->stdout_pipe, impl->child_stdout, error)) {
+	if (!CreateOverlappedPipe(false, impl->stdin_pipe, impl->child_stdin, impl->write, error) || !CreateOverlappedPipe(true, impl->stdout_pipe, impl->child_stdout, impl->read, error)) {
 		Stop();
 		return false;
 	}
@@ -323,10 +307,9 @@ bool LuaLanguageServerProcess::Start(agi::fs::path const& executable,
 		Stop();
 		return false;
 	}
-	impl->read_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-	impl->write_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	impl->read->buffer.resize(kReadChunk);
 	impl->job = CreateJobObjectW(nullptr, nullptr);
-	if (!impl->read_event || !impl->write_event || !impl->job) {
+	if (!impl->job) {
 		error = WindowsError("Could not initialize LuaLS process controls");
 		Stop();
 		return false;
@@ -393,8 +376,6 @@ bool LuaLanguageServerProcess::Start(agi::fs::path const& executable,
 	Close(impl->child_stdin);
 	Close(impl->child_stdout);
 	Close(impl->child_stderr);
-	impl->read_operation.hEvent = impl->read_event;
-	impl->write_operation.hEvent = impl->write_event;
 	return true;
 #else
 	int input[2]{-1, -1};
@@ -516,37 +497,34 @@ bool LuaLanguageServerProcess::Start(agi::fs::path const& executable,
 
 bool LuaLanguageServerProcess::Write(std::string_view bytes, std::chrono::milliseconds timeout, std::string& error) {
 	error.clear();
-	if (!impl) {
-		error = "LuaLS stdin is unavailable";
-		return false;
-	}
 	if (bytes.size() > kMaxChunk) {
 		error = "LuaLS write exceeds 8 MiB";
 		return false;
 	}
 #ifdef _WIN32
-	if (!impl->process || !impl->stdin_pipe || impl->write_faulted || impl->write_pending) {
+	if (!impl->process || !impl->stdin_pipe || impl->write_faulted || impl->write->pending) {
 		error = "LuaLS stdin is unavailable";
 		return false;
 	}
 	if (bytes.empty())
 		return true;
-	impl->write_buffer.assign(bytes);
+	auto& io = *impl->write;
+	io.buffer.assign(bytes);
 	std::size_t written = 0;
 	auto const deadline = std::chrono::steady_clock::now() + std::max(timeout, std::chrono::milliseconds::zero());
-	while (written < impl->write_buffer.size()) {
+	while (written < io.buffer.size()) {
 		if (written > 0 && std::chrono::steady_clock::now() >= deadline) {
 			error = "Timed out writing to LuaLS";
 			impl->write_faulted = true;
 			return false;
 		}
-		ResetEvent(impl->write_event);
-		impl->write_operation = {};
-		impl->write_operation.hEvent = impl->write_event;
+		ResetEvent(io.event);
+		io.operation = {};
+		io.operation.hEvent = io.event;
 		DWORD transferred = 0;
-		auto const remaining = static_cast<DWORD>(impl->write_buffer.size() - written);
-		BOOL const completed = WriteFile(impl->stdin_pipe, impl->write_buffer.data() + written,
-										 remaining, &transferred, &impl->write_operation);
+		auto const remaining = static_cast<DWORD>(io.buffer.size() - written);
+		BOOL const completed = WriteFile(impl->stdin_pipe, io.buffer.data() + written,
+										 remaining, &transferred, &io.operation);
 		if (!completed) {
 			DWORD const code = GetLastError();
 			if (code != ERROR_IO_PENDING) {
@@ -554,22 +532,22 @@ bool LuaLanguageServerProcess::Write(std::string_view bytes, std::chrono::millis
 				impl->write_faulted = true;
 				return false;
 			}
-			impl->write_pending = true;
+			io.pending = true;
 			auto const now = std::chrono::steady_clock::now();
 			auto const remaining_time = now < deadline
 											? std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)
 											: std::chrono::milliseconds::zero();
-			if (WaitForSingleObject(impl->write_event, WaitMilliseconds(remaining_time)) != WAIT_OBJECT_0) {
+			if (WaitForSingleObject(io.event, WaitMilliseconds(remaining_time)) != WAIT_OBJECT_0) {
 				error = "Timed out writing to LuaLS";
 				impl->write_faulted = true;
 				return false;
 			}
-			if (!GetOverlappedResult(impl->stdin_pipe, &impl->write_operation, &transferred, FALSE)) {
+			if (!GetOverlappedResult(impl->stdin_pipe, &io.operation, &transferred, FALSE)) {
 				error = WindowsError("Could not write to LuaLS");
 				impl->write_faulted = true;
 				return false;
 			}
-			impl->write_pending = false;
+			io.pending = false;
 		}
 		if (transferred == 0) {
 			error = "LuaLS stdin closed during write";
@@ -578,7 +556,7 @@ bool LuaLanguageServerProcess::Write(std::string_view bytes, std::chrono::millis
 		}
 		written += transferred;
 	}
-	impl->write_buffer.clear();
+	io.buffer.clear();
 	return true;
 #else
 	if (impl->pid <= 0 || impl->stdin_socket < 0 || impl->write_faulted) {
@@ -637,10 +615,6 @@ LuaLanguageServerProcess::ReadState LuaLanguageServerProcess::Read(std::string& 
 																   std::chrono::milliseconds timeout, std::string& error) {
 	bytes.clear();
 	error.clear();
-	if (!impl) {
-		error = "LuaLS stdout is unavailable";
-		return ReadState::Error;
-	}
 	if (impl->read_closed)
 		return ReadState::Closed;
 #ifdef _WIN32
@@ -648,18 +622,19 @@ LuaLanguageServerProcess::ReadState LuaLanguageServerProcess::Read(std::string& 
 		error = "LuaLS stdout is unavailable";
 		return ReadState::Error;
 	}
+	auto& io = *impl->read;
 	DWORD transferred = 0;
-	if (!impl->read_pending) {
-		ResetEvent(impl->read_event);
-		impl->read_operation = {};
-		impl->read_operation.hEvent = impl->read_event;
-		if (ReadFile(impl->stdout_pipe, impl->read_buffer.data(),
-					 static_cast<DWORD>(impl->read_buffer.size()), &transferred, &impl->read_operation)) {
+	if (!io.pending) {
+		ResetEvent(io.event);
+		io.operation = {};
+		io.operation.hEvent = io.event;
+		if (ReadFile(impl->stdout_pipe, io.buffer.data(),
+					 static_cast<DWORD>(io.buffer.size()), &transferred, &io.operation)) {
 			if (transferred == 0) {
 				impl->read_closed = true;
 				return ReadState::Closed;
 			}
-			bytes.assign(impl->read_buffer.data(), transferred);
+			bytes.assign(io.buffer.data(), transferred);
 			return ReadState::Data;
 		}
 		DWORD const code = GetLastError();
@@ -671,17 +646,17 @@ LuaLanguageServerProcess::ReadState LuaLanguageServerProcess::Read(std::string& 
 			error = WindowsError("Could not read LuaLS stdout");
 			return ReadState::Error;
 		}
-		impl->read_pending = true;
+		io.pending = true;
 	}
-	DWORD const waited = WaitForSingleObject(impl->read_event, WaitMilliseconds(timeout));
+	DWORD const waited = WaitForSingleObject(io.event, WaitMilliseconds(timeout));
 	if (waited == WAIT_TIMEOUT)
 		return ReadState::Timeout;
 	if (waited != WAIT_OBJECT_0) {
 		error = WindowsError("Could not wait for LuaLS stdout");
 		return ReadState::Error;
 	}
-	impl->read_pending = false;
-	if (!GetOverlappedResult(impl->stdout_pipe, &impl->read_operation, &transferred, FALSE)) {
+	io.pending = false;
+	if (!GetOverlappedResult(impl->stdout_pipe, &io.operation, &transferred, FALSE)) {
 		if (GetLastError() == ERROR_BROKEN_PIPE) {
 			impl->read_closed = true;
 			return ReadState::Closed;
@@ -693,7 +668,7 @@ LuaLanguageServerProcess::ReadState LuaLanguageServerProcess::Read(std::string& 
 		impl->read_closed = true;
 		return ReadState::Closed;
 	}
-	bytes.assign(impl->read_buffer.data(), transferred);
+	bytes.assign(io.buffer.data(), transferred);
 	return ReadState::Data;
 #else
 	if (impl->pid <= 0 || impl->stdout_socket < 0) {
@@ -738,22 +713,10 @@ LuaLanguageServerProcess::ReadState LuaLanguageServerProcess::Read(std::string& 
 }
 
 void LuaLanguageServerProcess::Stop() {
-	if (!impl)
-		return;
 	impl->Stop();
-#ifdef _WIN32
-	if (impl->read_pending || impl->write_pending) {
-		Impl *pending = impl.release();
-		HANDLE thread = CreateThread(nullptr, 0, Impl::Retire, pending, 0, nullptr);
-		if (thread)
-			CloseHandle(thread);
-	}
-#endif
 }
 
 int LuaLanguageServerProcess::ProcessId() const {
-	if (!impl)
-		return 0;
 	return std::max(static_cast<int>(impl->pid), 0);
 }
 
