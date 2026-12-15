@@ -169,9 +169,13 @@ TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) 
 		fs::rename(project, root / "moved");
 		ASSERT_TRUE(fs::create_directories(dir));
 		ASSERT_TRUE(std::ofstream(dir / "main.ass") << "early");
+		// Each subscription debounces independently. Finish recovery before probing the moved tree.
 		ASSERT_TRUE(queue.Run());
-		EXPECT_EQ(1, scans);
-		EXPECT_EQ(1, changes);
+		if (scans == 0 || changes == 0) {
+			ASSERT_TRUE(queue.Run());
+		}
+		ASSERT_EQ(1, scans);
+		ASSERT_EQ(1, changes);
 		ASSERT_TRUE(std::ofstream(root / "moved" / "subs" / "main.ass") << "old");
 		EXPECT_FALSE(queue.Run(300ms));
 		ASSERT_TRUE(std::ofstream(dir / "main.ass") << "queued");
