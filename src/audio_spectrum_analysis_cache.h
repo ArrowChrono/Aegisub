@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -162,7 +163,8 @@ private:
 	void TransformPower(float *block);
 	std::pair<size_t, size_t> FrameRange(size_t block_index) const;
 	size_t LoadWindow(size_t block_index);
-	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0, size_t *samples_read = nullptr);
+	void ValidatePower(std::span<float const> power);
+	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0);
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
 	void NotifyReady(std::optional<VisibleRange> const& visible) const;
@@ -187,7 +189,7 @@ public:
 	bool IsReady() const;
 	BlockHandle Get(size_t block_index, bool build_if_missing = true);
 	/// Worker-only transform at an absolute center. The session owns admission and eviction.
-	BlockHandle ComputeFrame(size_t center, size_t& samples_read);
+	[[nodiscard]] size_t ComputeFrame(size_t center, std::span<float> power);
 	BlockHandle GetIfReady(size_t block_index);
 	bool AreBlocksReady(size_t first_block, size_t last_block);
 	void Prefetch(size_t first_block, size_t last_block, std::optional<VisibleRange> visible = {});

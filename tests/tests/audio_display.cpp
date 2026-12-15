@@ -2371,6 +2371,46 @@ TEST(lagi_audio_display, session_finishes_a_distant_spectrum_view_without_waitin
 }
 
 namespace {
+void CheckDistantSpectrum(AudioSpectrumMonoMixMode mix, double pixel_ms) {
+	CountingStereoProvider provider;
+	AnalysisEvents events;
+	AnalysisEvents reference_events;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisSession reference(provider, 2);
+	session.SetBudget(0);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = pixel_ms, .spectrum = true,
+		.format = AudioSpectrumInputFormat::Float32, .mix = mix};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	view.first = 128;
+	reference.Submit(view, reference_events.Callback());
+	ASSERT_TRUE(reference_events.Wait(32));
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(64));
+	auto const stats = session.Snapshot();
+	EXPECT_LE(stats.peak_bytes, stats.effective_budget);
+	auto const expected = reference.TryAcquire(view.first, view.count);
+	auto const actual = session.TryAcquire(view.first, view.count);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, expected.status);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, actual.status);
+	for (int x = 0; x < view.count; ++x) {
+		EXPECT_TRUE(std::equal(expected.power[x].get(), expected.power[x].get() + (1U << view.size),
+			actual.power[x].get())) << x;
+	}
+}
+}
+
+TEST(lagi_audio_display, distant_spectrum_columns_match_cached_centers_across_all_mix_modes) {
+	for (auto mix : {AudioSpectrumMonoMixMode::MonoAverage, AudioSpectrumMonoMixMode::PerBinMaxPower,
+		AudioSpectrumMonoMixMode::PerBinAveragePower}) {
+		for (double pixel_ms : {10., 100.}) {
+			SCOPED_TRACE(testing::Message() << static_cast<int>(mix) << " at " << pixel_ms);
+			CheckDistantSpectrum(mix, pixel_ms);
+		}
+	}
+}
+
+namespace {
 void CheckBatchedSpectrum(AudioSpectrumInputFormat format, bool floating) {
 	ChunkTrackingMonoProvider provider(floating);
 	AnalysisEvents events;

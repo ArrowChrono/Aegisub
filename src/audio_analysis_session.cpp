@@ -17,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -150,6 +151,25 @@ struct SpectrumSegments {
 	}
 };
 
+// A jump only publishes the finished column. Reuse one window across its
+// centers and across columns, without giving temporary power arrays LRU leases.
+struct WindowScratch {
+	std::vector<float> power;
+	std::vector<float const *> inputs;
+};
+
+void MergeChannels(AudioSpectrumMonoMixMode mix, std::vector<float const *> const& data, std::span<float> combined) {
+	if (mix == AudioSpectrumMonoMixMode::PerBinMaxPower) {
+		MergeSpectrumPowerBinsMax(data, combined.size(), combined.data());
+	}
+	else {
+		MergeSpectrumPowerBinsAverage(data, combined.size(), combined.data());
+	}
+	if (!std::ranges::all_of(combined, [](float p) { return p >= 0 && std::isfinite(p); })) {
+		throw agi::AudioDecodeError("Invalid combined spectrum power");
+	}
+}
+
 struct Layout {
 	AudioAnalysisRequest view;
 	int rate;
@@ -244,6 +264,16 @@ struct Layout {
 			for (int x = first; x < first + count - 1; ++x) center = std::max(center, LastCenter(x));
 		return center + std::min<int64_t>(samples - center, int64_t{1} << view.size);
 	}
+	[[nodiscard]] size_t WindowInputs() const {
+		return cache_intermediates || view.mix == AudioSpectrumMonoMixMode::MonoAverage ? 0 : static_cast<size_t>(channels);
+	}
+	[[nodiscard]] size_t WindowBuffers() const {
+		// Per-channel inputs plus a merge destination for temporal reduction.
+		return WindowInputs() + (!cache_intermediates && view.SpectrumWindowsPerColumn(rate) > 1 ? 1U : 0U);
+	}
+	[[nodiscard]] size_t WindowScratchBytes() const {
+		return (WindowBuffers() * (sizeof(float) << view.size)) + (WindowInputs() * sizeof(float const *));
+	}
 	[[nodiscard]] size_t PayloadBytes() const {
 		return sizeof(Frame) + (view.spectrum ? (sizeof(float) << view.size) : sizeof(AudioWaveformSummaryBlock));
 	}
@@ -317,10 +347,11 @@ struct AudioAnalysisSession::Impl {
 					minimum += slot;
 					viewport = viewport * windows + slot * columns;
 				}
-				// During a jump only the finished columns and one in-flight
-				// reduction need to fit, regardless of the number of windows.
 				if (!current->cache_intermediates) {
-					viewport = static_cast<double>(slot) * (columns + count + (windows > 1 ? 1 : 0));
+					// Keep the same minimum across jumps and overlapping views.
+					// Scratch occupies part of the slots reserved for intermediates.
+					minimum -= current->WindowScratchBytes();
+					viewport = static_cast<double>(slot) * columns;
 				}
 			}
 		}
@@ -385,12 +416,63 @@ struct AudioAnalysisSession::Impl {
 		}
 	}
 
-	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch, bool output = true) {
+	bool ComputeWindow(WindowScratch& scratch, AudioSpectrumMonoMixMode mix, size_t center,
+		std::span<float> result, uint64_t id, bool prefetch) {
+		for (size_t ch = 0; ch < fft.size(); ++ch) {
+			auto channel = fft.size() == 1 ? result : std::span{scratch.power}.subspan(ch * result.size(), result.size());
+			auto const loaded = fft[ch]->ComputeFrame(center, channel);
+			std::scoped_lock guard(mutex);
+			++stats.transforms;
+			++stats.reads;
+			stats.frames_read += loaded;
+			if (prefetch) {
+				++stats.prefetch_transforms;
+			}
+			if (serial != id) {
+				++stats.cancellations;
+				return false;
+			}
+		}
+		if (fft.size() > 1) {
+			MergeChannels(mix, scratch.inputs, result);
+		}
+		return true;
+	}
+
+	AudioSpectrumAnalysisCache::BlockHandle ReduceWindows(Layout const& plan, Key key, uint64_t id, bool prefetch, WindowScratch& scratch) {
+		auto const segments = plan.Segments(static_cast<int>(key.position));
+		auto const bins = size_t{1} << key.size;
+		auto peak = std::make_shared<float[]>(bins);
+		for (int64_t i = 0; i < segments.Count(); ++i) {
+			auto const center = segments.Center(i);
+			Handle input;
+			float const *power = nullptr;
+			if (plan.cache_intermediates) {
+				input = Build(plan, plan.SpectrumKey(center), id, prefetch, scratch, false);
+				if (!input) {
+					return {};
+				}
+				power = input->power.get();
+			}
+			else {
+				auto window = std::span{scratch.power}.last(bins);
+				if (!ComputeWindow(scratch, plan.view.mix, static_cast<size_t>(center), window, id, prefetch)) {
+					return {};
+				}
+				power = window.data();
+			}
+			for (size_t bin = 0; bin < bins; ++bin) {
+				peak[bin] = std::max(peak[bin], power[bin]);
+			}
+		}
+		return peak;
+	}
+
+	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch, WindowScratch& scratch, bool output = true) {
 		std::unique_lock lock(mutex);
 		if (id != serial) return {};
 		bool const column = output && key.channel < 0;
-		bool const cache = column || plan.cache_intermediates;
-		if (auto it = cache ? entries.find(key) : entries.end(); it != entries.end()) {
+		if (auto it = entries.find(key); it != entries.end()) {
 			if (!prefetch) {
 				TouchLocked(it->second, column);
 				if (column) {
@@ -401,13 +483,13 @@ struct AudioAnalysisSession::Impl {
 		}
 		std::vector<Handle> inputs;
 		bool const reduced = plan.view.spectrum && key.pixel_ms > 0;
-		if (!reduced && key.channel < -1) {
+		if (plan.cache_intermediates && !reduced && key.channel < -1) {
 			lock.unlock();
 			inputs.reserve(plan.channels);
 			for (int ch = 0; ch < plan.channels; ++ch) {
 				auto input = key;
 				input.channel = ch;
-				auto frame = Build(plan, input, id, prefetch);
+				auto frame = Build(plan, input, id, prefetch, scratch);
 				if (!frame) return {};
 				inputs.push_back(std::move(frame));
 			}
@@ -459,41 +541,38 @@ struct AudioAnalysisSession::Impl {
 			samples = progress.frames;
 		}
 		else if (reduced) {
-			auto const segments = plan.Segments(static_cast<int>(key.position));
-			auto const bins = size_t{1} << key.size;
-			auto peak = std::make_shared<float[]>(bins);
-			for (int64_t i = 0; i < segments.Count(); ++i) {
-				auto input = Build(plan, plan.SpectrumKey(segments.Center(i)), id, prefetch, false);
-				if (!input) return {};
-				for (size_t bin = 0; bin < bins; ++bin)
-					peak[bin] = std::max(peak[bin], input->power[bin]);
+			frame->power = ReduceWindows(plan, key, id, prefetch, scratch);
+			if (!frame->power) {
+				return {};
 			}
-			frame->power = std::move(peak);
-		}
-		else if (inputs.empty()) {
-			size_t loaded = 0;
-			frame->power = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), loaded);
-			samples = loaded;
-			reads = 1;
 		}
 		else {
 			auto const bins = size_t{1} << key.size;
 			auto combined = std::make_shared_for_overwrite<float[]>(bins);
-			std::vector<float const *> data;
-			data.reserve(inputs.size());
-			for (auto const& input : inputs) data.push_back(input->power.get());
-			if (plan.view.mix == AudioSpectrumMonoMixMode::PerBinMaxPower)
-				MergeSpectrumPowerBinsMax(data, bins, combined.get());
-			else
-				MergeSpectrumPowerBinsAverage(data, bins, combined.get());
-			if (!std::all_of(combined.get(), combined.get() + bins, [](float p) { return p >= 0 && std::isfinite(p); }))
-				throw agi::AudioDecodeError("Invalid combined spectrum power");
+			std::span<float> result{combined.get(), bins};
+			if (!inputs.empty()) {
+				std::vector<float const *> data;
+				data.reserve(inputs.size());
+				for (auto const& input : inputs) {
+					data.push_back(input->power.get());
+				}
+				MergeChannels(plan.view.mix, data, result);
+			}
+			else if (key.channel < -1) {
+				if (!ComputeWindow(scratch, plan.view.mix, static_cast<size_t>(key.position), result, id, prefetch)) {
+					return {};
+				}
+			}
+			else {
+				samples = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), result);
+				reads = 1;
+			}
 			frame->power = std::move(combined);
 		}
 		lock.lock();
 		stats.reads += reads;
 		stats.frames_read += samples;
-		if (plan.view.spectrum && !reduced && inputs.empty()) {
+		if (plan.view.spectrum && reads != 0) {
 			++stats.transforms;
 			stats.prefetch_transforms += prefetch;
 		}
@@ -504,9 +583,6 @@ struct AudioAnalysisSession::Impl {
 			return {};
 		}
 		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
-		if (!cache) {
-			return frame;
-		}
 		bool const intermediate = !column;
 		auto& queue = intermediate ? intermediates : lru;
 		queue.push_front(key);
@@ -527,6 +603,8 @@ struct AudioAnalysisSession::Impl {
 		auto const plan = *current;
 		auto const& v = plan.view;
 		auto const end = std::min(v.first + v.count, plan.end);
+		WindowScratch scratch;
+		auto const buffers = plan.WindowBuffers();
 		int neighbor = 0;
 		while (serial == id) {
 			while (cursor < end && !cached.empty() && cached[cursor / width - v.first / width])
@@ -557,9 +635,19 @@ struct AudioAnalysisSession::Impl {
 			std::exception_ptr failure;
 			try {
 				Configure(plan);
+				if (buffers != 0 && scratch.power.empty()) {
+					auto const bins = size_t{1} << v.size;
+					scratch.inputs.resize(plan.WindowInputs());
+					scratch.power.resize(bins * buffers);
+					for (size_t ch = 0; ch < scratch.inputs.size(); ++ch) {
+						scratch.inputs[ch] = scratch.power.data() + (ch * bins);
+					}
+				}
 				read_end = required;
 				for (int col = first; col < first + count; ++col) {
-					if (!Build(plan, plan.For(col), id, prefetch)) return;
+					if (!Build(plan, plan.For(col), id, prefetch, scratch)) {
+						return;
+					}
 					if (!v.spectrum) break;
 				}
 			}
@@ -650,6 +738,7 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, st
 	// Reserve the upper bound of the active read, transform and conversion buffers.
 	auto const channels = static_cast<size_t>(input.channels);
 	s.stats.scratch_bytes = view.spectrum ? (size_t{2} << view.size) * (sizeof(float) * (6 * channels + 1) + channels * sizeof(double)) : waveform_read_frames * sizeof(int16_t);
+	s.stats.scratch_bytes += plan.WindowScratchBytes();
 	s.BudgetLocked();
 	s.TrimLocked(0);
 	s.storage->Wake();

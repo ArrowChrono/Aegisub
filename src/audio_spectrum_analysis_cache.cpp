@@ -263,13 +263,12 @@ bool AudioSpectrumOverview::Reduce(AudioSpectrumWindows windows, size_t bins, fl
 	return true;
 }
 
-AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index, uint64_t generation, size_t *samples_read) {
+AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index, uint64_t generation) {
 	auto const [first, last] = FrameRange(block_index);
 	auto const bins = BinCount();
 	auto block = std::make_shared_for_overwrite<float[]>(bins);
 	if (first == last) {
-		auto const loaded = LoadWindow(first);
-		if (samples_read) *samples_read = loaded;
+		LoadWindow(first);
 		TransformPower(block.get());
 	}
 	else if (!overview.Reduce({.first = first, .last = last, .stride = bins / HopSampleCount()}, bins, block.get(), [&](size_t frame, float *power) {
@@ -279,17 +278,27 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 		return true;
 	}))
 		return {};
-	if (!std::all_of(block.get(), block.get() + bins, [](float power) { return power >= 0.f && std::isfinite(power); })) {
-		rolling_window_valid = false;
-		throw agi::AudioDecodeError("Invalid spectrum power");
-	}
+	ValidatePower({block.get(), bins});
 	return block;
 }
 
-AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::ComputeFrame(size_t center, size_t& samples_read) {
+void AudioSpectrumAnalysisCache::ValidatePower(std::span<float const> power) {
+	if (!std::ranges::all_of(power, [](float value) { return value >= 0.F && std::isfinite(value); })) {
+		rolling_window_valid = false;
+		throw agi::AudioDecodeError("Invalid spectrum power");
+	}
+}
+
+size_t AudioSpectrumAnalysisCache::ComputeFrame(size_t center, std::span<float> power) {
 	if (derivation_dist || IsOverview() || center >= block_count)
 		throw std::out_of_range("Invalid absolute FFT center");
-	return BuildBlock(center, 0, &samples_read);
+	if (power.size() != BinCount()) {
+		throw std::logic_error("Invalid spectrum power buffer");
+	}
+	auto const loaded = LoadWindow(center);
+	TransformPower(power.data());
+	ValidatePower(power);
+	return loaded;
 }
 
 size_t AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
@@ -307,30 +316,28 @@ size_t AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
 	// below makes this scratch window reusable by another block.
 	rolling_window_valid = false;
 
+	auto const loaded = reused_window ? hop_samples : sample_count;
+	auto const overlap = sample_count - loaded;
 	if (reused_window) {
-		const size_t overlap_samples = sample_count - hop_samples;
 		std::move(mono_scratch.begin() + hop_samples, mono_scratch.end(), mono_scratch.begin());
-		audio_scratch.resize(hop_samples * channels);
-		source->GetFloatAudio(audio_scratch.data(), first_sample + static_cast<int64_t>(overlap_samples), static_cast<int64_t>(hop_samples));
-		float *tail = mono_scratch.data() + overlap_samples;
-		if (channels == 1)
-			std::copy(audio_scratch.begin(), audio_scratch.begin() + hop_samples, tail);
-		else
-			MixAudioToMono(mix_policy, audio_scratch.data(), static_cast<int>(hop_samples), channels, tail);
 	}
 	else {
-		audio_scratch.resize(sample_count * channels);
 		mono_scratch.resize(sample_count);
-		source->GetFloatAudio(audio_scratch.data(), first_sample, static_cast<int64_t>(sample_count));
-		if (channels == 1)
-			std::copy(audio_scratch.begin(), audio_scratch.begin() + sample_count, mono_scratch.begin());
-		else
-			MixAudioToMono(mix_policy, audio_scratch.data(), static_cast<int>(sample_count), channels, mono_scratch.data());
+	}
+	auto *tail = mono_scratch.data() + overlap;
+	first_sample += static_cast<int64_t>(overlap);
+	if (channels == 1) {
+		source->GetFloatAudio(tail, first_sample, static_cast<int64_t>(loaded));
+	}
+	else {
+		audio_scratch.resize(loaded * channels);
+		source->GetFloatAudio(audio_scratch.data(), first_sample, static_cast<int64_t>(loaded));
+		MixAudioToMono(mix_policy, audio_scratch.data(), static_cast<int>(loaded), channels, tail);
 	}
 
 	rolling_window_valid = true;
 	rolling_window_block_index = block_index;
-	return reused_window ? hop_samples : sample_count;
+	return loaded;
 }
 
 void AudioSpectrumAnalysisCache::TransformPower(float *block) {
