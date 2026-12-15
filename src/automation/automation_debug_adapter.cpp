@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -298,9 +299,11 @@ class AutomationDebugAdapter::Impl final {
 	std::map<std::string, std::set<int>> breakpoint_lines;
 	std::map<std::string, int> source_references;
 	std::map<int, std::string> source_contents;
-	std::map<int, std::vector<AutomationDebugVariable>> variable_handles;
+	// Negative parents are frame IDs, positive parents are variable handles.
+	// Within a pause each immutable parent has a stable display order.
+	std::map<std::pair<int, size_t>, int> variable_references;
+	std::deque<std::vector<AutomationDebugVariable>> variable_handles;
 	int next_source_reference = 1;
-	int next_variables_reference = 1;
 	bool attach_received = false;
 	bool configuration_done = false;
 	bool shutdown_requested = false;
@@ -465,10 +468,10 @@ class AutomationDebugAdapter::Impl final {
 		std::shared_ptr<LuaWorkspaceSourceRegistry> const& registry)
 	{
 		variable_handles.clear();
+		variable_references.clear();
 		source_references.clear();
 		source_contents.clear();
 		next_source_reference = 1;
-		next_variables_reference = 1;
 
 		if (registry) {
 			for (auto const& frame : pause.frames) {
@@ -493,10 +496,16 @@ class AutomationDebugAdapter::Impl final {
 		}
 	}
 
-	int RegisterVariablesLocked(std::vector<AutomationDebugVariable> variables)
+	int RegisterVariablesLocked(int parent, size_t index, std::vector<AutomationDebugVariable> const& variables)
 	{
-		int const handle = next_variables_reference++;
-		variable_handles.emplace(handle, std::move(variables));
+		auto const key = std::make_pair(parent, index);
+		if (auto it = variable_references.find(key); it != variable_references.end()) {
+			return it->second;
+		}
+
+		variable_handles.push_back(variables);
+		int const handle = static_cast<int>(variable_handles.size());
+		variable_references.emplace(key, handle);
 		return handle;
 	}
 
@@ -697,7 +706,7 @@ class AutomationDebugAdapter::Impl final {
 			json::Object locals_scope;
 			locals_scope["name"] = "Locals";
 			locals_scope["presentationHint"] = "locals";
-			locals_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(frame.locals));
+			locals_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(-*frame_id, scopes.size(), frame.locals));
 			locals_scope["expensive"] = false;
 			scopes.push_back(std::move(locals_scope));
 
@@ -705,7 +714,7 @@ class AutomationDebugAdapter::Impl final {
 				json::Object captured_scope;
 				captured_scope["name"] = "Captured Variables";
 				captured_scope["presentationHint"] = "registers";
-				captured_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(frame.upvalues));
+				captured_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(-*frame_id, scopes.size(), frame.upvalues));
 				captured_scope["expensive"] = false;
 				scopes.push_back(std::move(captured_scope));
 			}
@@ -717,7 +726,7 @@ class AutomationDebugAdapter::Impl final {
 					dap_scope["presentationHint"] = (scope.name == "Globals" || scope.name == "Functions" || scope.name == "Runtime Globals")
 						? json::String("globals")
 						: json::String("locals");
-					dap_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(scope.variables));
+					dap_scope["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(-*frame_id, scopes.size(), scope.variables));
 					dap_scope["expensive"] = scope.name == "Runtime Globals";
 					scopes.push_back(std::move(dap_scope));
 				}
@@ -737,21 +746,17 @@ class AutomationDebugAdapter::Impl final {
 			return;
 		}
 
-		std::vector<AutomationDebugVariable> variables;
+		json::Array dap_variables;
 		{
-			std::lock_guard<std::mutex> lock(mutex);
-			auto it = variable_handles.find(*reference);
-			if (it == variable_handles.end()) {
+			std::unique_lock lock(mutex);
+			auto const index = static_cast<size_t>(*reference - 1);
+			if (index >= variable_handles.size()) {
+				lock.unlock();
 				SendErrorResponse(request_seq, command, "unknown variablesReference");
 				return;
 			}
-			variables = it->second;
-		}
-
-		json::Array dap_variables;
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			for (auto const& variable : variables) {
+			// Appending child handles to the deque preserves the parent vector.
+			for (auto const& variable : variable_handles[index]) {
 				json::Object item;
 				item["name"] = variable.name;
 				item["value"] = variable.value;
@@ -759,7 +764,7 @@ class AutomationDebugAdapter::Impl final {
 				if (variable.children.empty())
 					item["variablesReference"] = static_cast<json::Integer>(0);
 				else
-					item["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(variable.children));
+					item["variablesReference"] = static_cast<json::Integer>(RegisterVariablesLocked(*reference, dap_variables.size(), variable.children));
 				dap_variables.push_back(std::move(item));
 			}
 		}

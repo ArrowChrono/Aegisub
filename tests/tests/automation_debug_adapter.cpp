@@ -230,8 +230,26 @@ class FakeDebugConnection final : public Automation4::AutomationDebugAdapterConn
 	std::deque<std::string> incoming;
 	std::vector<std::string> outgoing;
 	bool closed = false;
+	std::optional<int> hold_seq;
+	bool held = false;
 
 public:
+	void HoldResponse(int seq) {
+		std::scoped_lock lock(mutex);
+		hold_seq = seq;
+	}
+
+	bool WaitForHeldResponse() {
+		std::unique_lock lock(mutex);
+		return cv.wait_for(lock, 2s, [&] { return held; });
+	}
+
+	void ReleaseResponse() {
+		std::scoped_lock lock(mutex);
+		hold_seq.reset();
+		cv.notify_all();
+	}
+
 	bool ReadProtocolMessage(std::string& payload, std::string& error) override {
 		std::unique_lock<std::mutex> lock(mutex);
 		cv.wait(lock, [&] { return closed || !incoming.empty(); });
@@ -247,7 +265,14 @@ public:
 
 	bool WriteProtocolMessage(std::string const& payload, std::string&) override {
 		{
-			std::lock_guard<std::mutex> lock(mutex);
+			std::unique_lock lock(mutex);
+			if (hold_seq && FindInt(ParseJson(payload), "request_seq") == hold_seq) {
+				held = true;
+				cv.notify_all();
+				if (!cv.wait_for(lock, 5s, [&] { return closed || !hold_seq; })) {
+					return false;
+				}
+			}
 			outgoing.push_back(payload);
 		}
 		cv.notify_all();
@@ -745,6 +770,118 @@ TEST(AutomationDebugAdapter, exposes_merged_aegisub_scope_and_continues_paused_s
 	ASSERT_TRUE(WaitForResponse(*raw_connection, cursor, 13, "disconnect", disconnect_response));
 	EXPECT_TRUE(FindBool(disconnect_response, "success").value_or(false));
 
+	adapter_thread.join();
+	service.SetEnabled(false);
+}
+
+TEST(AutomationDebugAdapter, keeps_variable_trees_local_to_each_stop) {
+	Automation4::AutomationDebugService service;
+	ASSERT_TRUE(service.SetEnabled(true));
+	auto connection = std::make_unique<FakeDebugConnection>();
+	auto& wire = *connection;
+	Automation4::AutomationDebugAdapter adapter(service, "", std::move(connection));
+	std::jthread adapter_thread([&](std::stop_token const& stop) {
+		std::stop_callback cleanup(stop, [&] { adapter.Stop(); });
+		adapter.Run();
+	});
+
+	size_t cursor = 0;
+	int seq = 0;
+	auto request = [&](std::string const& command, json::Object arguments = {}) {
+		wire.PushRequest(MakeRequest(++seq, command, std::move(arguments)));
+		json::Object response;
+		EXPECT_TRUE(WaitForResponse(wire, cursor, seq, command, response));
+		EXPECT_EQ(true, FindBool(response, "success"));
+		return response;
+	};
+	request("initialize");
+	request("attach");
+	request("configurationDone");
+	auto session = service.PrepareSession({
+		.engine_name = "Lua",
+		.script_file = agi::fs::path(kDebugSessionScriptPath),
+		.feature_name = "Debug smoke"
+	});
+	ASSERT_TRUE(session);
+	session->BeginInvocation(Automation4::MakeMacroRunInvocation("Debug smoke"));
+	auto pause = [&](std::stop_token const& stop, std::string marker) {
+		// Stop the event loop before detaching the hook on assertion failure.
+		std::stop_callback cleanup(stop, [&] { adapter.Stop(); });
+		session->RequestPause();
+		Automation4::AutomationDebugFrame frame;
+		frame.location = {
+			.source_path = kDebugSessionScriptPath, .source_kind = "script",
+			.display_name = kDebugSessionScriptName, .line = 12, .column = 1
+		};
+		frame.locals.push_back({
+			.name = "row", .value = "table", .value_type = "table",
+			.children = {{.name = "marker", .value = std::move(marker), .value_type = "string"}}
+		});
+		session->HandleHookPause(frame.location, 1, [&] {
+			Automation4::AutomationDebugCapturedState captured;
+			captured.frames.push_back(frame);
+			return captured;
+		});
+	};
+	auto arguments = [](std::string const& key, int value) {
+		json::Object args;
+		args[key] = static_cast<json::Integer>(value);
+		return args;
+	};
+	auto locals = [&] {
+		return FindScopeReference(request("scopes", arguments("frameId", 1)), "Locals");
+	};
+	auto variables = [&](int ref) { return request("variables", arguments("variablesReference", ref)); };
+	auto check_marker = [&](int ref, std::string const& expected) {
+		auto response = variables(ref);
+		auto body = FindObject(response, "body");
+		ASSERT_TRUE(body);
+		auto items = FindArray(**body, "variables");
+		ASSERT_TRUE(items);
+		ASSERT_EQ(1U, (*items)->size());
+		auto const& item = static_cast<json::Object const&>((*items)->front());
+		EXPECT_EQ("marker", FindString(item, "name"));
+		EXPECT_EQ(expected, FindString(item, "value"));
+	};
+
+	json::Object event;
+	ASSERT_TRUE(WaitForEvent(wire, cursor, "thread", event));
+	std::jthread first(pause, "first");
+	ASSERT_TRUE(WaitForEvent(wire, cursor, "stopped", event));
+	auto root = locals();
+	ASSERT_TRUE(root);
+	auto child = FindVariableReference(variables(*root), "row");
+	ASSERT_TRUE(child);
+	check_marker(*child, "first");
+	for (int i = 0; i < 32; ++i) {
+		EXPECT_EQ(root, locals());
+		EXPECT_EQ(child, FindVariableReference(variables(*root), "row"));
+	}
+
+	request("continue", arguments("threadId", 1));
+	ASSERT_TRUE(WaitForEvent(wire, cursor, "continued", event));
+	first.join();
+	// The old reference has expired. Delay its response across stopped without
+	// assuming that the adapter must reject it or preserve its numeric ID.
+	wire.HoldResponse(++seq);
+	wire.PushRequest(MakeRequest(seq, "variables", arguments("variablesReference", *root)));
+	ASSERT_TRUE(wire.WaitForHeldResponse());
+	std::jthread second(pause, "second");
+	ASSERT_TRUE(WaitForEvent(wire, cursor, "stopped", event));
+	wire.ReleaseResponse();
+	json::Object expired;
+	ASSERT_TRUE(WaitForResponse(wire, cursor, seq, "variables", expired));
+	auto next_root = locals();
+	ASSERT_TRUE(next_root);
+	auto next_child = FindVariableReference(variables(*next_root), "row");
+	ASSERT_TRUE(next_child);
+	check_marker(*next_child, "second");
+	request("continue", arguments("threadId", 1));
+	ASSERT_TRUE(WaitForEvent(wire, cursor, "continued", event));
+	second.join();
+	session->EndInvocation();
+	service.ClearSession(session);
+	request("disconnect");
 	adapter_thread.join();
 	service.SetEnabled(false);
 }
