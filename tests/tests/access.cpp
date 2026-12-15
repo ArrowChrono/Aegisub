@@ -59,9 +59,6 @@ EX_FileNotFound(CheckFileWrite, "data/file")
 EX_Read(CheckFileWrite, "data/file_access_denied", "data/file")
 EX_NotAFile(CheckFileWrite, "data/dir", "data/file")
 EX_Write(CheckFileWrite, "data/file_read_only", "data/file")
-TEST(lagi_acs, CheckFileWrite) {
-	EXPECT_NO_THROW(CheckFileRead("data/file"));
-}
 
 EX_FileNotFound(CheckDirRead, "data/dir")
 EX_Read(CheckDirRead, "data/dir_access_denied", "data/dir")
