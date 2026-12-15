@@ -6,6 +6,7 @@
 #include "subtitle_format_ebu3264.h"
 #include "subtitle_format_txt.h"
 
+#include <libaegisub/exception.h>
 #include <libaegisub/make_unique.h>
 
 #include <utility>
@@ -32,7 +33,7 @@ public:
 		std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink,
 		std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const override {
 		if (!ShowPlainTextImportDialog())
-			return;
+			throw agi::UserCancelException("Text import cancelled");
 		TXTSubtitleFormat::ReadFile(target, filename, fps, encoding, std::move(choice_sink), std::move(background_runner_factory));
 	}
 };
