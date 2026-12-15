@@ -242,9 +242,10 @@ public:
 
 			dragging = true;
 		}
-		else if (event.LeftUp())
+		else if (event.LeftUp() && dragging)
 		{
 			dragging = false;
+			display->FinishScrollDrag();
 		}
 
 		return dragging;
@@ -413,9 +414,10 @@ public:
 			drag_lastpos = event.GetPosition();
 			dragging = true;
 		}
-		else if (event.LeftUp())
+		else if (event.LeftUp() && dragging)
 		{
 			dragging = false;
+			display->FinishScrollDrag();
 		}
 
 		return dragging;
@@ -695,6 +697,18 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 	if (!defer || last_missing_bitmap < 0 || serial == analysis_serial)
 		scrolled = PresentScroll();
 	trace.SetDetails(std::abs(delta), scrolled ? 1 : 0);
+}
+
+void AudioDisplay::FinishScrollDrag() {
+	// Motion must let a frame finish. On release the last target can safely
+	// supersede an intermediate frame without starving visible updates.
+	if (staged_left == scroll_left || staged_left == scroll_target) {
+		return;
+	}
+	RequestAnalysis();
+	if (last_missing_bitmap < 0) {
+		PresentScroll();
+	}
 }
 
 bool AudioDisplay::PresentScroll()

@@ -83,6 +83,7 @@ class AudioDisplay: public wxWindow {
 	void DrainAnalysis();
 	std::function<void()> reveal;
 	void RequestAnalysis();
+	void FinishScrollDrag();
 	bool PresentScroll();
 	int last_missing_bitmap = -1;
 	void UpdateAnalysisBudget();
