@@ -71,7 +71,6 @@ if ($Mode -in @('configure', 'all')) {
     $toolchain = Join-Path $env:VCPKG_ROOT 'scripts/buildsystems/vcpkg.cmake'
     if (-not (Test-Path -LiteralPath $toolchain)) { throw 'VcpkgRoot does not contain vcpkg' }
     & ./build/version.ps1 .
-    $shell = (Get-Process -Id $PID).Path
     Invoke-Native $cmake (@(
         '-S', '.', '-B', $BuildDir, '-G', 'Ninja',
         "-DCMAKE_BUILD_TYPE=$Configuration",
@@ -84,7 +83,6 @@ if ($Mode -in @('configure', 'all')) {
         '-DVCPKG_TARGET_TRIPLET=x64-windows-clang-cl',
         '-DVCPKG_HOST_TRIPLET=x64-windows-clang-cl',
         '-DVCPKG_MANIFEST_FEATURES=skia', '-DVCPKG_APPLOCAL_DEPS=ON',
-        "-DZ_VCPKG_PWSH_PATH=$shell", "-DZ_VCPKG_POWERSHELL_PATH=$shell",
         '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF',
         '-DCMAKE_CXX_CLANG_TIDY=',
         '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
