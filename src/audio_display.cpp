@@ -920,7 +920,7 @@ void AudioDisplay::RequestAnalysis() {
 		ForEachAudioStyle(style_ranges, ms_per_pixel, scroll_target, std::min(pixel_audio_width, scroll_target + visible),
 			[&](int first, int last, AudioRenderingStyle style) {
 				for (int i = first / width; i <= (last - 1) / width; ++i) {
-					if (!audio_renderer->HasBitmap(i, style)) {
+					if (!audio_renderer->TouchBitmap(i, style)) {
 						cached[i - request.first / width] = false;
 						last_missing_bitmap = i;
 					}

@@ -248,12 +248,13 @@ void AudioRenderer::SetAnalysisViewport(int first, int count) {
 	pending_bitmaps.erase(pending_bitmaps.upper_bound((first + count - 1) / cache_bitmap_width), pending_bitmaps.end());
 }
 
-bool AudioRenderer::HasBitmap(int index, AudioRenderingStyle style) const {
-	return bitmaps->Contains({.pixel_ms = pixel_ms, .index = index}, style);
+bool AudioRenderer::TouchBitmap(int index, AudioRenderingStyle style) {
+	return bitmaps->Find({.pixel_ms = pixel_ms, .index = index}, style).IsOk();
 }
 
 bool AudioRenderer::PrepareBitmap(int index, AudioRenderingStyle style) {
-	return GetCachedBitmap(index, index, style, true).IsOk() && HasBitmap(index, style);
+	return GetCachedBitmap(index, index, style, true).IsOk() &&
+		bitmaps->Contains({.pixel_ms = pixel_ms, .index = index}, style);
 }
 
 bool AudioRenderer::PinFirstBitmap(int first) {

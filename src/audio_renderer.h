@@ -187,7 +187,8 @@ public:
 	void SetAudioProvider(agi::AudioProvider *provider);
 	void SetAnalysisSession(AudioAnalysisSession *session);
 	void SetAnalysisViewport(int first, int count);
-	[[nodiscard]] bool HasBitmap(int index, AudioRenderingStyle style) const;
+	/// Promote a tile before skipping its analysis so new tiles evict older views first.
+	[[nodiscard]] bool TouchBitmap(int index, AudioRenderingStyle style);
 	/// Populate an already analyzed tile before moving the visible timeline.
 	[[nodiscard]] bool PrepareBitmap(int index, AudioRenderingStyle style);
 	[[nodiscard]] bool HasPendingBitmaps() const { return !pending_bitmaps.empty(); }

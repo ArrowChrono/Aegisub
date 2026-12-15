@@ -164,6 +164,18 @@ TEST_F(AudioRendererBitmapTest, reuses_wide_view_on_forward_and_reverse_scroll) 
 	EXPECT_EQ(0, Paint(1, 3840));
 }
 
+TEST_F(AudioRendererBitmapTest, staging_a_return_scroll_keeps_tiles_skipped_by_analysis) {
+	LimitToTiles(3);
+	EXPECT_EQ(2, Paint(0, 64));
+	EXPECT_EQ(1, Paint(320, 32));
+
+	// Returning to the start reuses two tiles and prepares the missing third.
+	ASSERT_TRUE(renderer.TouchBitmap(0, AudioStyle_Normal));
+	ASSERT_TRUE(renderer.TouchBitmap(1, AudioStyle_Normal));
+	ASSERT_TRUE(renderer.PrepareBitmap(2, AudioStyle_Normal));
+	EXPECT_EQ(0, Paint(0, 96));
+}
+
 TEST_F(AudioRendererBitmapTest, oversized_repaint_reuses_resident_tiles_before_eviction) {
 	LimitToTiles(2);
 	EXPECT_EQ(4, Paint(0, 128));
