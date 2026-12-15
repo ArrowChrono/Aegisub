@@ -18,6 +18,10 @@
 #include <string_view>
 #include <thread>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 class DiagnosticTestNumpunct final : public std::numpunct<char> {
 	[[nodiscard]] char do_decimal_point() const override { return ','; }
@@ -32,10 +36,53 @@ std::string ReadAll(agi::fs::path const& path) {
 	return out.str();
 }
 
+bool HasSummaryLine(std::string const& summary, std::string_view expected) {
+	std::istringstream lines(summary);
+	for (std::string line; std::getline(lines, line);) {
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line == expected)
+			return true;
+	}
+	return false;
+}
+
 std::string Utf8PathSegment() {
 	return "\xE8\xB7\xAF\xE5\xBE\x84";
 }
 }
+
+#if defined(_WIN32) || defined(__linux__)
+TEST(PerfTrace, FailedWriteDoesNotCountAsSuccessfulFlush) {
+	agi::Path path_helper;
+	auto const directory = agi::fs::UniquePath(path_helper.Decode("?temp/failed_trace_%%%%%%%%"));
+	auto const trace = directory / "trace.ndjson";
+#ifdef __linux__
+	agi::fs::CreateDirectory(directory);
+	std::filesystem::create_symlink("/dev/full", trace);
+#endif
+	perf_trace::InitializeAt(directory, "test-build", "video");
+	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
+	ASSERT_TRUE(perf_trace::IsEnabled());
+#ifdef _WIN32
+	// A lock on a second handle rejects writes even from the same process.
+	auto const handle = CreateFileW(trace.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+	                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	ASSERT_NE(INVALID_HANDLE_VALUE, handle);
+	auto close = agi::make_scope_exit([&] { CloseHandle(handle); });
+	ASSERT_TRUE(LockFile(handle, 0, 0, MAXDWORD, 0));
+#endif
+	perf_trace::ObserveVideoUiDuration("first", 1.0, -1, -1, true);
+	perf_trace::ObserveVideoUiDuration("second", 1.0, -1, -1, true);
+	perf_trace::Shutdown();
+	EXPECT_FALSE(perf_trace::IsEnabled());
+	auto const summary = ReadAll(directory / "summary.txt");
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.flushes.immediate=0"));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.entries=2"));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.entries.written=0"));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.output_failed=1"));
+}
+#endif
 
 TEST(PerfTrace, FrameEventsBypassOrdinaryLogAndFlushAtShutdown) {
 	agi::Path path_helper;
@@ -73,6 +120,11 @@ TEST(PerfTrace, FrameEventsBypassOrdinaryLogAndFlushAtShutdown) {
 		previous = stamp;
 	}
 	EXPECT_EQ(70, count);
+	auto const summary = ReadAll(directory / "summary.txt");
+	auto const entries = std::to_string(std::ranges::count(lines.view(), '\n'));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.entries=" + entries));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.entries.written=" + entries));
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.output_failed=0"));
 	EXPECT_LE(previous, std::chrono::duration_cast<std::chrono::nanoseconds>(after.time_since_epoch()).count());
 }
 
@@ -225,18 +277,8 @@ TEST(PerfTrace, SlowVideoScopesRemainBuffered) {
 	perf_trace::ObserveVideoUiDuration("test_end", 0.0, -1, -1, true);
 	perf_trace::Shutdown();
 	auto const summary = ReadAll(directory / "summary.txt");
-	auto has_exact_line = [&](char const *expected) {
-		std::istringstream lines(summary);
-		for (std::string line; std::getline(lines, line);) {
-			if (!line.empty() && line.back() == '\r')
-				line.pop_back();
-			if (line == expected)
-				return true;
-		}
-		return false;
-	};
-	EXPECT_TRUE(has_exact_line("trace.flushes.immediate=1")) << summary;
-	EXPECT_TRUE(has_exact_line("video_ui_phase.slow_video_scope.count=1")) << summary;
+	EXPECT_TRUE(HasSummaryLine(summary, "trace.flushes.immediate=1")) << summary;
+	EXPECT_TRUE(HasSummaryLine(summary, "video_ui_phase.slow_video_scope.count=1")) << summary;
 }
 
 TEST(PerfTrace, TileDiagnosticSummaryPreservesHashAndIsExplicitlyOptIn) {

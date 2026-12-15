@@ -497,6 +497,7 @@ struct AudioDisplayTraceSummary {
 
 struct Summary {
 	uint64_t trace_entries = 0;
+	uint64_t written_entries = 0;
 	uint64_t buffered_flushes = 0;
 	uint64_t immediate_flushes = 0;
 	uint64_t frame_requests = 0;
@@ -667,8 +668,13 @@ void FlushLocked(Session& session, bool immediate) {
 	for (auto const& line : session.buffered_lines)
 		session.trace_stream << line << '\n';
 	session.trace_stream.flush();
+	// A failed batch may have written a prefix. Never replay it or count it as complete.
+	auto const batch_size = session.buffered_lines.size();
 	session.buffered_lines.clear();
 	session.buffered_bytes = 0;
+	if (!session.trace_stream)
+		return;
+	session.summary.written_entries += batch_size;
 	session.last_flush = Clock::now();
 	if (immediate)
 		++session.summary.immediate_flushes;
@@ -677,7 +683,8 @@ void FlushLocked(Session& session, bool immediate) {
 }
 
 void AppendEntryLocked(Session& session, char const* kind, std::string const& name, std::string payload, bool immediate, int64_t timestamp_ns) {
-	if (!session.trace_stream.is_open())
+	++session.summary.trace_entries;
+	if (!session.trace_stream)
 		return;
 
 	std::string line;
@@ -694,7 +701,6 @@ void AppendEntryLocked(Session& session, char const* kind, std::string const& na
 	line += payload;
 	line += "}";
 
-	++session.summary.trace_entries;
 	session.buffered_bytes += line.size() + 1;
 	session.buffered_lines.emplace_back(std::move(line));
 
@@ -858,8 +864,10 @@ void WriteManifest(Session const& session) {
 
 void WriteSummaryLocked(Session const& session) {
 	auto out = agi::io::OpenOutputFileStream(session.directory / "summary.txt", std::ios::out | std::ios::trunc);
-	if (!out.is_open())
+	if (!out.is_open()) {
+		std::fputs("perf trace: cannot open summary.txt\n", stderr);
 		return;
+	}
 
 	auto write_double = [&out](char const* key, double value) {
 		out << key << "=" << ToStringDouble(value) << "\n";
@@ -876,6 +884,8 @@ void WriteSummaryLocked(Session const& session) {
 	out << "build=" << session.build_label << "\n";
 	out << "trace.selection=" << session.selection_tag << "\n";
 	write_int("trace.entries", session.summary.trace_entries);
+	write_int("trace.entries.written", session.summary.written_entries);
+	write_int("trace.output_failed", session.trace_stream.fail());
 	write_int("trace.flushes.buffered", session.summary.buffered_flushes);
 	write_int("trace.flushes.immediate", session.summary.immediate_flushes);
 	write_int("frame.request.total", session.summary.frame_requests);
@@ -1067,7 +1077,9 @@ void WriteSummaryLocked(Session const& session) {
 	for (auto const& [name, count] : session.summary.op_counts)
 		out << "op." << name << "=" << count << "\n";
 
-	out.flush();
+	out.close();
+	if (!out)
+		std::fputs("perf trace: cannot finish summary.txt\n", stderr);
 }
 
 void TraceLogEntry(agi::log::SinkMessage const& sm) {
@@ -1289,8 +1301,8 @@ void Shutdown() {
 
 		session.closing = true;
 		FlushLocked(session, true);
-		WriteSummaryLocked(session);
 		session.trace_stream.close();
+		WriteSummaryLocked(session);
 		session.log_emitter = nullptr;
 		session.enabled = false;
 	}
