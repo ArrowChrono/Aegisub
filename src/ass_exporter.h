@@ -34,6 +34,8 @@
 
 #include <libaegisub/fs_fwd.h>
 
+#include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +47,8 @@ class wxWindow;
 
 class AssExporter {
 	agi::Context *c;
+	static AssExporter *active;
+	std::map<agi::Context *, std::weak_ptr<void>> pending_changes;
 
 	/// Unavailable filters retain their slots among the selected names.
 	std::vector<std::pair<size_t, std::string>> unavailable;
@@ -59,6 +63,13 @@ public:
 	std::vector<Entry> entries;
 
 	explicit AssExporter(agi::Context *c);
+	~AssExporter();
+	AssExporter(AssExporter const&) = delete;
+	AssExporter& operator=(AssExporter const&) = delete;
+
+	// The registry includes local filters from every project. GUI thread only.
+	static bool IsActive() { return active != nullptr; }
+	static bool DeferExternalChange(agi::Context *context);
 	void DrawSettings(wxWindow *parent, wxSizer *target_sizer);
 	void Export(agi::fs::path const& file, std::string const& charset, wxWindow *parent_window);
 };

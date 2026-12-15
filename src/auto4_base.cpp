@@ -31,6 +31,7 @@
 #include "wx_automation_dialog.h"
 #include "wx_automation_runtime.h"
 
+#include "ass_exporter.h"
 #include "ass_file.h"
 #include "ass_style.h"
 #include "automation/engine/automation_engine_registry.h"
@@ -342,6 +343,8 @@ namespace Automation4 {
 	ScriptManager::ScriptManager()
 		: AutomationScriptCollection<Script>(
 			  [](AutomationScriptMutation mutation, std::shared_ptr<AutomationDebugSession> const& owner) {
+				  if (AssExporter::IsActive())
+					  throw AutomationError("Cannot change loaded scripts during subtitle export");
 				  if (mutation == AutomationScriptMutation::Replace) {
 					  agi::ui::VerifyAccess();
 					  if (!config::automation_debug_service || !config::automation_debug_service->OwnsLocalSession(owner))
@@ -404,9 +407,9 @@ namespace Automation4 {
 		std::vector<std::unique_ptr<AutomationScriptInstance>> loaded_scripts,
 		int error_count,
 		std::vector<std::pair<std::string, bool>> const& diagnostics) {
-		if (config::automation_debug_service && config::automation_debug_service->HasLocalSession()) {
+		if (AssExporter::IsActive() || (config::automation_debug_service && config::automation_debug_service->HasLocalSession())) {
 			pending_reload = true;
-			LOG_W("automation/reload") << "Autoload refresh deferred until the Lua Workspace invocation finishes";
+			LOG_W("automation/reload") << "Autoload refresh deferred until the active invocation or export finishes";
 			return;
 		}
 		pending_reload = false;
@@ -428,7 +431,7 @@ namespace Automation4 {
 	}
 
 	void AutoloadScriptManager::ProcessPendingReload() {
-		if (!pending_reload || (config::automation_debug_service && config::automation_debug_service->HasLocalSession()))
+		if (!pending_reload || AssExporter::IsActive() || (config::automation_debug_service && config::automation_debug_service->HasLocalSession()))
 			return;
 		ReloadAsync();
 		pending_reload = false;

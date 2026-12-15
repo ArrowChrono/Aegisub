@@ -53,11 +53,12 @@
 
 namespace {
 class DialogExport {
-	wxDialog d;
 	agi::Context *c;
 
 	/// The export transform engine
 	AssExporter exporter;
+	// Child validators borrow the models held by the exporter until destruction.
+	wxDialog d;
 
 	/// The description of the currently selected export filter
 	wxTextCtrl *filter_description;
@@ -101,9 +102,9 @@ void DialogExport::Move(int direction) {
 }
 
 DialogExport::DialogExport(agi::Context *c)
-: d(c->GetUI().parent, -1, _("Export"), wxDefaultPosition, wxSize(200, 100), wxCAPTION | wxCLOSE_BOX)
-, c(c)
+: c(c)
 , exporter(c)
+, d(c->GetUI().parent, -1, _("Export"), wxDefaultPosition, wxSize(200, 100), wxCAPTION | wxCLOSE_BOX)
 {
 	auto core = c->GetCore();
 	d.SetSize(d.FromDIP(wxSize(200, 100)));
@@ -235,5 +236,6 @@ void DialogExport::RefreshOptions() {
 }
 
 void ShowExportDialog(agi::Context *c) {
-	DialogExport(c).ShowModal();
+	if (!AssExporter::IsActive())
+		DialogExport(c).ShowModal();
 }

@@ -52,6 +52,11 @@ public:
 	AssTransformFramerateFilter();
 	void ProcessSubs(AssFile *subs, wxWindow *) override;
 	wxWindow *GetConfigDialogWindow(wxWindow *parent, agi::Context *c) override;
+	void ReleaseConfigDialog() noexcept override {
+		InputFramerate = OutputFramerate = nullptr;
+		RadioOutputCFR = nullptr;
+		Reverse = nullptr;
+	}
 	void LoadSettings(agi::Context *c, AssFile&) override;
 	void UpdateExportFramerate(agi::vfr::Framerate& fps) const override { fps = destination; }
 };

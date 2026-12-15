@@ -152,10 +152,14 @@ class WxExportFilter final : public ExportFilter {
 	WxExportFilter(AutomationExportFilter& filter, std::shared_ptr<AutomationHost> const& host)
 		: ExportFilter(filter.Name(), filter.Description(), filter.Priority()), filter(filter), bound_host(host) {}
 	void ClearInvocationHost() { automation_host.reset(); }
+	void ReleaseConfigDialog() noexcept override {
+		automation_host.reset();
+		dialog.reset();
+		filter.ReleaseConfigDialog();
+	}
 	wxWindow *GetConfigDialogWindow(wxWindow *parent, agi::Context *context) override {
 		WxSelection selection(context->GetCore().selectionController.get());
 		auto invocation_context = MakeContext(context, selection, bound_host);
-		automation_host = invocation_context.host;
 		dialog.reset();
 		dialog = filter.GenerateConfigDialog(invocation_context);
 		if (!dialog) return nullptr;

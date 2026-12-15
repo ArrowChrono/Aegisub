@@ -154,6 +154,12 @@ aegisub.register_macro("Neutral/Workspace", "Run bound source", workspace)
 
 local config_count = 0
 aegisub.register_filter("Neutral export", "Host-neutral export values", 37, function(subs, values)
+    if next(values) == nil then
+        local line = subs[#subs]
+        line.text = "empty export configuration"
+        subs[#subs] = line
+        return
+    end
     assert(values.prefix == "export:|%" and values.offset == -125 and values.enabled == true)
     assert(values.notes == "export\nnotes" and values.factor == 1.5 and values.style == "Emphasis")
     assert(values.rgb == "#336699" and values.rgba == "#12345678" and values.alpha == "&H80&")
