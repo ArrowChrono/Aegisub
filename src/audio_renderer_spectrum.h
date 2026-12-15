@@ -39,6 +39,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -121,13 +122,14 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	// Reused across Render() calls to avoid per-frame allocations.
 
 	/// Adjacent columns can share the same projected FFT frame.
-	std::vector<const float *> level_columns;
+	std::vector<const float *> power_columns;
 
 	/// Pointers to per-channel FFT power data for the current pixel column
 	std::vector<const float *> channel_power_inputs;
 	std::vector<std::shared_ptr<float const[]>> channel_power_blocks;
 
-	std::vector<float> display_levels;
+	std::vector<float> display_power;
+	std::vector<float> levels;
 
 	/// @brief Reset in response to changing audio provider
 	///
@@ -139,7 +141,7 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Recreate the display source from the current provider and input format
 	void RecreateDisplaySource();
-	void PaintLevels(wxBitmap& bmp, AudioRenderingStyle style);
+	void PaintPower(wxBitmap& bmp, AudioRenderingStyle style, std::span<float const *const> columns);
 
 	/// Recreate the primary and per-channel FFT caches
 	void RecreateCache();

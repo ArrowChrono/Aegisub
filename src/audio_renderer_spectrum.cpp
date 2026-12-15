@@ -44,6 +44,7 @@
 #include <libaegisub/audio/provider.h>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -53,54 +54,51 @@
 #include <wx/dcmemory.h>
 #include <wx/image.h>
 
-namespace {
-void RenderSpectrumColumnsToBitmap(
-	wxBitmap &bmp,
-	const std::vector<const float *> &columns,
-	const int *band_a,
-	const int *band_b,
-	const float *band_frac,
-	bool interpolated,
-	float amplitude_scale,
-	AudioColorScheme const& palette)
-{
+void AudioSpectrumRenderer::PaintPower(wxBitmap& bmp, AudioRenderingStyle style, std::span<float const *const> columns) {
 	assert(bmp.IsOk());
+	EnsureRenderScaleCache(bmp.GetHeight());
+	auto const bins = size_t{1} << derivation_size;
+	auto const& palette = colors[style];
 
-	wxImage img(bmp.GetSize());
-	unsigned char *imgdata = img.GetData();
-	ptrdiff_t stride = img.GetWidth() * 3;
-	int imgheight = img.GetHeight();
-
-	for (int x = 0; x < bmp.GetWidth(); ++x) {
-		const float *power = columns[static_cast<size_t>(x)];
-		unsigned char *px = imgdata + (imgheight - 1) * stride + x * 3;
-
-		if (interpolated) {
-			for (int y = 0; y < imgheight; ++y) {
-				float val = 0.f;
-				if (power) {
-					float const frac = band_frac[y];
-					val = (1.f - frac) * power[band_a[y]] + frac * power[band_b[y]];
+	wxImage img(bmp.GetSize(), false);
+	auto *pixels = img.GetData();
+	auto const height = static_cast<size_t>(img.GetHeight());
+	auto const stride = static_cast<size_t>(img.GetWidth()) * 3;
+	bool const interpolate = height > bins;
+	levels.resize(interpolate ? bins : height);
+	for (size_t x = 0; x < columns.size(); ++x) {
+		auto const *power = columns[x];
+		if (power != nullptr && (x == 0 || power != columns[x - 1])) {
+			// The display curve is monotonic. Pool before compression to skip
+			// hidden bins, but interpolate only after applying the curve.
+			if (interpolate) {
+				std::copy_n(power, bins, levels.data());
+			}
+			else {
+				for (size_t y = 0; y < height; ++y) {
+					levels[y] = *std::max_element(power + render_band_a[y], power + render_band_b[y] + 1);
 				}
-				palette.map(val * amplitude_scale, px);
-				px -= stride;
 			}
+			CompressSpectrumPowerBins(levels, bins);
 		}
-		else {
-			for (int y = 0; y < imgheight; ++y) {
-				float val = 0.f;
-				if (power)
-					val = *std::max_element(&power[band_a[y]], &power[band_b[y] + 1]);
-				palette.map(val * amplitude_scale, px);
-				px -= stride;
+		for (size_t y = 0; y < height; ++y) {
+			float val = 0.F;
+			if (power != nullptr) {
+				if (interpolate) {
+					auto const frac = render_band_frac[y];
+					val = ((1.F - frac) * levels[render_band_a[y]]) + (frac * levels[render_band_b[y]]);
+				}
+				else {
+					val = levels[y];
+				}
 			}
+			palette.map(val * amplitude_scale, pixels + ((height - 1 - y) * stride) + (x * 3));
 		}
 	}
 
 	wxBitmap tmpbmp(img);
 	wxMemoryDC targetdc(bmp);
 	targetdc.DrawBitmap(tmpbmp, 0, 0);
-}
 }
 
 AudioSpectrumRenderer::AudioSpectrumRenderer(std::string const& color_scheme_name, std::function<void(int, int)> ready_callback)
@@ -353,8 +351,8 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 
 	auto const width = static_cast<size_t>(bmp.GetWidth());
 	auto const bin_count = size_t{1} << derivation_size;
-	level_columns.assign(width, nullptr);
-	display_levels.resize(width * bin_count);
+	power_columns.assign(width, nullptr);
+	display_power.resize(width * bin_count);
 	if (per_channel) {
 		channel_power_inputs.resize(per_channel_caches.size());
 		channel_power_blocks.resize(per_channel_caches.size());
@@ -366,11 +364,11 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 		if (!index)
 			break;
 		if (index == previous) {
-			level_columns[column] = level_columns[column - 1];
+			power_columns[column] = power_columns[column - 1];
 			continue;
 		}
 		previous = index;
-		float *dst = display_levels.data() + column * bin_count;
+		float *dst = display_power.data() + (column * bin_count);
 		if (per_channel) {
 			for (size_t ch = 0; ch < per_channel_caches.size(); ++ch) {
 				channel_power_blocks[ch] = per_channel_caches[ch]->Get(*index, build_if_missing);
@@ -389,11 +387,10 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 				return false;
 			std::copy_n(block.get(), bin_count, dst);
 		}
-		CompressSpectrumPowerBins(dst, bin_count);
-		level_columns[column] = dst;
+		power_columns[column] = dst;
 	}
 
-	PaintLevels(bmp, style);
+	PaintPower(bmp, style, power_columns);
 	channel_power_blocks.clear();
 	return true;
 }
@@ -401,27 +398,11 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 void AudioSpectrumRenderer::RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) {
 	if (!block.power.front() || bmp.GetWidth() != AudioAnalysisBlock::width)
 		throw std::logic_error("Invalid spectrum bitmap block");
-	auto const bins = size_t{1} << derivation_size;
-	level_columns.assign(bmp.GetWidth(), nullptr);
-	display_levels.resize(level_columns.size() * bins);
-	for (size_t i = 0; i < level_columns.size() && block.power[i]; ++i) {
-		if (i && block.power[i] == block.power[i - 1]) {
-			level_columns[i] = level_columns[i - 1];
-			continue;
-		}
-		auto *levels = display_levels.data() + i * bins;
-		std::copy_n(block.power[i].get(), bins, levels);
-		CompressSpectrumPowerBins(levels, bins);
-		level_columns[i] = levels;
+	std::array<float const *, AudioAnalysisBlock::width> columns;
+	for (size_t i = 0; i < columns.size(); ++i) {
+		columns[i] = block.power[i].get();
 	}
-	PaintLevels(bmp, style);
-}
-
-void AudioSpectrumRenderer::PaintLevels(wxBitmap& bmp, AudioRenderingStyle style) {
-	EnsureRenderScaleCache(bmp.GetHeight());
-	bool const interpolated = bmp.GetHeight() > (1 << derivation_size);
-	RenderSpectrumColumnsToBitmap(bmp, level_columns, render_band_a.data(), render_band_b.data(),
-		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, colors[style]);
+	PaintPower(bmp, style, columns);
 }
 
 void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) {

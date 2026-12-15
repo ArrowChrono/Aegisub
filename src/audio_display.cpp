@@ -909,6 +909,10 @@ void AudioDisplay::RequestAnalysis() {
 	int const visible = GetClientSize().GetWidth();
 	if (visible <= 0) return;
 	constexpr int width = AudioRenderer::cache_bitmap_width;
+	// For small pans the worker can prepare the leading tile while the
+	// current view is painted. A large jump is unlikely to use its neighbors.
+	int const delta = scroll_target - scroll_left;
+	request.prefetch = request.spectrum && request.pixel_ms == ms_per_pixel && delta != 0 && std::abs(delta) <= 2 * width;
 	request.first = scroll_target - scroll_target % width;
 	auto const end = static_cast<int64_t>(scroll_target) + visible + width - 1;
 	request.count = static_cast<int>(std::min<int64_t>(pixel_audio_width, end - end % width) - request.first);
@@ -979,6 +983,14 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 			if (track_cursor_pos >= 0) UpdateTrackCursorFromCurrentMouse();
 		}
 		bool const advance = staged_left == scroll_left && scroll_target != scroll_left;
+		// Once all bitmaps are resident, start the next view before the
+		// synchronous paint so analysis and drawing can overlap. A pending
+		// presentation still owns its batch until the paint completes.
+		if (advance && ready && !pending) {
+			ScrollPixelToLeft(scroll_target);
+			Update();
+			return;
+		}
 		if (advance || (pending && !ready)) Update();
 		if (analysis && serial == analysis_serial) {
 			if (pending) analysis->Presented(serial, *pending);

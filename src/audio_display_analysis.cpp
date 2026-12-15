@@ -164,13 +164,17 @@ AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames
 	return accumulator.Finish();
 }
 
-void CompressSpectrumPowerBins(float *bins, size_t bin_count) {
-	// Each block covers the lower half of a real FFT, excluding Nyquist.
-	const float scale = 9.f / std::sqrt(4.f * static_cast<float>(bin_count));
-	for (size_t i = 0; i < bin_count; ++i) {
-		const float magnitude = std::sqrt(bins[i]) * scale;
-		bins[i] = std::log10(1.f + magnitude);
+void CompressSpectrumPowerBins(std::span<float> powers, size_t fft_bin_count) {
+	// Normalization depends on the FFT size even after pooling bins into rows.
+	const float scale = 9.F / std::sqrt(4.F * static_cast<float>(fft_bin_count));
+	for (float& power : powers) {
+		const float magnitude = std::sqrt(power) * scale;
+		power = std::log10(1.F + magnitude);
 	}
+}
+
+void CompressSpectrumPowerBins(float *bins, size_t bin_count) {
+	CompressSpectrumPowerBins({bins, bin_count}, bin_count);
 }
 
 void MergeSpectrumPowerBinsMax(const std::vector<const float *> &channels, size_t bin_count, float *dst) {

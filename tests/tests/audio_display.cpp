@@ -2327,6 +2327,30 @@ TEST(lagi_audio_display, session_keeps_reduced_columns_when_only_intermediate_fr
 	EXPECT_EQ(640u, stats.transforms);
 }
 
+TEST(lagi_audio_display, session_finishes_a_distant_spectrum_view_without_waiting_between_resident_tiles) {
+	CountingStereoProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	// Two finished tiles fit together with scratch, but the individual
+	// channel windows for even one tile would exceed the budget.
+	session.SetBudget(256U << 10);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 100, .spectrum = true,
+		.format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	view.first = 128;
+	view.count = 64;
+	auto const serial = session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(64));
+	ASSERT_FALSE(session.PendingPresentation(serial, 128, 32));
+	ASSERT_TRUE(events.Wait(96));
+	ASSERT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(128, 32).status);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(160, 32).status);
+	auto const stats = session.Snapshot();
+	EXPECT_EQ(96U * 5 * 2, stats.transforms);
+	EXPECT_LE(stats.peak_bytes, stats.budget);
+}
+
 TEST(lagi_audio_display, session_shares_interleaved_samples_across_channels_and_overlapping_windows) {
 	CountingStereoProvider provider;
 	AnalysisEvents events;

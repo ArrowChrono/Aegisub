@@ -156,6 +156,7 @@ struct Layout {
 	int64_t samples;
 	int channels;
 	int end;
+	bool cache_intermediates = true;
 	[[nodiscard]] AudioColumnGrid Grid() const {
 		return {.numerator = 2ULL * rate, .denominator = static_cast<uint32_t>(view.zoom_factor)};
 	}
@@ -312,6 +313,11 @@ struct AudioAnalysisSession::Impl {
 					minimum += slot;
 					viewport = viewport * windows + slot * columns;
 				}
+				// During a jump only the finished columns and one in-flight
+				// reduction need to fit, regardless of the number of windows.
+				if (!current->cache_intermediates) {
+					viewport = static_cast<double>(slot) * (columns + count + (windows > 1 ? 1 : 0));
+				}
 			}
 		}
 		stats.effective_budget = std::max(stats.budget, minimum + stats.scratch_bytes);
@@ -377,10 +383,14 @@ struct AudioAnalysisSession::Impl {
 	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch, bool output = true) {
 		std::unique_lock lock(mutex);
 		if (id != serial) return {};
-		if (auto it = entries.find(key); it != entries.end()) {
+		bool const column = output && key.channel < 0;
+		bool const cache = column || plan.cache_intermediates;
+		if (auto it = cache ? entries.find(key) : entries.end(); it != entries.end()) {
 			if (!prefetch) {
-				TouchLocked(it->second, output && key.channel < 0);
-				if (output && key.channel < 0) it->second.batch = batch;
+				TouchLocked(it->second, column);
+				if (column) {
+					it->second.batch = batch;
+				}
 			}
 			return it->second.frame;
 		}
@@ -489,7 +499,9 @@ struct AudioAnalysisSession::Impl {
 			return {};
 		}
 		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
-		bool const column = output && key.channel < 0;
+		if (!cache) {
+			return frame;
+		}
 		bool const intermediate = !column;
 		auto& queue = intermediate ? intermediates : lru;
 		queue.push_front(key);
@@ -609,6 +621,13 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, st
 													   GetAudioDisplayBlockCount(samples, rate, view.pixel_ms, 1)));
 	if (!end && samples) throw std::invalid_argument("Unrepresentable audio column width");
 	Layout plan{.view = view, .rate = rate, .samples = samples, .channels = input.channels, .end = end};
+	// A long drag can replace the entire view on every input. Keep the
+	// final columns, but don't fill the LRU with one-use channel/window
+	// frames. Overlapping scrolls and zoom changes still reuse centers.
+	if (view.spectrum && s.current && s.current->view.spectrum && s.current->view.pixel_ms == view.pixel_ms) {
+		auto const& previous = s.current->view;
+		plan.cache_intermediates = view.first < previous.first + previous.count && previous.first < view.first + view.count;
+	}
 	// Validate the final boundary before the worker can observe this view.
 	if (end > 0) static_cast<void>(plan.Boundary(end));
 	s.ready = std::move(ready);

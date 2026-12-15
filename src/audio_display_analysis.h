@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 /// The numeric values correspond to the stored spectrum preferences.
@@ -80,6 +81,7 @@ size_t GetAudioSpectrumReadyBlockCount(int64_t samples, int64_t decoded_samples,
 AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames, int channels, AudioMixPolicy policy);
 
 // Merge squared FFT magnitudes before applying the display curve.
+void CompressSpectrumPowerBins(std::span<float> powers, size_t fft_bin_count);
 void CompressSpectrumPowerBins(float *bins, size_t bin_count);
 void MergeSpectrumPowerBinsMax(const std::vector<const float *> &channels, size_t bin_count, float *dst);
 void MergeSpectrumPowerBinsAverage(const std::vector<const float *> &channels, size_t bin_count, float *dst);
