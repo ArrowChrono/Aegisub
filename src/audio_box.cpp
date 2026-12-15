@@ -49,7 +49,6 @@
 
 #include <libaegisub/audio/provider.h>
 
-#include <utility>
 #include <wx/button.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
@@ -81,13 +80,14 @@ AudioBox::AudioBox(wxWindow *parent, agi::Context *context)
 , audioDisplay(new AudioDisplay(panel, context->GetCore().audioController.get(), context))
 #endif
 , HorizontalZoom(new wxSlider(panel, Audio_Horizontal_Zoom, -OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -50, 30, wxDefaultPosition, wxDefaultSize, wxSL_VERTICAL|wxSL_BOTH))
-, VerticalZoom(new wxSlider(panel, Audio_Vertical_Zoom, controller->Levels().VerticalPosition(), 0, 100, wxDefaultPosition, wxDefaultSize, wxSL_VERTICAL|wxSL_BOTH|wxSL_INVERSE))
+, VerticalZoom(new wxSlider(panel, Audio_Vertical_Zoom, controller->Levels().VerticalPosition(), 1, 100, wxDefaultPosition, wxDefaultSize, wxSL_VERTICAL|wxSL_BOTH|wxSL_INVERSE))
 , VolumeBar(new wxSlider(panel, Audio_Volume, controller->Levels().VolumePosition(), 0, 100, wxDefaultPosition, wxDefaultSize, wxSL_VERTICAL|wxSL_BOTH|wxSL_INVERSE))
 {
 	SetSashVisible(wxSASH_BOTTOM, true);
 	Bind(wxEVT_SASH_DRAGGED, &AudioBox::OnSashDrag, this);
 
 	HorizontalZoom->SetToolTip(_("Horizontal zoom"));
+	VerticalZoom->SetToolTip(_("Vertical zoom"));
 	VolumeBar->SetToolTip(_("Audio Volume"));
 
 	// VertVol sider
@@ -151,7 +151,6 @@ wxWindow *AudioBox::GetAudioDisplayWindow() const {
 
 void AudioBox::BindAudioDisplayWindow(wxWindow *window) {
 	window->Bind(wxEVT_MOUSEWHEEL, &AudioBox::OnMouseWheel, this);
-	controller->Levels().SetDbfsSupported(!audioDisplay->SkiaWidgetRequested());
 }
 #endif
 
@@ -238,18 +237,10 @@ void AudioBox::OnVolume(wxScrollEvent &event) {
 
 void AudioBox::SyncLevelControls() {
 	auto const& levels = controller->Levels();
-	bool const dbfs = levels.IsDbfs();
-	int const position = levels.VerticalPosition();
-	VerticalZoom->SetValue(position);
-	if (dbfs)
-		VerticalZoom->SetToolTip(wxString::Format(_("Spectrum display gain %+.1f dB"), AudioLevels::GainDb(position)));
-	else {
-		VerticalZoom->SetToolTip(_("Vertical zoom"));
-		audioDisplay->SetAmplitudeScale(levels.AmplitudeScale());
-	}
+	VerticalZoom->SetValue(levels.VerticalPosition());
+	audioDisplay->SetAmplitudeScale(levels.AmplitudeScale());
 	VolumeBar->SetValue(levels.VolumePosition());
 	VolumeBar->Enable(!levels.IsLinked());
-	link_btn->Enable(!dbfs);
 	link_btn->Refresh(false);
 	spectrum_options_btn->Enable(OPT_GET("Audio/Spectrum")->GetBool());
 }
@@ -268,11 +259,6 @@ void AudioBox::OnSpectrumOptionsBtn(wxCommandEvent &) {
 		ID_CURVE_MEDIUM,
 		ID_CURVE_COMPRESSED,
 		ID_CURVE_LOG,
-		ID_LEVEL_LEGACY,
-		ID_LEVEL_DBFS,
-		ID_RANGE_50,
-		ID_RANGE_65,
-		ID_RANGE_80,
 	};
 
 	auto const preference = static_cast<AudioSpectrumMonoMixMode>(
@@ -323,27 +309,6 @@ void AudioBox::OnSpectrumOptionsBtn(wxCommandEvent &) {
 	curve_menu->AppendRadioItem(ID_CURVE_LOG, _("Logarithmic"))->Check(current_freq_curve == 4);
 	auto *curve_menu_item = menu.AppendSubMenu(curve_menu, _("Spectrum frequency mapping"));
 	curve_menu_item->Enable(current_computation_mode == 1);
-
-	menu.AppendSeparator();
-	auto const& levels = controller->Levels();
-	auto *level_menu = new wxMenu();
-	level_menu->AppendRadioItem(ID_LEVEL_LEGACY, _("Legacy curve"))->Check(!levels.IsDbfs());
-	level_menu->AppendRadioItem(ID_LEVEL_DBFS, _("dBFS"))->Check(levels.IsDbfs());
-	menu.AppendSubMenu(level_menu, levels.DbfsSupported()
-		? _("Spectrum level") : _("Spectrum level (Skia supports the legacy curve only)"))
-		->Enable(levels.DbfsSupported());
-	menu.Bind(wxEVT_MENU, [this](wxCommandEvent &event) {
-		CallAfter([this, dbfs = event.GetId() == ID_LEVEL_DBFS] { controller->Levels().SelectDbfs(dbfs); });
-	}, ID_LEVEL_LEGACY, ID_LEVEL_DBFS);
-
-	auto *range_menu = new wxMenu();
-	for (auto const [id, range] : {std::pair{ID_RANGE_50, 50}, {ID_RANGE_65, 65}, {ID_RANGE_80, 80}}) {
-		range_menu->AppendRadioItem(id, wxString::Format(_("%d dB"), range))->Check(levels.RangeDb() == range);
-		menu.Bind(wxEVT_MENU, [this, range](wxCommandEvent &) {
-			CallAfter([this, range] { controller->Levels().SelectRange(range); });
-		}, id);
-	}
-	menu.AppendSubMenu(range_menu, _("Dynamic range"))->Enable(levels.IsDbfs());
 
 	menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) {
 		CallAfter([] { OPT_SET("Audio/Renderer/Spectrum/Mono Mix Mode")->SetInt(0); });

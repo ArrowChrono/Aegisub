@@ -114,11 +114,6 @@ msgstr ""
 msgid "Vertical zoom"
 msgstr ""
 
-#: ../src/audio_box.cpp:245
-#, c-format
-msgid "Spectrum display gain %+.1f dB"
-msgstr ""
-
 #: ../src/audio_box.cpp:91
 msgid "Audio Volume"
 msgstr ""
@@ -208,31 +203,6 @@ msgstr ""
 
 #: ../src/audio_box.cpp:333
 msgid "Spectrum frequency mapping"
-msgstr ""
-
-#: ../src/audio_box.cpp:330
-msgid "Legacy curve"
-msgstr ""
-
-#: ../src/audio_box.cpp:331
-msgid "dBFS"
-msgstr ""
-
-#: ../src/audio_box.cpp:333
-msgid "Spectrum level"
-msgstr ""
-
-#: ../src/audio_box.cpp:333
-msgid "Spectrum level (Skia supports the legacy curve only)"
-msgstr ""
-
-#: ../src/audio_box.cpp:341
-#, c-format
-msgid "%d dB"
-msgstr ""
-
-#: ../src/audio_box.cpp:346
-msgid "Dynamic range"
 msgstr ""
 
 #: ../src/audio_display.cpp:770

@@ -208,11 +208,6 @@ msgstr "水平缩放"
 msgid "Vertical zoom"
 msgstr "垂直缩放"
 
-#: ../src/audio_box.cpp:245
-#, c-format
-msgid "Spectrum display gain %+.1f dB"
-msgstr "频谱显示增益 %+.1f dB"
-
 #: ../src/audio_box.cpp:91
 msgid "Audio Volume"
 msgstr "音量"
@@ -301,31 +296,6 @@ msgstr "对数"
 #: ../src/audio_box.cpp:333
 msgid "Spectrum frequency mapping"
 msgstr "频谱频率映射"
-
-#: ../src/audio_box.cpp:330
-msgid "Legacy curve"
-msgstr "旧曲线"
-
-#: ../src/audio_box.cpp:331
-msgid "dBFS"
-msgstr "dBFS"
-
-#: ../src/audio_box.cpp:333
-msgid "Spectrum level"
-msgstr "频谱电平"
-
-#: ../src/audio_box.cpp:333
-msgid "Spectrum level (Skia supports the legacy curve only)"
-msgstr "频谱电平（Skia 仅支持旧曲线）"
-
-#: ../src/audio_box.cpp:341
-#, c-format
-msgid "%d dB"
-msgstr "%d dB"
-
-#: ../src/audio_box.cpp:346
-msgid "Dynamic range"
-msgstr "动态范围"
 
 #: ../src/audio_display.cpp:770
 #, c-format

@@ -174,7 +174,6 @@ class AudioDisplay: public wxWindow {
 	/// in Options and need to be reloaded to take effect.
 	void ReloadRenderingSettings();
 	void ReloadSpectrumRenderingSettings();
-	void UpdateSpectrumLevels();
 
 	/// Paint the audio data for a time range
 	/// @param dc DC to paint to

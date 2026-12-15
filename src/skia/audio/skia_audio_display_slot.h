@@ -62,7 +62,6 @@ public:
 
 	wxWindow *Window() const { return active_window; }
 	bool RuntimeRequested() const { return runtime_requested; }
-	bool SkiaWidgetRequested() const { return create_skia_widget; }
 
 	void RetireSubtitleRowBorrows() noexcept;
 	void SyncToCurrentAudioProvider();

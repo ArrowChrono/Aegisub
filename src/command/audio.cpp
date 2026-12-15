@@ -548,11 +548,7 @@ struct audio_vertical_link final : public Command {
 	STR_MENU("Link vertical zoom and volume sliders")
 	STR_DISP("Link vertical zoom and volume sliders")
 	STR_HELP("Link vertical zoom and volume sliders")
-	CMD_TYPE(COMMAND_VALIDATE | COMMAND_TOGGLE)
-
-	bool Validate(const agi::Context *c) override {
-		return !c->GetCore().audioController->Levels().IsDbfs();
-	}
+	CMD_TYPE(COMMAND_TOGGLE)
 
 	bool IsActive(const agi::Context *c) override {
 		return c->GetCore().audioController->Levels().IsLinked();

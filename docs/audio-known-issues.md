@@ -13,18 +13,6 @@ The CH menu shows the channels available to the display. A mono decoder or
 `s16 mono` input temporarily disables per-channel controls. Returning to a
 multichannel source with `float32` input restores the saved mix method.
 
-The wx spectrum defaults to the legacy level curve. In the CH menu, choose
-**dBFS** for a calibrated display. A full-scale sinusoid centered on an FFT bin
-reads 0 dBFS. A tone between bins can read lower. The value describes a single
-frequency bin and does not measure total loudness.
-
-The initial range is 65 dB and the display gain is +12 dB. This puts the dark
-and bright limits at −77 and −12 dBFS. Choose 50, 65 or 80 dB in the CH menu.
-The vertical slider and Shift+wheel adjust display gain from −24 to +36 dB.
-Use the volume slider for playback. The link preference resumes in waveform
-and legacy spectrum views. Skia currently uses the legacy curve and preserves
-the dBFS settings for a return to wx.
-
 At wide zoom levels the wx spectrum uses one FFT window per column, with its
 center aligned to the hop at or before the column's left edge. When neighboring
 windows leave a gap, a short sound can disappear from the spectrum. For

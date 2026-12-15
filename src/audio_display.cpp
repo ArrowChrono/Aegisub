@@ -39,7 +39,6 @@
 #include "audio_renderer_spectrum.h"
 #include "audio_renderer_waveform.h"
 #include "audio_scroll_position.h"
-#include "audio_spectrum_levels.h"
 #include "audio_timing.h"
 #include "compat.h"
 #include "format.h"
@@ -501,14 +500,6 @@ public:
 };
 
 namespace {
-std::optional<AudioSpectrumDbfs> SpectrumDecibelScale() {
-	if (OPT_GET("Audio/Renderer/Spectrum/Level Mode")->GetInt() != 1) return std::nullopt;
-	return AudioSpectrumDbfs{
-		.range_db = static_cast<float>(aegisub::audio_spectrum::NormalizeRangeDb(OPT_GET("Audio/Renderer/Spectrum/Range dB")->GetInt())),
-		.gain_db = static_cast<float>(aegisub::audio_spectrum::NormalizeGainDb(OPT_GET("Audio/Renderer/Spectrum/Gain dB")->GetDouble())),
-	};
-}
-
 class AudioStyleRangeMerger final : public AudioRenderingStyleRanges {
 	typedef std::map<int, AudioRenderingStyle> style_map;
 public:
@@ -856,7 +847,6 @@ void AudioDisplay::ReloadRenderingSettings()
 		audio_spectrum_renderer->SetFrequencyCurvePreset(
 			OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt());
 		audio_spectrum_renderer->SetMonoMixMode(request.mix);
-		audio_spectrum_renderer->SetDecibelScale(SpectrumDecibelScale());
 
 		audio_renderer_provider = std::move(audio_spectrum_renderer);
 	}
@@ -881,14 +871,6 @@ void AudioDisplay::ReloadSpectrumRenderingSettings()
 	// CH menu toggles can flip sample path, mono aggregation, and cache topology together,
 	// so swapping in a fresh renderer avoids transient reuse of stale internal cache state.
 	ReloadRenderingSettings();
-}
-
-void AudioDisplay::UpdateSpectrumLevels() {
-	if (auto *spectrum = dynamic_cast<AudioSpectrumRenderer *>(audio_renderer_provider.get())) {
-		spectrum->SetDecibelScale(SpectrumDecibelScale());
-		audio_renderer->Invalidate();
-		Refresh();
-	}
 }
 
 void AudioDisplay::UpdateAnalysisBudget() {
@@ -1909,9 +1891,6 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 				OPT_SUB("Audio/Display/Waveform Style", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Colour/Audio Display/Spectrum", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Colour/Audio Display/Waveform", &AudioDisplay::ReloadRenderingSettings, this),
-				OPT_SUB("Audio/Renderer/Spectrum/Level Mode", &AudioDisplay::UpdateSpectrumLevels, this),
-				OPT_SUB("Audio/Renderer/Spectrum/Range dB", &AudioDisplay::UpdateSpectrumLevels, this),
-				OPT_SUB("Audio/Renderer/Spectrum/Gain dB", &AudioDisplay::UpdateSpectrumLevels, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Memory Max", &AudioDisplay::UpdateAnalysisBudget, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Quality", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Input Format", &AudioDisplay::ReloadSpectrumRenderingSettings, this),

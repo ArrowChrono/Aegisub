@@ -291,6 +291,26 @@ void Options::LoadConfig(std::istream& stream, bool ignore_errors) {
 			++dst_it;
 		}
 	}
+
+	// Calibrated spectrum profiles kept the volume independent of vertical
+	// zoom even with Link checked. Restore that volume when relinking, before
+	// AudioLevels can interpret a stale zoom as the saved playback level.
+	auto find = [](auto const& list, const char *name, OptionType type) -> OptionValue * {
+		auto it = std::ranges::lower_bound(list, name, {}, &OptionValue::GetName);
+		return it != list.end() && (*it)->GetName() == name && (*it)->GetType() == type ? it->get() : nullptr;
+	};
+	if (ignore_errors) {
+		auto const *mode = find(new_values, "Audio/Renderer/Spectrum/Level Mode", OptionType::Int);
+		if (mode && mode->GetInt() == 1) {
+			auto const *spectrum = find(values, "Audio/Spectrum", OptionType::Bool);
+			auto const *link = find(values, "Audio/Link", OptionType::Bool);
+			auto const *volume = find(values, "Audio/Volume", OptionType::Int);
+			auto *zoom = find(values, "Audio/Zoom/Vertical", OptionType::Int);
+			if (spectrum && spectrum->GetBool() && link && link->GetBool() && volume && zoom) {
+				zoom->SetInt(std::clamp<int64_t>(volume->GetInt(), 1, 100));
+			}
+		}
+	}
 }
 
 OptionValue *Options::Get(const char *name) {

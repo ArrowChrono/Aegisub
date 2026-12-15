@@ -16,12 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
-#include <cmath>
 #include <future>
 #include <memory>
-#include <numbers>
 #include <semaphore>
 #include <stdexcept>
 #include <string>
@@ -697,135 +694,6 @@ TEST_F(SpectrumRendererTest, failed_deferred_overview_read_is_reported_and_retry
 	spectrum.Prefetch(0, 32);
 	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
 	EXPECT_TRUE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
-}
-
-TEST_F(SpectrumRendererTest, dbfs_calibrates_dc_and_sine_power_for_every_window_size) {
-	AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
-	AudioSpectrumRenderer renderer("Gray");
-	renderer.SetAmplitudeScale(0.125f);
-	renderer.SetDecibelScale(AudioSpectrumDbfs{.range_db = 65, .gain_db = 12});
-	for (int bins : {256, 512, 1024, 2048}) {
-		renderer.SetResolution(std::bit_width(static_cast<unsigned>(bins)) - 1, 6);
-		AudioAnalysisBlock block;
-		// An on-bin sine has half the DFT magnitude of an equal DC level.
-		int x = 0;
-		for (double db : {-90., -77., -44.5, -12., 0.}) {
-			auto data = std::make_shared<float[]>(bins);
-			double const magnitude = bins * std::pow(10., db / 20.);
-			data[0] = static_cast<float>(4 * magnitude * magnitude);
-			data[32] = static_cast<float>(magnitude * magnitude);
-			block.power[x++] = std::move(data);
-		}
-		wxBitmap bitmap(32, bins, 24);
-		renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);
-		auto const image = bitmap.ConvertToImage();
-		ASSERT_TRUE(image.IsOk());
-		int col = 0;
-		for (float level : {0.f, 0.f, 0.5f, 1.f, 1.f}) {
-			auto const expected = palette.get(level).Red();
-			EXPECT_EQ(expected, image.GetRed(col, bins - 1)) << bins << ' ' << col;
-			EXPECT_EQ(expected, image.GetRed(col, bins - 33)) << bins << ' ' << col;
-			EXPECT_EQ(palette.get(0.f).Red(), image.GetRed(col, bins - 70));
-			++col;
-		}
-		EXPECT_EQ(palette.get(0.f).Red(), image.GetRed(5, bins - 1));
-	}
-}
-
-TEST_F(SpectrumRendererTest, dbfs_interpolates_squared_amplitudes_before_log_and_restores_legacy) {
-	AudioSpectrumRenderer renderer("Gray");
-	renderer.SetResolution(9, 6);
-	renderer.SetAmplitudeScale(1.f);
-	AudioAnalysisBlock block;
-	auto power = std::make_shared<float[]>(512);
-	power[0] = 1024.f * 1024.f * 0.0001f;
-	power[32] = 512.f * 512.f * 0.0001f;
-	block.power[0] = power;
-	AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
-	auto paint = [&] {
-		wxBitmap bitmap(32, 1024, 24);
-		renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);
-		return bitmap.ConvertToImage();
-	};
-	auto const legacy = paint();
-	// The bottom row is halfway from DC to bin 1. Row 64 is halfway from
-	// bin 32 to silence. Each half-power sample is -43.0103 dBFS.
-	for (float range : {50.f, 65.f, 80.f}) {
-		renderer.SetDecibelScale(AudioSpectrumDbfs{.range_db = range, .gain_db = 0});
-		auto const image = paint();
-		auto const half = palette.get(1.f - 43.0103f / range).Red();
-		EXPECT_EQ(half, image.GetRed(0, 1023));
-		EXPECT_EQ(half, image.GetRed(0, 959));
-		EXPECT_EQ(palette.get(1.f - 40.f / range).Red(), image.GetRed(0, 960));
-	}
-	renderer.SetDecibelScale(std::nullopt);
-	auto const restored = paint();
-	EXPECT_TRUE(std::equal(legacy.GetData(), legacy.GetData() + 32 * 1024 * 3, restored.GetData()));
-}
-
-TEST_F(SpectrumRendererTest, dbfs_measures_a_half_bin_sine_in_the_rectangular_window) {
-	struct HalfBinTone final : agi::AudioProvider {
-		HalfBinTone() {
-			channels = 1;
-			sample_rate = 48000;
-			num_samples = 1024;
-			decoded_samples = num_samples;
-			bytes_per_sample = sizeof(float);
-			float_samples = true;
-		}
-		void FillBuffer(void *buffer, int64_t first, int64_t count) const override {
-			for (int64_t i = 0; i < count; ++i)
-				static_cast<float *>(buffer)[i] = static_cast<float>(std::sin(2 * std::numbers::pi * 32.5 * (first + i) / 1024));
-		}
-	} source;
-	AudioSpectrumRenderer renderer("Gray");
-	renderer.SetResolution(9, 9);
-	renderer.SetInputFormat(AudioSpectrumInputFormat::Float32);
-	renderer.SetProvider(&source);
-	renderer.SetMillisecondsPerPixel(11.);
-	renderer.SetAmplitudeScale(1.f);
-	renderer.SetDecibelScale(AudioSpectrumDbfs{.range_db = 65, .gain_db = -24});
-	wxBitmap bitmap(1, 512, 24);
-	renderer.Render(bitmap, 1, AudioStyle_Normal);
-	// Direct 1024-point DFT at bin 32 gives -3.856206 dBFS for this phase.
-	AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
-	EXPECT_EQ(palette.get((65.f - 24.f - 3.856206f) / 65.f).Red(), bitmap.ConvertToImage().GetRed(0, 480));
-}
-
-TEST_F(SpectrumRendererTest, dbfs_restyles_resident_channel_power_with_q0_and_q1) {
-	for (bool continuous : {false, true}) {
-		spectrum_test::ToneProvider source(spectrum_test::signals[0]);
-		std::binary_semaphore ready{0};
-		AudioAnalysisSession session(source, 1);
-		// Q0 column 1 is centered on sample 512. Q1 uses the whole 1024-frame file.
-		session.Submit({.count = 2, .pixel_ms = continuous ? 25. : 11., .spectrum = true,
-			.format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower,
-			.continuous_spectrum = continuous}, [&](auto, int, int) { ready.release(); });
-		ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
-		auto const block = session.TryAcquire(0, 2);
-		ASSERT_EQ(AudioAnalysisStatus::Ready, block.status);
-		auto const before = session.Snapshot();
-		AudioSpectrumRenderer renderer("Gray");
-		renderer.SetResolution(9, 6);
-		renderer.SetProvider(&source, true);
-		renderer.SetAmplitudeScale(1.f);
-		wxBitmap bitmap(32, 512, 24);
-		renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);
-		AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
-		for (float gain : {-24.f, 0.f, 12.f, 36.f}) {
-			renderer.SetDecibelScale(AudioSpectrumDbfs{.range_db = 65, .gain_db = gain});
-			renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);
-			auto const image = bitmap.ConvertToImage();
-			// One channel is silent. Mean power is 0.05 squared / 2, or -29.0309 dBFS.
-			auto const colour = palette.get(std::clamp((65.f + gain - 29.0309f) / 65.f, 0.f, 1.f));
-			int const x = continuous ? 0 : 1;
-			EXPECT_EQ(colour.Red(), image.GetRed(x, 479));
-			EXPECT_EQ(colour.Green(), image.GetGreen(x, 479));
-			EXPECT_EQ(colour.Blue(), image.GetBlue(x, 479));
-		}
-		EXPECT_EQ(before.reads, session.Snapshot().reads);
-		EXPECT_EQ(before.transforms, session.Snapshot().transforms);
-	}
 }
 
 TEST_F(SpectrumRendererTest, spectrum_levels_follow_channels_across_provider_changes) {

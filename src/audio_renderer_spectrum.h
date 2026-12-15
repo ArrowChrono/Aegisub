@@ -55,11 +55,6 @@ enum class AudioSpectrumComputationMode {
 	FrequencyCurve = 1, ///< Frequency-aware curve mapping with configurable presets
 };
 
-struct AudioSpectrumDbfs {
-	float range_db;
-	float gain_db;
-};
-
 /// @class AudioSpectrumRenderer
 /// @brief Render frequency-power spectrum graphs for audio data.
 ///
@@ -93,8 +88,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// How FFT bins are mapped to display pixels
 	AudioSpectrumComputationMode computation_mode = AudioSpectrumComputationMode::LegacyLinear;
-
-	std::optional<AudioSpectrumDbfs> dbfs;
 
 	/// Multi-channel collapse strategy
 	AudioSpectrumMonoMixMode mono_mix_mode = AudioSpectrumMonoMixMode::MonoAverage;
@@ -146,7 +139,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Recreate the display source from the current provider and input format
 	void RecreateDisplaySource();
-	void PrepareLevels(float *power, size_t bins) const;
 	void PaintLevels(wxBitmap& bmp, AudioRenderingStyle style);
 
 	/// Recreate the primary and per-channel FFT caches
@@ -197,9 +189,6 @@ public:
 
 	/// @brief Set the computation mode (linear or frequency curve)
 	void SetComputationMode(AudioSpectrumComputationMode mode);
-
-	/// An empty scale restores legacy compression and the vertical zoom multiplier.
-	void SetDecibelScale(std::optional<AudioSpectrumDbfs> scale) { dbfs = scale; }
 
 	/// @brief Set the frequency curve preset (0=Linear .. 4=Logarithmic)
 	void SetFrequencyCurvePreset(int preset);
