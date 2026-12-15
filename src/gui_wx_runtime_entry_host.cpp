@@ -11,6 +11,8 @@
 #include "options.h"
 #include "perf_trace.h"
 
+#include <libaegisub/fs.h>
+
 #include <chrono>
 #include <wx/app.h>
 #include <wx/arrstr.h>

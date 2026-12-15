@@ -236,18 +236,18 @@ typedef BOOL (WINAPI * PGetUserPreferredUILanguages)(DWORD dwFlags, PULONG pulNu
 // Try using Win 6+ functions if available
 static wxString GetUILanguage() {
 	agi::scoped_holder<HMODULE, BOOL (__stdcall *)(HMODULE)> kernel32(LoadLibraryW(L"kernel32.dll"), FreeLibrary);
-	if (!kernel32) return "";
+	if (!kernel32) return {};
 
 	PGetUserPreferredUILanguages gupuil = (PGetUserPreferredUILanguages)GetProcAddress(kernel32, "GetUserPreferredUILanguages");
-	if (!gupuil) return "";
+	if (!gupuil) return {};
 
 	ULONG numlang = 0, output_len = 0;
 	if (gupuil(MUI_LANGUAGE_NAME, &numlang, 0, &output_len) != TRUE || !output_len)
-		return "";
+		return {};
 
 	std::vector<wchar_t> output(output_len);
 	if (!gupuil(MUI_LANGUAGE_NAME, &numlang, &output[0], &output_len) || numlang < 1)
-		return "";
+		return {};
 
 	// We got at least one language, just treat it as the only, and a null-terminated string
 	return &output[0];
@@ -368,21 +368,24 @@ void PerformVersionCheck(bool interactive) {
 				return;
 		}
 
-		if (!VersionCheckLock.try_lock()) return;
+		{
+			std::unique_lock lock(VersionCheckLock, std::try_to_lock);
+			if (!lock) {
+				return;
+			}
 
-		try {
-			DoCheck(interactive);
+			try {
+				DoCheck(interactive);
+			}
+			catch (const agi::Exception &e) {
+				PostErrorEvent(interactive, fmt_tl(
+					"There was an error checking for updates to Aegisub:\n%s\n\nIf other applications can access the Internet fine, this is probably a temporary server problem on our end.",
+					e.GetMessage()));
+			}
+			catch (...) {
+				PostErrorEvent(interactive, _("An unknown error occurred while checking for updates to Aegisub."));
+			}
 		}
-		catch (const agi::Exception &e) {
-			PostErrorEvent(interactive, fmt_tl(
-				"There was an error checking for updates to Aegisub:\n%s\n\nIf other applications can access the Internet fine, this is probably a temporary server problem on our end.",
-				e.GetMessage()));
-		}
-		catch (...) {
-			PostErrorEvent(interactive, _("An unknown error occurred while checking for updates to Aegisub."));
-		}
-
-		VersionCheckLock.unlock();
 
 		auto app_lifetime = wxGetApp().GetAsyncUiLifetime();
 		agi::ui::MainAsyncIfAlive(app_lifetime, []{
