@@ -60,6 +60,14 @@ the actual Lua diagnostic. Runtime artifacts may
 contain resolved fixture paths, while checked-in sources use repository-relative
 paths. No content hashes or integrity manifests are generated.
 
+The first project owns the local Lua script. A second project without a
+script reference uses the same registered filter. The configuration label
+reports the current project filename and Lua checks it again during the slow
+export. Both project frames must be disabled during configuration, file
+selection and execution. The driver cancels through the progress dialog,
+checks the second project's save, closes that window first and verifies the
+first project's accepted settings. It never posts commands to disabled frames.
+
 The native scenario does not exercise Workspace active-session or script
 replacement guards. Modal disabling alone does not prove those contracts;
 the separate neutral runtime E2E owns those checks. Existing

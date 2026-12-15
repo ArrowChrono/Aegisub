@@ -129,6 +129,15 @@ end)
 
 aegisub.register_filter("Native Neutral Export", "Native export configuration and copy isolation", 2000,
     function(subs, config)
+        if config.prefix == "cancel-export" then
+            assert(aegisub.file_name() == "second.ass", "Wrong export execution host")
+            aegisub.progress.task("Waiting for export cancellation")
+            local deadline = os.time() + 25
+            while os.time() < deadline do
+                if aegisub.progress.is_cancelled() then aegisub.cancel() end
+            end
+            error("Export cancellation timed out")
+        end
         assert(config.prefix == "EXPORT:|,# café ", "Export did not receive the accepted UTF-8 and delimiter-rich prefix")
         assert(config.increment == 3 and config.enabled == true, "Export did not receive accepted typed settings")
         for _, index in ipairs(events(subs)) do
@@ -142,7 +151,7 @@ aegisub.register_filter("Native Neutral Export", "Native export configuration an
     end,
     function()
         return {
-            {class = "label", label = "Native export settings", x = 0, y = 0, width = 2},
+            {class = "label", label = "Native export settings: " .. aegisub.file_name(), x = 0, y = 0, width = 2},
             {class = "edit", name = "prefix", text = "export-seed", x = 0, y = 1, width = 2},
             {class = "intedit", name = "increment", value = 11, min = 0, max = 20, x = 0, y = 2},
             {class = "checkbox", name = "enabled", label = "Apply native export", value = false, x = 1, y = 2}

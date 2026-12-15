@@ -344,12 +344,19 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(!Text(main).StartsWith('*'), "Native Save As clears document dirty state");
         return path;
     }
-    nint OpenExport()
+    void OpenProject(string path)
+    {
+        Command("File", "Open Subtitles...");
+        var picker = FileDialog("Open subtitles file");
+        FillFileDialog(picker, path);
+        Wait(() => !Windows().Contains(picker) && Native.IsWindowEnabled(main) && Text(main).Contains(Path.GetFileName(path), StringComparison.Ordinal), "Open " + path);
+    }
+    nint OpenExport(string project)
     {
         Command("File", "Export Subtitles...");
         nint dialog = 0;
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Export" && HasButton(h, "Export...")); return dialog != 0; }, "Native Export dialog opens");
-        Require(Children(dialog).Any(h => Text(h) == "Native export settings"), "The fixture export filter is selected and its real configuration is visible");
+        Require(Children(dialog).Any(h => Text(h) == "Native export settings: " + project), "Lua configuration reads the invoking project " + project);
         return dialog;
     }
     void ExportTo(nint dialog, string filename)
@@ -360,10 +367,42 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Wait(() => File.Exists(path) && !Windows().Contains(dialog) && Native.IsWindowEnabled(main), "Lua export completes and writes output");
         AssertEvents(path, exported, "Export transforms exactly the three dialogue events and preserves the comment");
     }
+    void CheckSecondProject()
+    {
+        // Use the same registered adapter in both projects, with independent settings.
+        var second = Path.Combine(documents, "second.ass");
+        File.WriteAllLines(second, File.ReadLines(Path.Combine(documents, "fixture.ass"))
+            .Where(line => !line.StartsWith("Automation Scripts:", StringComparison.Ordinal)));
+        var first = main;
+        Command("File", "New Window");
+        Wait(() => Windows().Any(h => h != first && PrivateDesktop.ClassName(h) == PrivateDesktop.ClassName(first)), "Second project window opens");
+        main = Windows().Single(h => h != first && PrivateDesktop.ClassName(h) == PrivateDesktop.ClassName(first));
+        OpenProject(second);
+        var dialog = OpenExport("second.ass");
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "Export blocks both project menus including script management");
+        SetEdit(dialog, "export-seed", "cancel-export");
+        Click(dialog, "Export...");
+        var picker = FileDialog("Export subtitles file");
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "File selection keeps both project menus disabled");
+        var target = Path.Combine(documents, "cancelled.ass");
+        FillFileDialog(picker, target);
+        Wait(() => !Native.IsWindow(picker), "File picker closes before inspecting progress controls");
+        var progress = DialogWithText("Waiting for export cancellation");
+        Require(!Native.IsWindowEnabled(first) && !Native.IsWindowEnabled(main), "Running filter blocks project reload commands");
+        Click(progress, "Cancel");
+        FinishDialog(dialog);
+        Require(!File.Exists(target) && !Text(main).StartsWith('*') && !UndoItem().Enabled, "Cancelled export writes nothing and leaves no history");
+        var saved = SaveAs("second-saved.ass");
+        AssertEvents(saved, baseline, "Cancellation preserves the second project");
+        Require(!File.ReadLines(saved).Any(line => line.StartsWith("Automation Settings ", StringComparison.Ordinal)), "Cancelled configuration stays out of the second project");
+        Native.Post(main, 0x10, 0, 0);
+        Wait(() => !Native.IsWindow(main) && Native.IsWindowEnabled(first), "Second project closes before the script owner");
+        main = first;
+    }
     void Export()
     {
         var undo = UndoItem();
-        var dialog = OpenExport();
+        var dialog = OpenExport("undone.ass");
         SetEdit(dialog, "export-seed", "EXPORT:|,# café ");
         SetEdit(dialog, "11", "3");
         SetChecked(dialog, "Apply native export", true);
@@ -372,7 +411,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         AssertEvents(SaveAs("after-export.ass"), baseline, "Export operates on a copy and preserves the live document");
         var after = UndoItem();
         Require(after.Label == undo.Label && after.Enabled == undo.Enabled, "Export does not create subtitle undo history");
-        dialog = OpenExport();
+        CheckSecondProject();
+        dialog = OpenExport("after-export.ass");
         var edits = Children(dialog).Where(h => PrivateDesktop.ClassName(h) == "Edit").Select(Text).ToArray();
         Write("export-restored-controls.json", new { edit_values = edits });
         Require(edits.Contains("EXPORT:|,# café ") && edits.Contains("3") && !edits.Contains("export-seed"), "Reconstructed export dialog restores serialized accepted string and integer values");
