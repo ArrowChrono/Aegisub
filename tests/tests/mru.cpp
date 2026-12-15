@@ -62,6 +62,14 @@ TEST(lagi_mru, add_entry) {
 	EXPECT_STREQ("/path/to/file", mru.Get("Video")->front().string().c_str());
 }
 
+TEST(lagi_mru, persistence_failure_keeps_in_memory_update) {
+	// A regular file in the parent position prevents creating the temporary file.
+	agi::MRUManager mru(agi::fs::path(conf_ok) / "history.json", default_mru);
+	EXPECT_NO_THROW(mru.Add("Video", "clip.mkv"));
+	ASSERT_EQ(1u, mru.Get("Video")->size());
+	EXPECT_EQ(agi::fs::path("clip.mkv"), mru.Get("Video")->front());
+}
+
 TEST(lagi_mru, remove_entry) {
 	agi::fs::Copy("data/mru_ok.json", "data/mru_tmp");
 	agi::MRUManager mru("data/mru_tmp", default_mru);

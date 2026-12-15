@@ -41,7 +41,6 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -237,23 +236,31 @@ Result RunAsyncWithPump(HeadlessMainThreadPump& pump, Start&& start) {
 	return std::move(*result);
 }
 
-int WriteHeadlessScenarioResult(
-	json::Object const& output,
-	agi::fs::path const& artifacts) {
-	std::ostringstream json_output;
-	agi::JsonWriter::Write(output, json_output);
-	std::cout << json_output.str() << std::endl;
-
+bool SaveHeadlessScenarioResult(json::Object const& output, agi::fs::path const& artifacts) {
 	try {
-		auto result_path = artifacts / agi::fs::PathFromString("result.json");
-		auto result_stream = agi::io::Save(result_path);
-		agi::JsonWriter::Write(output, result_stream.Get());
-		return 0;
+		agi::io::SaveWith(artifacts / agi::fs::PathFromString("result.json"), [&](std::ostream& out) {
+			agi::JsonWriter::Write(output, out);
+		});
+		return true;
+	}
+	catch (agi::Exception const& e) {
+		ReportHeadlessError("scenario-result", e.GetMessage());
 	}
 	catch (std::exception const& e) {
 		ReportHeadlessError("scenario-result", e.what());
-		return 2;
 	}
+	return false;
+}
+
+void PrintHeadlessScenarioResult(json::Object const& output) {
+	agi::JsonWriter::Write(output, std::cout);
+	std::cout << '\n';
+}
+
+bool PublishHeadlessFailure(json::Object const& output, agi::fs::path const& artifacts) {
+	bool const saved = SaveHeadlessScenarioResult(output, artifacts);
+	PrintHeadlessScenarioResult(output);
+	return saved;
 }
 
 json::Object BuildHeadlessFailureOutput(
@@ -286,7 +293,7 @@ json::Object BuildHeadlessFailureOutput(
 		artifacts);
 }
 
-bool PrintHeadlessScenarioResult(agi::fs::path const& artifacts) {
+bool PrintWorkerResultFile(agi::fs::path const& artifacts) {
 	try {
 		auto stream = agi::io::Open(
 			artifacts / agi::fs::PathFromString("result.json"));
@@ -304,27 +311,30 @@ int FinishHeadlessWorker(
 	bool passed,
 	int exit_code,
 	agi::fs::path const& control_directory) {
-	if (auto const write_result = WriteHeadlessScenarioResult(
-		output, profile.ArtifactsDirectory())) {
-		// Still emit the shutdown marker so the parent leaves the teardown budget.
-		try {
-			aegisub::automation_process_supervisor::MarkWorkerShutdownComplete(
-				control_directory);
-		}
-		catch (...) {
-		}
+	if (!SaveHeadlessScenarioResult(output, profile.ArtifactsDirectory())) {
 		profile.Complete(false);
-		return write_result;
+		return 2;
 	}
 
 	try {
-		aegisub::automation_process_supervisor::MarkWorkerShutdownComplete(
-			control_directory);
+		aegisub::automation_process_supervisor::MarkWorkerShutdownComplete(control_directory);
 	}
 	catch (std::exception const& e) {
 		ReportHeadlessError("automation-worker-marker", e.what());
+		// The shutdown signal follows publication. Correct the already visible result.
+		output["passed"] = false;
+		output["exit_code"] = static_cast<int64_t>(2);
+		json::Object error;
+		error["error"] = e.what();
+		error["error_kind"] = "runtime";
+		error["phase"] = "worker-shutdown-complete";
+		static_cast<json::Array&>(output.at("steps")).emplace_back(std::move(error));
+		PublishHeadlessFailure(output, profile.ArtifactsDirectory());
+		profile.Complete(false);
+		return 2;
 	}
 
+	PrintHeadlessScenarioResult(output);
 	profile.Complete(passed);
 	return passed ? 0 : exit_code == 0 ? 1 : exit_code;
 }
@@ -382,6 +392,8 @@ int RunNewHeadlessAutomationWorker(
 			}
 			catch (std::exception const& e) {
 				ReportHeadlessError("automation-worker-marker", e.what());
+				worker_error = e.what();
+				failure_phase = "worker-scenario-complete";
 			}
 		}
 		// Leaving this scope tears down HeadlessRuntimeEnvironment.
@@ -483,13 +495,24 @@ int RunNewHeadlessAutomation(
 				: supervised.phase,
 			supervised.timed_out,
 			supervised.step_index);
-		if (WriteHeadlessScenarioResult(output, profile.ArtifactsDirectory()) == 2)
+		if (!PublishHeadlessFailure(output, profile.ArtifactsDirectory()))
 			supervised.exit_code = 2;
 		profile.Complete(false);
 		return supervised.exit_code;
 	}
 
-	if (!PrintHeadlessScenarioResult(profile.ArtifactsDirectory())) {
+	// An existing result may belong to an earlier run in the same directory.
+	if (supervised.exit_code == 2 && !supervised.shutdown_complete) {
+		std::string const message = "Worker could not confirm result.json publication or worker-shutdown-complete. See worker-stderr.log";
+		ReportHeadlessError("scenario-result", message);
+		auto output = BuildHeadlessFailureOutput(scenario_result.scenario->name,
+			profile.Root(), profile.ArtifactsDirectory(), 2, message, "runtime", "scenario-result");
+		PrintHeadlessScenarioResult(output);
+		profile.Complete(false);
+		return 2;
+	}
+
+	if (!PrintWorkerResultFile(profile.ArtifactsDirectory())) {
 		auto const exit_code =
 			aegisub::automation_process_supervisor::ExitCodeForMissingResult(
 				supervised.exit_code);
@@ -501,12 +524,9 @@ int RunNewHeadlessAutomation(
 			"automation worker exited without writing result.json",
 			"missing_result",
 			supervised.phase.empty() ? "exit" : supervised.phase);
-		if (WriteHeadlessScenarioResult(output, profile.ArtifactsDirectory()) != 0) {
-			profile.Complete(false);
-			return 2;
-		}
+		bool const saved = PublishHeadlessFailure(output, profile.ArtifactsDirectory());
 		profile.Complete(false);
-		return exit_code;
+		return saved ? exit_code : 2;
 	}
 
 	profile.Complete(supervised.exit_code == 0);

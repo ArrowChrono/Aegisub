@@ -114,6 +114,14 @@ PublishResult PublishNew(fs::path target, std::function<std::span<const char>()>
 	return {.error = status, .already_exists = status == std::errc::file_exists};
 }
 
+void SaveWith(fs::path const& file, std::function<void(std::ostream&)> const& write, bool binary) {
+	Save output(file, binary);
+	auto cancel = agi::make_scope_exit([&] { output.Cancel(); });
+	write(output.Get());
+	output.Close();
+	cancel.release();
+}
+
 Save::Save(fs::path const& file, bool binary)
 	: file_name(file), tmp_name(TemporaryPath(file)) {
 	LOG_D("agi/io/save/file") << fs::PathToString(file);

@@ -19,6 +19,7 @@
 #include "libaegisub/fs_native.h"
 #include "libaegisub/io.h"
 
+#include <array>
 #include <cerrno>
 #include <filesystem>
 #include <fcntl.h>
@@ -98,7 +99,15 @@ void Copy(fs::path const& from, fs::path const& to) {
 	acs::CheckDirWrite(to.parent_path());
 
 	auto in = io::Open(from, true);
-	io::Save(to).Get() << in->rdbuf();
+	io::SaveWith(to, [&](std::ostream& out) {
+		std::array<char, 16384> buffer;
+		while (in->read(buffer.data(), buffer.size()) || in->gcount()) {
+			if (!out.write(buffer.data(), in->gcount()))
+				throw WriteDenied(to);
+		}
+		if (in->bad() || !in->eof())
+			throw ReadDenied(from);
+	}, true);
 }
 
 struct DirectoryIterator::PrivData {

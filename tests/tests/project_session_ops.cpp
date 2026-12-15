@@ -6,7 +6,12 @@
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+#include <libaegisub/vfr.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -523,6 +528,35 @@ TEST(project_session_ops, save_timecodes_to_path_records_mru_after_success) {
 	EXPECT_EQ(agi::fs::path("timecodes.txt"), mru_entries[0].second);
 	EXPECT_TRUE(sink.errors.empty());
 }
+
+#ifdef _WIN32
+TEST(project_session_ops, locked_timecodes_report_failure_and_skip_mru) {
+	auto const directory = std::filesystem::temp_directory_path() / agi::fs::UniquePath("timecodes-%%%%%%%%");
+	ASSERT_TRUE(std::filesystem::create_directory(directory));
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove_all(directory, error);
+	});
+	auto const target = directory / "timecodes.txt";
+	std::ofstream(target) << "original";
+	std::ifstream locked(target); // MSVC file streams do not share delete access.
+	ASSERT_TRUE(locked);
+	capture_notification_sink sink;
+	bool added_mru = false;
+	EXPECT_FALSE(aegisub::project_session_ops::SaveTimecodesToPath(
+		target, 10,
+		[](agi::fs::path const& path, int frames) { agi::vfr::Framerate(24.).Save(path, frames); },
+		sink, [&](char const*, agi::fs::path const&) { added_mru = true; }));
+	EXPECT_FALSE(added_mru);
+	std::string contents;
+	std::getline(std::ifstream(target), contents);
+	EXPECT_EQ("original", contents);
+	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator{}));
+	ASSERT_EQ(1u, sink.errors.size());
+	EXPECT_EQ("Error saving timecodes", sink.errors[0].first);
+	EXPECT_FALSE(sink.errors[0].second.empty());
+}
+#endif
 
 TEST(project_session_ops, save_timecodes_to_path_reports_agi_errors_and_skips_mru) {
 	capture_notification_sink sink;

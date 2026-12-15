@@ -18,6 +18,7 @@
 #ifdef CreateDirectory
 #undef CreateDirectory
 #endif
+#undef GetMessage
 #else
 #include <csignal>
 #include <sys/types.h>
@@ -42,9 +43,17 @@ agi::fs::path Marker(
 }
 
 void WriteMarker(agi::fs::path const& path) {
-	agi::fs::CreateDirectory(path.parent_path());
-	auto stream = agi::io::Save(path);
-	stream.Get() << "ready\n";
+	auto const context = "Could not publish " + agi::fs::PathToString(path.filename()) + ": ";
+	try {
+		agi::fs::CreateDirectory(path.parent_path());
+		agi::io::SaveWith(path, [](std::ostream& out) { out << "ready\n"; });
+	}
+	catch (agi::Exception const& error) {
+		throw std::runtime_error(context + error.GetMessage());
+	}
+	catch (std::exception const& error) {
+		throw std::runtime_error(context + error.what());
+	}
 }
 
 bool Exists(agi::fs::path const& path) {
@@ -270,7 +279,6 @@ Result RunWithHooks(
 	// Must not be pre-set for empty scenarios during startup, or startup timeouts
 	// would be misclassified as teardown.
 	bool scenario_complete = false;
-	bool shutdown_complete = false;
 	std::optional<std::size_t> active_step;
 	std::vector<bool> running_seen(step_count, false);
 	std::vector<bool> done_seen(step_count, false);
@@ -286,6 +294,8 @@ Result RunWithHooks(
 
 	while (true) {
 		if (hooks.poll(result.exit_code)) {
+			// The worker can publish and exit between two polls.
+			result.shutdown_complete = Exists(Marker(control_directory, "worker-shutdown-complete"));
 			RemoveControlDirectory(control_directory);
 			return result;
 		}
@@ -335,8 +345,8 @@ Result RunWithHooks(
 			enter_teardown(now);
 		}
 
-		if (!shutdown_complete && Exists(Marker(control_directory, "worker-shutdown-complete"))) {
-			shutdown_complete = true;
+		if (!result.shutdown_complete && Exists(Marker(control_directory, "worker-shutdown-complete"))) {
+			result.shutdown_complete = true;
 			result.phase = "exit";
 			// Result is on disk; only wait briefly for the process to exit.
 			deadline = now + hooks.timeouts.exit;
@@ -347,7 +357,7 @@ Result RunWithHooks(
 			result.timed_out = true;
 			result.exit_code = 1;
 			result.step_index = active_step;
-			if (shutdown_complete) {
+			if (result.shutdown_complete) {
 				result.phase = "exit";
 				result.error = "automation worker timed out after shutdown complete";
 			}

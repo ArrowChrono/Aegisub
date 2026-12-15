@@ -16,6 +16,7 @@
 
 #include "libaegisub/cajun/writer.h"
 
+#include "libaegisub/fs.h"
 #include "libaegisub/io.h"
 #include "libaegisub/json.h"
 #include "libaegisub/log.h"
@@ -136,7 +137,16 @@ void MRUManager::Flush() {
 			array.push_back(fs::PathToString(p));
 	}
 
-	agi::JsonWriter::Write(out, io::Save(config_name).Get());
+	// History persistence must not turn a completed user save into a failure.
+	try {
+		io::SaveWith(config_name, [&](std::ostream& stream) { agi::JsonWriter::Write(out, stream); });
+	}
+	catch (fs::FileSystemError const& error) {
+		LOG_W("agi/mru") << "Could not save recent files: " << error.GetMessage();
+	}
+	catch (std::filesystem::filesystem_error const& error) {
+		LOG_W("agi/mru") << "Could not save recent files: " << error.what();
+	}
 }
 
 void MRUManager::Prune(const char *key, MRUListMap& map) const {

@@ -228,13 +228,12 @@ Framerate::Framerate(fs::path const& filename)
 }
 
 void Framerate::Save(fs::path const& filename, int length) const {
-	agi::io::Save file(filename);
-	auto &out = file.Get();
-
-	out << "# timecode format v2\n";
-	std::copy(timecodes.begin(), timecodes.end(), std::ostream_iterator<int>(out, "\n"));
-	for (int written = (int)timecodes.size(); written < length; ++written)
-		out << TimeAtFrame(written) << std::endl;
+	agi::io::SaveWith(filename, [&](std::ostream& out) {
+		out << "# timecode format v2\n";
+		std::ranges::copy(timecodes, std::ostream_iterator<int>(out, "\n"));
+		for (int written = static_cast<int>(timecodes.size()); written < length; ++written)
+			out << TimeAtFrame(written) << '\n';
+	});
 }
 
 // All arithmetic, including offsets and the final midpoint, stays in the

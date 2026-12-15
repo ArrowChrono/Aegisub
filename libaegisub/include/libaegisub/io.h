@@ -85,6 +85,10 @@ struct PublishResult {
 /// Source exceptions propagate after cleanup. Unsupported filesystems fail closed.
 [[nodiscard]] PublishResult PublishNew(fs::path target, std::function<std::span<const char>()> const& next);
 
+/// Replace the destination only after the writer, flush, and close succeed.
+/// Propagate failures after discarding the temporary file.
+void SaveWith(fs::path const& file, std::function<void(std::ostream&)> const& write, bool binary = false);
+
 class Save {
 	std::unique_ptr<std::ofstream> fp;
 	const fs::path file_name;

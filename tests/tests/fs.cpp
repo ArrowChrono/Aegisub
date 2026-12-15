@@ -237,6 +237,14 @@ TEST(lagi_fs, copy_overwrites) {
 	EXPECT_EQ(expected_value, util::read_written_rand("data/copy_out"));
 }
 
+TEST(lagi_fs, copy_empty_file_truncates_existing_destination) {
+	std::ofstream("data/copy_in", std::ios::binary).close();
+	ASSERT_EQ(0u, std::filesystem::file_size("data/copy_in"));
+	util::write_rand("data/copy_out");
+	ASSERT_NO_THROW(Copy("data/copy_in", "data/copy_out"));
+	EXPECT_EQ(0u, std::filesystem::file_size("data/copy_out"));
+}
+
 TEST(lagi_fs, copy_creates_path) {
 	int expected_value = util::write_rand("data/copy_in");
 	auto const nested_root = std::filesystem::path("data/copy_nested");

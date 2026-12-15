@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -86,6 +87,19 @@ protected:
 		return hooks;
 	}
 };
+
+TEST_F(automation_process_supervisor_test, marker_publication_failure_reports_stage_and_cleans_up) {
+	ASSERT_TRUE(std::filesystem::create_directories(control / "runtime-ready"));
+	try {
+		supervisor::MarkRuntimeReady(control);
+		FAIL() << "Marker publication unexpectedly succeeded";
+	}
+	catch (std::runtime_error const& error) {
+		EXPECT_NE(std::string::npos, std::string(error.what()).find("runtime-ready"));
+	}
+	EXPECT_TRUE(std::filesystem::is_directory(control / "runtime-ready"));
+	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(control), std::filesystem::directory_iterator{}));
+}
 
 TEST_F(automation_process_supervisor_test, start_failure_does_not_claim_started) {
 	FakeChild child;

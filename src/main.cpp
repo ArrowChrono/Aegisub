@@ -81,7 +81,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -373,32 +372,22 @@ void AegisubApp::StartGuiTest() {
 		return;
 
 	auto const artifacts = automation_profile->ArtifactsDirectory();
-	auto save_json = [artifacts](std::string const& name, const json::Object& object) {
-		agi::fs::path temporary_path;
+	auto save_json = [this, artifacts](std::string const& name, const json::Object& object) {
 		try {
-			auto final_path = artifacts / agi::fs::PathFromString(name);
-			temporary_path = agi::fs::UniquePath(
-				artifacts / agi::fs::PathFromString(name + ".tmp-%%%%%%%%"));
-			{
-				auto stream = agi::io::Save(temporary_path);
-				agi::JsonWriter::Write(object, stream.Get());
-				stream.Get().flush();
-			}
-			std::error_code error;
-			std::filesystem::remove(final_path, error);
-			std::filesystem::rename(temporary_path, final_path, error);
-			if (error)
-				throw std::system_error(error, "could not publish automation artifact");
+			agi::io::SaveWith(artifacts / agi::fs::PathFromString(name), [&](std::ostream& out) {
+				agi::JsonWriter::Write(object, out);
+			});
 			return true;
 		}
-		catch (std::exception const& e) {
-			if (!temporary_path.empty()) {
-				std::error_code ignored;
-				std::filesystem::remove(temporary_path, ignored);
-			}
-			LOG_E("automation/gui_test") << "Could not save " << name << ": " << e.what();
-			return false;
+		catch (agi::Exception const& e) {
+			LOG_E("automation/gui_test") << "Could not save " << name << ": " << e.GetMessage();
 		}
+		catch (std::exception const& e) {
+			LOG_E("automation/gui_test") << "Could not save " << name << ": " << e.what();
+		}
+		gui_test_exit_code = 2;
+		ScheduleGuiTestClose();
+		return false;
 	};
 
 	json::Object ready;
@@ -408,11 +397,8 @@ void AegisubApp::StartGuiTest() {
 	ready["process_id"] = static_cast<int64_t>(wxGetProcessId());
 	ready["window_title"] = from_wx(frames.front()->GetTitle());
 	ready["artifacts"] = agi::fs::PathToGenericString(artifacts);
-	if (!save_json("ready.json", ready)) {
-		gui_test_exit_code = 2;
-		ScheduleGuiTestClose();
+	if (!save_json("ready.json", ready))
 		return;
-	}
 
 	if (launch_plan->gui_test_host) {
 		auto *frame = frames.front();
@@ -481,12 +467,7 @@ void AegisubApp::StartGuiTest() {
 			return state;
 		};
 #ifdef __WXMSW__
-		InstallWxBoundaryTestHost(*frame, *frame->context, artifacts, [this, save_json](std::string const& name, const json::Object& object) {
-			if (!save_json(name, object)) {
-				gui_test_exit_code = 2;
-				ScheduleGuiTestClose();
-			}
-		});
+		InstallWxBoundaryTestHost(*frame, *frame->context, artifacts, save_json);
 #else
 		frame->Bind(wxEVT_MENU, [document_state, save_json, sequence = 0](wxCommandEvent&) mutable {
 			auto state = document_state();
@@ -552,7 +533,8 @@ void AegisubApp::StartGuiTest() {
 			: gui_test_scenario_error;
 		failure["error_kind"] = "schema";
 		failure["phase"] = "scenario";
-		save_json("result.json", failure);
+		if (!save_json("result.json", failure))
+			return;
 		gui_test_exit_code = 64;
 		ScheduleGuiTestClose();
 		return;
@@ -640,11 +622,8 @@ void AegisubApp::StartGuiTest() {
 		std::move(execution),
 		automation_profile->Root(),
 		artifacts);
-	if (!save_json("result.json", result)) {
-		gui_test_exit_code = 2;
-		ScheduleGuiTestClose();
+	if (!save_json("result.json", result))
 		return;
-	}
 
 	gui_test_exit_code = passed ? 0 : (exit_code == 0 ? 1 : exit_code);
 	ScheduleGuiTestClose();

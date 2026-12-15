@@ -356,6 +356,7 @@ std::string Documentation(json::UnknownElement const& value) {
 void WriteFile(agi::fs::path const& path, std::string const& text) {
 	std::ofstream file(path, std::ios::binary);
 	file.write(text.data(), static_cast<std::streamsize>(text.size()));
+	file.close();
 	if (!file)
 		throw std::runtime_error("Cannot write the LuaLS session configuration");
 }

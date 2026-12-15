@@ -12,6 +12,7 @@ namespace aegisub::automation_process_supervisor {
 struct Result {
 	bool started = false;
 	bool timed_out = false;
+	bool shutdown_complete = false;
 	int exit_code = 2;
 	std::optional<std::size_t> step_index;
 	/// "start" | "startup" | "step" | "teardown" | "exit"
