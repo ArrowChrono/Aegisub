@@ -325,7 +325,7 @@ struct subtitle_open_autosave final : public Command {
 		auto target = resolve_subtitle_session_target(c);
 		if (target == aegisub::project_session_ops::SubtitleSessionTarget::Cancel) return;
 
-		auto filename = PickAutosaveFile(c->GetUI().parent);
+		auto filename = PickAutosaveFile(c);
 		execute_subtitle_load(c, target, filename);
 	}
 };

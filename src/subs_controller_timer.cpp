@@ -19,20 +19,9 @@ public:
 	bool IsRunning() const override { return timer.IsRunning(); }
 };
 
-class NullSubsControllerTimer final : public SubsControllerTimer {
-public:
-	void Start(int) override { }
-	void Stop() override { }
-	bool IsRunning() const override { return false; }
-};
-
 } // namespace
 
 std::unique_ptr<SubsControllerTimer> CreateSubsControllerTimer(
 	std::function<void()> on_timer) {
 	return std::make_unique<WxSubsControllerTimer>(std::move(on_timer));
-}
-
-std::unique_ptr<SubsControllerTimer> CreateNullSubsControllerTimer() {
-	return std::make_unique<NullSubsControllerTimer>();
 }

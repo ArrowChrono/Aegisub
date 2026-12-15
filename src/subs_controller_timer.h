@@ -14,4 +14,3 @@ public:
 
 std::unique_ptr<SubsControllerTimer> CreateSubsControllerTimer(
 	std::function<void()> on_timer);
-std::unique_ptr<SubsControllerTimer> CreateNullSubsControllerTimer();

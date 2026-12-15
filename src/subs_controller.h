@@ -20,6 +20,7 @@
 #include "ass_dialogue.h"
 #include "subs_controller_timer.h"
 #include "subtitle_history.h"
+#include "subtitle_recovery.h"
 
 #include <cstdint>
 #include <ctime>
@@ -101,8 +102,7 @@ class SubsController {
 	agi::signal::Connection text_selection_connection;
 
 	SubtitleHistory history;
-	/// Last autosaved version of this file
-	int autosaved_commit_id = 0;
+	subtitle_recovery::PeriodicSave periodic_save;
 
 	/// Timer for triggering autosaves on GUI shells only.
 	std::unique_ptr<SubsControllerTimer> autosave_timer;
@@ -153,7 +153,7 @@ class SubsController {
 	/// Set the filename, updating things like the MRU and last used path
 	void SetFileName(agi::fs::path const& file);
 
-	/// Autosave the file if there have been any chances since the last autosave
+	/// Autosave the file if there have been any changes since the last autosave
 	void AutoSave();
 	uint64_t BeginSaveEveryChangeRevision();
 	void ApplyCompletedSaveEveryChangeWrites();

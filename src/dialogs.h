@@ -41,7 +41,7 @@ bool GetColorFromUser(wxWindow *parent, agi::Color original, bool alpha, std::fu
 
 /// Ask the user to pick an autosaved file to open
 /// @return Path to file or empty string if canceled
-std::string PickAutosaveFile(wxWindow *parent);
+std::string PickAutosaveFile(agi::Context *context);
 
 /// @brief Check whether a newer version is available and report to the user if there is
 /// @param interactive If true, always check and report all results, both success and failure.

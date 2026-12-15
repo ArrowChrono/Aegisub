@@ -8,6 +8,11 @@
 #include "../../src/ass_style.h"
 #include "../../src/subs_controller.h"
 #include "../../src/subtitle_format.h"
+#include "../../src/subtitle_recovery.h"
+#include "../../src/transient_font_set.h"
+
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
 
 #include <libaegisub/vfr.h>
 
@@ -16,6 +21,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <stdexcept>
 
 TEST(ass_file_commit, detailed_metadata_normalizes_legacy_single_and_explicit_multi_line_changes) {
 	AssFile file;
@@ -107,6 +113,131 @@ TEST(subs_controller_undo, rejects_invalid_rows_without_partial_update) {
 	EXPECT_FALSE(subs_controller_detail::TryAmendDialogueSnapshot(snapshot, invalid_lines));
 	EXPECT_EQ("first before", snapshot[0].Text.get());
 	EXPECT_EQ("second before", snapshot[1].Text.get());
+}
+
+TEST(subtitle_recovery, retries_failure_and_rejects_stale_completions) {
+	subtitle_recovery::PeriodicSave state;
+	AssFile file;
+	auto success = [](AssFile&) { return true; };
+	state.Saved(5);
+	EXPECT_FALSE(state.Due(1, 5));
+	ASSERT_TRUE(state.Due(1, 6));
+	auto first = state.Prepare(1, 6, file, [](AssFile&) { return false; });
+	EXPECT_FALSE(state.Due(1, 6));
+	EXPECT_FALSE(state.Due(1, 7));
+	first();
+	ASSERT_TRUE(state.Due(1, 6));
+	state.Prepare(1, 6, file, success)();
+	EXPECT_FALSE(state.Due(1, 6));
+	EXPECT_TRUE(state.Due(1, 5)); // undo
+	auto old = state.Prepare(1, 5, file, success);
+	state.Saved(7);
+	old();
+	EXPECT_FALSE(state.Due(1, 7));
+	EXPECT_TRUE(state.Due(1, 5));
+	state.Prepare(1, 5, file, success)();
+	EXPECT_TRUE(state.Due(2, 5));
+	state.Prepare(2, 5, file, success)();
+	EXPECT_TRUE(state.Due(2, 8));
+	EXPECT_TRUE(state.Due(2, 5));
+}
+
+TEST(subtitle_recovery, undo_before_next_tick_replaces_the_latest_recovery_version) {
+	subtitle_recovery::PeriodicSave state;
+	AssFile file;
+	state.Saved(1);
+	for (int revision : {2, 3, 2, 1, 2}) {
+		ASSERT_TRUE(state.Due(1, revision)) << revision;
+		state.Prepare(1, revision, file, [](AssFile&) { return true; })();
+	}
+	EXPECT_FALSE(state.Due(1, 2));
+}
+
+TEST(subtitle_recovery, queued_copy_owns_snapshot_until_run_or_discard) {
+	subtitle_recovery::PeriodicSave state;
+	AssFile source;
+	source.Events.push_back(*new AssDialogue);
+	source.Events.front().Text = "snapshot";
+	// The snapshot itself retains transient fonts, independently of the writer.
+	source.transient_fonts = std::make_shared<TransientFontSet>();
+	std::weak_ptr<const TransientFontSet> lifetime = source.transient_fonts;
+	auto prepare = [&] { return state.Prepare(1, 1, source, [](AssFile&) { return true; }); };
+	auto reject = [](std::function<void()> const&) { throw std::runtime_error("queue unavailable"); };
+	EXPECT_THROW(reject(prepare()), std::runtime_error);
+	EXPECT_EQ(1, lifetime.use_count());
+	EXPECT_TRUE(state.Due(1, 1));
+
+	auto task = prepare();
+	source.transient_fonts.reset();
+	EXPECT_FALSE(lifetime.expired());
+	EXPECT_FALSE(state.Due(1, 1));
+	task = {};
+	EXPECT_TRUE(lifetime.expired());
+	EXPECT_TRUE(state.Due(1, 1));
+
+	bool ran = false;
+	source.transient_fonts = std::make_shared<TransientFontSet>();
+	lifetime = source.transient_fonts;
+	task = state.Prepare(1, 1, source, [&](AssFile& copy) {
+		EXPECT_EQ("snapshot", copy.Events.front().Text.get());
+		ran = true;
+		return true;
+	});
+	source.Events.front().Text = "later edit";
+	source.transient_fonts.reset();
+	task();
+	task = {};
+	EXPECT_TRUE(lifetime.expired());
+	EXPECT_TRUE(ran);
+	EXPECT_FALSE(state.Due(1, 1));
+}
+
+TEST(subtitle_recovery, groups_original_and_timestamped_versions_without_losing_dots) {
+	using namespace subtitle_recovery;
+	EXPECT_EQ("ep01.zh.ass", Parse("ep01.zh.ORIGINAL.ass", Kind::Original)->name);
+	EXPECT_EQ("ep01.zh.srt", Parse("ep01.zh.ORIGINAL.srt", Kind::Original)->name);
+	EXPECT_EQ("ep01.zh.ass", Parse("ep01.zh.ass.2026-12-15-09-10-11.AUTOSAVE.ass", Kind::Periodic)->name);
+	EXPECT_EQ("ep01.zh", Parse("ep01.zh.2026-12-15-09-10-11.ass", Kind::Recovered)->name);
+	EXPECT_FALSE(Parse("ep01.zh.ass", Kind::Original));
+	EXPECT_FALSE(Parse("ep01.zh.ORIGINAL.ass", Kind::Periodic));
+	EXPECT_EQ("ep01.zh.ORIGINAL.srt", OriginalName("dir/ep01.zh.srt"));
+	EXPECT_EQ("dir", Directory({}, "dir/ep01.zh.srt"));
+	EXPECT_EQ(".", Directory({}, {}));
+	EXPECT_EQ("custom", Directory("custom", "dir/ep01.zh.srt"));
+}
+
+TEST(subtitle_recovery, same_second_copies_preserve_both_documents) {
+	using namespace subtitle_recovery;
+	auto dir = std::filesystem::temp_directory_path() / agi::fs::UniquePath("r21-%%%%%%%%%%%%");
+	ASSERT_TRUE(std::filesystem::create_directory(dir));
+	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(dir); });
+	for (auto kind : {Kind::Periodic, Kind::Recovered}) {
+		for (auto name : {"ep01.zh.ass", "ep01.en.ass", ""}) {
+			auto save = [&](char const *folder, char const *text) {
+				AssFile file;
+				file.Events.push_back(*new AssDialogue);
+				file.Events.front().Text = text;
+				return WriteCopy(dir, std::filesystem::path(folder) / name, kind, "2026-12-15-09-10-11", [&](auto const& path) {
+					WriteAssFileForCore(&file, path, {}, "UTF-8", {});
+				});
+			};
+			auto first = save("a", "first");
+			auto second = save("b", "second");
+			EXPECT_NE(first, second);
+			EXPECT_EQ(dir, second.parent_path());
+			auto version = Parse(agi::fs::PathToString(second.filename()), kind);
+			ASSERT_TRUE(version);
+			EXPECT_EQ(*name ? name : "Untitled", version->name);
+			EXPECT_EQ("2026-12-15-09-10-11", version->timestamp);
+			EXPECT_GT(version->sequence, 0u);
+			auto left = ReadAssFileForCore(first, "UTF-8");
+			auto right = ReadAssFileForCore(second, "UTF-8");
+			ASSERT_EQ(1u, left.Events.size());
+			ASSERT_EQ(1u, right.Events.size());
+			EXPECT_EQ("first", left.Events.front().Text.get());
+			EXPECT_EQ("second", right.Events.front().Text.get());
+		}
+	}
 }
 
 TEST(subs_controller_save_on_change, retains_only_the_latest_pending_snapshot) {

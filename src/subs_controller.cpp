@@ -35,7 +35,7 @@
 #include "reload_external_changes_policy.h"
 #include "selection_controller.h"
 #include "status_sink.h"
-#include "subtitle_format.h"
+#include "subtitle_format_ass.h"
 #include "text_selection_controller.h"
 #include "ui_services.h"
 #include "watched_file.h"
@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <exception>
 #include <functional>
 #include <fstream>
 #include <iterator>
@@ -71,6 +72,26 @@ namespace {
 			timer->Start(freq * 1000);
 		else
 			timer->Stop();
+	}
+
+	void report_autosave_failure(std::shared_ptr<agi::StatusSink> const& status, std::exception_ptr const& error) {
+		std::string message;
+		try {
+			std::rethrow_exception(error);
+		}
+		catch (agi::Exception const& err) {
+			message = err.GetMessage();
+		}
+		catch (std::exception const& err) {
+			message = err.what();
+		}
+		catch (...) {
+			message = from_wx(_("Unknown error"));
+		}
+		if (status)
+			status->ShowStatus(from_wx(fmt_tl("Exception when attempting to autosave file: %s", to_wx(message))));
+		else
+			LOG_E("autosave") << message;
 	}
 
 	int interaction_result_to_wx(agi::InteractionResult result) {
@@ -292,7 +313,7 @@ void SubsController::InstallDocument(AssFile& candidate, agi::fs::path const& pa
 	core.ass->swap(candidate);
 	core.selectionController->InstallSelection(selection);
 	history.Clear();
-	autosaved_commit_id = history.SavedRevision();
+	periodic_save.Saved(history.SavedRevision());
 	core.selectionController->ClearSelectionAnchor();
 	if (path.empty())
 		filename.clear();
@@ -324,14 +345,9 @@ ProjectProperties SubsController::Load(agi::fs::path const& filename, std::strin
 
 	// Save backup of file
 	if (CanSave() && OPT_GET("App/Auto/Backup")->GetBool()) {
-		auto path_str = OPT_GET("Path/Auto/Backup")->GetString();
-		agi::fs::path path;
-		if (path_str.empty())
-			path = filename.parent_path();
-		else
-			path = core.path->Decode(path_str);
+		auto path = subtitle_recovery::Directory(core.path->Decode(OPT_GET("Path/Auto/Backup")->GetString()), filename);
 		agi::fs::CreateDirectory(path);
-		agi::fs::Copy(filename, path / agi::fs::PathFromString(agi::fs::PathToString(filename.stem()) + ".ORIGINAL" + agi::fs::PathToString(filename.extension())));
+		agi::fs::Copy(filename, path / subtitle_recovery::OriginalName(filename));
 	}
 
 	UpdateFileWatch();
@@ -349,11 +365,12 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 
 	auto old_filename = this->filename;
 	auto old_properties = context->GetCore().ass->Properties;
-	int old_autosaved_commit_id = autosaved_commit_id, old_saved_commit_id = history.SavedRevision();
+	auto const old_saved_commit_id = history.SavedRevision();
+	auto const revision = history.CurrentRevision();
+	auto inhibit = InhibitAutosave();
 	auto core = context->GetCore();
 	try {
-		autosaved_commit_id = history.CurrentRevision();
-		history.MarkSaved(autosaved_commit_id);
+		history.MarkSaved(revision);
 
 		aegisub::RelocateScriptMedia(core.ass->Properties, old_filename.parent_path(), filename.parent_path());
 		// Set the destination before listeners update paths relative to the script.
@@ -366,12 +383,12 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 
 		SetFileName(filename);
 		UpdateFileWatch();
+		periodic_save.Saved(revision);
 	}
 	catch (...) {
 		this->filename = old_filename;
 		core.path->SetToken("?script", old_filename.parent_path());
 		core.ass->Properties = std::move(old_properties);
-		autosaved_commit_id = old_autosaved_commit_id;
 		history.MarkSaved(old_saved_commit_id);
 		throw;
 	}
@@ -425,46 +442,36 @@ int SubsController::TryToClose(bool allow_cancel) {
 }
 
 void SubsController::AutoSave() {
-	if (autosave_inhibit_depth > 0 || history.CurrentRevision() == autosaved_commit_id)
+	auto const revision = history.CurrentRevision();
+	if (autosave_inhibit_depth > 0 || !periodic_save.Due(document_generation, revision))
 		return;
 
-	auto core = context->GetCore();
-	auto directory = core.path->Decode(OPT_GET("Path/Auto/Save")->GetString());
-	if (directory.empty())
-		directory = filename.parent_path();
-
-	auto name = filename.filename();
-	if (name.empty())
-		name = agi::fs::PathFromString("Untitled");
-
-	autosaved_commit_id = history.CurrentRevision();
-	auto status_sink = context->GetStatusSink();
-	auto choice_sink = context->GetSingleChoiceInteractionSink();
-	auto subs_copy = new AssFile(*core.ass);
-	auto fps = core.project->Timecodes();
-	autosave_queue->Async([subs_copy, name, directory, status_sink, choice_sink, fps, source_paths = *core.path] {
-		wxString msg;
-		std::unique_ptr<AssFile> subs(subs_copy);
-
-		try {
-			aegisub::RelocateProjectReferences(subs->Properties, source_paths, directory);
-			agi::fs::CreateDirectory(directory);
-			auto path = directory / agi::fs::PathFromString(agi::format("%s.%s.AUTOSAVE.ass",
-				agi::fs::PathToString(name),
-				agi::util::strftime("%Y-%m-%d-%H-%M-%S")));
-			SubtitleFormat::GetWriter(path)->WriteFile(subs.get(), path, fps, "", choice_sink);
-			msg = fmt_tl("File backup saved as \"%s\".", path);
-		}
-		catch (const agi::Exception& err) {
-			msg = to_wx("Exception when attempting to autosave file: " + err.GetMessage());
-		}
-		catch (...) {
-			msg = wxS("Unhandled exception when attempting to autosave file.");
-		}
-
-		if (status_sink)
-			status_sink->ShowStatus(from_wx(msg));
-	});
+	auto status = context->GetStatusSink();
+	try {
+		auto core = context->GetCore();
+		auto directory = subtitle_recovery::Directory(core.path->Decode(OPT_GET("Path/Auto/Save")->GetString()), filename);
+		auto write = [source = filename, directory, status, fps = core.project->Timecodes(), paths = *core.path](AssFile& snapshot) {
+			agi::fs::path path;
+			try {
+				aegisub::RelocateProjectReferences(snapshot.Properties, paths, directory);
+				path = subtitle_recovery::WriteCopy(directory, source, subtitle_recovery::Kind::Periodic,
+					agi::util::strftime("%Y-%m-%d-%H-%M-%S"), [&](auto const& stage) {
+						AssSubtitleFormat{}.WriteFile(&snapshot, stage, fps, "", {});
+					});
+			}
+			catch (...) {
+				report_autosave_failure(status, std::current_exception());
+				return false;
+			}
+			if (status)
+				status->ShowStatus(from_wx(fmt_tl("File backup saved as \"%s\".", path)));
+			return true;
+		};
+		autosave_queue->Async(periodic_save.Prepare(document_generation, revision, *core.ass, std::move(write)));
+	}
+	catch (...) {
+		report_autosave_failure(status, std::current_exception());
+	}
 }
 
 uint64_t SubsController::BeginSaveEveryChangeRevision() {
@@ -578,7 +585,7 @@ void SubsController::QueueSaveEveryChange(
 			if (!state->alive.load(std::memory_order_acquire) || filename != target)
 				return;
 			history.MarkSaved(snapshot_id);
-			autosaved_commit_id = snapshot_id;
+			periodic_save.Saved(snapshot_id);
 			FileSave();
 			if (tracks_external_file_state
 					&& OPT_GET("App/Auto/Reload External Changes")->GetBool()

@@ -58,6 +58,8 @@
 #include "perf_trace.h"
 #include "project.h"
 #include "subs_controller.h"
+#include "subtitle_format_ass.h"
+#include "project_save_references.h"
 #include "selection_controller.h"
 #include "subtitle_grid_folding.h"
 #include "video_controller.h"
@@ -732,7 +734,6 @@ void AegisubApp::CloseAll() {
 void AegisubApp::UnhandledException(bool stackWalk) {
 #if (!defined(_DEBUG) || defined(WITH_EXCEPTIONS)) && (wxUSE_ON_FATAL_EXCEPTION+0)
 	bool any = false;
-	agi::fs::path path;
 	agi::fs::path last_recovered_path;
 	for (auto& frame : frames) {
 		auto c = frame->context.get();
@@ -742,15 +743,15 @@ void AegisubApp::UnhandledException(bool stackWalk) {
 		if (!core.ass || !core.subsController) continue;
 
 		try {
-			path = config::path->Decode("?user/recovered");
-			agi::fs::CreateDirectory(path);
-
-			auto filename = core.subsController->Filename().stem();
-			filename.replace_extension(agi::format("%s.ass", agi::util::strftime("%Y-%m-%d-%H-%M-%S")));
-			path /= filename;
-			core.subsController->Save(path);
+			auto directory = config::path->Decode("?user/recovered");
+			auto source = core.subsController->HasFile() ? core.subsController->Filename() : agi::fs::path{};
+			AssFile snapshot(*core.ass);
+			aegisub::RelocateProjectReferences(snapshot.Properties, *core.path, directory);
+			last_recovered_path = subtitle_recovery::WriteCopy(directory, source, subtitle_recovery::Kind::Recovered,
+				agi::util::strftime("%Y-%m-%d-%H-%M-%S"), [&](auto const& stage) {
+					AssSubtitleFormat{}.WriteFile(&snapshot, stage, core.project->Timecodes(), "", {});
+				});
 			any = true;
-			last_recovered_path = path;
 		}
 		catch (agi::Exception const& err) {
 			crash_writer::Write("Crash recovery save failed: " + err.GetMessage());

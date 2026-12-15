@@ -832,6 +832,7 @@ set(AEGISUB_CORE_SOURCES
     # ass_info_service.cpp stays with the executable while SubtitleFormat
     # registry and media-inspect services are still host-coupled.
     src/ass_io_core.cpp
+    src/subtitle_recovery.cpp
     src/ass_karaoke.cpp
     src/ass_override.cpp
     src/ass_parser.cpp
