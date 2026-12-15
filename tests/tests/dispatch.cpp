@@ -2,6 +2,7 @@
 
 #include <libaegisub/dispatch.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -17,7 +18,6 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 #include <string_view>
 #endif
@@ -99,6 +99,29 @@ TEST_F(DispatchFixture, serial_queue_preserves_order) {
 	std::unique_lock<std::mutex> lock(done_mutex);
 	ASSERT_TRUE(done_cv.wait_for(lock, std::chrono::seconds(2), [&] { return values.size() == 6; }));
 	EXPECT_EQ((std::vector<int>{0, 1, 2, 3, 4, 5}), values);
+}
+
+TEST_F(DispatchFixture, shutdown_drains_accepted_work_before_reinitialization) {
+	auto queue = agi::dispatch::Create();
+	std::atomic<int> completed{0};
+	for (int i = 0; i < 128; ++i) {
+		agi::dispatch::Background().Async([&] { ++completed; });
+		queue->Async([&] { ++completed; });
+	}
+	agi::dispatch::Shutdown();
+	ASSERT_EQ(256, completed.load());
+
+	// Late posts must not start a new worker generation.
+	agi::dispatch::Background().Sync([&] { EXPECT_EQ(main_thread_id, std::this_thread::get_id()); });
+	// Log teardown still synchronizes with its existing queue after shutdown.
+	queue->Sync([&] { ++completed; });
+	EXPECT_EQ(257, completed.load());
+	SetUp();
+	queue->Sync([&] {
+		EXPECT_NE(main_thread_id, std::this_thread::get_id());
+		++completed;
+	});
+	EXPECT_EQ(258, completed.load());
 }
 
 TEST_F(DispatchFixture, sync_propagates_exceptions) {

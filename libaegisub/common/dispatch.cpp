@@ -23,6 +23,7 @@
 
 #include "libaegisub/util.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -32,9 +33,12 @@
 #include <vector>
 
 namespace {
-	std::function<void (agi::dispatch::Thunk)> invoke_main;
-	std::function<bool ()> is_main_thread;
-	std::function<std::size_t ()> flush_main_jobs;
+	struct MainHooks {
+		std::function<void (agi::dispatch::Thunk)> invoke;
+		std::function<bool ()> is_main;
+		std::function<std::size_t ()> flush;
+	};
+	std::atomic<std::shared_ptr<const MainHooks>> main_hooks{std::make_shared<MainHooks>()};
 
 	class ThreadPool {
 		std::mutex mutex;
@@ -59,7 +63,7 @@ namespace {
 				{
 					std::unique_lock<std::mutex> lock(mutex);
 					cv.wait(lock, stop_token, [&] { return !tasks.empty(); });
-					if (stop_token.stop_requested())
+					if (tasks.empty())
 						return;
 					thunk = std::move(tasks.front());
 					tasks.pop_front();
@@ -80,24 +84,26 @@ namespace {
 			EnsureStartedLocked();
 		}
 
-		void Post(agi::dispatch::Thunk thunk) {
+		bool TryPost(agi::dispatch::Thunk&& thunk) {
 			{
 				std::lock_guard<std::mutex> lock(mutex);
-				EnsureStartedLocked();
+				if (threads.empty())
+					return false;
 				tasks.emplace_back(std::move(thunk));
 			}
 			cv.notify_one();
+			return true;
 		}
 
 		void Shutdown() {
 			std::vector<std::jthread> threads_to_stop;
 			{
 				std::lock_guard<std::mutex> lock(mutex);
-				tasks.clear();
+				// A pending serial drain may own the only wakeup for a Sync waiter.
 				threads_to_stop.swap(threads);
 			}
-			cv.notify_all();
-			threads_to_stop.clear();
+			for (auto& thread : threads_to_stop)
+				thread.request_stop();
 		}
 	};
 
@@ -108,13 +114,14 @@ namespace {
 
 	class MainQueue final : public agi::dispatch::Queue {
 		void DoPost(agi::dispatch::Thunk thunk) override {
-			invoke_main(std::move(thunk));
+			main_hooks.load()->invoke(std::move(thunk));
 		}
 	};
 
 	class BackgroundQueue final : public agi::dispatch::Queue {
 		void DoPost(agi::dispatch::Thunk thunk) override {
-			BackgroundPool().Post(std::move(thunk));
+			if (!BackgroundPool().TryPost(std::move(thunk)))
+				thunk();
 		}
 	};
 
@@ -125,7 +132,6 @@ namespace {
 			bool drain_scheduled = false;
 
 			void Drain() {
-				agi::util::SetThreadName("Dispatch Serial");
 				while (true) {
 					agi::dispatch::Thunk thunk;
 					{
@@ -147,18 +153,22 @@ namespace {
 
 	public:
 		void DoPost(agi::dispatch::Thunk thunk) override {
-			bool should_schedule = false;
-			{
-				std::lock_guard<std::mutex> lock(state->mutex);
-				state->tasks.emplace_back(std::move(thunk));
-				if (!state->drain_scheduled) {
-					state->drain_scheduled = true;
-					should_schedule = true;
-				}
-			}
+			auto pending = state;
+			std::unique_lock lock(pending->mutex);
 
-			if (should_schedule)
-				BackgroundPool().Post([state = state] { state->Drain(); });
+			// Schedule under the queue lock so a failed pool submission cannot
+			// strand this task (or references captured by a synchronous caller).
+			if (!pending->drain_scheduled)
+				pending->drain_scheduled = BackgroundPool().TryPost([pending] {
+					agi::util::SetThreadName("Dispatch Serial");
+					pending->Drain();
+				});
+			pending->tasks.emplace_back(std::move(thunk));
+			if (!pending->drain_scheduled) {
+				pending->drain_scheduled = true;
+				lock.unlock();
+				pending->Drain();
+			}
 		}
 	};
 }
@@ -169,33 +179,30 @@ void Init(
 	std::function<void (Thunk)> invoke_main,
 	std::function<bool ()> is_main_thread,
 	std::function<std::size_t ()> flush_main_jobs) {
-	::invoke_main = std::move(invoke_main);
-	::is_main_thread = is_main_thread
-		? std::move(is_main_thread)
-		: [] { return false; };
-	::flush_main_jobs = flush_main_jobs
-		? std::move(flush_main_jobs)
-		: [] { return std::size_t{0}; };
+	main_hooks.store(std::make_shared<MainHooks>(std::move(invoke_main),
+		std::move(is_main_thread), std::move(flush_main_jobs)));
 	BackgroundPool().EnsureStarted();
 }
 
 bool IsMainThread() {
-	return is_main_thread && is_main_thread();
+	auto hooks = main_hooks.load();
+	return hooks->is_main && hooks->is_main();
 }
 
 std::size_t RunMainJobsForTests() {
-	return flush_main_jobs ? flush_main_jobs() : 0;
+	auto hooks = main_hooks.load();
+	return hooks->flush ? hooks->flush() : 0;
 }
 
 void Shutdown() {
-	invoke_main = [](Thunk thunk) {
+	auto fallback = std::make_shared<MainHooks>();
+	fallback->invoke = [](Thunk thunk) {
 		if (!thunk)
 			return;
 		std::jthread worker([thunk = std::move(thunk)]() mutable { thunk(); });
 		worker.join();
 	};
-	is_main_thread = [] { return false; };
-	flush_main_jobs = [] { return std::size_t{0}; };
+	main_hooks.store(std::move(fallback));
 	BackgroundPool().Shutdown();
 }
 
@@ -206,7 +213,7 @@ void Executor::Post(Thunk thunk) {
 		}
 		catch (...) {
 			auto e = std::current_exception();
-			invoke_main([e] { std::rethrow_exception(e); });
+			main_hooks.load()->invoke([e] { std::rethrow_exception(e); });
 		}
 	});
 }
@@ -214,7 +221,6 @@ void Executor::Post(Thunk thunk) {
 void Executor::DoDispatch(Thunk thunk) {
 	std::mutex m;
 	std::condition_variable cv;
-	std::unique_lock<std::mutex> lock(m);
 	std::exception_ptr e;
 	bool done = false;
 	DoPost([&] {
@@ -228,6 +234,7 @@ void Executor::DoDispatch(Thunk thunk) {
 		done = true;
 		cv.notify_all();
 	});
+	std::unique_lock<std::mutex> lock(m);
 	cv.wait(lock, [&] { return done; });
 	if (e) std::rethrow_exception(e);
 }

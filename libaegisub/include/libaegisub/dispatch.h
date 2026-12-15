@@ -64,8 +64,9 @@ namespace agi {
 		/// @return number of jobs executed
 		std::size_t RunMainJobsForTests();
 
-		/// Rebind main-thread hooks to a safe fallback and stop shared
-		/// background workers during runtime shutdown.
+		/// Rebind main-thread hooks and drain accepted background work before joining.
+		/// Until the next Init, new background work runs inline, including serial
+		/// drains needed by logging during teardown.
 		void Shutdown();
 
 		/// Get the main-thread executor
