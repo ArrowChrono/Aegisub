@@ -39,6 +39,8 @@
 
 #include <libaegisub/make_unique.h>
 
+#include <algorithm>
+
 #include <wx/checkbox.h>
 #include <wx/colour.h>
 #include <wx/event.h>
@@ -148,8 +150,14 @@ DialogStyling::DialogStyling(agi::Context *context)
 	play_video->Bind(wxEVT_BUTTON, &DialogStyling::OnPlayVideoButton, this);
 	play_audio->Bind(wxEVT_BUTTON, &DialogStyling::OnPlayAudioButton, this);
 	style_list->Bind(wxEVT_LISTBOX, &DialogStyling::OnListClicked, this);
-	style_list->Bind(wxEVT_LISTBOX_DCLICK, &DialogStyling::OnListDoubleClicked, this);
+	style_list->Bind(wxEVT_LISTBOX_DCLICK, &DialogStyling::OnListClicked, this);
 	style_name->Bind(wxEVT_TEXT, &DialogStyling::OnStyleBoxModified, this);
+	style_name->Bind(wxEVT_TEXT_PASTE, [this](wxClipboardTextEvent& evt) {
+		long from, to;
+		style_name->GetSelection(&from, &to);
+		typed_prefix.Truncate(from);
+		evt.Skip();
+	});
 
 	OnActiveLineChanged(c->GetCore().selectionController->GetActiveLine());
 }
@@ -169,11 +177,9 @@ void DialogStyling::OnActiveLineChanged(AssDialogue *new_line) {
 	active_line = new_line;
 
 	current_line_text->SetValue(to_wx(active_line->Text));
-	style_name->SetValue(to_wx(active_line->Style));
-	style_name->SetSelection(0, active_line->Style.get().size());
+	SetStyleName(to_wx(active_line->Style));
+	style_name->SelectAll();
 	style_name->SetFocus();
-
-	style_list->SetStringSelection(to_wx(active_line->Style));
 
 	if (auto_seek->IsChecked() && IsActive())
 		c->GetCore().videoController->JumpToTime(active_line->Start);
@@ -182,12 +188,14 @@ void DialogStyling::OnActiveLineChanged(AssDialogue *new_line) {
 
 void DialogStyling::Commit(bool next) {
 	if (!row_borrows_ready || !active_line) return;
-	auto core = c->GetCore();
-	if (!core.ass->GetStyle(from_wx(style_name->GetValue()))) return;
+	auto name = from_wx(style_name->GetValue());
+	if (!c->GetCore().ass->GetStyle(name)) return;
 
-	command_session->Run(from_wx(_("styling assistant")), AssFile::COMMIT_DIAG_META, -1, active_line, [&] {
-		active_line->Style = from_wx(style_name->GetValue());
-	});
+	if (name != active_line->Style.get()) {
+		command_session->Run(from_wx(_("styling assistant")), AssFile::COMMIT_DIAG_META, -1, active_line, [&] {
+			active_line->Style = name;
+		});
+	}
 
 	if (next) cmd::call("grid/line/next", c);
 }
@@ -201,6 +209,7 @@ void DialogStyling::OnActivate(wxActivateEvent &) {
 	play_audio->Enable(!!core.project->AudioProvider());
 
 	style_list->Set(to_wx(core.ass->GetStyles()));
+	style_list->SetSelection(style_list->FindString(style_name->GetValue(), true));
 
 	if (auto_seek->IsChecked())
 		core.videoController->JumpToTime(active_line->Start);
@@ -208,45 +217,56 @@ void DialogStyling::OnActivate(wxActivateEvent &) {
 	style_name->SetFocus();
 }
 
+void DialogStyling::SetStyleName(wxString const& name) {
+	typed_prefix.clear();
+	style_name->ChangeValue(name);
+	style_name->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+	style_list->SetSelection(style_list->FindString(name, true));
+}
+
+int DialogStyling::FindCompletion(wxString const& prefix) const {
+	if (prefix.empty()) return wxNOT_FOUND;
+	auto exact = style_list->FindString(prefix, true);
+	if (exact != wxNOT_FOUND) return exact;
+
+	auto lower = prefix.Lower();
+	for (unsigned i = 0; i < style_list->GetCount(); ++i) {
+		if (style_list->GetString(i).Lower().StartsWith(lower))
+			return i;
+	}
+	return wxNOT_FOUND;
+}
+
 void DialogStyling::OnStyleBoxModified(wxCommandEvent &) {
 	if (!row_borrows_ready || !active_line) return;
 	long from, to;
 	style_name->GetSelection(&from, &to);
-	wxString prefix = style_name->GetValue().Left(from).Lower();
+	auto prefix = style_name->GetRange(0, from);
 
-	if (prefix.empty()) {
-		style_name->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
-		return;
+	// A suggestion can change the case of letters already typed (f -> Foo).
+	// Recover those letters when the next edit replaces the selected suffix.
+	if (prefix.size() == typed_prefix.size() + 1 || typed_prefix.size() == prefix.size() + 1) {
+		auto kept = std::min(prefix.size(), typed_prefix.size());
+		if (prefix.Left(kept) == style_list->GetStringSelection().Left(kept))
+			prefix = typed_prefix.Left(kept) + prefix.Mid(kept);
 	}
+	typed_prefix = prefix;
 
-	// Find the first style name which the contents of the box could be the
-	// beginning of
-	for (size_t i = 0; i < style_list->GetCount(); ++i) {
-		wxString style = style_list->GetString(i);
-		if (style.Lower().StartsWith(prefix)) {
-			style_name->ChangeValue(style);
-			style_name->SetSelection(prefix.size(), style.size());
-			style_name->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
-			style_name->Refresh();
-			return;
-		}
+	auto match = FindCompletion(prefix);
+	style_list->SetSelection(match);
+	if (match != wxNOT_FOUND) {
+		style_name->ChangeValue(style_list->GetString(match));
+		style_name->SetSelection(from, style_name->GetLastPosition());
 	}
-
-	style_name->SetBackgroundColour(wxColour(255, 108, 108));
+	style_name->SetBackgroundColour(prefix.empty() || match != wxNOT_FOUND
+		? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW) : wxColour(255, 108, 108));
 	style_name->Refresh();
 }
 
 void DialogStyling::OnListClicked(wxCommandEvent &evt) {
 	if (!row_borrows_ready || !active_line) return;
-	style_name->ChangeValue(style_list->GetString(evt.GetInt()));
-	Commit(false);
-	style_name->SetFocus();
-}
-
-void DialogStyling::OnListDoubleClicked(wxCommandEvent &evt) {
-	if (!row_borrows_ready || !active_line) return;
-	style_name->ChangeValue(style_list->GetString(evt.GetInt()));
-	Commit(true);
+	SetStyleName(style_list->GetString(evt.GetInt()));
+	Commit(evt.GetEventType() == wxEVT_LISTBOX_DCLICK);
 	style_name->SetFocus();
 }
 
@@ -269,14 +289,12 @@ void DialogStyling::OnCharHook(wxKeyEvent &evt) {
 
 void DialogStyling::OnKeyDown(wxKeyEvent &evt) {
 	if (!row_borrows_ready || !active_line) return;
-	// Move the beginning of the selection back one character so that backspace
-	// actually does something
-	if (evt.GetKeyCode() == WXK_BACK && !evt.GetModifiers()) {
-		long from, to;
-		style_name->GetSelection(&from, &to);
-		if (from > 0)
-			style_name->SetSelection(from - 1, to);
-	}
-	else
-		evt.Skip();
+	long from, to;
+	style_name->GetSelection(&from, &to);
+	if (from == 0)
+		typed_prefix.clear();
+	// Delete the last typed character along with the suggested suffix.
+	if (evt.GetKeyCode() == WXK_BACK && !evt.GetModifiers() && from > 0 && to == style_name->GetLastPosition())
+		style_name->SetSelection(from - 1, to);
+	evt.Skip();
 }

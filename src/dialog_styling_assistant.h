@@ -44,12 +44,15 @@ class DialogStyling final : public wxDialog {
 	wxListBox *style_list;
 	wxTextCtrl *current_line_text;
 	wxTextCtrl *style_name;
+	wxString typed_prefix;
+
+	int FindCompletion(wxString const& prefix) const;
+	void SetStyleName(wxString const& name);
 
 	void OnActivate(wxActivateEvent &evt);
 	void OnKeyDown(wxKeyEvent &evt);
 	void OnCharHook(wxKeyEvent &evt);
 	void OnListClicked(wxCommandEvent &evt);
-	void OnListDoubleClicked(wxCommandEvent &evt);
 	void OnPlayAudioButton(wxCommandEvent &evt);
 	void OnPlayVideoButton(wxCommandEvent &evt);
 	void OnStyleBoxModified(wxCommandEvent &evt);
