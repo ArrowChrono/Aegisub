@@ -99,15 +99,30 @@ if(WIN32)
         USES_TERMINAL
         VERBATIM
     )
+    set(_gdi_font_files regular.ttf bold.ttf italic.ttf bold-italic.ttf LICENSE.txt)
+    list(TRANSFORM _gdi_font_files PREPEND "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/")
+
+    # Share the output directory without a reverse dependency on the executable.
+    set(_gdi_smoke_dir "${CMAKE_CURRENT_BINARY_DIR}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND _gdi_smoke_dir "/$<CONFIG>")
+    endif()
+    set(_gdi_font_dir "${_gdi_smoke_dir}/gdi-font-fixtures")
+    add_custom_target(gdi-font-fixtures
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_gdi_font_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_gdi_font_files} "${_gdi_font_dir}"
+        DEPENDS ${_gdi_font_files}
+        VERBATIM
+    )
+
     add_executable(gdi-font-resolver-smoke EXCLUDE_FROM_ALL
         tests/smoke/gdi_font_resolver_smoke.cpp
         tests/fixtures/gdi-fonts/generate.py
-        tests/fixtures/gdi-fonts/LICENSE.txt
-        tests/fixtures/gdi-fonts/regular.ttf
-        tests/fixtures/gdi-fonts/bold.ttf
-        tests/fixtures/gdi-fonts/italic.ttf
-        tests/fixtures/gdi-fonts/bold-italic.ttf
+        ${_gdi_font_files}
     )
+    set_target_properties(gdi-font-resolver-smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${_gdi_smoke_dir}")
+    add_dependencies(gdi-font-resolver-smoke gdi-font-fixtures)
     target_compile_features(gdi-font-resolver-smoke PRIVATE cxx_std_20)
     target_compile_definitions(gdi-font-resolver-smoke PRIVATE CMAKE_BUILD)
     target_link_libraries(gdi-font-resolver-smoke PRIVATE
@@ -118,17 +133,6 @@ if(WIN32)
         Gdi32
     )
     aegisub_stage_libass_runtime(gdi-font-resolver-smoke)
-    add_custom_command(TARGET gdi-font-resolver-smoke POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:gdi-font-resolver-smoke>/gdi-font-fixtures"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/regular.ttf"
-            "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/bold.ttf"
-            "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/italic.ttf"
-            "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/bold-italic.ttf"
-            "${PROJECT_SOURCE_DIR}/tests/fixtures/gdi-fonts/LICENSE.txt"
-            "$<TARGET_FILE_DIR:gdi-font-resolver-smoke>/gdi-font-fixtures"
-    )
     if(BUILD_TESTING)
         add_test(
             NAME gdi_font_resolver_smoke
