@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include <wx/bitmap.h>
@@ -133,8 +134,6 @@ class AudioKaraoke final : public wxWindow {
 	/// @param pos Index in spaced_text
 	void LimitedRefresh(int pos);
 
-	/// Reset all pending split information and return to normal mode
-	void CancelSplit();
 	/// Apply any pending split information to the syllable data and return to normal mode
 	void AcceptSplit();
 
@@ -162,6 +161,10 @@ public:
 	~AudioKaraoke();
 
 	void SyncToContextState();
+	/// Restore the shared split and timing model from the current row.
+	void CancelSplit();
+	/// Publish the shared split and timing edits as one history entry.
+	void CommitChanges(std::string const& description, int amend_id);
 
 	/// Is karaoke mode currently enabled?
 	bool IsEnabled() const { return enabled; }

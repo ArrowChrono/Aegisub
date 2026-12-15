@@ -528,6 +528,91 @@ TEST(ass_karaoke, kt_sets_absolute_syllable_start_instead_of_duration) {
 	EXPECT_EQ("{\\kt50\\k20}A{\\k30}B", kara.GetText());
 }
 
+TEST(ass_karaoke, discontinuous_starts_preserve_timing_and_text) {
+	for (int start : {50, 10}) {
+		AssDialogue line;
+		line.Start = 1000;
+		line.End = 1000 + start * 10 + 200;
+		std::string original = "{\\k20}A{\\kt" + std::to_string(start) + "\\k20}B";
+		line.Text = original;
+		AssKaraoke kara(&line, true);
+		ASSERT_EQ(2u, kara.size());
+		kara.SetStartTime(1, 1000 + start * 10 + 100);
+		EXPECT_EQ(200, kara.begin()->duration);
+		EXPECT_EQ(1000 + start * 10, kara.begin()[1].start_time);
+		EXPECT_EQ(200, kara.begin()[1].duration);
+		line.Text = kara.GetText();
+		EXPECT_EQ(original, kara.GetText());
+		AssDialogue saved(line.GetEntryData());
+		AssKaraoke loaded(&saved, false, false);
+		ASSERT_EQ(2u, loaded.size());
+		EXPECT_EQ(200, loaded.begin()->duration);
+		EXPECT_EQ(kara.begin()[1].start_time, loaded.begin()[1].start_time);
+		EXPECT_EQ(200, loaded.begin()[1].duration);
+		kara.SetLineTimes(900, 2000);
+		EXPECT_EQ(1000, kara.LineStart());
+		EXPECT_EQ(1000 + start * 10 + 200, kara.LineEnd());
+		EXPECT_EQ(original, kara.GetText());
+	}
+}
+
+TEST(ass_karaoke, continuous_marker_edits_round_trip_and_can_be_discarded) {
+	for (std::string prefix : {"", "\\kt20"}) {
+		AssDialogue line;
+		line.Start = 1000;
+		line.End = 1400;
+		std::string original = "{\\k20}A{" + prefix + "\\k20}B";
+		line.Text = original;
+		AssKaraoke kara(&line, true);
+		kara.SetStartTime(1, 1300);
+		std::string edited = prefix.empty() ? "{\\k30}A{\\k10}B" : R"({\k30}A{\kt30\k10}B)";
+		EXPECT_EQ(edited, kara.GetText());
+		kara.SetLineTimes(900, 1500);
+		kara.SetLine(&line, true);
+		EXPECT_EQ(1000, kara.LineStart());
+		EXPECT_EQ(1400, kara.LineEnd());
+		EXPECT_EQ(original, kara.GetText());
+		kara.SetStartTime(1, 1300);
+		kara.SetLineTimes(900, 1500);
+		EXPECT_EQ(900, kara.LineStart());
+		EXPECT_EQ(1500, kara.LineEnd());
+		line.Start = kara.LineStart();
+		line.End = kara.LineEnd();
+		line.Text = kara.GetText();
+		AssDialogue saved(line.GetEntryData());
+		AssKaraoke loaded(&saved, false, false);
+		ASSERT_EQ(2u, loaded.size());
+		EXPECT_EQ(400, loaded.begin()->duration);
+		EXPECT_EQ(1300, loaded.begin()[1].start_time);
+		EXPECT_EQ(200, loaded.begin()[1].duration);
+	}
+}
+
+TEST(ass_karaoke, millisecond_edits_keep_explicit_starts_on_shared_boundaries) {
+	AssDialogue line;
+	line.Start = 1000;
+	line.End = 1400;
+	line.Text = R"({\k20}A{\kt20\k20}B)";
+	AssKaraoke kara(&line, true);
+	kara.SetStartTime(1, 1206);
+	EXPECT_EQ(R"({\k21}A{\kt21\k19}B)", kara.GetText());
+	kara.SetLineTimes(905, 1505);
+	EXPECT_EQ(910, kara.LineStart());
+	EXPECT_EQ(1510, kara.LineEnd());
+	EXPECT_EQ(R"({\k30}A{\kt30\k30}B)", kara.GetText());
+}
+
+TEST(ass_karaoke, backwards_durations_are_read_only) {
+	AssDialogue line;
+	line.Start = 1000;
+	line.End = 1400;
+	line.Text = R"({\k20}A{\k-10}B{\k30}C)";
+	AssKaraoke kara(&line, true);
+	EXPECT_FALSE(kara.IsContinuous());
+	kara.SetLineTimes(900, 1500);
+	EXPECT_EQ(line.Text.get(), kara.GetText());
+}
+
 TEST(ass_dialogue, override_parser_distinguishes_empty_reset_parameters) {
 	AssDialogue line;
 	line.Text = "{\\fs\\bord()\\move(1,,3,)}x";

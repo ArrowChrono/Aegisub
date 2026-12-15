@@ -274,7 +274,7 @@ void AudioKaraoke::AddMenuItem(wxMenu &menu, std::string const& tag, wxString co
 
 void AudioKaraoke::OnContextMenu(wxContextMenuEvent&) {
 	if (!subtitle_rows_ready) return;
-	if (!enabled) return;
+	if (!enabled || !kara->IsContinuous()) return;
 
 	wxMenu context_menu(_("Karaoke tag"));
 	std::string type = kara->GetTagType();
@@ -323,6 +323,11 @@ void AudioKaraoke::OnMouse(wxMouseEvent &event) {
 			split_area->CaptureMouse();
 			OnScrollTimer();
 		}
+		return;
+	}
+
+	if (!kara->IsContinuous()) {
+		mouse_pos = -1;
 		return;
 	}
 
@@ -382,7 +387,9 @@ void AudioKaraoke::LoadFromLine() {
 		scroll_timer.Stop();
 		kara->SetLine(active_line, true);
 		SetDisplayText();
-		accept_button->Enable(kara->GetText() != active_line->Text);
+		mouse_pos = -1;
+		split_area->SetToolTip(kara->IsContinuous() ? wxString() : _("Karaoke lines with gaps or overlapping syllables are read-only."));
+		accept_button->Enable(kara->IsContinuous() && kara->GetText() != active_line->Text);
 		cancel_button->Enable(false);
 		subtitle_rows_ready = true;
 	}
@@ -467,19 +474,32 @@ void AudioKaraoke::CancelSplit() {
 	split_area->Refresh(false);
 }
 
-void AudioKaraoke::AcceptSplit() {
-	if (!subtitle_rows_ready) return;
-	command_session->Run(from_wx(_("karaoke split")), AssFile::COMMIT_DIAG_TEXT, -1, active_line, [&] {
-		active_line->Text = kara->GetText();
-	});
-	command_session->ResetCommitId();
-
+void AudioKaraoke::CommitChanges(std::string const& description, int amend_id) {
+	if (!subtitle_rows_ready || !kara->IsContinuous()) return;
+	auto text = kara->GetText();
+	bool start_changed = active_line->Start != kara->LineStart();
+	bool end_changed = active_line->End != kara->LineEnd();
+	if (start_changed || end_changed || active_line->Text != text) {
+		int type = AssFile::COMMIT_DIAG_TEXT;
+		if (start_changed || end_changed) type |= AssFile::COMMIT_DIAG_TIME;
+		command_session->Run(description, type, amend_id, active_line, [&] {
+			active_line->Text = std::move(text);
+			if (start_changed) active_line->Start = kara->LineStart();
+			if (end_changed) active_line->End = kara->LineEnd();
+		});
+	}
+	kara->MarkCommitted();
 	accept_button->Enable(false);
 	cancel_button->Enable(false);
 }
 
+void AudioKaraoke::AcceptSplit() {
+	CommitChanges(from_wx(_("karaoke split")), -1);
+	command_session->ResetCommitId();
+}
+
 void AudioKaraoke::SetTagType(std::string const& new_tag) {
-	if (!subtitle_rows_ready) return;
+	if (!subtitle_rows_ready || !kara->IsContinuous()) return;
 	kara->SetTagType(new_tag);
 	AcceptSplit();
 }

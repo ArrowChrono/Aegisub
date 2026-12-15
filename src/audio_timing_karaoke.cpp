@@ -20,6 +20,7 @@
 #include "ass_file.h"
 #include "ass_karaoke.h"
 #include "audio_controller.h"
+#include "audio_karaoke.h"
 #include "audio_marker.h"
 #include "audio_rendering_style.h"
 #include "audio_timing.h"
@@ -69,8 +70,7 @@ public:
 /// Displays the active line with draggable markers between each pair of
 /// adjacent syllables, along with the text of each syllable.
 ///
-/// This does not support \kt, as it inherently requires that the end time of
-/// one syllable be the same as the start time of the next one.
+/// Lines with gaps or overlaps have labels and whole-line playback only.
 class AudioTimingControllerKaraoke final : public AudioTimingController {
 	std::vector<agi::signal::Connection> connections;
 	std::shared_ptr<aegisub::SubtitleCommandSession> command_session;
@@ -106,7 +106,7 @@ class AudioTimingControllerKaraoke final : public AudioTimingController {
 
 	 /// Should changes be automatically commited?
 	bool auto_commit = OPT_GET("Audio/Auto/Commit")->GetBool();
-	bool pending_changes; ///< Are there any pending changes to be committed?
+	void SyncMarkers();
 
 	void DoCommit();
 	void ApplyLead(bool announce_primary);
@@ -155,13 +155,13 @@ AudioTimingControllerKaraoke::AudioTimingControllerKaraoke(agi::Context *c, AssK
 , keyframes_provider(c, "Audio/Display/Draw/Keyframes in Karaoke Mode")
 , video_position_provider(c)
 {
-	connections.push_back(kara->AddSyllablesChangedListener(&AudioTimingControllerKaraoke::Revert, this));
+	connections.push_back(kara->AddSyllablesChangedListener(&AudioTimingControllerKaraoke::SyncMarkers, this));
 	connections.push_back(OPT_SUB("Audio/Auto/Commit", [=](agi::OptionValue const& opt) { auto_commit = opt.GetBool(); }));
 
 	keyframes_provider.AddMarkerMovedListener([=]{ AnnounceMarkerMoved(); });
 	video_position_provider.AddMarkerMovedListener([=]{ AnnounceMarkerMoved(); });
 
-	Revert();
+	SyncMarkers();
 }
 
 void AudioTimingControllerKaraoke::Next(NextMode mode) {
@@ -248,19 +248,21 @@ void AudioTimingControllerKaraoke::GetMarkers(TimeRange const& range, AudioMarke
 
 void AudioTimingControllerKaraoke::DoCommit() {
 	if (!subtitle_rows_ready) return;
-	command_session->Run(from_wx(_("karaoke timing")), AssFile::COMMIT_DIAG_TEXT, command_session->GetCommitId(), active_line, [&] {
-		active_line->Text = kara->GetText();
-	});
-	pending_changes = false;
+	c->GetUI().karaoke->CommitChanges(from_wx(_("karaoke timing")), command_session->GetCommitId());
 }
 
 void AudioTimingControllerKaraoke::Commit() {
 	if (!subtitle_rows_ready) return;
-	if (!auto_commit && pending_changes)
+	if (kara->HasPendingChanges())
 		DoCommit();
 }
 
 void AudioTimingControllerKaraoke::Revert() {
+	if (subtitle_rows_ready)
+		c->GetUI().karaoke->CancelSplit();
+}
+
+void AudioTimingControllerKaraoke::SyncMarkers() {
 	RetireSubtitleRowBorrows();
 	try {
 		auto core = c->GetCore();
@@ -269,10 +271,9 @@ void AudioTimingControllerKaraoke::Revert() {
 
 		cur_syl = 0;
 		command_session->ResetCommitId();
-		pending_changes = false;
 
-		start_marker.Move(active_line->Start);
-		end_marker.Move(active_line->End);
+		start_marker.Move(kara->LineStart());
+		end_marker.Move(kara->LineEnd());
 
 		markers.clear();
 		labels.clear();
@@ -281,9 +282,9 @@ void AudioTimingControllerKaraoke::Revert() {
 		labels.reserve(kara->size());
 
 		for (auto it = kara->begin(); it != kara->end(); ++it) {
-			if (it != kara->begin())
+			if (kara->IsContinuous() && it != kara->begin())
 				markers.emplace_back(it->start_time, &separator_pen, AudioMarker::Feet_None);
-			labels.push_back(AudioLabel{to_wx(it->text), TimeRange(it->start_time, it->start_time + it->duration)});
+			labels.push_back(AudioLabel{.text = to_wx(it->text), .range = TimeRange(it->start_time, it->start_time + std::max(0, it->duration))});
 		}
 
 		subtitle_rows_ready = true;
@@ -298,23 +299,21 @@ void AudioTimingControllerKaraoke::Revert() {
 }
 
 void AudioTimingControllerKaraoke::AddLeadIn() {
-	if (!subtitle_rows_ready) return;
-	start_marker.Move(start_marker - OPT_GET("Audio/Lead/IN")->GetInt());
+	if (!subtitle_rows_ready || !kara->IsContinuous()) return;
+	start_marker.Move(agi::Time(start_marker - OPT_GET("Audio/Lead/IN")->GetInt()));
 	labels.front().range = TimeRange(start_marker, labels.front().range.end());
 	ApplyLead(cur_syl == 0);
 }
 
 void AudioTimingControllerKaraoke::AddLeadOut() {
-	if (!subtitle_rows_ready) return;
-	end_marker.Move(end_marker + OPT_GET("Audio/Lead/OUT")->GetInt());
+	if (!subtitle_rows_ready || !kara->IsContinuous()) return;
+	end_marker.Move(agi::Time(end_marker + OPT_GET("Audio/Lead/OUT")->GetInt()));
 	labels.back().range = TimeRange(labels.back().range.begin(), end_marker);
 	ApplyLead(cur_syl == markers.size());
 }
 
 void AudioTimingControllerKaraoke::ApplyLead(bool announce_primary) {
 	if (!subtitle_rows_ready) return;
-	active_line->Start = (int)start_marker;
-	active_line->End = (int)end_marker;
 	kara->SetLineTimes(start_marker, end_marker);
 	if (!announce_primary)
 		AnnounceUpdatedStyleRanges();
@@ -404,13 +403,14 @@ int AudioTimingControllerKaraoke::MoveMarker(KaraokeMarker *marker, int new_posi
 		new_position,
 		marker == &markers.back() ? end_marker.GetPosition() : (marker + 1)->GetPosition());
 
+	new_position = agi::Time(new_position);
 	if (new_position == marker->GetPosition())
 		return -1;
 
 	marker->Move(new_position);
 
 	size_t syl = marker - &markers.front() + 1;
-	kara->SetStartTime(syl, (new_position + 5) / 10 * 10);
+	kara->SetStartTime(syl, new_position);
 
 	labels[syl - 1].range = TimeRange(labels[syl - 1].range.begin(), new_position);
 	labels[syl].range = TimeRange(new_position, labels[syl].range.end());
@@ -431,14 +431,12 @@ void AudioTimingControllerKaraoke::AnnounceChanges(int syl) {
 
 	if (auto_commit)
 		DoCommit();
-	else {
-		pending_changes = true;
+	else
 		command_session->ResetCommitId();
-	}
 }
 
 void AudioTimingControllerKaraoke::OnMarkerDrag(std::vector<AudioMarker*> const& m, int new_position, int) {
-	if (!subtitle_rows_ready) return;
+	if (!subtitle_rows_ready || !kara->IsContinuous()) return;
 	int old_position = m[0]->GetPosition();
 	int syl = MoveMarker(static_cast<KaraokeMarker *>(m[0]), new_position);
 	if (syl < 0) return;
@@ -464,7 +462,6 @@ void AudioTimingControllerKaraoke::GetLabels(TimeRange const& range, std::vector
 void AudioTimingControllerKaraoke::RetireSubtitleRowBorrows() noexcept {
 	subtitle_rows_ready = false;
 	active_line = nullptr;
-	pending_changes = false;
 	cur_syl = 0;
 	markers.clear();
 	labels.clear();

@@ -39,6 +39,11 @@ public:
 		/// before which the value should be inserted
 		std::map<size_t, std::string> ovr_tags;
 
+		void UpdateExplicitStart(int line_start) {
+			if (explicit_start)
+				explicit_start_cs = (start_time - line_start) / 10;
+		}
+
 		/// Get the text of this line with override tags and optionally the karaoke tag
 		std::string GetText(bool k_tag) const;
 	};
@@ -46,6 +51,10 @@ private:
 	std::vector<Syllable> syls;
 
 	bool no_announce = false;
+	bool continuous = true;
+	bool pending_changes = false;
+	int line_start = 0;
+	int line_end = 0;
 
 	agi::signal::Signal<> AnnounceSyllablesChanged;
 	void ParseSyllables(const AssDialogue *line, Syllable &syl);
@@ -60,6 +69,12 @@ public:
 	/// Parse a dialogue line
 	void SetLine(const AssDialogue *line, bool auto_split = false, bool normalize = true);
 
+	/// The audio editor uses one shared boundary for adjacent syllables.
+	[[nodiscard]] bool IsContinuous() const { return continuous; }
+
+	[[nodiscard]] bool HasPendingChanges() const { return pending_changes; }
+	void MarkCommitted() { pending_changes = false; }
+
 	/// Add a split before character pos in syllable syl_idx
 	void AddSplit(size_t syl_idx, size_t pos);
 	/// Remove the split at the given index
@@ -68,6 +83,8 @@ public:
 	void SetStartTime(size_t syl_idx, int time);
 	/// Adjust the line's start and end times without shifting the syllables
 	void SetLineTimes(int start_time, int end_time);
+	[[nodiscard]] int LineStart() const { return line_start; }
+	[[nodiscard]] int LineEnd() const { return line_end; }
 
 	typedef std::vector<Syllable>::const_iterator iterator;
 

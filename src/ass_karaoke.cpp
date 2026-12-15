@@ -25,10 +25,11 @@ std::string AssKaraoke::Syllable::GetText(bool k_tag) const {
 	std::string ret;
 
 	if (k_tag) {
+		int duration_cs = duration < 0 ? duration / 10 : (duration + 5) / 10;
 		if (explicit_start)
-			ret = agi::format("{\\kt%d%s%d}", explicit_start_cs, tag_type, ((duration + 5) / 10));
+			ret = agi::format("{\\kt%d%s%d}", explicit_start_cs, tag_type, duration_cs);
 		else
-			ret = agi::format("{%s%d}", tag_type, ((duration + 5) / 10));
+			ret = agi::format("{%s%d}", tag_type, duration_cs);
 	}
 
 	size_t idx = 0;
@@ -48,37 +49,52 @@ AssKaraoke::AssKaraoke(const AssDialogue *line, bool auto_split, bool normalize)
 void AssKaraoke::SetLine(const AssDialogue *line, bool auto_split, bool normalize) {
 	syls.clear();
 	Syllable syl;
-	syl.start_time = line->Start;
+	line_start = line->Start;
+	line_end = line->End;
+	syl.start_time = line_start;
 	syl.duration = 0;
 	syl.tag_type = "\\k";
 
 	ParseSyllables(line, syl);
 
-	if (normalize) {
+	// Check before normalization can clip a gap or overlap out of sight.
+	continuous = true;
+	long long expected_start = line_start;
+	for (auto const& parsed : syls) {
+		if (parsed.duration < 0 || parsed.start_time != expected_start) {
+			continuous = false;
+			break;
+		}
+		expected_start = static_cast<long long>(parsed.start_time) + parsed.duration;
+	}
+
+	// The split editor must leave read-only lines intact. Other consumers
+	// (e.g. split into dialogue lines) still request normalized durations.
+	if (normalize && (continuous || !auto_split)) {
 		// Normalize the syllables so that the total duration is equal to the line length
-		int end_time = line->End;
 		int last_end = syl.start_time + syl.duration;
 
 		// Total duration is shorter than the line length so just extend the last
 		// syllable; this has no effect on rendering but is easier to work with
-		if (last_end < end_time)
-			syls.back().duration += end_time - last_end;
-		else if (last_end > end_time) {
+		if (last_end < line_end)
+			syls.back().duration += line_end - last_end;
+		else if (last_end > line_end) {
 			// Truncate any syllables that extend past the end of the line
 			for (auto& syl : syls) {
-				if (syl.start_time > end_time) {
-					syl.start_time = end_time;
+				if (syl.start_time > line_end) {
+					syl.start_time = line_end;
+					syl.UpdateExplicitStart(line_start);
 					syl.duration = 0;
 				}
 				else {
-					syl.duration = std::min(syl.duration, end_time - syl.start_time);
+					syl.duration = std::min(syl.duration, line_end - syl.start_time);
 				}
 			}
 		}
 	}
 
 	// Add karaoke splits at each space
-	if (auto_split && syls.size() == 1) {
+	if (auto_split && continuous && syls.size() == 1) {
 		size_t pos;
 		no_announce = true;
 		while ((pos = agi::util::strings::find(syls.back().text, ' ')) != agi::util::strings::npos)
@@ -86,6 +102,7 @@ void AssKaraoke::SetLine(const AssDialogue *line, bool auto_split, bool normaliz
 		no_announce = false;
 	}
 
+	pending_changes = false;
 	AnnounceSyllablesChanged();
 }
 
@@ -120,7 +137,7 @@ void AssKaraoke::ParseSyllables(const AssDialogue *line, Syllable &syl) {
 					}
 
 					int start_cs = tag.Params[0].Get(0);
-					syl.start_time = line->Start + start_cs * 10;
+					syl.start_time = line_start + start_cs * 10;
 					syl.duration = 0;
 					syl.explicit_start = true;
 					syl.explicit_start_cs = start_cs;
@@ -188,11 +205,14 @@ std::string AssKaraoke::GetTagType() const {
 }
 
 void AssKaraoke::SetTagType(std::string const& new_type) {
+	if (!continuous) return;
+	pending_changes = true;
 	for (auto& syl : syls)
 		syl.tag_type = new_type;
 }
 
 void AssKaraoke::AddSplit(size_t syl_idx, size_t pos) {
+	if (!continuous) return;
 	syls.insert(syls.begin() + syl_idx + 1, Syllable());
 	Syllable &syl = syls[syl_idx];
 	Syllable &new_syl = syls[syl_idx + 1];
@@ -232,12 +252,15 @@ void AssKaraoke::AddSplit(size_t syl_idx, size_t pos) {
 		}
 	}
 
-	if (!no_announce) AnnounceSyllablesChanged();
+	if (!no_announce) {
+		pending_changes = true;
+		AnnounceSyllablesChanged();
+	}
 }
 
 void AssKaraoke::RemoveSplit(size_t syl_idx) {
 	// Don't allow removing the first syllable
-	if (syl_idx == 0) return;
+	if (!continuous || syl_idx == 0) return;
 
 	Syllable &syl = syls[syl_idx];
 	Syllable &prev = syls[syl_idx - 1];
@@ -249,27 +272,40 @@ void AssKaraoke::RemoveSplit(size_t syl_idx) {
 
 	syls.erase(syls.begin() + syl_idx);
 
-	if (!no_announce) AnnounceSyllablesChanged();
+	if (!no_announce) {
+		pending_changes = true;
+		AnnounceSyllablesChanged();
+	}
 }
 
 void AssKaraoke::SetStartTime(size_t syl_idx, int time) {
 	// Don't allow moving the first syllable
-	if (syl_idx == 0) return;
+	if (!continuous || syl_idx == 0) return;
 
 	Syllable &syl = syls[syl_idx];
 	Syllable &prev = syls[syl_idx - 1];
 
+	time = agi::Time(time);
 	assert(time >= prev.start_time);
 	assert(time <= syl.start_time + syl.duration);
 
 	int delta = time - syl.start_time;
+	if (!delta) return;
+	pending_changes = true;
 	syl.start_time = time;
+	syl.UpdateExplicitStart(line_start);
 	syl.duration -= delta;
 	prev.duration += delta;
 }
 
 void AssKaraoke::SetLineTimes(int start_time, int end_time) {
+	if (!continuous) return;
+	start_time = agi::Time(start_time);
+	end_time = agi::Time(end_time);
 	assert(end_time >= start_time);
+	pending_changes = true;
+	line_start = start_time;
+	line_end = end_time;
 
 	size_t idx = 0;
 	// Chop off any portion of syllables starting before the new start_time
@@ -287,4 +323,7 @@ void AssKaraoke::SetLineTimes(int start_time, int end_time) {
 		--idx;
 	}
 	syls[idx].duration = end_time - syls[idx].start_time;
+
+	for (auto& syl : syls)
+		syl.UpdateExplicitStart(start_time);
 }
