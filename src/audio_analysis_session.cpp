@@ -250,6 +250,10 @@ struct Layout {
 };
 }
 
+double AudioAnalysisRequest::SpectrumWindowsPerColumn(int sample_rate) const {
+	return std::ceil(pixel_ms * sample_rate / (1000.0 * (2U << size)));
+}
+
 struct AudioAnalysisSession::Impl {
 	agi::AudioProvider& provider;
 	uint64_t epoch;
@@ -308,7 +312,7 @@ struct AudioAnalysisSession::Impl {
 			if (spec.spectrum) {
 				// Under pressure, deliver each bitmap before later windows evict
 				// it. Include both the per-center frames and the reduced column.
-				auto const windows = std::ceil(spec.pixel_ms * current->rate / (1000.0 * (2u << spec.size)));
+				auto const windows = spec.SpectrumWindowsPerColumn(current->rate);
 				if (windows > 1) {
 					minimum += slot;
 					viewport = viewport * windows + slot * columns;

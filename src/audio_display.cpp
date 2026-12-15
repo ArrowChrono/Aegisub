@@ -983,10 +983,10 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 			if (track_cursor_pos >= 0) UpdateTrackCursorFromCurrentMouse();
 		}
 		bool const advance = staged_left == scroll_left && scroll_target != scroll_left;
-		// Once all bitmaps are resident, start the next view before the
-		// synchronous paint so analysis and drawing can overlap. A pending
-		// presentation still owns its batch until the paint completes.
-		if (advance && ready && !pending) {
+		// Overlap expensive multi-window analysis with painting. For a single
+		// window the next batch can complete during Update(), keeping wx in
+		// the same event dispatch and delaying the next mouse movement.
+		if (advance && ready && !pending && request.SpectrumWindowsPerColumn(provider->GetSampleRate()) > 1) {
 			ScrollPixelToLeft(scroll_target);
 			Update();
 			return;

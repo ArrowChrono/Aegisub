@@ -30,6 +30,8 @@ struct AudioAnalysisRequest {
 	int zoom_factor = 0;
 	int direction = 1;
 	bool prefetch = false;
+	/// Upper bound for a full column, before clipping to the end of the source.
+	[[nodiscard]] double SpectrumWindowsPerColumn(int sample_rate) const;
 	bool operator==(AudioAnalysisRequest const&) const = default;
 };
 
