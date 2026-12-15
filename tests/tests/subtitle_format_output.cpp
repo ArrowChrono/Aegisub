@@ -143,6 +143,45 @@ TEST_F(SubtitleOutput, StlCountsExtensionBlocksSeparately) {
 	EXPECT_EQ(std::string(8, 'x'), data.substr(1040 + 128, 8));
 }
 
+TEST_F(SubtitleOutput, StlFullTextBlockNeedsSeparateTerminator) {
+	StlWriter writer;
+	writer.settings.max_line_length = 112;
+	auto path = dir / "full.stl";
+	Add(0, 1000, std::string(112, 'x'));
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto const data = Read(path);
+	ASSERT_EQ(1024 + 2 * 128, data.size());
+	EXPECT_EQ(0, data[1024 + 3]);
+	EXPECT_EQ(255, static_cast<unsigned char>(data[1024 + 128 + 3]));
+	EXPECT_EQ(std::string(112, '\x8f'), data.substr(1040 + 128));
+}
+
+TEST_F(SubtitleOutput, StlReservesFinalBlockNumberForTerminator) {
+	StlWriter writer;
+	writer.settings.text_encoding = EbuExportSettings::utf8;
+	writer.settings.max_line_length = 28672;
+	auto path = dir / "limit.stl";
+	Add(0, 1000, std::string(28671, 'x'));
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto const data = Read(path);
+	ASSERT_EQ(1024 + 256 * 128, data.size());
+	for (int i = 0; i < 256; ++i)
+		EXPECT_EQ(i, static_cast<unsigned char>(data[1024 + i * 128 + 3]));
+	EXPECT_EQ("x\x8f", data.substr(data.size() - 2));
+}
+
+TEST_F(SubtitleOutput, StlRejectsUnnumberableBlockBeforeReplacingFile) {
+	StlWriter writer;
+	writer.settings.text_encoding = EbuExportSettings::utf8;
+	writer.settings.max_line_length = 28672;
+	auto path = dir / "existing.stl";
+	std::ofstream(path) << "original";
+	// The last UTF-8 character fills byte 28672 despite the lower character count.
+	Add(0, 1000, std::string(28670, 'x') + "\xc3\xa9");
+	EXPECT_THROW(writer.WriteFile(&file, path, {}, {}, {}), Ebu3264SubtitleFormat::ConversionFailed);
+	EXPECT_EQ("original", Read(path));
+}
+
 TEST_F(SubtitleOutput, StlAlignmentRows) {
 	StlWriter writer;
 	writer.settings.translate_alignments = true;

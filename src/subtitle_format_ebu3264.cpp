@@ -486,7 +486,8 @@ namespace
 			BlockTTI base;
 			base.sgn = sub.group_number;
 			base.sn = static_cast<uint16_t>(number);
-			base.ebn = 255;
+			constexpr uint8_t final_block = 255;
+			base.ebn = final_block;
 			base.cf = sub.comment_flag;
 			memset(base.tf, EBU_FORMAT_UNUSED_SPACE, sizeof(base.tf));
 			smpte_at_frame(fps, sub.time_in, base.tci);
@@ -515,23 +516,18 @@ namespace
 				base.jc = EbuSubtitle::JustifyCentre;
 			}
 
-			// produce blocks from string
-			static const size_t block_size = sizeof(((BlockTTI*)nullptr)->tf);
-			uint8_t num_blocks = 0;
-			for (size_t pos = 0; pos < fullstring.size(); pos += block_size)
-			{
-				size_t bytes_remaining = fullstring.size() - pos;
+			// Every full block needs a number. The terminator always needs a final block,
+			// even when the encoded text fills the preceding block exactly.
+			constexpr size_t block_size = sizeof(base.tf);
+			auto const full_blocks = fullstring.size() / block_size;
+			if (full_blocks > final_block)
+				throw Ebu3264SubtitleFormat::ConversionFailed(_("Too many text blocks for one EBU STL subtitle."));
 
+			for (size_t i = 0; i <= full_blocks; ++i) {
 				tti.push_back(base);
-				// write an extension block number if the remaining text doesn't fit in the block
-				tti.back().ebn = bytes_remaining >= block_size ? num_blocks++ : 255;
-
-				std::copy(&fullstring[pos], &fullstring[pos + std::min(block_size, bytes_remaining)], tti.back().tf);
-
-				// Write another block for the terminator if we exactly used up
-				// the last block
-				if (bytes_remaining == block_size)
-					tti.push_back(base);
+				if (i < full_blocks)
+					tti.back().ebn = static_cast<uint8_t>(i);
+				fullstring.copy(tti.back().tf, block_size, i * block_size);
 			}
 		};
 
