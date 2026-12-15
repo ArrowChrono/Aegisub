@@ -160,7 +160,8 @@ aegisub.register_filter("Native Neutral Export", "Native export configuration an
 
 -- Higher priority deliberately conflicts with the saved execution order.
 aegisub.register_filter("Native Finalize", "Verify project filter order", 2100,
-    function(subs)
+    function(subs, config)
+        assert(next(config) == nil, "Unconfigured filter expected an empty table")
         for _, index in ipairs(events(subs)) do
             local line = subs[index]
             if not line.comment then
