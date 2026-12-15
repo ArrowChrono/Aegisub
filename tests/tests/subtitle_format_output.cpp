@@ -6,13 +6,17 @@
 #include "../../src/subtitle_format_ebu3264.h"
 #include "../../src/ui_services.h"
 
+#include <libaegisub/charset_conv.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 
+#include <clocale>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iconv.h>
 
 namespace {
 class SubtitleOutput : public testing::Test {
@@ -215,6 +219,73 @@ TEST_F(SubtitleOutput, StlCentersMultilineCaptionsWithinTheDisplay) {
 	writer.WriteFile(&file, path, {}, {}, {});
 	EXPECT_EQ(11, Read(path).at(1024 + 13));
 }
+
+std::string SrtCueBytes(std::string const& body) {
+#ifdef _WIN32
+	return "1\r\n00:00:00,000 --> 00:00:01,000\r\n" + body + "\r\n\r\n";
+#else
+	return "1\n00:00:00,000 --> 00:00:01,000\n" + body + "\n\n";
+#endif
+}
+
+TEST_F(SubtitleOutput, SrtUtf8NamesPreserveExactBytes) {
+	auto path = dir / "out.srt";
+	auto const *text = "\xe4\xb8\xad\xe6\x96\x87\xf0\x9f\x98\x80";
+	Add(0, 1000, text);
+	for (auto const *encoding : {"UTF-8", "utf-8", "Unicode (UTF-8)"}) {
+		SCOPED_TRACE(encoding);
+		std::ofstream(path) << "original";
+		SubtitleFormat::GetWriter(path)->ExportFile(&file, path, {}, encoding);
+		EXPECT_EQ("\xef\xbb\xbf" + SrtCueBytes(text), Read(path));
+	}
+}
+
+#if defined(_LIBICONV_VERSION) && _LIBICONV_VERSION >= 0x010A && !defined(LIBICONV_PLUG)
+#ifdef _MSC_VER
+TEST_F(SubtitleOutput, SrtLocalUsesTheLocaleCodePage) {
+	// A UTF-8 system locale would hide a mistaken fallback to the default encoding.
+	std::string const previous = std::setlocale(LC_CTYPE, nullptr);
+	auto const mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+	ASSERT_NE(-1, mode);
+	auto restore = agi::make_scope_exit([&] {
+		std::setlocale(LC_CTYPE, previous.c_str());
+		_configthreadlocale(mode);
+	});
+	ASSERT_NE(nullptr, std::setlocale(LC_CTYPE, ".1252"));
+
+	auto path = dir / "out.srt";
+	Add(0, 1000, "caf\xc3\xa9");
+	SubtitleFormat::GetWriter(path)->ExportFile(&file, path, {}, "Local");
+	EXPECT_EQ(SrtCueBytes("caf\xe9"), Read(path));
+}
+#endif
+
+TEST_F(SubtitleOutput, SrtLibiconvSubstitutesUnrepresentableCharacters) {
+	auto path = dir / "out.srt";
+	auto const *writer = SubtitleFormat::GetWriter(path);
+	auto& line = Add(0, 1000, "\xe4\xb8\xad\xe6\x96\x87");
+	writer->ExportFile(&file, path, {}, "ISO-8859-1");
+	EXPECT_EQ(SrtCueBytes("??"), Read(path));
+
+	line.Text = "A\\B\xe2\x98\x83";
+	writer->ExportFile(&file, path, {}, "Japanese (Shift_JIS)");
+	EXPECT_EQ(SrtCueBytes("A\\B?"), Read(path));
+}
+
+TEST_F(SubtitleOutput, SrtLibiconvRejectsMalformedUtf8BeforePublishing) {
+	auto path = dir / "out.srt";
+	auto const *writer = SubtitleFormat::GetWriter(path);
+	auto& line = Add(0, 1000, "");
+	for (auto const *text : {"bad\xff", "bad\xe2\x82"}) {
+		line.Text = text;
+		std::ofstream(path) << "original";
+		EXPECT_THROW(writer->ExportFile(&file, path, {}, "Unicode (UTF-8)"), agi::charset::BadInput);
+		EXPECT_EQ("original", Read(path));
+		writer->ExportFile(&file, path, {}, "UTF-8");
+		EXPECT_EQ("\xef\xbb\xbf" + SrtCueBytes(text), Read(path));
+	}
+}
+#endif
 
 TEST_F(SubtitleOutput, SrtPreservesMillisecondGapsAndOverlaps) {
 	Add(1004, 2000, "A");

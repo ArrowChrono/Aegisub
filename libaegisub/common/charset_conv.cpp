@@ -264,6 +264,11 @@ namespace {
 } // namespace {
 
 namespace agi { namespace charset {
+std::string GetEncodingName(std::string const& name) {
+	auto const *resolved = get_real_encoding_name(name.c_str());
+	return resolved == name.c_str() ? name : resolved;
+}
+
 Iconv::Iconv() : cd(iconv_invalid) { }
 
 Iconv::Iconv(const char *source, const char *dest)

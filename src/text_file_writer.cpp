@@ -22,18 +22,33 @@
 #include "text_file_writer.h"
 
 #include <libaegisub/charset_conv.h>
+#include <unicode/utf8.h>
+
+static bool IsValidUtf8(std::string const& text) {
+	for (size_t offset = 0; offset < text.size();) {
+		UChar32 codepoint;
+		U8_NEXT(reinterpret_cast<uint8_t const *>(text.data()), offset, text.size(), codepoint);
+		if (codepoint < 0) {
+			return false;
+		}
+	}
+	return true;
+}
 
 // Delegation makes rollback active even if encoding or BOM setup throws.
 TextFileWriter::TextFileWriter(agi::fs::path const& filename)
 : file(filename, true) { }
 
-TextFileWriter::TextFileWriter(agi::fs::path const& filename, std::string encoding)
+TextFileWriter::TextFileWriter(agi::fs::path const& filename, std::string const& encoding)
 : TextFileWriter(filename)
 {
-	if (encoding.empty())
-		encoding = "UTF-8";
-	if (encoding != "utf-8" && encoding != "UTF-8") {
-		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", encoding.c_str(), true);
+	auto const name = agi::charset::GetEncodingName(encoding);
+	// An empty argument defaults to UTF-8, but "Local" resolves to iconv's empty locale name.
+	if (encoding.empty() || name == "utf-8" || name == "UTF-8") {
+		validate_utf8 = name != encoding;
+	}
+	else {
+		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", name.c_str(), true);
 		newline = conv->Convert(newline);
 	}
 
@@ -55,6 +70,11 @@ void TextFileWriter::Close() {
 }
 
 void TextFileWriter::WriteLineToFile(std::string const& line, bool addLineBreak) {
+	// Only the display name historically passed malformed UTF-8 through the platform converter.
+	if (validate_utf8 && !IsValidUtf8(line)) {
+		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", "utf-8", true);
+		validate_utf8 = false;
+	}
 	if (conv) {
 		auto converted = conv->Convert(line);
 		file.Get().write(converted.data(), converted.size());

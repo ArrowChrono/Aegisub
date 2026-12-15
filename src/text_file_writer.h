@@ -34,6 +34,7 @@ class TextFileWriter {
 #else
 	std::string newline = "\n";
 #endif
+	bool validate_utf8 = false;
 	std::unique_ptr<agi::charset::IconvWrapper> conv;
 	agi::io::Save file;
 
@@ -41,7 +42,7 @@ class TextFileWriter {
 
 public:
 	/// @param encoding Encoding to write; callers should resolve app defaults before constructing
-	TextFileWriter(agi::fs::path const& filename, std::string encoding);
+	TextFileWriter(agi::fs::path const& filename, std::string const& encoding);
 	~TextFileWriter();
 
 	/// Publish the completed file. Destruction discards uncommitted output.

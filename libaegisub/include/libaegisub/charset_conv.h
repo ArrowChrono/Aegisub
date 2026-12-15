@@ -109,6 +109,9 @@ public:
 	size_t DstStrLen(const char* str);
 };
 
+/// Resolve a display name from GetEncodingsList, leaving other names unchanged.
+std::string GetEncodingName(std::string const& name);
+
 /// Is the conversion from src to dst supported by the linked iconv library?
 /// @param src Source encoding name
 /// @param dst Destination encoding name
