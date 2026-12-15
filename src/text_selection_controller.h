@@ -30,11 +30,12 @@ class TextSelectionController {
 	bool changing = false;
 
 #ifdef WITH_WXSTC
-	bool use_stc;
+	bool use_stc = false;
 #endif
 	wxTextEntryBase* ctrl_te = nullptr;
 	wxControl* ctrl_ctl = nullptr;
 
+	void UnbindControl();
 	void UpdateUI(wxEvent& evt);
 
 	agi::signal::Signal<> AnnounceSelectionChanged;

@@ -16,10 +16,13 @@
 
 #include "text_selection_controller.h"
 
+#include <wx/textctrl.h>
+
 #ifdef WITH_WXSTC
 #include <wx/stc/stc.h>
 
 void TextSelectionController::SetControl(wxStyledTextCtrl* ctrl) {
+	UnbindControl();
 	this->ctrl_te = ctrl;
 	this->ctrl_ctl = ctrl;
 	if (ctrl)
@@ -29,6 +32,7 @@ void TextSelectionController::SetControl(wxStyledTextCtrl* ctrl) {
 #endif
 
 void TextSelectionController::SetControl(wxTextCtrl* ctrl) {
+	UnbindControl();
 	this->ctrl_te = ctrl;
 	this->ctrl_ctl = ctrl;
 	if (ctrl) {
@@ -41,19 +45,19 @@ void TextSelectionController::SetControl(wxTextCtrl* ctrl) {
 }
 
 TextSelectionController::~TextSelectionController() {
+	UnbindControl();
+}
+
+void TextSelectionController::UnbindControl() {
+	if (!ctrl_ctl) return;
 #ifdef WITH_WXSTC
-	if (ctrl_ctl) {
-		if (use_stc) {
-			ctrl_ctl->Unbind(wxEVT_STC_UPDATEUI, &TextSelectionController::UpdateUI, this);
-		}
-		else {
-#endif
-			ctrl_ctl->Unbind(wxEVT_KEY_UP, &TextSelectionController::UpdateUI, this);
-			ctrl_ctl->Unbind(wxEVT_LEFT_UP, &TextSelectionController::UpdateUI, this);
-#ifdef WITH_WXSTC
-		}
+	if (use_stc) {
+		ctrl_ctl->Unbind(wxEVT_STC_UPDATEUI, &TextSelectionController::UpdateUI, this);
+		return;
 	}
 #endif
+	ctrl_ctl->Unbind(wxEVT_KEY_UP, &TextSelectionController::UpdateUI, this);
+	ctrl_ctl->Unbind(wxEVT_LEFT_UP, &TextSelectionController::UpdateUI, this);
 }
 
 void TextSelectionController::UpdateUI(wxEvent& evt) {
