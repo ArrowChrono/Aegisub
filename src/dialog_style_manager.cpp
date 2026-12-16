@@ -283,7 +283,10 @@ class DialogStyleManager final : public wxDialog {
 	void ShowStorageEditor(int index, std::string const& new_name = "");
 
 	void RefreshStorage();
-	bool CommitStorage(AssStyleStorage& pending);
+	bool CommitStorage(AssStyleStorage& pending, DialogStyleEditor *editor = nullptr);
+	bool ReloadCatalog();
+	std::string RequestCatalogName(wxWindow *parent);
+	bool SaveNewCatalog(AssStyleStorage& pending, std::string const& name);
 	void CreateCatalog(std::string const& name, bool with_default);
 
 	void OnChangeCatalog();
@@ -300,6 +303,7 @@ class DialogStyleManager final : public wxDialog {
 	void OnCurrentNew();
 	void OnCurrentClean();
 	void OnCurrentListMouseMove(wxMouseEvent &event);
+	void OnListFocus(wxFocusEvent& event);
 
 	void OnStorageCopy();
 	void OnStorageDelete();
@@ -314,6 +318,7 @@ class DialogStyleManager final : public wxDialog {
 
 public:
 	DialogStyleManager(agi::Context *context);
+	~DialogStyleManager() override;
 };
 
 wxBitmapButton *add_bitmap_button(wxWindow *parent, wxSizer *sizer, wxBitmapBundle const& img, wxString const& tooltip) {
@@ -727,11 +732,7 @@ DialogStyleManager::DialogStyleManager(agi::Context *context)
 			list->Bind(wxEVT_MOTION, &DialogStyleManager::OnCurrentListMouseMove, this);
 			list->Bind(wxEVT_LEAVE_WINDOW, [list](wxMouseEvent& e) { list->UnsetToolTip(); e.Skip(); });
 			list->Bind(wxEVT_MOUSEWHEEL, [list](wxMouseEvent& e) { list->UnsetToolTip(); e.Skip(); });
-			list->Bind(wxEVT_SET_FOCUS, [this, list](wxFocusEvent& e) {
-				catalog_active = list == StorageList;
-				UpdateButtons();
-				e.Skip();
-			});
+			list->Bind(wxEVT_SET_FOCUS, &DialogStyleManager::OnListFocus, this);
 			list->Bind(wxEVT_SIZE, [list](wxSizeEvent& e) {
 				list->UnsetToolTip();
 				list->Refresh();
@@ -761,6 +762,18 @@ DialogStyleManager::DialogStyleManager(agi::Context *context)
 
 	CurrentList->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { catalog_active = false; UpdateButtons(); });
 	CurrentList->Bind(wxEVT_LISTBOX_DCLICK, [=](wxCommandEvent&) { OnCurrentEdit(); });
+}
+
+DialogStyleManager::~DialogStyleManager() {
+	// Native focus can move to a list while wx destroys its sibling controls.
+	for (auto *list : {CurrentList, StorageList})
+		list->Unbind(wxEVT_SET_FOCUS, &DialogStyleManager::OnListFocus, this);
+}
+
+void DialogStyleManager::OnListFocus(wxFocusEvent& event) {
+	catalog_active = event.GetEventObject() == StorageList;
+	UpdateButtons();
+	event.Skip();
 }
 
 void DialogStyleManager::SetFilter(bool enabled) {
@@ -880,15 +893,35 @@ void DialogStyleManager::LoadCurrentStyles(int type) {
 	UpdateButtons();
 }
 
-bool DialogStyleManager::CommitStorage(AssStyleStorage& pending) {
-	try {
-		pending.Save();
+bool DialogStyleManager::CommitStorage(AssStyleStorage& pending, DialogStyleEditor *editor) {
+	auto *parent = editor ? static_cast<wxWindow *>(editor) : this;
+	for (;;) {
+		try {
+			pending.Save();
+			break;
+		}
+		catch (AssStyleStorage::Conflict const& err) {
+			wxMessageDialog dialog(parent,
+				_("This storage changed on disk or could not be verified. Reloading will discard your pending changes.") + wxS("\n\n") + to_wx(err.GetMessage()),
+				_("Style storage conflict"), wxYES_NO | wxCANCEL | wxICON_WARNING);
+			dialog.SetYesNoCancelLabels(_("Save as new storage..."), _("Reload and discard changes"), _("Cancel"));
+			auto choice = dialog.ShowModal();
+			if (choice == wxID_NO) {
+				if (ReloadCatalog() && editor) editor->EndModal(wxID_CANCEL);
+				return false;
+			}
+			if (choice != wxID_YES) return false;
+			auto name = RequestCatalogName(parent);
+			if (name.empty() || !SaveNewCatalog(pending, name)) return false;
+			break;
+		}
+		catch (agi::Exception const& err) {
+			c->ShowError(err.GetMessage(), from_wx(_("Could not save style storage")));
+			if (editor || !confirm_action(c, _("Style storage"), _("Retry saving these changes?"))) return false;
+		}
 	}
-	catch (agi::Exception const& err) {
-		c->ShowError(err.GetMessage(), from_wx(_("Could not save style storage")));
-		return false;
-	}
-	Store = std::move(pending);
+	// The editor borrows rows across Apply clicks. Keep its updated baseline and rows together.
+	Store = editor ? AssStyleStorage(pending) : std::move(pending);
 	RefreshStorage();
 	return true;
 }
@@ -901,37 +934,52 @@ void DialogStyleManager::RefreshStorage() {
 	UpdateButtons();
 }
 
-void DialogStyleManager::OnChangeCatalog() {
-	auto core = c->GetCore();
-	std::string catalog(from_wx(CatalogList->GetStringSelection()));
+bool DialogStyleManager::ReloadCatalog() {
+	auto catalog = from_wx(CatalogList->GetStringSelection());
 	try {
 		Store.LoadCatalog(catalog);
-		core.ass->Properties.style_storage = catalog;
 	}
 	catch (agi::Exception const& err) {
-		Store = AssStyleStorage{};
 		c->ShowError(err.GetMessage(), from_wx(_("Could not load style storage")));
+		return false;
 	}
+	c->GetCore().ass->Properties.style_storage = catalog;
 	RefreshStorage();
 	if (Store.IsPartial())
 		c->ShowWarning(from_wx(_("Some lines could not be loaded. This storage is read-only to protect the original file.")), from_wx(_("Style storage")));
+	return true;
+}
+
+void DialogStyleManager::OnChangeCatalog() {
+	if (ReloadCatalog()) return;
+	Store = AssStyleStorage{};
+	RefreshStorage();
+}
+
+bool DialogStyleManager::SaveNewCatalog(AssStyleStorage& pending, std::string const& name) {
+	try {
+		pending.SaveNew(AssStyleStorage::GetCatalogPath(name));
+	}
+	catch (AssStyleStorage::Conflict const&) {
+		c->ShowError(from_wx(_("A catalog with that name already exists.")), from_wx(_("Catalog name conflict")));
+		return false;
+	}
+	catch (agi::Exception const& err) {
+		c->ShowError(err.GetMessage(), from_wx(_("Could not save style storage")));
+		return false;
+	}
+	CatalogList->Append(to_wx(name));
+	CatalogList->SetStringSelection(to_wx(name));
+	c->GetCore().ass->Properties.style_storage = name;
+	return true;
 }
 
 void DialogStyleManager::CreateCatalog(std::string const& name, bool with_default) {
 	AssStyleStorage pending;
-	try {
-		pending.LoadCatalog(name);
-	}
-	catch (agi::Exception const& err) {
-		c->ShowError(err.GetMessage());
-		return;
-	}
 	if (with_default) pending.push_back(std::make_unique<AssStyle>());
-	if (!CommitStorage(pending)) return;
-	CatalogList->Append(to_wx(name));
-	CatalogList->SetStringSelection(to_wx(name));
-	c->GetCore().ass->Properties.style_storage = name;
-	UpdateButtons();
+	if (!SaveNewCatalog(pending, name)) return;
+	Store = std::move(pending);
+	RefreshStorage();
 }
 
 void DialogStyleManager::LoadCatalog() {
@@ -959,9 +1007,9 @@ void DialogStyleManager::LoadCatalog() {
 	OnChangeCatalog();
 }
 
-void DialogStyleManager::OnCatalogNew() {
-	wxString name = wxGetTextFromUser(_("New storage name:"), _("New catalog entry"), wxEmptyString, this);
-	if (!name) return;
+std::string DialogStyleManager::RequestCatalogName(wxWindow *parent) {
+	wxString name = wxGetTextFromUser(_("New storage name:"), _("New catalog entry"), wxEmptyString, parent);
+	if (!name) return {};
 
 	// Remove bad characters from the name
 	wxString badchars = wxFileName::GetForbiddenChars(wxPATH_DOS);
@@ -978,7 +1026,7 @@ void DialogStyleManager::OnCatalogNew() {
 		c->ShowError(
 			from_wx(_("A catalog with that name already exists.")),
 			from_wx(_("Catalog name conflict")));
-		return;
+		return {};
 	}
 
 	// Warn about bad characters
@@ -988,19 +1036,33 @@ void DialogStyleManager::OnCatalogNew() {
 			from_wx(_("Invalid characters")));
 	}
 
-	CreateCatalog(from_wx(name), false);
+	return from_wx(name);
+}
+
+void DialogStyleManager::OnCatalogNew() {
+	auto name = RequestCatalogName(this);
+	if (!name.empty()) CreateCatalog(name, false);
 }
 
 void DialogStyleManager::OnCatalogDelete() {
-	if (!Store.CanSave() || CatalogList->GetCount() == 1) return;
-
-	wxString name = CatalogList->GetStringSelection();
-	wxString message = fmt_tl("Are you sure you want to delete the storage \"%s\" from the catalog?", name);
-	if (confirm_action(c, _("Confirm delete"), message, agi::InteractionIcon::Warning)) {
-		agi::fs::Remove(AssStyleStorage::GetCatalogPath(from_wx(name)));
+	if (CatalogList->GetCount() <= 1) return;
+	auto message = fmt_tl("Are you sure you want to delete the storage \"%s\" from the catalog?", CatalogList->GetStringSelection());
+	while (Store.CanSave() && confirm_action(c, _("Confirm delete"), message, agi::InteractionIcon::Warning)) {
+		try {
+			Store.RemoveCatalog();
+		}
+		catch (AssStyleStorage::Conflict const&) {
+			if (!confirm_action(c, _("Style storage conflict"), _("This storage changed on disk or could not be verified. Reload it before confirming deletion again?")) || !ReloadCatalog()) return;
+			continue;
+		}
+		catch (agi::Exception const& err) {
+			c->ShowError(err.GetMessage(), from_wx(_("Could not delete style storage")));
+			return;
+		}
 		CatalogList->Delete(CatalogList->GetSelection());
 		CatalogList->SetSelection(0);
 		OnChangeCatalog();
+		return;
 	}
 }
 
@@ -1269,9 +1331,7 @@ void DialogStyleManager::Transfer(std::vector<SourceRow> const& sources, bool st
 		return;
 	}
 	if (storage) {
-		while (!CommitStorage(pending)) {
-			if (!confirm_action(c, _("Style storage"), _("Retry saving these changes?"))) return;
-		}
+		if (!CommitStorage(pending)) return;
 		for (int i : changed) StorageList->SetSelection(i);
 		StorageList->SetFocus();
 		UpdateButtons();
@@ -1327,10 +1387,8 @@ void DialogStyleManager::ShowStorageEditor(int index, std::string const& new_nam
 	if (!Store.CanSave()) return;
 	auto font_model = BuildFontFamilyCatalogUiModel();
 	auto pending = Store;
-	// The editor keeps pointers into its working copy across successive Apply clicks.
 	DialogStyleEditor editor(this, index < 0 ? nullptr : pending[index], c, &pending, new_name, font_model, [&] {
-		auto snapshot = pending;
-		if (!CommitStorage(snapshot)) return false;
+		if (!CommitStorage(pending, &editor)) return false;
 		StorageList->SetSelection(new_name.empty() && index >= 0 ? index : static_cast<int>(Store.size() - 1));
 		UpdateButtons();
 		return true;

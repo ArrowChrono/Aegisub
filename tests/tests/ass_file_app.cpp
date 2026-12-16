@@ -17,10 +17,21 @@
 #include <libaegisub/make_unique.h>
 #include <libaegisub/path.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
+#ifdef _WIN32
+#include <Windows.h>
+#undef CreateDirectory
+#endif
+
 namespace {
+std::string CatalogBytes(agi::fs::path const& path) {
+	std::ifstream input(path, std::ios::binary);
+	return {std::istreambuf_iterator<char>(input), {}};
+}
+
 class ScopedCatalogRoot {
 	agi::Path path_tokens;
 	agi::Path *previous_path = nullptr;
@@ -49,15 +60,157 @@ void SaveCatalogStyle(
 	std::string const& style_name,
 	std::string const& font_name) {
 	AssStyleStorage storage;
-	storage.LoadCatalog(catalog_name);
+	auto path = AssStyleStorage::GetCatalogPath(catalog_name);
+	if (agi::fs::FileExists(path)) storage.Load(path);
 	storage.clear();
 	auto style = agi::make_unique<AssStyle>();
 	style->name = style_name;
 	style->font = font_name;
 	style->UpdateData();
 	storage.push_back(std::move(style));
-	storage.Save();
+	if (storage.CanSave()) storage.Save();
+	else storage.SaveNew(path);
 }
+}
+
+TEST(ass_file_app, catalog_rejects_stale_copy_even_for_same_length_change) {
+	ScopedCatalogRoot root;
+	SaveCatalogStyle("Shared", "Default", "First");
+	auto path = AssStyleStorage::GetCatalogPath("Shared");
+	auto initial = CatalogBytes(path);
+	AssStyleStorage first, second;
+	first.Load(path);
+	second.Load(path);
+	auto pending = second;
+	first[0]->font = "Later";
+	first[0]->UpdateData();
+	first.Save();
+	auto saved = CatalogBytes(path);
+	ASSERT_EQ(initial.size(), saved.size());
+	ASSERT_NE(initial, saved);
+	pending.clear();
+	EXPECT_THROW(pending.Save(), agi::fs::FileSystemError);
+	EXPECT_EQ(saved, CatalogBytes(path));
+	std::filesystem::remove(path);
+	EXPECT_THROW(first.Save(), agi::fs::FileSystemError);
+	first.clear();
+	EXPECT_THROW(first.Save(), agi::fs::FileSystemError);
+	EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST(ass_file_app, catalog_creation_refuses_newly_occupied_path) {
+	ScopedCatalogRoot root;
+	auto path = root.root / "New.sty";
+	AssStyleStorage pending;
+	EXPECT_THROW(pending.Load(path), agi::fs::FileNotFound);
+	std::ofstream(path, std::ios::binary) << "external";
+	EXPECT_THROW(pending.SaveNew(path), agi::fs::FileSystemError);
+	EXPECT_EQ("external", CatalogBytes(path));
+}
+
+TEST(ass_file_app, unchanged_catalog_preserves_bytes_and_timestamp) {
+	ScopedCatalogRoot root;
+	auto path = root.root / "Original.sty";
+	auto row = AssStyle().GetEntryData();
+	auto mixed = row;
+	mixed.append("\r\n\n").append(row).append("\n");
+	for (auto const& bytes : std::vector<std::string>{"", "\xEF\xBB\xBF", row, mixed}) {
+		SCOPED_TRACE(bytes.size());
+		std::ofstream(path, std::ios::binary) << bytes;
+		std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+		auto stamp = std::filesystem::last_write_time(path);
+		AssStyleStorage storage;
+		storage.Load(path);
+		ASSERT_TRUE(storage.CanSave());
+		auto pending = storage;
+		pending.Save();
+		pending.Save();
+		EXPECT_EQ(stamp, std::filesystem::last_write_time(path));
+		EXPECT_EQ(bytes, CatalogBytes(path));
+	}
+}
+
+TEST(ass_file_app, catalog_preserves_last_publish_and_retries_failed_edit) {
+	ScopedCatalogRoot root;
+	SaveCatalogStyle("Retry", "Default", "Original");
+	auto path = AssStyleStorage::GetCatalogPath("Retry");
+	AssStyleStorage storage;
+	storage.Load(path);
+	storage[0]->font = "Applied";
+	storage[0]->UpdateData();
+	storage.Save();
+	auto first = CatalogBytes(path);
+	ASSERT_NE(std::string::npos, first.find(",Applied,"));
+#ifdef _WIN32
+	EXPECT_THROW(storage.Load("data/file_access_denied"), agi::fs::ReadDenied);
+	ASSERT_EQ(1u, storage.size());
+	EXPECT_EQ("Applied", storage[0]->font);
+#endif
+	storage[0]->font = "Retried";
+	storage[0]->UpdateData();
+#ifdef _WIN32
+	{
+		auto lock = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		ASSERT_NE(INVALID_HANDLE_VALUE, lock);
+		auto release = agi::make_scope_exit([&] { CloseHandle(lock); });
+		EXPECT_THROW(storage.Load(path), agi::Exception);
+		EXPECT_THROW(storage.Save(), agi::Exception);
+	}
+	EXPECT_EQ(first, CatalogBytes(path));
+#endif
+	std::ofstream(path, std::ios::binary) << "different";
+	EXPECT_THROW(storage.Save(), agi::fs::FileSystemError);
+	EXPECT_EQ("different", CatalogBytes(path));
+	std::ofstream(path, std::ios::binary) << first;
+	storage.Save();
+	storage.Load(path);
+	ASSERT_EQ(1u, storage.size());
+	EXPECT_EQ("Retried", storage[0]->font);
+	for (auto const& entry : std::filesystem::directory_iterator(path.parent_path()))
+		EXPECT_EQ(path, entry.path());
+}
+
+TEST(ass_file_app, catalog_delete_checks_disk_and_save_as_rebinds_edits) {
+	ScopedCatalogRoot root;
+	auto original = root.root / "Empty.sty";
+	auto copy = root.root / "Copy.sty";
+	AssStyleStorage storage;
+	storage.SaveNew(original);
+	EXPECT_EQ("\xEF\xBB\xBF", CatalogBytes(original));
+	std::ofstream(original, std::ios::binary).close();
+	EXPECT_THROW(storage.RemoveCatalog(), AssStyleStorage::Conflict);
+	EXPECT_TRUE(std::filesystem::exists(original));
+	storage.push_back(std::make_unique<AssStyle>());
+	storage.SaveNew(copy);
+	storage[0]->font = "Second";
+	storage[0]->UpdateData();
+	storage.Save();
+	EXPECT_NE(std::string::npos, CatalogBytes(copy).find(",Second,"));
+	EXPECT_EQ("", CatalogBytes(original));
+	storage.RemoveCatalog();
+	EXPECT_FALSE(std::filesystem::exists(copy));
+	EXPECT_TRUE(std::filesystem::exists(original));
+}
+
+TEST(ass_file_app, mixed_catalog_recovers_only_valid_rows_in_order) {
+	ScopedCatalogRoot root;
+	auto path = root.root / "Mixed.sty";
+	auto copy = root.root / "Recovered.sty";
+	auto first = AssStyle().GetEntryData();
+	auto last = AssStyle();
+	last.name = "Last";
+	last.UpdateData();
+	auto bytes = first + "\r\n; note\nUnknown:" + first.substr(6) + "\nStyle: broken\n" + last.GetEntryData();
+	std::ofstream(path, std::ios::binary) << bytes;
+	AssStyleStorage source, dest;
+	source.Load(path);
+	ASSERT_TRUE(source.IsPartial());
+	EXPECT_THROW(source.RemoveCatalog(), agi::fs::WriteDenied);
+	for (auto const& row : source) dest.push_back(std::make_unique<AssStyle>(*row));
+	dest.SaveNew(copy);
+	dest.Load(copy);
+	EXPECT_EQ((std::vector<std::string>{"Default", "Last"}), dest.GetNames());
+	EXPECT_EQ(bytes, CatalogBytes(path));
 }
 
 TEST(ass_file_app, partial_catalog_can_be_read_but_not_overwritten) {
@@ -78,15 +231,14 @@ TEST(ass_file_app, failed_catalog_publish_reports_error_and_removes_staging_file
 	ScopedCatalogRoot catalog_root;
 	auto path = catalog_root.root / "Blocked.sty";
 	AssStyleStorage storage;
-	storage.Load(path);
 	storage.push_back(agi::make_unique<AssStyle>());
 	std::filesystem::create_directory(path);
-	EXPECT_THROW(storage.Save(), agi::fs::FileSystemError);
+	EXPECT_THROW(storage.SaveNew(path), agi::fs::FileSystemError);
 	EXPECT_TRUE(std::filesystem::is_directory(path));
 	for (auto const& entry : std::filesystem::directory_iterator(catalog_root.root))
 		EXPECT_EQ(path, entry.path());
 	std::filesystem::remove(path);
-	storage.Save();
+	storage.SaveNew(path);
 	storage.Load(path);
 	EXPECT_EQ(1u, storage.size());
 }

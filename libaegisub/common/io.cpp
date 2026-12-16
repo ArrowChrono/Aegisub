@@ -136,7 +136,7 @@ Save::Save(fs::path const& file, bool binary)
 	}
 }
 
-void Save::Close() {
+void Save::Close(std::function<void()> const& before_replace) {
 	if (!fp) return;
 	fp->flush();
 	if (!fp->good()) {
@@ -150,6 +150,7 @@ void Save::Close() {
 	if (close_failed)
 		throw fs::WriteDenied(tmp_name);
 	for (int i = 0; i < 10; ++i) {
+		if (before_replace) before_replace();
 		try {
 			fs::Rename(tmp_name, file_name);
 			return;

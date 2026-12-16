@@ -98,7 +98,8 @@ public:
 	Save(fs::path const& file, bool binary = false);
 	~Save();
 	std::ostream& Get() { return *fp; }
-	void Close();
+	/// A throwing check stops publication before any rename attempt, including retries.
+	void Close(std::function<void()> const& before_replace = {});
 	/// Discard an unfinished save without replacing the destination. Idempotent.
 	void Cancel() noexcept;
 };

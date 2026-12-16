@@ -159,6 +159,21 @@ TEST(lagi_io, save_cancel_during_unwind_does_not_create_destination) {
 	EXPECT_TRUE(std::filesystem::is_empty(directory.path));
 }
 
+TEST(lagi_io, save_rechecks_destination_before_retrying_rename) {
+	SaveTestDirectory directory;
+	auto target = directory.path / "occupied";
+	std::filesystem::create_directory(target);
+	agi::io::Save save(target, true);
+	auto cancel = agi::make_scope_exit([&] { save.Cancel(); });
+	save.Get() << "pending";
+	int checks = 0;
+	EXPECT_THROW(save.Close([&] {
+		if (++checks == 2) throw agi::fs::ReadDenied(target);
+	}), agi::fs::ReadDenied);
+	EXPECT_EQ(2, checks);
+	EXPECT_TRUE(std::filesystem::is_directory(target));
+}
+
 TEST(lagi_io, save_cancel_after_commit_preserves_committed_output) {
 	SaveTestDirectory directory;
 	auto const target = directory.path / "target.txt";

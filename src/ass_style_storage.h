@@ -32,7 +32,9 @@
 /// @ingroup style_editor
 ///
 
-#include <libaegisub/fs_fwd.h>
+#pragma once
+
+#include <libaegisub/fs.h>
 
 #include <filesystem>
 #include <memory>
@@ -44,10 +46,18 @@ class AssStyle;
 
 class AssStyleStorage {
 	agi::fs::path file;
+	// The original may contain blank lines, different line endings or no BOM.
+	std::string original;
+	std::string published;
+	[[nodiscard]] std::string Serialize() const;
+	void CheckUnchanged() const;
+
 	bool partial = false;
 	std::vector<std::unique_ptr<AssStyle>> style;
 
 public:
+	DEFINE_EXCEPTION(Conflict, agi::fs::FileSystemError);
+
 	AssStyleStorage() = default;
 	AssStyleStorage(AssStyleStorage const& other);
 	AssStyleStorage(AssStyleStorage&&) noexcept = default;
@@ -79,15 +89,17 @@ public:
 	/// @return Style or nullptr if the requested style is not found
 	AssStyle *GetStyle(std::string const& name);
 
-	/// Save stored styles to a file
-	void Save() const;
+	/// Create a new catalog exclusively and bind subsequent edits to it.
+	void SaveNew(agi::fs::path filename);
+	/// Update or delete the last loaded/published catalog only if it is still current.
+	void Save();
+	void RemoveCatalog();
 
-	/// Load stored styles from a file
-	/// @param filename Catalog filename. Does not have to exist.
+	/// Open an existing catalog. A failed read leaves the current catalog intact.
 	void Load(agi::fs::path const& filename);
 
 	/// Load stored styles from a file in the default location
-	/// @param catalogname Basename for the catalog file. Does not have to exist.
+	/// @param catalogname Basename of an existing catalog file.
 	void LoadCatalog(std::string const& catalogname);
 
 	/// Make a list of all existing style catalogs in the default location

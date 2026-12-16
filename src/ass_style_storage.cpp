@@ -40,12 +40,15 @@
 #include "options.h"
 
 #include <algorithm>
+#include <sstream>
+#include <utility>
 
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_iterator.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/path.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
 AssStyleStorage::~AssStyleStorage() { }
@@ -53,61 +56,111 @@ void AssStyleStorage::clear() { style.clear(); }
 void AssStyleStorage::push_back(std::unique_ptr<AssStyle> new_style) { style.emplace_back(std::move(new_style)); }
 
 AssStyleStorage::AssStyleStorage(AssStyleStorage const& other)
-: file(other.file), partial(other.partial) {
+: file(other.file), original(other.original), published(other.published), partial(other.partial) {
 	style.reserve(other.size());
 	for (auto const& item : other)
 		push_back(std::make_unique<AssStyle>(*item));
 }
 
-void AssStyleStorage::Save() const {
-	if (!CanSave()) throw agi::fs::WriteDenied(file);
+namespace {
+std::string read_catalog(agi::fs::path const& path) {
+	auto length = agi::fs::Size(path);
+	if (!std::in_range<std::streamsize>(length) || length > std::string{}.max_size())
+		throw agi::fs::ReadDenied(path);
+	auto in = agi::io::Open(path, true);
+	std::string bytes(static_cast<size_t>(length), '\0');
+	if (!in->read(bytes.data(), static_cast<std::streamsize>(length)) || in->peek() != std::char_traits<char>::eof() || in->bad())
+		throw agi::fs::ReadDenied(path);
+	return bytes;
+}
+}
 
-	agi::fs::CreateDirectory(file.parent_path());
-	agi::io::Save out(file);
+std::string AssStyleStorage::Serialize() const {
+	std::string bytes = "\xEF\xBB\xBF";
+	for (auto const& row : style) {
+		bytes += row->GetEntryData();
+#ifdef _WIN32
+		bytes += '\r';
+#endif
+		bytes += '\n';
+	}
+	return bytes;
+}
+
+void AssStyleStorage::CheckUnchanged() const {
 	try {
-		out.Get() << "\xEF\xBB\xBF";
-		for (auto const& cur : style)
-			out.Get() << cur->GetEntryData() << '\n';
-		out.Close();
+		if (read_catalog(file) == original) return;
 	}
-	catch (...) {
-		out.Cancel();
-		throw;
+	catch (agi::Exception const& err) {
+		throw Conflict(err.GetMessage());
 	}
+	throw Conflict(agi::fs::PathToString(file));
+}
+
+void AssStyleStorage::SaveNew(agi::fs::path filename) {
+	if (partial || filename.empty()) throw agi::fs::WriteDenied(filename);
+	auto bytes = Serialize();
+	auto output = bytes;
+	agi::fs::CreateDirectory(filename.parent_path());
+	std::span<const char> remaining(bytes);
+	auto result = agi::io::PublishNew(filename, [&] { return std::exchange(remaining, {}); });
+	if (result.already_exists) throw Conflict(agi::fs::PathToString(filename));
+	if (result.error) throw agi::fs::WriteDenied(filename);
+	file = std::move(filename);
+	original = std::move(bytes);
+	published = std::move(output);
+}
+
+void AssStyleStorage::Save() {
+	if (!CanSave()) throw agi::fs::WriteDenied(file);
+	auto bytes = Serialize();
+	CheckUnchanged();
+	if (bytes == published) return;
+
+	auto output = bytes;
+	agi::io::Save out(file, true);
+	auto cancel = agi::make_scope_exit([&] { out.Cancel(); });
+	out.Get() << bytes;
+	// There is still a race between the last read and the filesystem operation.
+	out.Close([&] { CheckUnchanged(); });
+	cancel.release();
+	original = std::move(bytes);
+	published = std::move(output);
+}
+
+void AssStyleStorage::RemoveCatalog() {
+	if (!CanSave()) throw agi::fs::WriteDenied(file);
+	CheckUnchanged();
+	if (!agi::fs::Remove(file)) throw Conflict(agi::fs::PathToString(file));
+	*this = AssStyleStorage{};
 }
 
 void AssStyleStorage::Load(agi::fs::path const& filename) {
 	AssStyleStorage loaded;
 	loaded.file = filename;
-	try {
-		auto in = agi::io::Open(filename);
-		for (auto line : agi::line_iterator<std::string>(*in)) {
-			if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
-			if (line.empty()) continue;
-			if (!line.starts_with("Style:")) {
-				loaded.partial = true;
-				continue;
-			}
-			try {
-				loaded.push_back(std::make_unique<AssStyle>(line));
-			}
-			catch (SubtitleFormatParseError const&) {
-				loaded.partial = true;
-			}
+	loaded.original = read_catalog(filename);
+	std::istringstream in(loaded.original);
+	for (auto line : agi::line_iterator<std::string>(in)) {
+		if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+		if (line.empty()) continue;
+		if (!line.starts_with("Style:")) {
+			loaded.partial = true;
+			continue;
 		}
-		if (in->bad() || !in->eof()) throw agi::fs::ReadDenied(filename);
+		try {
+			loaded.push_back(std::make_unique<AssStyle>(line));
+		}
+		catch (SubtitleFormatParseError const&) {
+			loaded.partial = true;
+		}
 	}
-	catch (agi::fs::FileNotFound const&) {
-		// New catalogs start empty.
-	}
+	if (in.bad() || !in.eof()) throw agi::fs::ReadDenied(filename);
+	loaded.published = loaded.Serialize();
 	*this = std::move(loaded);
 }
 
 void AssStyleStorage::LoadCatalog(std::string const& catalogname) {
-	auto filename = GetCatalogPath(catalogname);
-	if (filename.empty())
-		return;
-	Load(filename);
+	Load(GetCatalogPath(catalogname));
 }
 
 void AssStyleStorage::Delete(int idx) {
