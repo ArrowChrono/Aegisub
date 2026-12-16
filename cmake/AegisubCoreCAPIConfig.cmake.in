@@ -68,10 +68,13 @@ foreach(_aegisub_core_c_api_target
 		Aegisub::luasocket
 		Aegisub::csri)
 	if(TARGET ${_aegisub_core_c_api_target})
+		# CMake tries only the listed configurations, in order. Keep the
+		# exact match first and never substitute Debug for an optimized build.
 		set_target_properties(${_aegisub_core_c_api_target} PROPERTIES
-			MAP_IMPORTED_CONFIG_DEBUG RelWithDebInfo
-			MAP_IMPORTED_CONFIG_RELEASE RelWithDebInfo
-			MAP_IMPORTED_CONFIG_MINSIZEREL RelWithDebInfo
+			MAP_IMPORTED_CONFIG_DEBUG "Debug;RelWithDebInfo;Release"
+			MAP_IMPORTED_CONFIG_RELEASE "Release;RelWithDebInfo"
+			MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release"
+			MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;RelWithDebInfo;Release"
 		)
 	endif()
 endforeach()
