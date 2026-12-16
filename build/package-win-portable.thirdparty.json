@@ -260,7 +260,8 @@
       "path": [
         {
           "source": "./*",
-          "target": "LuaLS/*"
+          "target": "runtimes/LuaLS/*",
+          "required": true
         }
       ]
     }

@@ -33,7 +33,7 @@ NativeAOT.txt and NativeAOT-third-party.txt cover the .NET runtime pack.
 skia.txt includes the DNG SDK, piex and Wuffs notices. Image codecs and
 Expat have separate files. LuaJIT, LuaSocket, Luabins and CSRI notices
 come from the corresponding source directories. LuaLS includes its own
-license files under the LuaLS directory.
+license files under runtimes/LuaLS in the package.
 
 libass.txt, FreeType.txt and HarfBuzz.txt come from the libass distribution.
 Its libpng notice matches libpng.txt. The application's zlib.txt and the

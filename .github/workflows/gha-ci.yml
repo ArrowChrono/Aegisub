@@ -200,6 +200,10 @@ jobs:
       run: |
         test -s Aegisub.exe
         test -s lua51.dll
+        test -s runtimes/LuaLS/bin/lua-language-server.exe
+        test -s runtimes/LuaLS/main.lua
+        test -d runtimes/LuaLS/script
+        test -d runtimes/LuaLS/meta
         test -s licenses/skia.txt
         test -s licenses/README.txt
         # The release job still builds the dynamic Runtime preset.
