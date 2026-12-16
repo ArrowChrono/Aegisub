@@ -6,18 +6,22 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/cajun/reader.h>
 
+#include <libaegisub/scope_exit.h>
 #ifdef _WIN32
-#include <boost/asio/read.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/asio/windows/overlapped_ptr.hpp>
-#include <boost/asio/windows/stream_handle.hpp>
-#include <boost/asio/write.hpp>
+#include <windows.h>
+#else
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
-#endif
+#include <utility>
 
 namespace {
 using namespace std::chrono_literals;
@@ -126,73 +130,120 @@ TEST(discord_presence, application_ids_reject_empty_zero_partial_and_overflow_va
 	EXPECT_EQ(123456789012345678ULL, discord_presence::ParseApplicationId("123456789012345678"));
 }
 
-#ifdef _WIN32
 namespace {
+#ifdef _WIN32
+auto ProcessId() { return GetCurrentProcessId(); }
+#else
+auto ProcessId() { return getpid(); }
+#endif
 
 class DiscordPipe {
-	boost::asio::io_context io;
-	boost::asio::windows::stream_handle pipe{io};
-	boost::asio::steady_timer timeout{io};
 	std::string endpoint;
+#ifdef _WIN32
+	HANDLE pipe = INVALID_HANDLE_VALUE;
 
-	template <typename Start>
-	void Run(Start start) {
-		io.restart();
-		bool expired = false;
-		boost::system::error_code result;
-		timeout.expires_after(8s);
-		timeout.async_wait([&](boost::system::error_code error) {
-			if (!error) {
-				expired = true;
-				pipe.cancel();
-			}
-		});
-		start([&](boost::system::error_code error, size_t) {
-			result = error;
-			timeout.cancel();
-		});
-		io.run();
-		if (expired)
-			throw std::runtime_error("Discord IPC test operation timed out");
-		if (result)
-			throw std::runtime_error("Discord IPC test operation failed: " + result.message());
+	template <class Start>
+	DWORD Run(Start start) {
+		OVERLAPPED operation{};
+		operation.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (!operation.hEvent) throw std::system_error(GetLastError(), std::system_category());
+		auto cleanup = agi::make_scope_exit([&] { CloseHandle(operation.hEvent); });
+		if (!start(&operation)) {
+			auto error = GetLastError();
+			if (error == ERROR_PIPE_CONNECTED) return 0;
+			if (error != ERROR_IO_PENDING) throw std::system_error(error, std::system_category());
+		}
+		DWORD count = 0;
+		if (!GetOverlappedResultEx(pipe, &operation, &count, 8000, FALSE)) {
+			auto error = GetLastError();
+			CancelIoEx(pipe, &operation);
+			GetOverlappedResult(pipe, &operation, &count, TRUE);
+			throw std::system_error(error, std::system_category(), "Discord pipe operation");
+		}
+		return count;
 	}
-
+#else
+	int listener = -1, pipe = -1;
+	static void Wait(int fd, short events) {
+		pollfd p{fd, events, 0};
+		auto result = poll(&p, 1, 8000);
+		if (result < 0) throw std::system_error(errno, std::generic_category());
+		if (!result) throw std::runtime_error("Discord socket timed out");
+	}
+#endif
 	void ReadBytes(void *bytes, size_t size) {
-		Run([&](auto done) { boost::asio::async_read(pipe, boost::asio::buffer(bytes, size), std::move(done)); });
+		auto *data = static_cast<char *>(bytes);
+		while (size) {
+#ifdef _WIN32
+			auto n = Run([&](OVERLAPPED *op) { return ReadFile(pipe, data, static_cast<DWORD>(size), nullptr, op); });
+#else
+			Wait(pipe, POLLIN);
+			auto n = recv(pipe, data, size, 0);
+			if (n < 0) throw std::system_error(errno, std::generic_category());
+#endif
+			if (!n) throw std::runtime_error("Discord client disconnected");
+			data += n;
+			size -= n;
+		}
 	}
 
 	public:
 	DiscordPipe() {
 		static std::atomic<unsigned> next{0};
-		endpoint = R"(\\.\pipe\aegisub-discord-test-)" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++next);
+		endpoint = "aegisub-discord-test-" + std::to_string(ProcessId()) + "-" + std::to_string(++next);
+#ifndef _WIN32
+		endpoint = agi::fs::PathToString(agi::fs::UniquePath(std::filesystem::temp_directory_path() / (endpoint + "-%%%%%%%%")));
+#endif
 		Open();
 	}
-
+	~DiscordPipe() { Close(); }
+	DiscordPipe(DiscordPipe const&) = delete;
+	DiscordPipe& operator=(DiscordPipe const&) = delete;
 	[[nodiscard]] std::string const& Endpoint() const { return endpoint; }
 
 	void Open() {
-		auto handle = CreateNamedPipeA(endpoint.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-									   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
-		if (handle == INVALID_HANDLE_VALUE)
-			throw std::runtime_error("Could not create isolated Discord test pipe");
-		pipe.assign(handle);
+#ifdef _WIN32
+		pipe = CreateNamedPipeA((R"(\\.\pipe\)" + endpoint).c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+								PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
+		if (pipe == INVALID_HANDLE_VALUE) throw std::system_error(GetLastError(), std::system_category());
+#else
+		sockaddr_un address{};
+		address.sun_family = AF_UNIX;
+		if (endpoint.size() >= sizeof(address.sun_path)) throw std::length_error("Discord socket path too long");
+		std::memcpy(address.sun_path, endpoint.c_str(), endpoint.size() + 1);
+		listener = socket(AF_UNIX, SOCK_STREAM, 0);
+		if (listener < 0) throw std::system_error(errno, std::generic_category());
+		if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0) {
+			auto error = errno;
+			close(std::exchange(listener, -1));
+			throw std::system_error(error, std::generic_category());
+		}
+		if (listen(listener, 1) < 0) {
+			auto error = errno;
+			Close();
+			throw std::system_error(error, std::generic_category());
+		}
+#endif
 	}
-
-	void Close() { pipe.close(); }
-
+	void Close() {
+#ifdef _WIN32
+		if (pipe != INVALID_HANDLE_VALUE) CloseHandle(std::exchange(pipe, INVALID_HANDLE_VALUE));
+#else
+		if (pipe >= 0) close(std::exchange(pipe, -1));
+		if (listener >= 0) {
+			close(std::exchange(listener, -1));
+			unlink(endpoint.c_str());
+		}
+#endif
+	}
 	void Accept() {
-		Run([&](auto done) {
-			boost::asio::windows::overlapped_ptr operation(io, std::move(done));
-			auto connected = ConnectNamedPipe(pipe.native_handle(), operation.get());
-			auto error = connected ? ERROR_SUCCESS : GetLastError();
-			if (error == ERROR_IO_PENDING)
-				operation.release();
-			else
-				operation.complete(boost::system::error_code(
-									   error == ERROR_PIPE_CONNECTED ? ERROR_SUCCESS : error, boost::system::system_category()),
-								   0);
-		});
+#ifdef _WIN32
+		Run([&](OVERLAPPED *op) { return ConnectNamedPipe(pipe, op); });
+#else
+		Wait(listener, POLLIN);
+		pipe = accept(listener, nullptr, nullptr);
+		if (pipe < 0) throw std::system_error(errno, std::generic_category());
+#endif
 	}
 
 	std::pair<uint32_t, std::string> ReadPacket() {
@@ -210,7 +261,17 @@ class DiscordPipe {
 	}
 
 	void Write(std::string_view bytes) {
-		Run([&](auto done) { boost::asio::async_write(pipe, boost::asio::buffer(bytes), std::move(done)); });
+		while (!bytes.empty()) {
+#ifdef _WIN32
+			auto n = Run([&](OVERLAPPED *op) { return WriteFile(pipe, bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, op); });
+#else
+			Wait(pipe, POLLOUT);
+			auto n = send(pipe, bytes.data(), bytes.size(), MSG_NOSIGNAL);
+			if (n < 0) throw std::system_error(errno, std::generic_category());
+#endif
+			if (!n) throw std::runtime_error("Discord client stopped reading");
+			bytes.remove_prefix(n);
+		}
 	}
 
 	void Reply(uint32_t opcode, std::string const& body) {
@@ -240,7 +301,7 @@ void ExpectActivity(DiscordPipe& server, discord_presence::Activity const& expec
 	auto const& command = static_cast<json::Object const&>(packet);
 	EXPECT_EQ("SET_ACTIVITY", static_cast<json::String const&>(command.at("cmd")));
 	auto const& args = static_cast<json::Object const&>(command.at("args"));
-	EXPECT_EQ(GetCurrentProcessId(), static_cast<json::Integer const&>(args.at("pid")));
+	EXPECT_EQ(ProcessId(), static_cast<json::Integer const&>(args.at("pid")));
 	auto const& activity = static_cast<json::Object const&>(args.at("activity"));
 	EXPECT_EQ(expected.name, static_cast<json::String const&>(activity.at("name")));
 	EXPECT_EQ(expected.details, static_cast<json::String const&>(activity.at("details")));
@@ -257,12 +318,12 @@ void ExpectActivity(DiscordPipe& server, discord_presence::Activity const& expec
 	}
 }
 
-void Handshake(DiscordPipe& server) {
+void Handshake(DiscordPipe& server, std::string const& id = "123456789012345678") {
 	server.Accept();
 	auto packet = ReadJson(server, 0);
 	auto const& handshake = static_cast<json::Object const&>(packet);
 	EXPECT_EQ(1, static_cast<json::Integer const&>(handshake.at("v")));
-	EXPECT_EQ("123456789012345678", static_cast<json::String const&>(handshake.at("client_id")));
+	EXPECT_EQ(id, static_cast<json::String const&>(handshake.at("client_id")));
 	server.Reply(1, R"({"cmd":"DISPATCH","evt":"READY","data":{}})");
 }
 
@@ -332,6 +393,47 @@ TEST(discord_presence, ipc_reconnects_with_the_latest_activity_and_original_sess
 	ExpectActivity(server, latest);
 }
 
+TEST(discord_presence, ipc_switches_application_and_clears_on_destruction) {
+	DiscordPipe server;
+	auto client = std::make_unique<discord_presence::Client>(server.Endpoint());
+	discord_presence::Activity activity{.name = "Editor", .details = "test.ass", .state = "0m", .started_at = 1000};
+	client->Update(42, activity);
+	Handshake(server, "42");
+	ExpectActivity(server, activity);
+	activity.details = "renamed.ass";
+	client->Update(43, activity);
+	auto expect_clear = [&] {
+		auto packet = ReadJson(server, 1);
+		auto const& args = static_cast<json::Object const&>(static_cast<json::Object const&>(packet).at("args"));
+		EXPECT_NO_THROW(static_cast<void>(static_cast<json::Null const&>(args.at("activity"))));
+	};
+	expect_clear();
+	server.Close();
+	server.Open();
+	Handshake(server, "43");
+	ExpectActivity(server, activity);
+	client.reset();
+	expect_clear();
+}
+
+TEST(discord_presence, ipc_reports_invalid_opcode_and_rejection) {
+	DiscordPipe server;
+	discord_presence::Client client(server.Endpoint());
+	discord_presence::Activity activity{.name = "Editor", .details = "test.ass", .state = "0m", .started_at = 1000};
+	client.Update(42, activity);
+	server.Accept();
+	ReadJson(server, 0);
+	server.Reply(5, "");
+	ASSERT_TRUE(WaitForStatus(client, "Invalid Discord response"));
+	server.Close();
+	server.Open();
+	client.Update(43, activity);
+	server.Accept();
+	ReadJson(server, 0);
+	server.Reply(1, R"({"evt":"ERROR"})");
+	EXPECT_TRUE(WaitForStatus(client, "Discord rejected the activity or Application ID"));
+}
+
 TEST(discord_presence, ipc_rejects_oversized_frames_and_stops_with_a_pending_read) {
 	DiscordPipe server;
 	auto client = std::make_unique<discord_presence::Client>(server.Endpoint());
@@ -353,4 +455,3 @@ TEST(discord_presence, ipc_rejects_oversized_frames_and_stops_with_a_pending_rea
 	client.reset();
 	EXPECT_LT(std::chrono::steady_clock::now() - started, 2s);
 }
-#endif

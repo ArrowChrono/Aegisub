@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aegisub.Runtime.Tests" />
+    <Compile Remove="DiscordClient.cs;DiscordExports.cs" Condition="'$(WithDiscordPresence)' == 'OFF'" />
   </ItemGroup>
   <Target Name="CopyWindowsRuntimeNotices" AfterTargets="Publish"
           Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishAot)' == 'true'">

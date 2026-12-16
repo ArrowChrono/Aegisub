@@ -1,8 +1,8 @@
 # Discord Rich Presence
 
-The optional C++ integration connects to the local Discord desktop client over
-IPC. It does not require the Discord Social SDK, .NET, a bot, an access token,
-or an OAuth login.
+The optional integration connects to the local Discord desktop client over IPC.
+It uses the bundled NativeAOT runtime. Users need no separate .NET installation,
+Discord Social SDK, bot, access token or OAuth login.
 
 ## Configuration
 
@@ -54,21 +54,26 @@ successful IPC update wins, and independent instances can overwrite one
 another's filename and session timer. The current implementation does not
 coordinate multiple processes.
 
-The client uses a background I/O thread, coalesces activity changes, reconnects
-when Discord becomes available, and resends the latest activity after reconnect.
-Disabling the feature or exiting clears the activity and closes the connection.
+The C++ session model passes display fields to an asynchronous .NET client.
+The client ignores duplicate updates, coalesces changes for one second and
+publishes the latest activity immediately after each successful handshake.
+Disabling the feature or exiting allows up to 200 ms to clear the activity
+before closing the connection.
 It is not started by headless commands or GUI automation hosts.
 
 ## Building
 
 `WITH_DISCORD_PRESENCE` defaults to `ON`. Set it to `OFF` to omit the module and
-its settings page. The implementation uses the existing Boost.Asio and JSON
-dependencies; it does not add a runtime SDK library.
+its settings page and the Discord export from `Aegisub.Runtime`. The GUI build
+uses the same .NET 11 SDK and [NativeAOT packaging](directory-watch-recovery.md)
+as directory monitoring. Only the GUI requests the private `aegisub_discord_get_api`
+entry point when publishing is enabled with a valid application ID.
 
 Windows uses named pipes. Unix platforms use local sockets in the runtime and
 temporary directories, including common Flatpak and Snap locations.
 
-The `discord_presence.*` C++ tests cover the state model. On Windows they also
-exercise an isolated named-pipe server to verify the real RPC handshake,
+Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for the ABI
+and update coalescing tests. The `discord_presence.*` C++ tests cover the state
+model and use isolated pipe or Unix socket servers to verify the RPC handshake,
 activity fields, reconnect, ping/pong, clearing, invalid frames, and bounded
 shutdown without a Discord account or desktop client.

@@ -7,6 +7,7 @@ static void Check(bool ok, [CallerArgumentExpression(nameof(ok))] string? condit
 }
 
 ZipTests.Run();
+await DiscordTests.Run();
 
 Check(FileSource.Classify(new InternalBufferOverflowException(), false, false) == Change.Overflow);
 Check(FileSource.Classify(new InternalBufferOverflowException(), true, false) == Change.Terminal);

@@ -39,16 +39,19 @@ if(AEGISUB_STATIC_RUNTIME)
     set(_publish_args -p:NativeLib=Static -p:IlcExportUnmanagedEntrypoints=true
         "-p:CustomAfterMicrosoftCommonTargets=${_targets}" "-p:AegisubHostLibraries=${_host_inputs}")
 endif()
+# Changing the feature in an existing build must also invalidate the published runtime.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/watch/discord.txt" CONTENT "${WITH_DISCORD_PRESENCE}")
+list(APPEND _watch_sources "${CMAKE_CURRENT_BINARY_DIR}/watch/discord.txt")
 add_custom_command(OUTPUT "${_publish}/${_library}" ${_host_inputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_publish}"
     COMMAND dotnet publish "${_project}" -r "${_rid}" -c "$<IF:$<CONFIG:Debug>,Debug,Release>"
-        ${_publish_args} -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
+        -p:WithDiscordPresence=$<IF:$<BOOL:${WITH_DISCORD_PRESENCE}>,ON,OFF> ${_publish_args} -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
     WORKING_DIRECTORY "${_project}" DEPENDS ${_watch_sources} "${PROJECT_SOURCE_DIR}/managed/global.json" VERBATIM)
 if(AEGISUB_STATIC_RUNTIME)
     add_custom_target(aegisub_watch_runtime DEPENDS "${_publish}/${_library}" "${_host_inputs}")
     # The watch driver can be compiled once in the object library shared by
     # the application and gtest-run. Select its ABI at the source boundary.
-    set_property(SOURCE src/file_watch/native_driver.cpp src/font_collector/zip_archive_writer.cpp
+    set_property(SOURCE src/file_watch/native_driver.cpp src/font_collector/zip_archive_writer.cpp src/discord_presence_client.cpp
         tests/tests/directory_watch.cpp APPEND PROPERTY COMPILE_DEFINITIONS AEGISUB_STATIC_RUNTIME)
     foreach(_host IN ITEMS Aegisub gtest-run font-collector-state-test)
         if(TARGET ${_host})
