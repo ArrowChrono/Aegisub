@@ -107,13 +107,11 @@ else
 fi
 
 git_version_str=${FORCE_GIT_VERSION:-$(git describe --exact-match 2> /dev/null)}
-installer_version='0.0.0'
 resource_version='0, 0, 0'
 if test x$git_version_str != x; then
   git_version_str="${git_version_str##v}"
   tagged_release=1
   if [ $(echo $git_version_str | grep '[0-9]\.[0-9]\.[0-9]') ]; then
-    installer_version=$git_version_str
     resource_version=$(echo $git_version_str | sed 's/\./, /g')
   fi
 else
@@ -132,7 +130,6 @@ new_version_h="\
 #define BUILD_GIT_BUILD_TIME_UTC \"${build_time_utc}\"
 #define BUILD_GIT_BUILD_TIME \"${build_time}\"
 #define TAGGED_RELEASE ${tagged_release}
-#define INSTALLER_VERSION \"${installer_version}\"
 #define RESOURCE_BASE_VERSION ${resource_version}"
 
 # may not exist yet for out of tree builds

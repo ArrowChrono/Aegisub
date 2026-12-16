@@ -214,6 +214,7 @@ jobs:
       working-directory: portable
       run: |
         test -s Aegisub.exe
+        test -s config.json
         test -s lua51.dll
         test -s runtimes/LuaLS/bin/lua-language-server.exe
         test -s runtimes/LuaLS/main.lua

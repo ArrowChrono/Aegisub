@@ -85,7 +85,6 @@ if (-not (Test-Path (Join-Path $repoRootResolved '.git'))) {
             "#define BUILD_GIT_BUILD_TIME_UTC `"$buildTimeUtc`"",
             "#define BUILD_GIT_BUILD_TIME `"$buildTime`"",
             '#define TAGGED_RELEASE 0',
-            '#define INSTALLER_VERSION "0.0.0"',
             '#define RESOURCE_BASE_VERSION 0, 0, 0'
         ) -join "`n"
         if (-not (Test-Path $headerPath) -or (Get-Content $headerPath -Raw) -ne ($content + "`n")) {
@@ -114,7 +113,6 @@ else {
 }
 
 $gitVersion = Get-GitText @('describe', '--exact-match')
-$installerVersion = '0.0.0'
 $resourceVersion = '0, 0, 0'
 $taggedRelease = 0
 
@@ -122,7 +120,6 @@ if ($gitVersion) {
     $gitVersion = $gitVersion.TrimStart('v')
     $taggedRelease = 1
     if ($gitVersion -match '^\d+\.\d+\.\d+$') {
-        $installerVersion = $gitVersion
         $resourceVersion = $gitVersion -replace '\.', ', '
     }
 }
@@ -144,7 +141,6 @@ $header = @(
     "#define BUILD_GIT_BUILD_TIME_UTC `"$buildTimeUtc`"",
     "#define BUILD_GIT_BUILD_TIME `"$buildTime`"",
     "#define TAGGED_RELEASE $taggedRelease",
-    "#define INSTALLER_VERSION `"$installerVersion`"",
     "#define RESOURCE_BASE_VERSION $resourceVersion"
 ) -join "`n"
 

@@ -85,8 +85,9 @@
       "sourceType": "repo",
       "path": [
         {
-          "source": "packages/win_installer/portable/config.json",
-          "target": "config.json"
+          "source": "packages/win_portable/config.json",
+          "target": "config.json",
+          "required": true
         },
         {
           "source": "vendor/luajit/COPYRIGHT", "target": "licenses/LuaJIT.txt", "required": true
