@@ -95,20 +95,14 @@ std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& 
 	using namespace boost::locale::boundary;
 	const ssegment_index haystack_characters(character, begin(haystack), end(haystack));
 	const ssegment_index folded_characters(character, begin(folded_hs), end(folded_hs));
-	const size_t haystack_char_count = static_cast<size_t>(std::distance(begin(haystack_characters), end(haystack_characters)));
-	const size_t folded_char_count = static_cast<size_t>(std::distance(begin(folded_characters), end(folded_characters)));
 
-	// As of Unicode 6.2, case folding can never reduce the number of
-	// characters, and can only reduce the number of bytes with UTF-8 when
-	// increasing the number of characters. As a result, iff the bytes and
-	// characters are unchanged, no folds changed the size of any characters
-	// and our indices are correct.
-	if (haystack.size() == folded_hs.size() && haystack_char_count == folded_char_count)
+	// Expansions and contractions can cancel out in the total byte count.
+	if (haystack.size() == folded_hs.size() && std::ranges::equal(
+		haystack_characters, folded_characters,
+		[](auto const& a, auto const& b) { return a.length() == b.length(); }))
 		return match;
 
 	const auto map_folded_to_raw = [&]() -> std::pair<size_t, size_t> {
-		size_t start = -1;
-
 		// Iterate over each pair of characters and refold each character which was
 		// changed by folding, so that we can find the corresponding positions in
 		// the unfolded string
@@ -123,14 +117,17 @@ std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& 
 		if (folded_pos > match.first)
 			return bad_match;
 
-		start = distance(begin(haystack), begin(*haystack_it));
+		auto const offset = [&]() -> size_t {
+			return haystack_it == end(haystack_characters) ? haystack.size() : haystack_it->begin() - haystack.begin();
+		};
+		auto const start = offset();
 
 		while (folded_pos < match.second)
 			folded_pos += advance_both(folded_it, haystack_it);
 		if (folded_pos > match.second)
 			return bad_match;
 
-		return {start, distance(begin(haystack), begin(*haystack_it))};
+		return {start, offset()};
 	};
 
 	auto ret = map_folded_to_raw();
