@@ -513,6 +513,8 @@ TEST_F(SpectrumRendererTest, waveform_paints_exact_ready_samples_without_rereadi
 TEST_F(SpectrumRendererTest, failed_session_bitmap_retries_on_a_later_paint_without_scrolling) {
 	PartiallyFailingAudioProvider source;
 	std::binary_semaphore ready{0};
+	std::atomic<int> callbacks{0};
+	std::atomic<uint64_t> delivered_serial{0};
 	AudioAnalysisSession session(source, 1);
 	AudioWaveformRenderer wave("Gray");
 	AudioRenderer renderer;
@@ -530,14 +532,34 @@ TEST_F(SpectrumRendererTest, failed_session_bitmap_retries_on_a_later_paint_with
 		}
 		return bitmap.ConvertToImage().GetRed(12, 10);
 	};
-	session.Submit({.first = 32, .count = 32, .pixel_ms = 1}, [&](auto, int, int) { ready.release(); });
-	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	auto const serial = session.Submit({.first = 32, .count = 32, .pixel_ms = 1}, [&](auto id, int first, int count) {
+		EXPECT_EQ(32, first);
+		EXPECT_EQ(32, count);
+		delivered_serial = id;
+		++callbacks;
+		ready.release();
+	});
+	auto progress = [&] {
+		auto const metrics = session.Snapshot();
+		testing::Message message;
+		message << "serial=" << serial << " dispatches=" << metrics.dispatches << " queued_us=" << metrics.queued_us
+			<< " waiting=" << metrics.waiting << " inflight_bytes=" << metrics.inflight_bytes
+			<< " failures=" << metrics.failures << " entries=" << metrics.entries << " callbacks=" << callbacks.load();
+		return message.GetString();
+	};
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2))) << progress();
+	RecordProperty("initial_analysis", progress());
+	EXPECT_EQ(serial, delivered_serial.load());
+	EXPECT_EQ(1, callbacks.load());
 	EXPECT_EQ(AudioAnalysisStatus::Failed, session.TryAcquire(32, 32, false).status);
 	EXPECT_EQ(0, paint());
 	EXPECT_EQ(2, source.reads[1]);
 	source.fail_middle = false;
 	EXPECT_EQ(0, paint());
-	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2))) << progress();
+	RecordProperty("retry_analysis", progress());
+	EXPECT_EQ(serial, delivered_serial.load());
+	EXPECT_EQ(2, callbacks.load());
 	EXPECT_TRUE(renderer.ConsumePending(32));
 	EXPECT_GT(paint(), 0);
 	EXPECT_EQ(3, source.reads[1]);
