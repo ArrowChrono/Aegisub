@@ -15,6 +15,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include <libaegisub/signal.h>
+#include "ass_style_resolution.h"
 
 #include <memory>
 #include <wx/dialog.h>
@@ -33,11 +34,16 @@ namespace aegisub { class SubtitleCommandSession; }
 
 class DialogStyling final : public wxDialog {
 	friend class GuiTestWxBoundary;
+	aegisub::ass_style_resolution::StyleResolutionGraph definitions;
 	bool row_borrows_ready = true;
 	agi::Context *c;
 	agi::signal::Connection active_line_connection;
+	agi::signal::Connection styles_connection;
+	void RefreshStyles(int type);
+	void UpdateStyleFeedback();
 	std::unique_ptr<aegisub::SubtitleCommandSession> command_session;
 
+	wxButton *style_issue;
 	wxButton *play_audio;
 	wxButton *play_video;
 	wxCheckBox *auto_seek;

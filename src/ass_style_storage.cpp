@@ -39,6 +39,8 @@
 #include "ass_style.h"
 #include "options.h"
 
+#include <algorithm>
+
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_iterator.h>
@@ -149,8 +151,11 @@ bool AssStyleStorage::CatalogExists(std::string const& catalogname) {
 }
 
 void AssStyleStorage::ReplaceIntoFile(AssFile &file) {
+	// Only replace the seed from LoadDefault, never an earlier catalog row.
+	if (file.Styles.size() == 1 && file.Styles.front().name == "Default"
+		&& std::ranges::any_of(style, [](auto const& item) { return item->name == "Default"; }))
+		delete &file.Styles.front();
 	for (auto const& s : style) {
-		delete file.GetStyle(s->name);
 		file.Styles.push_back(*new AssStyle(*s));
 	}
 }

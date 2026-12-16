@@ -28,6 +28,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "font_family_catalog.h"
+#include <libaegisub/signal.h>
 
 #include <cstdint>
 #include <functional>
@@ -70,6 +71,8 @@ class DialogStyleEditor final : public wxDialog {
 	/// asked if they want to change any existing lines should they rename
 	/// the style
 	bool is_new = false;
+	agi::signal::Connection document_connection;
+	unsigned revision = 0;
 
 	bool updating = false;
 
@@ -147,5 +150,5 @@ public:
 	DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model, std::function<bool()> commit_storage = {});
 	~DialogStyleEditor();
 
-	std::string GetStyleName() const;
+	[[nodiscard]] AssStyle *GetStyle() const { return is_new ? nullptr : style; }
 };

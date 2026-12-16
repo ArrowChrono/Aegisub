@@ -42,6 +42,7 @@
 #include <wx/timer.h>
 
 #include <libaegisub/signal.h>
+#include "ass_style_resolution.h"
 
 #include "subtitle_command_session.h"
 #include "subtitle_edit_box_color_click.h"
@@ -78,6 +79,7 @@ template<class Base> class Placeholder;
 /// Controls the text edit and all surrounding controls
 class SubsEditBox final : public wxPanel {
 	friend class GuiTestWxBoundary;
+	aegisub::ass_style_resolution::StyleResolutionGraph definitions;
 	bool row_borrows_ready = true;
 	bool document_lists_dirty = false;
 	enum TimeField {
@@ -106,6 +108,8 @@ class SubsEditBox final : public wxPanel {
 	wxCheckBox *comment_box;
 	SubsEditStyleComboBox *style_box;
 	wxButton *style_edit_button;
+	wxButton *style_issue;
+	void UpdateStyleFeedback();
 	Placeholder<wxComboBox> *actor_box;
 	TimeEdit *start_time;
 	TimeEdit *end_time;

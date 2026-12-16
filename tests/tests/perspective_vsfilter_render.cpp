@@ -23,9 +23,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #ifdef _WIN32
+#include "style_render_cases.h"
 #include "../../src/gdi_font_resolver.h"
 #include <libaegisub/charset_conv_win.h>
 #include <windows.h>
@@ -150,8 +152,7 @@ class Renderer {
 		render = library.ResolveSymbol<decltype(render)>("csri_render");
 	}
 
-	[[nodiscard]] Mask Render(std::string const& event, RenderSettings const& settings = {}) const {
-		auto const script = MakeScript(event, settings);
+	[[nodiscard]] std::vector<unsigned char> RenderScript(std::string const& script) const {
 		std::unique_ptr<csri_inst, decltype(close)> instance(
 			open(renderer, script.data(), script.size(), nullptr), close);
 		if (!instance)
@@ -165,6 +166,11 @@ class Renderer {
 		frame.planes[0] = frame_pixels.data();
 		frame.strides[0] = Width * 4;
 		render(instance.get(), &frame, 0.0);
+		return frame_pixels;
+	}
+
+	[[nodiscard]] Mask Render(std::string const& event, RenderSettings const& settings = {}) const {
+		auto const frame_pixels = RenderScript(MakeScript(event, settings));
 		Mask mask{std::vector<unsigned char>(Width * Height)};
 		for (std::size_t index = 0; index < mask.pixels.size(); ++index)
 			mask.pixels[index] = frame_pixels[index * 4];
@@ -346,6 +352,44 @@ bool GdiExtents(AssStyle *style, std::string const& text,
 													   external_leading = metrics.tmExternalLeading / 64.0;
 												   });
 	return probe.success && measured;
+}
+
+// Only dismiss xy-VSFilter's missing-style message on the isolated worker's
+// rendering thread. Unexpected dialogs remain subject to RunParent's timeout.
+LRESULT CALLBACK DismissStyleWarning(int code, WPARAM wparam, LPARAM lparam) {
+	if (code == HCBT_ACTIVATE) {
+		auto const dialog = reinterpret_cast<HWND>(wparam);
+		wchar_t text[256]{};
+		GetWindowTextW(dialog, text, 256);
+		if (std::wstring_view(text) == L"Warning" && GetDlgItem(dialog, IDCANCEL)) {
+			HWND child = nullptr;
+			while ((child = FindWindowExW(dialog, child, L"Static", nullptr))) {
+				GetWindowTextW(child, text, 256);
+				if (std::wstring_view(text).starts_with(L"Unknown style found:")) {
+					PostMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
+					break;
+				}
+			}
+		}
+	}
+	return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+TEST_F(perspective_vsfilter_render, style_identity_colors) {
+	if (RunParent())
+		return;
+	std::unique_ptr<std::remove_pointer_t<HHOOK>, decltype(&UnhookWindowsHookEx)> hook(
+		SetWindowsHookExW(WH_CBT, DismissStyleWarning, nullptr, GetCurrentThreadId()), UnhookWindowsHookEx);
+	ASSERT_NE(nullptr, hook.get());
+	for (auto const& sample : style_render::Cases) {
+		auto const script = style_render::Script(sample);
+		SCOPED_TRACE(script);
+		auto const pixels = renderer->RenderScript(script);
+		constexpr auto center = (Height / 2 * Width + Width / 2) * 4;
+		// BGR32 blending can round a fully covered channel down by one.
+		for (int channel = 0; channel < 3; ++channel)
+			EXPECT_NEAR((sample.vsfilter >> (16 - 8 * channel)) & 255, pixels[center + channel], 1) << channel;
+	}
 }
 
 TEST_F(perspective_vsfilter_render, fractional_drawing_bounds_match_truncated_pixels) {

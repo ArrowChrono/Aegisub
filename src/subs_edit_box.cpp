@@ -42,6 +42,7 @@
 #include "command/command.h"
 #include "compat.h"
 #include "dialog_style_editor.h"
+#include "dialogs.h"
 #include "flyweight_hash.h"
 #include "font_family_catalog_ui.h"
 #include "include/aegisub/context.h"
@@ -246,6 +247,10 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 		}
 	});
 	top_sizer->Add(style_edit_button, wxSizerFlags().Expand().Border(wxRIGHT));
+	style_issue = new wxButton(this, -1, _("Inspect style..."), wxDefaultPosition, FromDIP(wxSize(160, -1)));
+	style_issue->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowStyleManagerDialog(c); });
+	style_issue->Hide();
+	top_sizer->Add(style_issue, wxSizerFlags().Expand().Border(wxRIGHT));
 
 	actor_box = new Placeholder<wxComboBox>(this, _("Actor"), wxDefaultSize, wxCB_DROPDOWN | wxTE_PROCESS_ENTER, _("Actor name for this speech. This is only for reference, and is mainly useless."));
 	Bind(wxEVT_TEXT, &SubsEditBox::OnActorChange, this, actor_box->GetId());
@@ -935,16 +940,8 @@ void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
 
 	if (type == AssFile::COMMIT_NEW)
 		return;
-	if (line != nullptr && (active_style == nullptr || (type & AssFile::COMMIT_STYLES) != 0)) {
-		active_style = core.ass->GetStyle(line->Style);
-	}
-	if (type & AssFile::COMMIT_STYLES) {
-		if (line) {
-			auto const style_index = style_box->FindString(to_wx(line->Style));
-			if (style_box->GetSelection() != style_index)
-				style_box->Select(style_index);
-		}
-	}
+	if (type & AssFile::COMMIT_STYLES)
+		type |= AssFile::COMMIT_DIAG_META;
 
 	if (!(type ^ AssFile::COMMIT_ORDER) || !affects_current_line)
 		return;
@@ -1044,7 +1041,9 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 					"grid_select.editbox.meta.style.find",
 					style_box->GetCount(),
 					current_style_index);
-				style_index = style_box->FindString(to_wx(line->Style));
+				auto const& raw = line->Style.get();
+				auto choice = definitions.Choice(raw);
+				style_index = choice.empty() ? wxNOT_FOUND : style_box->FindString(to_wx(choice), true);
 				find_trace.SetDetails(style_box->GetCount(), style_index);
 			}
 			{
@@ -1061,7 +1060,7 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 			{
 				perf_trace::VideoUiDurationScope resolve_trace(
 					"grid_select.editbox.meta.style.resolve");
-				active_style = line ? core.ass->GetStyle(line->Style) : nullptr;
+				UpdateStyleFeedback();
 			}
 			{
 				perf_trace::VideoUiDurationScope button_trace(
@@ -1126,8 +1125,9 @@ void SubsEditBox::PopulateDocumentLists(bool include_dialogue_fields) {
 	wxEventBlocker blocker(this);
 	wxString const style = style_box->GetValue();
 	style_box->Clear();
-	style_box->Append(to_wx(c->GetCore().ass->GetStyles()));
-	style_box->Select(style_box->FindString(style));
+	definitions = aegisub::ass_style_resolution::BuildStyleDefinitions(*c->GetCore().ass);
+	style_box->Append(to_wx(definitions.Choices()));
+	style_box->Select(style_box->FindString(style, true));
 	if (include_dialogue_fields) {
 		PopulateList(effect_box, AssDialogue_Effect);
 		PopulateList(actor_box, AssDialogue_Actor);
@@ -1528,10 +1528,32 @@ void SubsEditBox::DoOnSplit(bool show_original) {
 		secondary_editor->SetValue(to_wx(c->GetCore().initialLineState->GetInitialText()));
 }
 
+void SubsEditBox::UpdateStyleFeedback() {
+	auto const& raw = line->Style.get();
+	active_style = definitions.Editable(raw);
+	if (active_style) style_box->SetToolTip(_("Style for this line"));
+	else {
+		auto description = to_wx(raw + " — " + DescribeTargets(definitions.Event(raw)));
+		style_box->SetToolTip(description);
+		style_issue->SetToolTip(description);
+		style_issue->SetName(description);
+		style_issue->SetLabelText(to_wx(raw) + wxS(" · ") + _("Inspect..."));
+	}
+	if (style_issue->Show(!active_style)) Layout();
+}
+
 void SubsEditBox::OnStyleChange(wxCommandEvent &evt) {
 	if (!row_borrows_ready) return;
-	SetSelectedRows(&AssDialogue::Style, new_value(style_box, evt), _("style change"), AssFile::COMMIT_DIAG_META);
-	active_style = c->GetCore().ass->GetStyle(line->Style);
+	auto choice = from_wx(new_value(style_box, evt));
+	if (!definitions.Matches(choice, choice)) return;
+	auto const& selection = c->GetCore().selectionController->GetSelectedSet();
+	auto needs_change = [&](AssDialogue *row) { return !definitions.Matches(row->Style.get(), choice); };
+	if (!std::ranges::any_of(selection, needs_change)) return;
+	SetSelectedRows([&](AssDialogue *row) {
+		if (needs_change(row)) row->Style = choice;
+	}, _("style change"), AssFile::COMMIT_DIAG_META);
+	UpdateStyleFeedback();
+	style_edit_button->Enable(active_style != nullptr);
 }
 
 void SubsEditBox::OnActorChange(wxCommandEvent &evt) {

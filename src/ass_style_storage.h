@@ -101,7 +101,7 @@ public:
 	/// @param catalogname Basename for the catalog file to check for.
 	static bool CatalogExists(std::string const& catalogname);
 
-	/// Insert all styles into a file, replacing existing styles with the same names
+	/// Append catalog rows in order, replacing only an exact built-in Default
 	/// @param file File to replace styles in
 	void ReplaceIntoFile(AssFile &file);
 };

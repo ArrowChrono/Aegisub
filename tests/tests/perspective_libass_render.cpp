@@ -11,6 +11,8 @@
 #include "../../src/perspective_quad_edit_state.h"
 #include "../../src/perspective_tag_solver.h"
 
+#include "style_render_cases.h"
+
 #include <gtest/gtest.h>
 
 #include <ass/ass.h>
@@ -53,6 +55,7 @@ struct RenderedMask {
     int width = 0;
     int height = 0;
     std::vector<unsigned char> alpha;
+    unsigned center_bgr = 0;
 
     unsigned char At(int x, int y) const {
         if (x < 0 || y < 0 || x >= width || y >= height)
@@ -145,6 +148,11 @@ RenderedMask Render(
                     continue;
                 auto const source_alpha = image->bitmap[
                     static_cast<std::ptrdiff_t>(y) * image->stride + x];
+                if (dst_x == RenderWidth / 2 && dst_y == RenderHeight / 2
+                    && source_alpha == 255 && (image->color & 0xff) == 0) {
+                    auto const rgba = image->color;
+                    result.center_bgr = (rgba >> 24) | ((rgba >> 8) & 0xff00) | ((rgba << 8) & 0xff0000);
+                }
                 auto& destination = result.alpha[
                     static_cast<std::size_t>(dst_y) * RenderWidth + dst_x];
                 destination = std::max(destination, source_alpha);
@@ -348,6 +356,19 @@ LibassSession StartLibass() {
     return result;
 }
 
+}
+
+TEST(perspective_libass_render, style_identity_colors) {
+    if (!libass::runtime::IsAvailable())
+        GTEST_SKIP() << libass::runtime::GetLoadError();
+    auto const session = StartLibass();
+    ASSERT_NE(nullptr, session.renderer);
+    for (auto const& sample : style_render::Cases) {
+        auto const script = style_render::Script(sample);
+        SCOPED_TRACE(script);
+        auto const mask = Render(session.library, session.renderer, script);
+        EXPECT_EQ(sample.libass, mask.center_bgr);
+    }
 }
 
 TEST(font_face_selection, scale_writer_preserves_the_libass_animation_target) {

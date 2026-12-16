@@ -35,7 +35,11 @@
 #include "dialog_style_editor.h"
 
 #include "ass_file.h"
+#include "ass_dialogue.h"
+#include <numeric>
+#include <libaegisub/scope_exit.h>
 #include "ass_style.h"
+#include "ass_compat.h"
 #include "ass_style_resolution.h"
 #include "ass_style_storage.h"
 #include "colour_button.h"
@@ -197,6 +201,13 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 	}
 
 	work = agi::make_unique<AssStyle>(*style);
+	if (!store) {
+		document_connection = c->GetCore().ass->AddCommitListener([this](int type, AssDialogue const *) {
+			++revision;
+			if (!is_new && (type == AssFile::COMMIT_NEW || (type & AssFile::COMMIT_STYLES)))
+				this->style = nullptr;
+		});
+	}
 
 	SetIcon(GETICON(style_toolbutton_16));
 
@@ -519,52 +530,88 @@ DialogStyleEditor::~DialogStyleEditor() {
 		delete style;
 }
 
-std::string DialogStyleEditor::GetStyleName() const {
-	return style->name;
-}
-
 void DialogStyleEditor::Apply(bool apply, bool close) {
 	if (apply) {
+		auto version = revision;
+		if (!style) {
+			notification_sink->ShowError(from_wx(_("Style changed")), from_wx(_("Reopen this definition to review the current script.")));
+			return;
+		}
 		std::string new_name = from_wx(StyleName->GetValue());
 		std::replace(new_name.begin(), new_name.end(), ',', ';');
 
 		// Check if style name is unique
-		AssStyle *existing = store ? store->GetStyle(new_name) : c->GetCore().ass->GetStyle(new_name);
-		if (existing && existing != style) {
+		bool collision = false;
+		if (is_new || new_name != style->name) {
+			if (store) collision = std::ranges::any_of(*store, [&](auto const& item) {
+				return item.get() != style && agi::util::strings::iequals(item->name, new_name);
+			});
+			else {
+				auto graph = aegisub::ass_style_resolution::BuildStyleDefinitions(*c->GetCore().ass);
+				auto target = graph.Event(new_name).xy;
+				collision = AssCompat::AnalyzeStyleName(new_name).has_default_case_mismatch
+					|| target.reason == aegisub::ass_style_resolution::Reason::Alias
+					|| target.reason == aegisub::ass_style_resolution::Reason::Unknown
+					|| std::ranges::any_of(graph.styles, [&](auto const& row) {
+						return row.style != style && (row.raw_name == new_name || AssCompat::StyleNamesMatch(row.raw_name, new_name));
+					});
+			}
+		}
+		if (collision || ((is_new || new_name != style->name) && AssCompat::StripStyleCompatibilityPrefix(new_name).empty())) {
 			notification_sink->ShowError(
 				from_wx(_("Style name conflict")),
 				from_wx(_("There is already a style with this name. Please choose another name.")));
 			return;
 		}
 
-		// Style name change
-		bool did_rename = false;
-		if (work->name != new_name) {
-			if (!store && !is_new) {
-				auto& file = *c->GetCore().ass;
-				if (aegisub::ass_style_resolution::UpdateStyleReferences(file, *style, nullptr)) {
-					// See if user wants to update style name through script
-					auto answer = interaction_sink->Request({
-						from_wx(_("Update script?")),
-						from_wx(_("Do you want to change all instances of this style in the script to this new name?")),
-						agi::InteractionButtons::YesNoCancel,
-						agi::InteractionIcon::Question
-					});
-
-					if (answer == agi::InteractionResult::Cancel) return;
-
-					if (answer == agi::InteractionResult::Yes) {
-						did_rename = aegisub::ass_style_resolution::UpdateStyleReferences(file, *style, &new_name);
-					}
-				}
-			}
-
-			work->name = new_name;
-		}
-
 		CommitFontFamilyChange();
 		ApplyLiveFontVariantProbe();
 		UpdateWorkStyle();
+		work->name = new_name;
+		work->UpdateData();
+		bool did_rename = false;
+		if (!store) {
+			namespace sr = aegisub::ass_style_resolution;
+			auto& file = *c->GetCore().ass;
+			auto before = sr::BuildStyleResolutionGraph(file);
+			auto current = std::ranges::find(before.styles, style, &sr::StyleRecord::style);
+			if (!is_new && current == before.styles.end()) return;
+			AssFile staged(file);
+			if (is_new) staged.Styles.push_back(*new AssStyle(*work));
+			auto& copy = is_new ? staged.Styles.back() : *std::next(staged.Styles.begin(), current->index);
+			if (!is_new && style->name != new_name && sr::UpdateStyleReferences(staged, copy, nullptr)) {
+				auto answer = interaction_sink->Request({
+					.title = from_wx(_("Update script?")),
+					.message = from_wx(_("Update references that both renderers resolve to this definition?")),
+					.buttons = agi::InteractionButtons::YesNoCancel,
+					.icon = agi::InteractionIcon::Question
+				});
+				if (answer == agi::InteractionResult::Cancel) return;
+				if (answer == agi::InteractionResult::Yes)
+					did_rename = sr::UpdateStyleReferences(staged, copy, &new_name);
+			}
+			copy = *work;
+			std::vector<int> origins(staged.Styles.size());
+			std::iota(origins.begin(), origins.end(), 0);
+			auto affected = sr::CompareReferences(before, sr::BuildStyleResolutionGraph(staged), origins);
+			wxString impact;
+			for (auto const& group : affected) {
+				if (group.before == group.after) continue;
+				impact += wxString::Format(_("%s - %d occurrences\n%s -> %s\n"), to_wx(group.raw), static_cast<int>(group.uses.size()),
+					to_wx(sr::DescribeTargets(group.before)), to_wx(sr::DescribeTargets(group.after)));
+			}
+			if (!impact.empty() && interaction_sink->Request({.title = from_wx(_("Change style targets?")), .message = from_wx(impact),
+				.buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes) return;
+			if (version != revision) return;
+			if (did_rename) {
+				auto row = file.Events.begin();
+				for (auto const& event : staged.Events) {
+					row->Style = event.Style;
+					row->Text = event.Text;
+					++row;
+				}
+			}
+		}
 		// The freshly probed state is now the committed user intent. A later
 		// family change must start from it rather than restoring an older pin.
 		font_family_selection_changed = false;
@@ -573,8 +620,8 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 		font_variant_base_bold = BoxBold->GetValue();
 		font_variant_base_italic = BoxItalic->GetValue();
 
-		*style = *work;
-		style->UpdateData();
+		bool changed = is_new || did_rename || style->GetEntryData() != work->GetEntryData();
+		if (changed) *style = *work;
 		if (is_new) {
 			if (store)
 				store->push_back(std::unique_ptr<AssStyle>(style));
@@ -585,8 +632,11 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 		if (store) {
 			if (!commit_storage()) return;
 		}
-		else
+		else if (changed) {
+			document_connection.Block();
+			auto restore = agi::make_scope_exit([&] { document_connection.Unblock(); });
 			c->GetCore().ass->Commit(from_wx(_("style change")), AssFile::COMMIT_STYLES | (did_rename ? AssFile::COMMIT_DIAG_FULL : 0));
+		}
 
 		// Update preview
 		if (!close) SubsPreview->SetStyle(*style);

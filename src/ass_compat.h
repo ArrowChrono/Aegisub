@@ -47,7 +47,8 @@ inline bool StyleNamesMatch(agi::util::strings::view defined_name, agi::util::st
 	auto defined = StripStyleCompatibilityPrefix(defined_name);
 	auto lookup = StripStyleCompatibilityPrefix(lookup_name);
 
-	if (agi::util::strings::iequals(lookup, "Default"))
+	if (defined.empty()) defined = "Default";
+	if (lookup.empty() || agi::util::strings::iequals(lookup, "Default"))
 		lookup = "Default";
 
 	return defined == lookup;

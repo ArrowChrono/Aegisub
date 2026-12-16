@@ -136,14 +136,14 @@ msgstr ""
 #: ../src/ass_style_resolution.cpp:344
 #, c-format
 msgid "Compatibility prefix: '%s' resolves as '%s'.\n"
-msgstr ""
+msgstr "兼容前缀使“%s”解析为“%s”。\n"
 
 #: ../src/ass_style_resolution.cpp:346
 #, c-format
 msgid ""
 "Default-like definition: Event Style lookup does not use this as 'Default'. "
 "Strict \\r%s may still use it.\n"
-msgstr ""
+msgstr "名称类似 Default，但事件样式查找不会将其视为 Default。严格匹配的 \\r%s 仍可使用它。\n"
 
 #: ../src/ass_style_resolution.cpp:349
 #, c-format
@@ -155,12 +155,12 @@ msgstr ""
 #: ../src/ass_style_resolution.cpp:355
 #, c-format
 msgid "Renderer winner for Event Style key '%s'.\n"
-msgstr ""
+msgstr "渲染器对事件样式名“%s”采用此定义。\n"
 
 #: ../src/ass_style_resolution.cpp:359
 msgid ""
 "The shadowed style has the same content as the winner and can be merged.\n"
-msgstr ""
+msgstr "被覆盖的样式与生效样式内容相同，可以合并。\n"
 
 #: ../src/ass_style_resolution.cpp:366
 msgid ""
@@ -11519,3 +11519,420 @@ msgstr "自动更新："
 
 #~ msgid "Avisynth memory limit"
 #~ msgstr "Avisynth 内存限额"
+
+msgid "Bold italic"
+msgstr "粗斜体"
+
+msgid "(empty name)"
+msgstr "（空名称）"
+
+msgid "References"
+msgstr "引用"
+
+msgid "Current style"
+msgstr "当前样式"
+
+msgid "After"
+msgstr "修改后"
+
+msgid "View original text"
+msgstr "查看原文"
+
+msgid "Page"
+msgstr "页码"
+
+msgid "Locate effective definition"
+msgstr "定位生效定义"
+
+msgid "Issues"
+msgstr "问题"
+
+msgid "Copy to clipboard"
+msgstr "复制到剪贴板"
+
+msgid "Paste"
+msgstr "粘贴"
+
+msgid "Import from script..."
+msgstr "从脚本导入…"
+
+msgid "Review conflicts"
+msgstr "审阅冲突"
+
+msgid "Issues only"
+msgstr "仅显示问题"
+
+#, c-format
+msgid "Shadowed by #%d"
+msgstr "被 #%d 覆盖"
+
+#, c-format
+msgid "Effective - overrides #%d"
+msgstr "生效，覆盖 #%d"
+
+msgid "Named resets only"
+msgstr "仅供样式重置使用"
+
+#, c-format
+msgid "Selectable as %s"
+msgstr "可选名称为 %s"
+
+msgid "Could not save style storage"
+msgstr "无法保存样式库"
+
+msgid "Could not load style storage"
+msgstr "无法加载样式库"
+
+msgid "Some lines could not be loaded. This storage is read-only to protect the original file."
+msgstr "部分行无法加载。为保护原文件，此样式库已设为只读。"
+
+msgid "Style storage"
+msgstr "样式库"
+
+msgid "Underline"
+msgstr "下划线"
+
+msgid "Strikeout"
+msgstr "删除线"
+
+msgid "Primary color"
+msgstr "主色"
+
+msgid "Secondary color"
+msgstr "次色"
+
+msgid "Outline color"
+msgstr "描边颜色"
+
+msgid "Shadow color"
+msgstr "阴影颜色"
+
+msgid "Scale X"
+msgstr "水平缩放"
+
+msgid "Scale Y"
+msgstr "垂直缩放"
+
+msgid "Spacing"
+msgstr "间距"
+
+msgid "Rotation"
+msgstr "旋转"
+
+msgid "Border style"
+msgstr "边框类型"
+
+msgid "Left margin"
+msgstr "左边距"
+
+msgid "Right margin"
+msgstr "右边距"
+
+msgid "Vertical margin"
+msgstr "垂直边距"
+
+msgid "Encoding"
+msgstr "编码"
+
+msgid "Copy to storage"
+msgstr "复制到样式库"
+
+msgid "Copy styles"
+msgstr "复制样式"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Property"
+msgstr "属性"
+
+msgid "Current"
+msgstr "当前"
+
+msgid "Add or rename"
+msgstr "新增或改名"
+
+msgid "Skip"
+msgstr "跳过"
+
+#, c-format
+msgid "Replace #%d"
+msgstr "替换 #%d"
+
+msgid "Active"
+msgstr "生效"
+
+msgid "No matching name"
+msgstr "无同名样式"
+
+msgid "Destination name"
+msgstr "目标名称"
+
+msgid "The script changed. Review the updated definitions again."
+msgstr "脚本已更改，请重新审阅最新定义。"
+
+msgid "Destination already selected"
+msgstr "此目标已被选用"
+
+msgid "Enter a unique name"
+msgstr "输入唯一名称"
+
+#, c-format
+msgid "Name conflicts with #%d"
+msgstr "名称与 #%d 冲突"
+
+msgid "Identical style - skipped"
+msgstr "样式完全相同，已跳过"
+
+#, c-format
+msgid "Add as #%d"
+msgstr "新增为 #%d"
+
+#, c-format
+msgid "Add %d  |  Replace %d  |  Skip %d"
+msgstr "新增 %d · 替换 %d · 跳过 %d"
+
+msgid "Resolve the marked name conflicts before copying"
+msgstr "请先处理表中标出的名称冲突"
+
+msgid "Retry saving these changes?"
+msgstr "重试保存这些修改？"
+
+msgid "Clipboard"
+msgstr "剪贴板"
+
+#, c-format
+msgid "Delete %d definition"
+msgid_plural "Delete %d definitions"
+msgstr[0] "删除 %d 个定义"
+
+msgid "Import"
+msgstr "导入"
+
+#, c-format
+msgid "%s %s - %d lines - %d occurrences"
+msgstr "%s %s - %d 行，共 %d 处"
+
+msgid "Event"
+msgstr "字幕"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid " - Comment"
+msgstr " - 注释"
+
+msgid "Style references"
+msgstr "样式引用"
+
+msgid "Selected definitions and active styles"
+msgstr "选中的定义与生效样式"
+
+msgid "Font and size"
+msgstr "字体与字号"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Subtitle style"
+msgstr "字幕可选名称"
+
+msgid "No references"
+msgstr "没有引用"
+
+msgid "Select a reference to see its subtitle lines"
+msgstr "选择引用，查看对应字幕行"
+
+msgid "Same as libass"
+msgstr "同左"
+
+msgid "Go to line"
+msgstr "转到行"
+
+#, c-format
+msgid "Line %d"
+msgstr "第 %d 行"
+
+msgid "Move styles"
+msgstr "移动样式"
+
+msgid "Changing the order changes which styles are used"
+msgstr "调整顺序会改变字幕实际使用的样式"
+
+msgid "Position"
+msgstr "当前位置"
+
+msgid "Previous"
+msgstr "上一组"
+
+msgid "Next"
+msgstr "下一组"
+
+msgid "Original name"
+msgstr "原始名称"
+
+msgid "Which styles should these references use?"
+msgstr "这些引用应使用哪个样式？"
+
+msgid "Skip this group"
+msgstr "跳过本组"
+
+msgid "Rename distinct styles and merge identical copies"
+msgstr "分别命名，合并完全相同的样式"
+
+msgid "Give each style a unique name in the original order"
+msgstr "保留原有顺序，为每个样式设置唯一名称"
+
+#, c-format
+msgid "Use #%d for %s and keep all definitions"
+msgstr "使用 #%d 作为 %s，保留所有定义"
+
+msgid "Shadowed"
+msgstr "被覆盖"
+
+msgid "No reference targets will change"
+msgstr "删除不会改变现有引用"
+
+msgid "Deleting these styles changes existing references"
+msgstr "删除后，下列引用实际使用的样式会改变"
+
+msgid "Unresolved reference"
+msgstr "引用无法确定"
+
+msgid "Multiple definitions share this name"
+msgstr "多个样式共用此名称"
+
+msgid "Compatibility name"
+msgstr "兼容名称"
+
+msgid "Merge"
+msgstr "合并"
+
+msgid "Choose a repair or leave this group unchanged"
+msgstr "选择处理方式，跳过则保留原样"
+
+msgid "Selected groups"
+msgstr "已选问题组"
+
+#, c-format
+msgid "Apply %d group"
+msgid_plural "Apply %d groups"
+msgstr[0] "应用已选 %d 组"
+
+#, c-format
+msgid "%d lines - %d occurrences - %d comments"
+msgstr "%d 行，共 %d 处，另有 %d 处注释引用"
+
+msgid "Unresolved style issues remain.\n"
+msgstr "仍有未解决的样式问题。\n"
+
+msgid "Choose a target or keep the original reference"
+msgstr "请处理引用"
+
+msgid "Unknown reset syntax. The original text will be retained."
+msgstr "重置语法未知，将保留原文。"
+
+msgid "Keep the original reference"
+msgstr "保留原文，接受样式变化"
+
+msgid "Create missing style"
+msgstr "补建缺失样式"
+
+msgid "Choose how to handle this reference"
+msgstr "请选择处理方式…"
+
+msgid "Resolved - Show all"
+msgstr "已解决，显示全部"
+
+#, c-format
+msgid "Events %d"
+msgstr "字幕 %d"
+
+#, c-format
+msgid "Resets %d"
+msgstr "重置 %d"
+
+#, c-format
+msgid "Comments %d"
+msgstr "注释 %d"
+
+msgid "Unused"
+msgstr "未使用"
+
+#, c-format
+msgid "%d selected"
+msgstr "已选 %d 项"
+
+#, c-format
+msgid " - %d affected definitions"
+msgstr "，涉及 %d 个定义"
+
+msgid " - Show all to reorder"
+msgstr "，显示全部后可排序"
+
+msgid " - Move requires adjacent rows in the full list"
+msgstr "，仅可移动完整列表中的相邻行"
+
+#, c-format
+msgid "%d definitions"
+msgstr "%d 个定义"
+
+msgid " - Read-only"
+msgstr "，只读"
+
+msgid "Built-in default"
+msgstr "内置默认样式"
+
+#, c-format
+msgid "New %d"
+msgstr "新增 %d"
+
+#, c-format
+msgid "%s (generated alias)"
+msgstr "%s（生成的别名）"
+
+#, c-format
+msgid "%s (Default fallback)"
+msgstr "%s（回退到 Default）"
+
+#, c-format
+msgid "%s (event fallback)"
+msgstr "%s（回退到事件样式）"
+
+#, c-format
+msgid "%s (event style)"
+msgstr "%s（事件样式）"
+
+#, c-format
+msgid "Shadowed by later style '%s' for event name '%s'.\n"
+msgstr "被后面的样式“%s”覆盖，对应的事件名称为“%s”。\n"
+
+msgid "Style changed"
+msgstr "样式已更改"
+
+msgid "Reopen this definition to review the current script."
+msgstr "请重新打开此定义，审阅当前脚本。"
+
+msgid "Update references that both renderers resolve to this definition?"
+msgstr "更新两个渲染器均解析到此定义的引用？"
+
+#, c-format
+msgid ""
+"%s - %d occurrences\n"
+"%s -> %s\n"
+msgstr "%s - 共 %d 处\n%s → %s\n"
+
+msgid "Change style targets?"
+msgstr "更改样式引用目标？"
+
+msgid "Inspect style..."
+msgstr "查看样式…"
+
+msgid "Inspect..."
+msgstr "查看…"
+
+msgid "No changes selected"
+msgstr "尚未选择要应用的修改"
+
+msgid "Style properties changed"
+msgstr "样式属性已更改"

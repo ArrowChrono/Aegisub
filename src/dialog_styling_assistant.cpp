@@ -27,6 +27,7 @@
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "dialogs.h"
 #include "command/command.h"
 #include "compat.h"
 #include "help_button.h"
@@ -59,6 +60,7 @@ DialogStyling::DialogStyling(agi::Context *context)
 : wxDialog(context->GetUI().parent, -1, _("Styling Assistant"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMINIMIZE_BOX)
 , c(context)
 , active_line_connection(context->GetCore().selectionController->AddActiveLineListener(&DialogStyling::OnActiveLineChanged, this))
+, styles_connection(context->GetCore().ass->AddCommitListener(&DialogStyling::RefreshStyles, this))
 , command_session(agi::make_unique<aegisub::SubtitleCommandSession>(context->GetCore().ass.get()))
 {
 	SetIcon(GETICON(styling_toolbutton_16));
@@ -75,7 +77,7 @@ DialogStyling::DialogStyling(agi::Context *context)
 
 	{
 		wxSizer *styles_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Styles available"));
-		style_list = new wxListBox(this, -1, wxDefaultPosition, FromDIP(wxSize(150, 180)), to_wx(context->GetCore().ass->GetStyles()));
+		style_list = new wxListBox(this, -1, wxDefaultPosition, FromDIP(wxSize(150, 180)), wxArrayString{});
 		styles_box->Add(style_list, 1, wxEXPAND, 0);
 		bottom_sizer->Add(styles_box, 1, wxEXPAND | wxRIGHT, 5);
 	}
@@ -86,6 +88,10 @@ DialogStyling::DialogStyling(agi::Context *context)
 		style_name = new wxTextCtrl(this, -1, wxEmptyString, wxDefaultPosition, wxSize(180, -1), wxTE_PROCESS_ENTER);
 		style_text_box->Add(style_name, 1, wxEXPAND);
 		right_sizer->Add(style_text_box, 0, wxEXPAND | wxBOTTOM, 5);
+		style_issue = new wxButton(this, -1, _("Inspect style..."));
+		style_issue->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowStyleManagerDialog(c); });
+		style_issue->Hide();
+		right_sizer->Add(style_issue, 0, wxEXPAND | wxBOTTOM, 5);
 	}
 
 	{
@@ -159,6 +165,7 @@ DialogStyling::DialogStyling(agi::Context *context)
 		evt.Skip();
 	});
 
+	RefreshStyles(AssFile::COMMIT_NEW);
 	OnActiveLineChanged(c->GetCore().selectionController->GetActiveLine());
 }
 
@@ -170,6 +177,16 @@ void DialogStyling::RetireSubtitleRowBorrows() noexcept {
 	active_line = nullptr;
 }
 
+void DialogStyling::RefreshStyles(int type) {
+	if (type == AssFile::COMMIT_NEW || (type & AssFile::COMMIT_STYLES)) {
+		definitions = aegisub::ass_style_resolution::BuildStyleDefinitions(*c->GetCore().ass);
+		style_list->Set(to_wx(definitions.Choices()));
+		style_list->SetSelection(style_list->FindString(style_name->GetValue(), true));
+	}
+	if (row_borrows_ready && active_line && (type & (AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_META)))
+		UpdateStyleFeedback();
+}
+
 void DialogStyling::OnActiveLineChanged(AssDialogue *new_line) {
 	row_borrows_ready = false;
 	active_line = nullptr;
@@ -177,7 +194,10 @@ void DialogStyling::OnActiveLineChanged(AssDialogue *new_line) {
 	active_line = new_line;
 
 	current_line_text->SetValue(to_wx(active_line->Text));
-	SetStyleName(to_wx(active_line->Style));
+	auto const& raw = active_line->Style.get();
+	auto choice = definitions.Choice(raw);
+	SetStyleName(to_wx(choice.empty() ? raw : choice));
+	UpdateStyleFeedback();
 	style_name->SelectAll();
 	style_name->SetFocus();
 
@@ -186,14 +206,22 @@ void DialogStyling::OnActiveLineChanged(AssDialogue *new_line) {
 	row_borrows_ready = true;
 }
 
+void DialogStyling::UpdateStyleFeedback() {
+	auto const& raw = active_line->Style.get();
+	auto description = to_wx(raw + " — " + DescribeTargets(definitions.Event(raw)));
+	style_name->SetToolTip(description);
+	style_issue->SetToolTip(description);
+	if (style_issue->Show(!definitions.Editable(raw))) Layout();
+}
+
 void DialogStyling::Commit(bool next) {
 	if (!row_borrows_ready || !active_line) return;
-	auto name = from_wx(style_name->GetValue());
-	if (!c->GetCore().ass->GetStyle(name)) return;
+	auto choice = from_wx(style_name->GetValue());
+	if (!definitions.Matches(choice, choice)) return;
 
-	if (name != active_line->Style.get()) {
+	if (!definitions.Matches(active_line->Style.get(), choice)) {
 		command_session->Run(from_wx(_("styling assistant")), AssFile::COMMIT_DIAG_META, -1, active_line, [&] {
-			active_line->Style = name;
+			active_line->Style = choice;
 		});
 	}
 
@@ -208,7 +236,6 @@ void DialogStyling::OnActivate(wxActivateEvent &) {
 	play_video->Enable(!!core.project->VideoProvider());
 	play_audio->Enable(!!core.project->AudioProvider());
 
-	style_list->Set(to_wx(core.ass->GetStyles()));
 	style_list->SetSelection(style_list->FindString(style_name->GetValue(), true));
 
 	if (auto_seek->IsChecked())

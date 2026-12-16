@@ -12,9 +12,13 @@
 #include <libaegisub/format.h>
 
 #include <algorithm>
+#include <limits>
 #include <map>
+#include <ranges>
 #include <set>
 #include <sstream>
+#include <stdexcept>
+#include <tuple>
 
 namespace {
 
@@ -81,107 +85,6 @@ auto resolve_reset_style_impl(AssFileT& file, std::string const& name) -> declty
 	return nullptr;
 }
 
-struct ResetScanState {
-	aegisub::ass_style_resolution::StyleResolutionGraph *graph = nullptr;
-	AssFile *file = nullptr;
-	AssDialogue *line = nullptr;
-	int line_number = -1;
-};
-
-void collect_reset_usage(std::string const& tag, AssOverrideParameter *param, void *userdata) {
-	if (tag != "\\r" || param->GetType() != VariableDataType::TEXT)
-		return;
-
-	auto *state = static_cast<ResetScanState *>(userdata);
-	auto raw = param->Get<std::string>();
-	auto *resolved = aegisub::ass_style_resolution::ResolveResetStyle(*state->file, raw);
-
-	aegisub::ass_style_resolution::StyleUsage usage;
-	usage.kind = aegisub::ass_style_resolution::StyleUsageKind::ResetTag;
-	usage.line = state->line;
-	usage.raw_name = std::move(raw);
-	usage.line_number = state->line_number;
-	usage.strict_lookup = true;
-	usage.resolved = resolved != nullptr;
-	if (resolved) {
-		auto it = std::find_if(state->graph->styles.begin(), state->graph->styles.end(),
-			[=](auto const& record) { return record.style == resolved; });
-		if (it != state->graph->styles.end())
-			usage.resolved_style = static_cast<int>(it - state->graph->styles.begin());
-	}
-	state->graph->usages.push_back(std::move(usage));
-}
-
-int find_style_index(aegisub::ass_style_resolution::StyleResolutionGraph const& graph, AssStyle const* style) {
-	auto it = std::find_if(graph.styles.begin(), graph.styles.end(),
-		[=](auto const& record) { return record.style == style; });
-	return it == graph.styles.end() ? -1 : static_cast<int>(it - graph.styles.begin());
-}
-
-std::vector<int> reset_usage_counts(aegisub::ass_style_resolution::StyleResolutionGraph const& graph) {
-	std::vector<int> counts(graph.styles.size());
-	for (auto const& usage : graph.usages) {
-		if (usage.kind == aegisub::ass_style_resolution::StyleUsageKind::ResetTag
-			&& usage.resolved_style >= 0
-			&& usage.resolved_style < static_cast<int>(counts.size()))
-			++counts[usage.resolved_style];
-	}
-	return counts;
-}
-
-struct UpdateGroupKey {
-	std::string old_name;
-	std::string new_name;
-	std::string resolved_style_name;
-
-	bool operator<(UpdateGroupKey const& other) const {
-		if (old_name != other.old_name)
-			return old_name < other.old_name;
-		if (new_name != other.new_name)
-			return new_name < other.new_name;
-		return resolved_style_name < other.resolved_style_name;
-	}
-};
-
-std::string format_line_ranges(std::vector<int> lines) {
-	bool has_unknown = false;
-	lines.erase(std::remove_if(lines.begin(), lines.end(), [&](int line) {
-		if (line >= 0)
-			return false;
-		has_unknown = true;
-		return true;
-	}), lines.end());
-	std::sort(lines.begin(), lines.end());
-	lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
-
-	std::ostringstream text;
-	bool first = true;
-	auto append = [&](std::string const& item) {
-		if (!first)
-			text << ", ";
-		first = false;
-		text << item;
-	};
-
-	if (has_unknown)
-		append("?");
-
-	for (size_t i = 0; i < lines.size();) {
-		int start = lines[i];
-		int end = start;
-		while (i + 1 < lines.size() && lines[i + 1] == end + 1)
-			end = lines[++i];
-
-		if (start == end)
-			append(std::to_string(start));
-		else
-			append(std::to_string(start) + "-" + std::to_string(end));
-		++i;
-	}
-
-	return text.str();
-}
-
 }
 
 namespace aegisub::ass_style_resolution {
@@ -202,58 +105,159 @@ AssStyle const *ResolveResetStyle(AssFile const& file, std::string const& name) 
 	return resolve_reset_style_impl(file, name);
 }
 
-bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string const *new_name) {
-	struct ResetEdit {
-		AssFile const& file;
-		AssStyle const& source;
-		std::string const *replacement;
-		bool matched = false;
-	};
-	auto edit_reset = [](std::string const& tag, AssOverrideParameter *param, void *data) {
-		if (tag != "\\r" || param->GetType() != VariableDataType::TEXT) return;
-		auto& edit = *static_cast<ResetEdit *>(data);
-		if (ResolveResetStyle(edit.file, param->Get<std::string>()) != &edit.source) return;
-		edit.matched = true;
-		if (edit.replacement) param->Set(*edit.replacement);
-	};
-
-	bool found = false;
-	auto const reset_name = new_name ? definition_key(*new_name) : std::string{};
-	for (auto& line : file.Events) {
-		if (ResolveEventStyle(file, line.Style.get()) == &source) {
-			if (!new_name) return true;
-			line.Style = *new_name;
-			found = true;
-		}
-
-		// Only serialize blocks with a matching reset. Other blocks may contain
-		// formatting or unknown tags which the parameter parser normalizes.
-		std::string rewritten;
-		size_t offset = 0;
-		size_t copied = 0;
-		for (auto const& block : line.ParseTags()) {
-			if (auto *tags = dynamic_cast<AssDialogueBlockOverride *>(block.get())) {
-				ResetEdit edit{.file = file, .source = source, .replacement = new_name ? &reset_name : nullptr};
-				tags->ProcessParameters(edit_reset, &edit);
-				if (edit.matched) {
-					if (!new_name) return true;
-					rewritten.append(line.Text.get(), copied, offset - copied);
-					rewritten += tags->GetText();
-					copied = offset + block->GetRawLength();
-				}
-			}
-			offset += block->GetRawLength();
-		}
-		if (copied) {
-			rewritten.append(line.Text.get(), copied);
-			line.Text = std::move(rewritten);
-			found = true;
-		}
+std::vector<ReferenceGroup> CompareReferences(StyleResolutionGraph const& before,
+	StyleResolutionGraph const& after, std::vector<int> const& origins, bool changes_only) {
+	if (before.usages.size() != after.usages.size())
+		throw std::logic_error("Style review changed the number of references");
+	std::vector<ReferenceGroup> result;
+	std::map<std::tuple<StyleUsageKind, std::string, std::string, Targets, Targets, bool>, size_t> groups;
+	for (size_t i = 0; i < before.usages.size(); ++i) {
+		auto const& a = before.usages[i];
+		auto const& b = after.usages[i];
+		if (a.kind != b.kind || a.line_number != b.line_number)
+			throw std::logic_error("Style review changed the reference order");
+		if (a.targets.libass.reason == Reason::BareReset) continue;
+		auto targets = b.targets;
+		for (auto *target : {&targets.libass, &targets.xy})
+			if (target->row >= 0) target->row = origins.at(target->row);
+		if (changes_only && a.raw_name == b.raw_name && a.targets == targets) continue;
+		auto [it, fresh] = groups.try_emplace(std::make_tuple(a.kind, a.raw_name, b.raw_name, a.targets, targets, a.comment), result.size());
+		if (fresh) result.push_back({.kind = a.kind, .raw = a.raw_name, .proposed = b.raw_name,
+			.before = a.targets, .after = targets, .comment = a.comment, .uses = {}, .lines = {}});
+		auto& group = result[it->second];
+		group.uses.push_back(i);
+		if (group.lines.empty() || group.lines.back() != a.line_number) group.lines.push_back(a.line_number);
 	}
-	return found;
+	std::ranges::stable_partition(result, [](auto const& g) { return g.before.libass != g.before.xy; });
+	return result;
 }
 
-StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
+void RewriteReferences(StyleResolutionGraph const& graph, std::map<size_t, std::string> const& replacements) {
+	// Work backwards so earlier byte offsets remain valid across repeated resets.
+	for (auto const& [index, name] : replacements | std::views::reverse) {
+		auto const& use = graph.usages.at(index);
+		if (use.targets.libass.reason == Reason::Unknown || use.targets.libass.reason == Reason::BareReset)
+			throw std::logic_error("Cannot redirect an unparsed or bare reset");
+		if (use.kind == StyleUsageKind::EventStyle) use.line->Style = name;
+		else {
+			auto text = use.line->Text.get();
+			text.replace(use.offset, use.raw_name.size(), name);
+			use.line->Text = std::move(text);
+		}
+	}
+}
+
+bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string const *new_name) {
+	auto graph = BuildStyleResolutionGraph(file);
+	std::map<size_t, std::string> edits;
+	for (size_t i = 0; i < graph.usages.size(); ++i) {
+		auto const& use = graph.usages[i];
+		if (!use.resolved || use.targets.libass != use.targets.xy || graph.styles[use.resolved_style].style != &source) continue;
+		if (!new_name) return true;
+		// An event name can contain characters which would start another override tag.
+		auto name = use.strict_lookup ? definition_key(*new_name) : *new_name;
+		if (use.strict_lookup && (name.find_first_of("\\{}()") != std::string::npos || agi::util::strings::trim_copy(name) != name)) continue;
+		edits[i] = std::move(name);
+	}
+	RewriteReferences(graph, edits);
+	return !edits.empty();
+}
+
+Targets StyleResolutionGraph::Event(std::string const& raw) const {
+	auto key = event_lookup_key(raw);
+	auto lookup = [&](auto const& table) -> Target {
+		if (auto match = table.find(key); match != table.end()) return match->second;
+		if (auto fallback = table.find("Default"); fallback != table.end())
+			return {.row = fallback->second.row, .reason = Reason::DefaultFallback};
+		return {};
+	};
+	return {.libass = lookup(libass), .xy = lookup(xy)};
+}
+
+std::string StyleResolutionGraph::Choice(std::string const& raw) const {
+	auto [a, b] = Event(raw);
+	if (a.reason != Reason::Direct || b.reason != Reason::Direct) return {};
+	if (a != b && !same_style_body(*styles[a.row].style, *styles[b.row].style)) return {};
+	return styles[a.row].definition_key;
+}
+
+bool StyleResolutionGraph::Matches(std::string const& raw, std::string const& choice) const {
+	return !choice.empty() && Choice(raw) == choice;
+}
+
+AssStyle *StyleResolutionGraph::Editable(std::string const& raw) const {
+	auto [a, b] = Event(raw);
+	return a == b && a.reason == Reason::Direct ? styles[a.row].style : nullptr;
+}
+
+std::vector<std::string> StyleResolutionGraph::Choices() const {
+	std::vector<std::string> result;
+	for (auto const& record : styles)
+		if (!record.shadowed && Matches(record.definition_key, record.definition_key))
+			result.push_back(record.definition_key);
+	return result;
+}
+
+bool StyleResolutionGraph::HasIssues() const {
+	return std::ranges::any_of(styles, [](auto const& row) {
+		return row.shadowed || row.has_compatibility_prefix || row.has_default_case_confusion;
+	}) || std::ranges::any_of(usages, [](auto const& use) {
+		return use.targets.libass.reason != Reason::BareReset && (!use.resolved || use.targets.libass != use.targets.xy);
+	});
+}
+
+std::string DescribeTarget(Target target, int original_count) {
+	std::string row = target.row >= 0 ? "#" + std::to_string(target.row + 1) : _("Built-in default");
+	if (original_count >= 0 && target.row >= original_count)
+		row = agi::format(_("New %d").c_str(), target.row - original_count + 1);
+	switch (target.reason) {
+		case Reason::Alias: return agi::format(_("%s (generated alias)").c_str(), row);
+		case Reason::DefaultFallback: return agi::format(_("%s (Default fallback)").c_str(), row);
+		case Reason::EventFallback: return agi::format(_("%s (event fallback)").c_str(), row);
+		case Reason::BareReset: return agi::format(_("%s (event style)").c_str(), row);
+		case Reason::Unknown: return _("Unknown");
+		default: return row;
+	}
+}
+
+std::string DescribeTargets(Targets const& targets, int original_count) {
+	return "libass " + DescribeTarget(targets.libass, original_count) + " / xy-VSFilter " + DescribeTarget(targets.xy, original_count);
+}
+
+static void insert_xy(StyleResolutionGraph& graph, StyleRecord const& record) {
+	auto const& key = record.definition_key;
+	auto [it, inserted] = graph.xy.emplace(key, Target{.row = record.index, .reason = Reason::Direct});
+	if (inserted) return;
+	auto old = it->second;
+	if (old.row >= 0 && same_style_body(*graph.styles[old.row].style, *record.style)) {
+		// xy keeps the first copy, but the key now has an explicit definition.
+		it->second.reason = Reason::Direct;
+		return;
+	}
+	it->second = {.row = record.index, .reason = Reason::Direct};
+	// xy assigns the displaced definition the first free suffix at insertion time.
+	auto first_digit = key.find_last_not_of("0123456789") + 1;
+	auto base = key.substr(0, first_digit);
+	unsigned suffix = 1;
+	if (first_digit < key.size()) {
+		auto end = key.data() + key.size();
+		if (std::from_chars(key.data() + first_digit, end, suffix).ec != std::errc{}) {
+			it->second = {.row = -1, .reason = Reason::Unknown};
+			return;
+		}
+	}
+	std::string alias;
+	do {
+		if (suffix == std::numeric_limits<unsigned>::max()) {
+			it->second = {.row = -1, .reason = Reason::Unknown};
+			return;
+		}
+		alias = base + std::to_string(++suffix);
+	} while (graph.xy.contains(alias));
+	graph.xy.emplace(alias, Target{.row = old.row, .reason = Reason::Alias});
+}
+
+StyleResolutionGraph BuildStyleDefinitions(AssFile& file) {
 	StyleResolutionGraph graph;
 	std::map<std::string, std::vector<int>> groups;
 
@@ -269,6 +273,8 @@ StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
 		record.has_default_case_confusion = agi::util::strings::iequals(record.definition_key, "Default")
 			&& record.definition_key != "Default";
 		groups[record.definition_key].push_back(static_cast<int>(graph.styles.size()));
+		graph.libass[record.definition_key] = {.row = record.index, .reason = Reason::Direct};
+		insert_xy(graph, record);
 		graph.styles.push_back(std::move(record));
 	}
 
@@ -283,75 +289,77 @@ StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
 		}
 	}
 
-	int line_number = 1;
+	return graph;
+}
+
+StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
+	auto graph = BuildStyleDefinitions(file);
+	int number = 0;
 	for (auto& line : file.Events) {
-		int display_line_number = line.Row >= 0 ? line.Row + 1 : line_number;
-		auto raw = line.Style.get();
-		auto *resolved = ResolveEventStyle(file, raw);
-
-		StyleUsage usage;
-		usage.kind = StyleUsageKind::EventStyle;
-		usage.line = &line;
-		usage.raw_name = raw;
-		usage.line_number = display_line_number;
-		usage.strict_lookup = false;
-		usage.resolved = resolved != nullptr;
-		usage.resolved_style = find_style_index(graph, resolved);
-		graph.usages.push_back(std::move(usage));
-
-		ResetScanState state{&graph, &file, &line, display_line_number};
-		auto blocks = line.ParseTags();
-		for (auto const& block : blocks) {
-			if (auto *override_block = dynamic_cast<AssDialogueBlockOverride *>(block.get()))
-				override_block->ProcessParameters(&collect_reset_usage, &state);
+		++number;
+		auto event = graph.Event(line.Style.get());
+		auto add = [&](StyleUsageKind kind, std::string raw, Targets targets, size_t offset) {
+			bool hit = targets.libass.reason == Reason::Direct;
+			graph.usages.push_back({.kind = kind, .line = &line, .raw_name = std::move(raw),
+				.resolved_style = hit ? targets.libass.row : -1, .line_number = number, .resolved = hit,
+				.strict_lookup = kind == StyleUsageKind::ResetTag, .targets = targets, .offset = offset, .comment = line.Comment});
+		};
+		add(StyleUsageKind::EventStyle, line.Style.get(), event, 0);
+		if (line.Text.get().find("\\r") == std::string::npos) continue;
+		size_t offset = 0;
+		for (auto const& block : line.ParseTags()) {
+			auto const& text = block->GetRawText();
+			if (block->GetType() == AssBlockType::OVERRIDE) {
+				// Keep byte ranges so editing a reset cannot reformat neighbouring tags.
+				int depth = 0;
+				for (size_t i = 0; i < text.size(); ++i) {
+					if (text[i] == '(') ++depth;
+					if (text[i] == ')') --depth;
+					if (text.compare(i, 2, "\\r") != 0) continue;
+					auto start = i + 2;
+					auto raw = text.substr(start, text.find('\\', start) - start);
+					auto lookup = [&](auto const& table, Target base) -> Target {
+						if (depth || raw.find_first_of("(){}") != std::string::npos || agi::util::strings::trim_copy(raw) != raw)
+							return {.row = -1, .reason = Reason::Unknown};
+						if (raw.empty()) return {.row = base.row, .reason = Reason::BareReset};
+						if (auto it = table.find(raw); it != table.end()) return it->second;
+						return {.row = base.row, .reason = Reason::EventFallback};
+					};
+					add(StyleUsageKind::ResetTag, raw, {.libass = lookup(graph.libass, event.libass), .xy = lookup(graph.xy, event.xy)}, offset + 1 + start);
+				}
+			}
+			offset += block->GetRawLength();
 		}
-
-		++line_number;
 	}
-
 	return graph;
 }
 
 StyleCleanPlan BuildStyleCleanPlan(StyleResolutionGraph const& graph) {
 	StyleCleanPlan plan;
-	auto reset_counts = reset_usage_counts(graph);
-	std::set<AssStyle *> delete_set;
 	std::map<AssStyle *, std::string> final_names;
-
+	std::set<std::string> occupied;
+	for (auto const& [key, target] : graph.xy) occupied.insert(key);
+	for (auto const& usage : graph.usages) occupied.insert(usage.raw_name);
 	for (auto const& record : graph.styles) {
-		if (!record.style)
-			continue;
-
 		if (record.shadowed) {
-			if (record.index >= 0 && reset_counts[record.index] == 0) {
-				delete_set.insert(record.style);
-				if (record.same_as_winner)
-					plan.notes.push_back(agi::format(_("%s duplicates %s and will be merged.").c_str(), record.raw_name, graph.styles[record.group_winner].raw_name));
-				else
-					plan.notes.push_back(agi::format(_("%s is shadowed by %s and will be removed.").c_str(), record.raw_name, graph.styles[record.group_winner].raw_name));
+			if (record.same_as_winner) {
+				plan.deletions.push_back(record.style);
+				continue;
 			}
-			else {
-				plan.notes.push_back(agi::format(_("%s is shadowed but has strict reset-tag usage, so it will be kept.").c_str(), record.raw_name));
-			}
-			continue;
+			auto base = record.definition_key + "_old";
+			auto name = base;
+			for (int i = 2; !occupied.insert(name).second; ++i)
+				name = base + std::to_string(i);
+			final_names[record.style] = name;
 		}
-
-		if (record.raw_name != record.canonical_name && can_canonicalize_definition(record.definition_key))
+		else if (record.raw_name != record.canonical_name && can_canonicalize_definition(record.definition_key))
 			final_names[record.style] = record.canonical_name;
-		else if (record.has_default_case_confusion)
-			plan.notes.push_back(agi::format(_("%s is a case-confusing Default-like definition and will be kept unchanged.").c_str(), record.raw_name));
+		if (auto it = final_names.find(record.style); it != final_names.end())
+			plan.renames.push_back({.style = record.style, .new_name = it->second});
 	}
-
-	for (auto const& item : final_names) {
-		if (!delete_set.count(item.first))
-			plan.renames.push_back({item.first, item.second});
-	}
-
-	for (auto const& style : delete_set)
-		plan.deletions.push_back(style);
 
 	for (auto const& usage : graph.usages) {
-		if (usage.kind != StyleUsageKind::EventStyle || !usage.line || usage.resolved_style < 0)
+		if (usage.kind != StyleUsageKind::EventStyle || !usage.line || usage.resolved_style < 0 || usage.targets.libass != usage.targets.xy)
 			continue;
 
 		auto const& record = graph.styles[usage.resolved_style];
@@ -397,7 +405,7 @@ std::string BuildStyleIssueTooltip(StyleResolutionGraph const& graph, int style_
 		tooltip << agi::format(_("Default-like definition: Event Style lookup does not use this as 'Default'. Strict \\r%s may still use it.\n").c_str(), record.definition_key);
 	if (record.shadowed) {
 		auto const& winner = graph.styles[record.group_winner];
-		tooltip << agi::format(_("Shadowed by later style '%s'. Clean will use '%s' for Event Style rendering.\n").c_str(), winner.raw_name, winner.definition_key);
+		tooltip << agi::format(_("Shadowed by later style '%s' for event name '%s'.\n").c_str(), winner.raw_name, winner.definition_key);
 	}
 	else {
 		bool has_shadowed = std::any_of(graph.styles.begin(), graph.styles.end(),
@@ -410,33 +418,6 @@ std::string BuildStyleIssueTooltip(StyleResolutionGraph const& graph, int style_
 		tooltip << _("The shadowed style has the same content as the winner and can be merged.\n");
 
 	return tooltip.str();
-}
-
-std::string BuildStyleCleanPreview(StyleCleanPlan const& plan) {
-	std::ostringstream text;
-	text << _("Clean style conflicts and compatibility names?\n\n");
-	text << agi::format(_("Rename styles: %d\n").c_str(), plan.renames.size());
-	for (auto const& rename : plan.renames)
-		text << "  " << (rename.style ? rename.style->name : "") << " -> " << rename.new_name << "\n";
-
-	text << agi::format(_("Update dialogue style references: %d\n").c_str(), plan.event_updates.size());
-	std::map<UpdateGroupKey, std::vector<int>> update_groups;
-	for (auto const& update : plan.event_updates) {
-		update_groups[{update.old_name, update.new_name, update.resolved_style_name}].push_back(update.line_number);
-	}
-	for (auto const& group : update_groups) {
-		text << agi::format(_("  lines %s: %s -> %s").c_str(), format_line_ranges(group.second), group.first.old_name, group.first.new_name);
-		if (!group.first.resolved_style_name.empty())
-			text << agi::format(_(" (renderer style: %s)").c_str(), group.first.resolved_style_name);
-		text << "\n";
-	}
-
-	text << agi::format(_("Remove shadowed styles: %d\n").c_str(), plan.deletions.size());
-	for (auto const& note : plan.notes)
-		text << "  " << note << "\n";
-	text << _("\nReset tags are not renamed automatically. They use strict \\rStyle lookup; Clean only uses them to avoid deleting styles that may still be referenced.\n");
-
-	return text.str();
 }
 
 }
