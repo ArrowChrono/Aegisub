@@ -28,16 +28,14 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "command.h"
+#include "subtitle.h"
 
 #include "../frame_main.h"
 #include "../include/aegisub/context.h"
 #include "../include/aegisub/context_ui.h"
 #include "../libresrc/libresrc.h"
-#include "../main.h"
 #include "../options.h"
 #include "../project.h"
-#include "../project_session_ops.h"
-#include "../subs_controller.h"
 
 #include <libaegisub/make_unique.h>
 #include <libaegisub/scope_exit.h>
@@ -81,33 +79,9 @@ struct recent_subtitle_entry : public Command {
 
 	void operator()(agi::Context *c, int id) {
 		auto workspace_close = agi::make_scope_exit([frame = c->GetUI().frame] { if (frame) frame->FinishLuaWorkspaceClose(false); });
+		// Saving during close can change the MRU list.
 		auto path = config::mru->GetEntry("Subtitle", id);
-		auto target = aegisub::project_session_ops::ResolveSubtitleSessionTarget(
-#ifdef __APPLE__
-			true,
-			false
-#else
-			false,
-			c->GetCore().subsController->TryToClose() == wxCANCEL
-#endif
-		);
-		if (target == aegisub::project_session_ops::SubtitleSessionTarget::Cancel)
-			return;
-
-		aegisub::project_session_ops::ExecuteSubtitleLoad(
-			target,
-			path,
-			[&](agi::fs::path const& filename, std::string const& encoding, bool load_linked) {
-				c->GetCore().project->LoadSubtitles(filename, encoding, load_linked);
-			},
-#ifdef __APPLE__
-			[&](agi::fs::path const& filename, std::string const& encoding, bool load_linked) {
-				wxGetApp().NewProjectContext().GetCore().project->LoadSubtitles(filename, encoding, load_linked);
-			}
-#else
-			aegisub::project_session_ops::SubtitleLoadAction{}
-#endif
-		);
+		cmd::open_subtitles(c, path);
 	}
 };
 

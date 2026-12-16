@@ -30,6 +30,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "command.h"
+#include "subtitle.h"
 
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
@@ -487,6 +488,10 @@ struct subtitle_select_visible final : public Command {
 }
 
 namespace cmd {
+	void open_subtitles(agi::Context *c, agi::fs::path const& path) {
+		execute_subtitle_load(c, resolve_subtitle_session_target(c), path);
+	}
+
 	void init_subtitle() {
 		reg(agi::make_unique<subtitle_attachment>());
 		reg(agi::make_unique<subtitle_find>());
