@@ -80,9 +80,13 @@ class MainQueue {
 
 TEST(directory_watch_native, negotiation_and_bad_input) {
 	EXPECT_THROW(LoadWatchApi("missing-aegisub-watch-test"), std::runtime_error);
+#ifdef AEGISUB_STATIC_RUNTIME
+	auto get = aegisub_watch_get_api;
+#else
 	auto lib = agi::native::Library::Load("Aegisub.Runtime");
 	auto pin = agi::make_scope_exit([&] { lib.ReleaseHandle(); });
 	auto get = lib.ResolveSymbol<GetWatchApi>("aegisub_watch_get_api");
+#endif
 	WatchApi api{};
 	EXPECT_EQ(2, get(2, &api));
 	--api.size;

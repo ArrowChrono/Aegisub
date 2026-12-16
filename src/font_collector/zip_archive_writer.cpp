@@ -22,11 +22,19 @@ struct ZipApi {
 	int32_t (*abort)(void *);
 };
 
+#ifdef AEGISUB_STATIC_RUNTIME
+extern "C" int32_t aegisub_zip_get_api(uint32_t, ZipApi *);
+#endif
+
 ZipApi LoadZipApi() {
+#ifdef AEGISUB_STATIC_RUNTIME
+	auto get = aegisub_zip_get_api;
+#else
 	auto library = agi::native::Library::Load("Aegisub.Runtime");
 	// NativeAOT modules cannot be unloaded, even after failed negotiation.
 	auto pin = agi::make_scope_exit([&] { library.ReleaseHandle(); });
 	auto get = library.ResolveSymbol<int32_t (*)(uint32_t, ZipApi *)>("aegisub_zip_get_api");
+#endif
 	ZipApi api{};
 	if (get(1, &api) || api.size != sizeof(api) || api.version != 1 || !api.open || !api.add_file || !api.add_memory || !api.finish || !api.abort)
 		throw std::runtime_error("Incompatible Aegisub.Runtime ZIP API");

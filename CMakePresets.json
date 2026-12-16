@@ -68,6 +68,15 @@
         "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
         "AEGISUB_SYSTEM_ICU": "ON"
       }
+    },
+    {
+      "name": "static-aot-x64",
+      "displayName": "Experimental static x64 with Windows ICU and NativeAOT",
+      "inherits": "static-rs2-x64",
+      "binaryDir": "${sourceDir}/build-dir/static-aot",
+      "cacheVariables": {
+        "AEGISUB_STATIC_RUNTIME": "ON"
+      }
     }
   ],
   "buildPresets": [

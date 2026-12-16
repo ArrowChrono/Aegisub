@@ -14,7 +14,7 @@ The historical `directory_watch_probe.windows_baseline` measured the original im
 
 ## Reproduction
 
-Install SDK 11 and the NativeAOT prerequisites for the target architecture. Build `Aegisub` and `test-aegisub`. The published library is staged beside each executable. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for virtual time, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. Run `gtest-run --gtest_filter=directory_watch*.*:watched_file.*:reload_external_changes_policy.*` for lifecycle and recovery. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
+Install SDK 11 and the NativeAOT prerequisites for the target architecture. Build `Aegisub` and `test-aegisub`. The default build stages the published shared library beside each executable. The [experimental Windows static build](#experimental-windows-static-build) embeds the same private ABI. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for virtual time, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. Run `gtest-run --gtest_filter=directory_watch*.*:watched_file.*:reload_external_changes_policy.*` for lifecycle and recovery. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
 
 The former Windows backend, Boost.Asio IOCP comparison, and cold-process probes are available in commit `39db07f7f`. Results below refer to that comparison or to the earlier candidate builds indicated.
 
@@ -31,6 +31,18 @@ Windows 11 x64, RelWithDebInfo with Plugin Bridge off, .NET SDK 11.0.101, Releas
 | Recursive project, 100 distinct | 7.41 ms | 1.20 ms | 8 | 0 |
 
 Single-run snapshots after the remount fix, relative to the preceding stop or initial sample. Private bytes grew from 10,260,480 to 11,812,864 at the first subscribe and measured 11,837,440 after the first stop. At the end 17,915,904 bytes, 224 handles and 26 threads remained against initial 168 handles and 20 threads. This includes resident runtime and pooled resources. Controlled cancellation returned the physical watcher count to zero. First implementation took 1.78 s to release 100 recursive subscriptions because every cancellation probed every remaining directory. The corrected implementation retains unchanged coverage and has a regression check for redundant probes.
+
+## Experimental Windows static build
+
+Use the Visual Studio x64 presets in separate directories. `static-x64` changes the target CRT and library linkage. `static-rs2-x64` also selects the [Windows ICU overlay](../cmake/vcpkg-ports/README.md). `static-aot-x64` additionally links the runtime into the GUI and integration test hosts. Keep the default host triplet for build tools. The release-only target triplet has no Debug CRT libraries. Use Release or RelWithDebInfo. Targeting RS2 headers does not establish compatibility with Windows 10 build 15063.
+
+```powershell
+cmake --preset static-aot-x64
+cmake --build build-dir/static-aot --config RelWithDebInfo --target Aegisub test-aegisub-all --parallel
+dotnet run --project managed/Aegisub.Runtime.Tests -c Release
+```
+
+Static hosting depends on .NET SDK implementation details outside the supported NativeAOT shared-library contract. After SDK upgrades, publish from a clean tree. Compare the generated `watch/win-x64/<configuration>/host.rsp` with the SDK's native link inputs. Check the DLL bootstrapper, workstation GC, compression and system libraries, excluding the DLL entry stub. Verify both `aegisub_watch_get_api` and `aegisub_zip_get_api` in the archive. Investigate any CRT or duplicate symbol diagnostic before proceeding. Repeat the native recovery tests and ZIP tests without a runtime DLL, run the private desktop recovery scenario and exercise both SceneChange providers through shutdown. Retain the shared runtime configuration if the host contract changes.
 
 ## Windows C++ and NativeAOT comparison
 
