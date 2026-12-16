@@ -42,7 +42,7 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
-#include <boost/locale/boundary.hpp>
+#include <libaegisub/unicode.h>
 #include <wx/bmpbuttn.h>
 #include <wx/button.h>
 #include <wx/dcclient.h>
@@ -400,8 +400,6 @@ void AudioKaraoke::LoadFromLine() {
 }
 
 void AudioKaraoke::SetDisplayText() {
-	using namespace boost::locale::boundary;
-
 	wxMemoryDC dc;
 	dc.SetFont(split_font);
 
@@ -439,10 +437,10 @@ void AudioKaraoke::SetDisplayText() {
 		char_to_byte.push_back(1);
 
 		size_t syl_idx = 1;
-		const ssegment_index characters(character, begin(syl.text), end(syl.text));
+		auto const characters = agi::unicode::graphemes(syl.text);
 		for (auto chr : characters) {
 			// Calculate the width in pixels of this character
-			const std::string character = chr.str();
+			const std::string character(chr);
 			const int width = get_char_width(character);
 			char_width = std::max(char_width, width);
 			str_char_widths.push_back(width);

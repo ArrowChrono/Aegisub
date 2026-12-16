@@ -58,6 +58,16 @@
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
       }
+    },
+    {
+      "name": "static-rs2-x64",
+      "displayName": "Experimental static x64 with Windows ICU and XAudio2",
+      "inherits": "static-x64",
+      "binaryDir": "${sourceDir}/build-dir/static-rs2",
+      "cacheVariables": {
+        "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
+        "AEGISUB_SYSTEM_ICU": "ON"
+      }
     }
   ],
   "buildPresets": [

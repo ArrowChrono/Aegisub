@@ -18,9 +18,7 @@
 
 #include "libaegisub/ass/drawing.h"
 
-#include <boost/locale/boundary/index.hpp>
-#include <boost/locale/boundary/segment.hpp>
-#include <boost/locale/boundary/types.hpp>
+#include <libaegisub/break_iterator.h>
 
 #include <string_view>
 
@@ -162,11 +160,11 @@ class WordSplitter {
 	}
 
 	void SplitText(size_t &i) {
-		using namespace boost::locale::boundary;
-		ssegment_index map(word, text.begin() + pos, text.begin() + pos + tokens[i].length);
-		for (auto const& segment : map) {
-			auto len = static_cast<size_t>(distance(begin(segment), end(segment)));
-			if (segment.rule() & word_letters)
+		agi::unicode::BreakIterator words(std::string_view(text).substr(pos, tokens[i].length), UBRK_WORD);
+		int32_t start = 0;
+		for (auto end = words.next(); end != UBRK_DONE; start = end, end = words.next()) {
+			auto len = static_cast<size_t>(end - start);
+			if (words.is_letter_word())
 				SwitchTo(i, dt::WORD, len);
 			else
 				SwitchTo(i, dt::TEXT, len);

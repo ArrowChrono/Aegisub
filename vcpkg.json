@@ -9,18 +9,7 @@
     "boost-gil",
     "boost-interprocess",
     "boost-multiprecision",
-    {
-      "name": "boost-locale",
-      "features": [
-        "icu"
-      ]
-    },
-    {
-      "name": "boost-regex",
-      "features": [
-        "icu"
-      ]
-    },
+    "boost-regex",
     "boost-spirit",
     "cli11",
     {
@@ -29,7 +18,6 @@
     },
     "gtest",
     "highway",
-    "icu",
     "libiconv",
     "matroska",
     "miniaudio",
@@ -39,7 +27,22 @@
     "uchardet",
     "wxwidgets"
   ],
+  "default-features": [
+    "bundled-icu"
+  ],
   "features": {
+    "bundled-icu": {
+      "description": "Use vcpkg ICU and the Boost.Regex ICU C++ interface.",
+      "dependencies": [
+        "icu",
+        {
+          "name": "boost-regex",
+          "features": [
+            "icu"
+          ]
+        }
+      ]
+    },
     "bench": {
       "description": "Install Google Benchmark for opt-in local microbenchmarks.",
       "dependencies": [

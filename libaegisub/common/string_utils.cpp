@@ -6,8 +6,7 @@
 #include "libaegisub/util.h"
 #endif
 
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 
 #include <algorithm>
 #include <array>
@@ -23,10 +22,8 @@ struct decoded_codepoint {
 };
 
 std::optional<decoded_codepoint> decode_first(std::string_view text) {
-	int32_t offset = 0;
-	int32_t const length = static_cast<int32_t>(std::min<size_t>(text.size(), U8_MAX_LENGTH));
-	UChar32 codepoint;
-	U8_NEXT(reinterpret_cast<uint8_t const *>(text.data()), offset, length, codepoint);
+	size_t offset = 0;
+	auto const codepoint = agi::unicode::next(text, offset);
 	if (codepoint < 0)
 		return std::nullopt;
 	return decoded_codepoint{static_cast<char32_t>(codepoint), static_cast<size_t>(offset)};

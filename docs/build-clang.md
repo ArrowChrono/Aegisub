@@ -168,7 +168,7 @@ For Debian/Ubuntu with wxWidgets 3.2, a starting dependency set is:
 ```sh
 sudo apt-get update
 sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 \
-    libass-dev libboost-container-dev libboost-locale-dev libboost-regex-dev \
+    libass-dev libboost-container-dev libboost-regex-dev \
     libicu-dev zlib1g-dev libfontconfig1-dev \
     libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
     libebml-dev libmatroska-dev libgtest-dev \
@@ -289,9 +289,8 @@ it does not require Docker Engine or Docker Desktop. Confirm that `wslc version`
 works before starting. `build/Dockerfile.linux-clang` supplies the .NET 11 SDK and distro
 dependencies inside the image. The container needs NuGet access for the initial
 NativeAOT publish.
-The image sets `LANG` and `LC_ALL` to `C.UTF-8`: the existing Boost.Locale tests
-initialize the system locale and require UTF-8 Unicode case-folding. A bare
-rootfs with the `C`/ASCII locale is not an equivalent test environment.
+The image sets `LANG` and `LC_ALL` to `C.UTF-8` for reproducible file and
+process encoding. Unicode text operations use ICU directly.
 
 From the repository root in Windows PowerShell:
 

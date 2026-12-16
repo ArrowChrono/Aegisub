@@ -19,48 +19,20 @@
 #include "libaegisub/ass/dialogue_parser.h"
 #include "libaegisub/exception.h"
 
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
-
-#include <mutex>
-#include <unicode/brkiter.h>
+#include <libaegisub/break_iterator.h>
 
 namespace {
-struct utext_deleter {
-	void operator()(UText *ut) { if (ut) utext_close(ut); }
-};
-using utext_ptr = std::unique_ptr<UText, utext_deleter>;
-
 UChar32 ass_special_chars[] = {'n', 'N', 'h'};
-
-icu::BreakIterator& get_break_iterator(const char *ptr, size_t len) {
-	static std::unique_ptr<icu::BreakIterator> bi;
-	static std::once_flag token;
-	std::call_once(token, [&] {
-		UErrorCode status = U_ZERO_ERROR;
-		bi.reset(icu::BreakIterator::createCharacterInstance(icu::Locale::getDefault(), status));
-		if (U_FAILURE(status)) throw agi::InternalError("Failed to create character iterator");
-	});
-
-	UErrorCode err = U_ZERO_ERROR;
-	utext_ptr ut(utext_openUTF8(nullptr, ptr, len, &err));
-	if (U_FAILURE(err)) throw agi::InternalError("Failed to open utext");
-
-	bi->setText(ut.get(), err);
-	if (U_FAILURE(err)) throw agi::InternalError("Failed to set break iterator text");
-
-	return *bi;
-}
 
 template <typename Iterator>
 size_t count_in_range(Iterator begin, Iterator end, int mask) {
 	if (begin == end) return 0;
 
-	auto& character_bi = get_break_iterator(&*begin, end - begin);
+	agi::unicode::BreakIterator character_bi({&*begin, static_cast<size_t>(end - begin)}, UBRK_CHARACTER);
 
 	size_t count = 0;
-	auto pos = character_bi.first();
-	for (auto end = character_bi.next(); end != icu::BreakIterator::DONE; pos = end, end = character_bi.next()) {
+	int32_t pos = 0;
+	for (auto end = character_bi.next(); end != UBRK_DONE; pos = end, end = character_bi.next()) {
 		if (!mask)
 			++count;
 		else {
@@ -188,10 +160,10 @@ size_t MaxLineLengthFromTokens(std::string const& text, int mask, std::span<ass:
 
 size_t IndexOfCharacter(std::string const& str, size_t n) {
 	if (str.empty() || n == 0) return 0;
-	auto& bi = get_break_iterator(&str[0], str.size());
+	unicode::BreakIterator bi(str, UBRK_CHARACTER);
 
-	for (auto pos = bi.first(), end = bi.next(); ; --n, pos = end, end = bi.next()) {
-		if (end == icu::BreakIterator::DONE)
+	for (int32_t pos = 0, end = bi.next(); ; --n, pos = end, end = bi.next()) {
+		if (end == UBRK_DONE)
 			return str.size();
 		if (n == 0)
 			return pos;

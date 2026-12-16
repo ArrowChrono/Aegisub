@@ -1,5 +1,9 @@
 *.sh text eol=lf
 # Keep the upstream port byte-identical, including its mix of LF and CRLF files.
+cmake/vcpkg-ports/boost-regex/** -text whitespace=cr-at-eol
+# Empty context lines in unified diffs carry a required space.
+cmake/vcpkg-ports/boost-regex/compat.diff whitespace=cr-at-eol,-blank-at-eol
+cmake/vcpkg-ports/boost-regex/*.patch text eol=lf whitespace=-blank-at-eol
 cmake/vcpkg-ports/wxwidgets/** -text whitespace=cr-at-eol
 # Some upstream diffs end with a single space representing a blank context line.
 cmake/vcpkg-ports/wxwidgets/*.patch whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof

@@ -19,7 +19,6 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
-#include <boost/locale/generator.hpp>
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
@@ -84,7 +83,6 @@ void TestWithCustomDispatch::TearDownTestSuite() {
 
 int main(int argc, char **argv) {
 	InitTestDispatch();
-	std::locale::global(boost::locale::generator().generate(""));
 
 	int retval;
 	agi::log::log = new agi::log::LogSink;

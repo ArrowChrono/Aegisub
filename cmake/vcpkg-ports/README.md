@@ -1,10 +1,20 @@
-# Windows wxWidgets overlay
+# Windows vcpkg overlays
+
+## Boost.Regex and Windows ICU
+
+[boost-regex](boost-regex/) tracks [vcpkg Boost.Regex 1.90.0#1](https://github.com/microsoft/vcpkg/tree/58950f88544e4637524dbd6a01d0317cf4cb77fc/ports/boost-regex) under the [MIT license](LICENSE.txt). The port adds [windows-icu.patch](boost-regex/windows-icu.patch) to the upstream patch list. The Boost Software License applies to the modified headers.
+
+The experimental `static-rs2-x64` and `static-aot-x64` presets define `AEGISUB_SYSTEM_ICU`. With that definition, the patch uses the SDK's two RS2 ICU headers, wchar_t and the C collation API. It omits ICU C++ UnicodeString overloads while keeping UTF-8 match, token iterator and replacement support. Other configurations retain the upstream ICU C++ interface.
+
+When updating the vcpkg baseline, compare the overlay with the new registry port, rebase the patch against all three headers and update the Boost version check in CMake. Use a clean install tree. Build the application and run `test-aegisub-all` including Lua and Automation. Check the executable and the loaded modules for versioned ICU libraries. The system ICU presets omit the manifest’s default `bundled-icu` feature and request Boost.Regex core headers. A full Skia build still requests ICU through its HarfBuzz feature. Check actual link inputs and imports separately from the vcpkg installation tree.
+
+## wxWidgets
 
 The Windows CMake preset and the MSVC and clang-cl build scripts pass this directory as `VCPKG_OVERLAY_PORTS`. The overlay keeps the wxWidgets version and features selected by the [manifest](../../vcpkg.json) and the dynamic linkage from the [Windows triplet](../x64-windows-release.cmake). For a manual Windows manifest install, add `--overlay-ports=cmake/vcpkg-ports` alongside `--overlay-triplets=cmake`. Reconfigure after changing a patch. With `VCPKG_MANIFEST_INSTALL=OFF`, rebuild the dependency separately or the existing installation will keep its original DLLs.
 
 [wxwidgets/](wxwidgets/) is a copy of [microsoft/vcpkg's wxwidgets 3.3.1#1 port](https://github.com/microsoft/vcpkg/tree/58950f88544e4637524dbd6a01d0317cf4cb77fc/ports/wxwidgets) under the [MIT license](LICENSE.txt). The only edits to upstream files are two entries in [portfile.cmake](wxwidgets/portfile.cmake). The [CI check](../../tests/smoke/wxwidgets_overlay.py) compares the files against the Git tree at the manifest baseline, including the original line endings. It needs a vcpkg checkout containing that commit.
 
-## Why these two patches
+### Why these two patches
 
 On Windows, constructing a `wxGCDC` from a device context applies a default font. The first GDI+ font family lookup can stall a paint that draws only shapes. Both patches pass an owned graphics context to `wxGCDC` and explicitly set the drawing attributes they need.
 
@@ -13,7 +23,7 @@ On Windows, constructing a `wxGCDC` from a device context applies a default font
 
 Both changes are guarded by `__WXMSW__`. They leave text rendering, renderer preferences and general `wxGCDC` behavior unchanged. Other GDI+ font users may still pay the first lookup cost. See the [editor](../../docs/subtitle-grid-editor-performance.md#a-wxstc-only-first-paint-experiment) and [Colors page](../../docs/subtitle-grid-editor-performance.md#a-separate-gdi-font-user-in-the-colors-page) experiments for the original measurements and the [overlay verification](../../docs/subtitle-grid-editor-performance.md#windows-overlay-verification) for the combined build.
 
-## Updating or retiring the overlay
+### Updating or retiring the wxWidgets overlay
 
 1. Run `python tests/smoke/wxwidgets_overlay.py "$env:VCPKG_ROOT"` from the repository root after changing `builtin-baseline`. An overlay takes precedence over the registry even if the registry has a newer version.
 2. If the port changed, compare the new upstream files and wxWidgets sources. Export `<baseline>:ports/wxwidgets` to a temporary directory with `git -C "$env:VCPKG_ROOT" -c core.autocrlf=false archive`. Replace the snapshot, delete files dropped upstream and refresh the license and source link. Keep only the local patches still needed and append their names to the first `PATCHES` list. Update `PATCHES` in the CI check when removing a patch. Run the check again.

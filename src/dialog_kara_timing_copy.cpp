@@ -40,7 +40,7 @@
 
 #include <libaegisub/karaoke_matcher.h>
 
-#include <boost/locale/boundary.hpp>
+#include <libaegisub/unicode.h>
 #include <deque>
 #include <vector>
 #include <wx/checkbox.h>
@@ -70,8 +70,8 @@ class KaraokeLineMatchDisplay final : public wxControl {
 	std::vector<MatchGroup> matched_groups;
 	std::deque<MatchSyllable> unmatched_source;
 	std::string destination_str;
-	boost::locale::boundary::ssegment_index destination;
-	boost::locale::boundary::ssegment_index::iterator match_begin, match_end;
+	std::vector<std::string_view> destination;
+	std::vector<std::string_view>::const_iterator match_begin, match_end;
 
 	int last_total_matchgroup_render_width;
 
@@ -294,7 +294,7 @@ void KaraokeLineMatchDisplay::OnPaint(wxPaintEvent &)
 		dc.SetBrush(wxBrush(sel_back));
 		wxString str;
 		for (auto it = match_begin; it != match_end; ++it)
-			str += to_wx(it->str());
+			str += to_wx(std::string(*it));
 		next_x += DrawBoxedText(dc, str, next_x, y_line2);
 	}
 
@@ -305,7 +305,7 @@ void KaraokeLineMatchDisplay::OnPaint(wxPaintEvent &)
 		dc.SetBrush(wxBrush(inner_back));
 		wxString str;
 		for (auto it = match_end; it != destination.end(); ++it)
-			str += to_wx(it->str());
+			str += to_wx(std::string(*it));
 		DrawBoxedText(dc, str, next_x, y_line2);
 	}
 }
@@ -326,8 +326,7 @@ void KaraokeLineMatchDisplay::SetInputData(AssDialogue *src, AssDialogue *dst)
 	}
 
 	destination_str = dst ? dst->GetStrippedText() : "";
-	using namespace boost::locale::boundary;
-	destination = ssegment_index(character, begin(destination_str), end(destination_str));
+	destination = agi::unicode::graphemes(destination_str);
 	match_begin = match_end = destination.begin();
 	if (!destination_str.empty())
 		++match_end;
@@ -383,7 +382,7 @@ void KaraokeLineMatchDisplay::AutoMatchJapanese()
 	std::vector<std::string> source;
 	for (auto const& syl : unmatched_source)
 		source.emplace_back(syl.text);
-	auto result = agi::auto_match_karaoke(source, match_begin == destination.end() ? "" : &*match_begin->begin());
+	auto result = agi::auto_match_karaoke(source, match_begin == destination.end() ? "" : match_begin->data());
 	source_sel_length = result.source_length;
 	match_end = std::next(match_begin, result.destination_length);
 }
@@ -400,7 +399,8 @@ bool KaraokeLineMatchDisplay::AcceptMatch()
 	unmatched_source.erase(unmatched_source.begin(), unmatched_source.begin() + source_sel_length);
 	source_sel_length = 0;
 
-	match.dst = std::string(match_begin->begin(), match_end == destination.end() ? destination_str.end() : match_end->begin());
+	for (auto it = match_begin; it != match_end; ++it)
+		match.dst += *it;
 	match_begin = match_end;
 
 	matched_groups.emplace_back(std::move(match));

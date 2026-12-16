@@ -26,7 +26,7 @@
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
-#include <unicode/unistr.h>
+#include <libaegisub/unicode.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -270,9 +270,7 @@ using DirectoryNames = std::multimap<std::string, agi::fs::path>;
 std::string NameKey(agi::fs::path const& name, bool english) {
 	auto text = agi::fs::PathToString(name);
 	if (!english) return text;
-	std::string key;
-	icu::UnicodeString::fromUTF8(text).foldCase().toUTF8String(key);
-	return key;
+	return agi::unicode::filename_key(text);
 }
 
 agi::fs::path NumberedName(agi::fs::path const& base, size_t suffix) {

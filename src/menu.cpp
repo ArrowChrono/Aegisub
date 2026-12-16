@@ -43,7 +43,7 @@
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
-#include <boost/locale/collator.hpp>
+#include <libaegisub/unicode.h>
 #include <chrono>
 #include <unordered_set>
 #include <vector>
@@ -542,9 +542,8 @@ class AutomationMenu final : public wxMenu {
 			if (command) return;
 			for (auto &sub : subitems)
 				sub.Sort();
-			auto comp = boost::locale::comparator<std::string::value_type>();
 			std::sort(subitems.begin(), subitems.end(), [&](WorkItem const &a, WorkItem const &b){
-				return comp(a.displayname, b.displayname);
+				return agi::unicode::compare(a.displayname, b.displayname, agi::unicode::Strength::Identical) < 0;
 			});
 		}
 

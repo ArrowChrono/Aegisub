@@ -5,8 +5,7 @@
 #include <libaegisub/character_count.h>
 #include <libaegisub/string_utils.h>
 
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 
 #include <algorithm>
 #include <limits>
@@ -466,8 +465,7 @@ std::vector<std::string> SplitTextByWhitespace(std::string_view text) {
 	size_t offset = 0;
 	while (offset < text.size()) {
 		auto const begin = offset;
-		UChar32 codepoint;
-		U8_NEXT(reinterpret_cast<uint8_t const *>(text.data()), offset, text.size(), codepoint);
+		auto const codepoint = agi::unicode::next(text, offset);
 		if (u_isUWhiteSpace(codepoint) != 0) {
 			if (start < begin)
 				parts.emplace_back(text.substr(start, begin - start));
