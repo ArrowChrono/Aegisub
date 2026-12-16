@@ -15,6 +15,12 @@ project(Aegisub)
 # Runtime still QueryInterfaces and falls back when the host lacks those APIs.
 if(WIN32)
     add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    option(AEGISUB_SYSTEM_ICU "Use Windows SDK ICU for migrated Unicode operations" OFF)
+    if(AEGISUB_SYSTEM_ICU)
+        add_compile_definitions(NTDDI_VERSION=NTDDI_WIN10_RS2 AEGISUB_SYSTEM_ICU)
+        include(cmake/AegisubWindowsICU.cmake)
+        aegisub_find_windows_icu()
+    endif()
 endif()
 
 option(AEGISUB_LUAJIT_SHARED "Build bundled LuaJIT as a shared library on Windows" OFF)
@@ -340,6 +346,7 @@ add_library(libaegisub STATIC
     libaegisub/common/option_value.cpp
     libaegisub/common/path.cpp
     libaegisub/common/string_utils.cpp
+    libaegisub/common/unicode.cpp
     libaegisub/common/util.cpp
     libaegisub/common/vfr.cpp
     libaegisub/common/ycbcr_conv.cpp
@@ -425,17 +432,23 @@ else()
     message(STATUS "libass runtime not provided; the provider will be unavailable unless a runtime is installed at deployment time")
 endif()
 # Spirit is header-only and some Linux distributions do not ship its component config.
-find_package(Boost CONFIG REQUIRED COMPONENTS container locale regex)
+find_package(Boost CONFIG REQUIRED COMPONENTS container regex)
 find_package(hwy REQUIRED CONFIG)
-# Boost::regex needs ICU on Boost < 1.76.0 without the dedicated regex_icu target.
-if(TARGET Boost::regex_icu)
-    set(AEGISUB_REGEX_TARGET "Boost::regex_icu")
+set(AEGISUB_REGEX_TARGET Boost::regex)
+if(WIN32 AND AEGISUB_SYSTEM_ICU)
+    if(NOT Boost_VERSION VERSION_EQUAL "1.90.0")
+        message(FATAL_ERROR "Review the Windows ICU overlay for Boost.Regex ${Boost_VERSION} (expected 1.90.0)")
+    endif()
+    set(AEGISUB_ICU_UC Aegisub::icuuc)
+    set(AEGISUB_ICU_IN Aegisub::icuin)
 else()
-    set(AEGISUB_REGEX_TARGET "Boost::regex")
     find_package(ICU REQUIRED uc dt in)
+    set(AEGISUB_ICU_UC ICU::uc)
+    set(AEGISUB_ICU_IN ICU::in)
+    if(TARGET Boost::regex_icu)
+        set(AEGISUB_REGEX_TARGET Boost::regex_icu)
+    endif()
 endif()
-# ICU::uc is needed unconditionally (libaegisub charset/unicode, GUI locale).
-find_package(ICU REQUIRED uc)
 find_package(ZLIB REQUIRED)
 find_package(Iconv REQUIRED)
 find_package(pugixml CONFIG REQUIRED)
@@ -451,14 +464,14 @@ if(AEGISUB_PREFER_STATIC_DEPS)
             INTERFACE_LINK_LIBRARIES pugixml::static)
     endif()
     # Debian Boost exports bare ICU names; use the selected ICU targets.
-    foreach(_boost_icu_target Boost::locale Boost::regex)
-        get_target_property(_boost_locale_deps ${_boost_icu_target} INTERFACE_LINK_LIBRARIES)
-        if(_boost_locale_deps)
-            list(TRANSFORM _boost_locale_deps REPLACE "^icudata$" "ICU::dt")
-            list(TRANSFORM _boost_locale_deps REPLACE "^icui18n$" "ICU::in")
-            list(TRANSFORM _boost_locale_deps REPLACE "^icuuc$" "ICU::uc")
+    foreach(_boost_icu_target Boost::regex)
+        get_target_property(_boost_regex_deps ${_boost_icu_target} INTERFACE_LINK_LIBRARIES)
+        if(_boost_regex_deps)
+            list(TRANSFORM _boost_regex_deps REPLACE "^icudata$" "ICU::dt")
+            list(TRANSFORM _boost_regex_deps REPLACE "^icui18n$" "ICU::in")
+            list(TRANSFORM _boost_regex_deps REPLACE "^icuuc$" "ICU::uc")
             set_property(TARGET ${_boost_icu_target} PROPERTY
-                INTERFACE_LINK_LIBRARIES "${_boost_locale_deps}")
+                INTERFACE_LINK_LIBRARIES "${_boost_regex_deps}")
         endif()
     endforeach()
 endif()
@@ -605,10 +618,10 @@ endfunction()
 
 # libaegisub's own codec deps (Boost/regex/ICU/Iconv) -- linked here, after the
 # shared find_package calls above, so the imported targets exist.
-target_link_libraries(libaegisub PRIVATE "Boost::locale")
+target_link_libraries(libaegisub PRIVATE ${AEGISUB_ICU_UC} ${AEGISUB_ICU_IN})
 target_link_libraries(libaegisub PUBLIC "Boost::headers" "Boost::container")
 target_link_libraries(libaegisub PRIVATE ${AEGISUB_REGEX_TARGET})
-if(NOT TARGET Boost::regex_icu)
+if(NOT AEGISUB_SYSTEM_ICU AND NOT TARGET Boost::regex_icu)
     target_link_libraries(libaegisub PRIVATE "ICU::uc" "ICU::dt" "ICU::in")
 endif()
 target_link_libraries(libaegisub PRIVATE "Iconv::Iconv")
@@ -1154,7 +1167,7 @@ target_include_directories(aegisub_core PRIVATE
     $<BUILD_INTERFACE:${ass_INCLUDE_DIR}>
     "$<BUILD_INTERFACE:${Ragbag_INCLUDE_DIR}>"
 )
-target_link_libraries(aegisub_core PRIVATE aegisub_core_features "Boost::headers" "Boost::container" "Boost::locale" ${AEGISUB_REGEX_TARGET} "ICU::uc")
+target_link_libraries(aegisub_core PRIVATE aegisub_core_features "Boost::headers" "Boost::container" ${AEGISUB_REGEX_TARGET} ${AEGISUB_ICU_UC})
 target_link_libraries(aegisub_core PRIVATE pugixml::pugixml)
 aegisub_enable_highway(aegisub_core)
 target_link_libraries(aegisub_core PRIVATE "ZLIB::ZLIB")
@@ -1468,6 +1481,7 @@ if(AEGISUB_USE_STRINGZILLA)
     find_path(STRINGZILLA_INCLUDE_DIRS NAMES
         "stringzilla/stringzilla.h"
         "stringzilla/stringzilla.hpp"
+        PATHS "${PROJECT_SOURCE_DIR}/include"
     )
     if(STRINGZILLA_INCLUDE_DIRS)
         target_include_directories(libaegisub PRIVATE ${STRINGZILLA_INCLUDE_DIRS})
@@ -1580,8 +1594,8 @@ endif()
 # Boost / regex / ICU / Highway / Iconv / ZLIB are pulled in transitively via
 # aegisub_core and libaegisub. libass is NOT linked: the core only needs
 # compile-time headers (BUILD_INTERFACE) and loads ass.dll / libass at runtime.
-# The exe additionally needs Boost::locale (GUI-side wx locale helpers) and ICU::uc.
-target_link_libraries(Aegisub PRIVATE "Boost::locale" "ICU::uc")
+# The GUI also uses ICU directly.
+target_link_libraries(Aegisub PRIVATE ${AEGISUB_ICU_UC})
 
 aegisub_enable_highway(Aegisub)
 
@@ -1641,13 +1655,6 @@ if(WIN32)
     if(WITH_XAUDIO2)
         target_compile_definitions(Aegisub PRIVATE "WITH_XAUDIO2")
         target_sources(Aegisub PRIVATE src/audio_player_xaudio2.cpp)
-        option(XAUDIO2_REDIST "Use XAudio redistributable")
-        if(XAUDIO2_REDIST)
-            find_package(XAudio2redist REQUIRED)
-            target_compile_definitions(Aegisub PRIVATE "XAUDIO2_REDIST")
-            target_include_directories(Aegisub PRIVATE ${XAudio2redist_INCLUDE_DIRS})
-            target_link_libraries(Aegisub PRIVATE ${XAudio2redist_LIBRARIES})
-        endif()
     endif()
 else()
     set(WITH_XAUDIO2 OFF)
@@ -2006,7 +2013,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AegisubCoreCAPIConfig.cmake"
 )
 # Findass.cmake is no longer required by the Core C API package (libass is
 # runtime-loaded). Keep Finduchardet for static consumers that still need it.
-install(FILES cmake/Finduchardet.cmake
+install(FILES cmake/Finduchardet.cmake cmake/AegisubWindowsICU.cmake
     DESTINATION lib/cmake/AegisubCoreCAPI/modules
     COMPONENT CoreAPI
 )
@@ -2027,6 +2034,7 @@ if(WITH_SMOKE)
 endif()
 
 include(cmake/DirectoryWatch.cmake)
+include(cmake/WindowsPortable.cmake)
 
 # Optional developer overlay (gitignored). Example:
 #   include("${CMAKE_SOURCE_DIR}/benchmarks/CMakeLists.txt")

@@ -75,6 +75,12 @@ TEST(lagi_ifind, correct_index_with_shrunk_character_before_match) {
 	EXPECT_IFIND(" \xEF\xAC\x80 a ", "a", 5, 6);
 }
 
+TEST(lagi_ifind, equal_total_bytes_can_hide_shifted_offsets) {
+	// Folding two dotted I characters adds two bytes. The Kelvin sign loses two.
+	EXPECT_IFIND("\xC4\xB0\xC4\xB0x\xE2\x84\xAA", "X", 4, 5);
+	EXPECT_IFIND("\xE2\x84\xAAx\xC4\xB0\xC4\xB0", "X", 3, 4);
+}
+
 TEST(lagi_skip_tags, tag_stripping) {
 	agi::util::tagless_find_helper helper;
 

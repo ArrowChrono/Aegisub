@@ -1,0 +1,32 @@
+<Project>
+  <!-- Consume the installed SDK's selected GC, bootstrapper and native libraries.
+       The executable owns its entry point, so it must not link the DLL entry stub. -->
+  <Target Name="WriteAegisubHostLibraries" AfterTargets="SetupOSSpecificProps"
+          Condition="'$(NativeLib)' == 'Static' and '$(AegisubHostLibraries)' != ''">
+    <ItemGroup>
+      <HostLibrary Include="@(NativeLibrary)" Exclude="$(IlcSdkPath)dllmain$(ObjectSuffix)" />
+      <HostLibrary Include="@(SdkNativeLibrary)" />
+    </ItemGroup>
+    <Error Condition="'@(NativeLibrary)' == '' or '$(BootstrapperName)' != 'bootstrapperdll'"
+           Text="Review NativeAOT host linkage for this SDK before building the static runtime." />
+    <WriteLinesToFile File="$(AegisubHostLibraries)" Lines="@(HostLibrary->'&quot;%(Identity)&quot;')"
+                      Encoding="UTF-8" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(AegisubHostLibraries)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- MSBuild already invokes link.exe with a response file. The linker
+       treats nested @file arguments as literal input filenames. -->
+  <Target Name="AddAegisubHostLibraries" BeforeTargets="Link" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <ReadLinesFromFile File="$(ProjectDir)watch\win-x64\$(Configuration)\host.rsp">
+      <Output TaskParameter="Lines" ItemName="AegisubHostInput" />
+    </ReadLinesFromFile>
+    <Error Condition="'@(AegisubHostInput)' == ''" Text="Missing NativeAOT host link inputs for $(Configuration)." />
+    <ItemGroup>
+      <Link>
+        <AdditionalOptions>%(Link.AdditionalOptions) @(AegisubHostInput, ' ')</AdditionalOptions>
+      </Link>
+    </ItemGroup>
+  </Target>
+</Project>

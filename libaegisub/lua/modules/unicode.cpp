@@ -16,13 +16,13 @@
 
 #include <libaegisub/lua/ffi.h>
 
-#include <boost/locale/conversion.hpp>
+#include <libaegisub/unicode.h>
 
 namespace {
-template<std::string (*func)(const char *, std::locale const&)>
+template<auto func>
 char *wrap(const char *str, char **err) {
 	try {
-		return agi::lua::strndup(func(str, std::locale()));
+		return agi::lua::strndup(func(str));
 	} catch (std::exception const& e) {
 		*err = strdup(e.what());
 		return nullptr;
@@ -32,8 +32,8 @@ char *wrap(const char *str, char **err) {
 
 extern "C" int luaopen_unicode_impl(lua_State *L) {
 	agi::lua::register_lib_table(L, {},
-		"to_upper_case", wrap<boost::locale::to_upper<char>>,
-		"to_lower_case", wrap<boost::locale::to_lower<char>>,
-		"to_fold_case", wrap<boost::locale::fold_case<char>>);
+		"to_upper_case", wrap<[](const char *s) { return agi::unicode::upper(s); }>,
+		"to_lower_case", wrap<[](const char *s) { return agi::unicode::lower(s); }>,
+		"to_fold_case", wrap<agi::unicode::fold>);
 	return 1;
 }

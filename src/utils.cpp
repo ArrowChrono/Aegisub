@@ -44,8 +44,7 @@
 #endif
 #include <filesystem>
 #include <map>
-#include <unicode/locid.h>
-#include <unicode/unistr.h>
+#include <libaegisub/unicode.h>
 #include <wx/clipbrd.h>
 #include <wx/dirdlg.h>
 #include <wx/event.h>
@@ -377,18 +376,8 @@ agi::fs::path SelectDirectorySelector(wxString const& message, std::string const
 }
 
 wxString LocalizedLanguageName(wxString const& lang) {
-	icu::Locale iculoc(lang.utf8_string().c_str());
-	if (!iculoc.isBogus()) {
-		icu::UnicodeString ustr;
-		iculoc.getDisplayName(iculoc, ustr);
-#ifdef _MSC_VER
-		return wxString((const wchar_t*)ustr.getBuffer());
-#else
-		std::string utf8;
-		ustr.toUTF8String(utf8);
-		return to_wx(utf8);
-#endif
-	}
+	auto name = agi::unicode::language_name(lang.utf8_string());
+	if (!name.empty()) return to_wx(name);
 
 	if (auto info = wxLocale::FindLanguageInfo(lang))
 		return info->Description;

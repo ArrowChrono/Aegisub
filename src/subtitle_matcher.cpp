@@ -26,11 +26,9 @@
 #include <libaegisub/string_utils.h>
 #include <libaegisub/util.h>
 
-#include <boost/locale/conversion.hpp>
+#include <libaegisub/unicode.h>
 
-#include <unicode/uchar.h>
-#include <unicode/unorm2.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 
 #include <algorithm>
 #include <iterator>
@@ -228,7 +226,7 @@ struct nfc_offset_map {
 		}
 
 		// Fast path: already NFC.
-		std::string const icu_nfc = boost::locale::normalize(original);
+		std::string const icu_nfc = agi::unicode::normalize(original);
 		if (icu_nfc == original) {
 			build_identity(original);
 			return;
@@ -550,7 +548,7 @@ using CompiledSearch = std::variant<std::string, utf8_icase_searcher, boost::u32
 CompiledSearch compile_search(SearchReplaceSettings const& settings) {
 	auto text = prepare_search_text(settings);
 	if (!settings.match_case)
-		text = boost::locale::normalize(text);
+		text = agi::unicode::normalize(text);
 	if (settings.use_regex) {
 		int flags = boost::u32regex::perl;
 		if (!settings.match_case)

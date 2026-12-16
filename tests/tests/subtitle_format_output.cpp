@@ -404,6 +404,39 @@ TEST_F(SubtitleOutput, MissingReferenceDoesNotResolveToNextDefinition) {
 	EXPECT_TRUE(file.Extradata.empty());
 }
 
+#ifdef _MSC_VER
+TEST_F(SubtitleOutput, AssRoundTripPreservesDecimalFieldsUnderCommaLocale) {
+	auto const mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+	ASSERT_NE(-1, mode);
+	std::string const previous = std::setlocale(LC_NUMERIC, nullptr);
+	auto restore = agi::make_scope_exit([&] {
+		std::setlocale(LC_NUMERIC, previous.c_str());
+		_configthreadlocale(mode);
+	});
+	ASSERT_NE(nullptr, std::setlocale(LC_NUMERIC, "de-DE"));
+	ASSERT_STREQ(",", std::localeconv()->decimal_point);
+
+	auto const path = dir / agi::fs::PathFromString("字幕-Ä.ass");
+	file.SetScriptInfo("ScriptType", "v4.00+");
+	auto style = std::make_unique<AssStyle>();
+	style->fontsize = 24.5;
+	style->UpdateData();
+	file.Styles.push_back(*style.release());
+	Add(1230, 4560, "字幕 Straße");
+	SubtitleFormat::GetWriter(path)->WriteFile(&file, path, {}, "UTF-8");
+	EXPECT_NE(std::string::npos, Read(path).find(",24.5,"));
+
+	AssFile parsed;
+	SubtitleFormat::GetReader(path, "UTF-8")->ReadFile(&parsed, path, {}, "UTF-8", {});
+	ASSERT_EQ(1u, parsed.Styles.size());
+	EXPECT_DOUBLE_EQ(24.5, parsed.Styles.front().fontsize);
+	ASSERT_EQ(1u, parsed.Events.size());
+	EXPECT_EQ(1230, parsed.Events.front().Start.GetMillisecond());
+	EXPECT_EQ(4560, parsed.Events.front().End.GetMillisecond());
+	EXPECT_EQ("字幕 Straße", parsed.Events.front().Text.get());
+}
+#endif
+
 TEST_F(SubtitleOutput, AssExportOmitsOnlyStructuredReferences) {
 	auto& line = Add(0, 1000, "filtered {=42}");
 	line.ExtradataIds = std::vector<uint32_t>{file.AddExtradata("lua", "value")};

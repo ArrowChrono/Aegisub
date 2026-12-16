@@ -47,13 +47,13 @@ protected:
 		static constexpr char chunk[] = R"lua(
 local path = ...
 local ffi = require 'ffi'
-ffi.cdef[[void free(void *);]]
+local buffers = require 'aegisub.__ffi_impl'
 local impl = require 'aegisub.__lfs_impl'
 local err = ffi.new('char *[1]')
 local mode = impl.get_mode(path, err)
 if err[0] ~= nil then
   local message = ffi.string(err[0])
-  ffi.C.free(err[0])
+  buffers.free(err[0])
   error(message, 0)
 end
 if mode == nil then return false end
@@ -91,13 +91,13 @@ return ffi.string(mode)
 		static constexpr char chunk[] = R"lua(
 local path = ...
 local ffi = require 'ffi'
-ffi.cdef[[void free(void *);]]
+local buffers = require 'aegisub.__ffi_impl'
 local impl = require 'aegisub.__lfs_impl'
 local err = ffi.new('char *[1]')
 local iter = impl.dir_new(path, err)
 if err[0] ~= nil then
   local message = ffi.string(err[0])
-  ffi.C.free(err[0])
+  buffers.free(err[0])
   return false, message
 end
 impl.dir_free(iter)

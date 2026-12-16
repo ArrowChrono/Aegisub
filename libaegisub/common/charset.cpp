@@ -24,7 +24,7 @@
 
 #ifdef WITH_UCHARDET
 #include <uchardet/uchardet.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 #endif
 
 namespace agi { namespace charset {

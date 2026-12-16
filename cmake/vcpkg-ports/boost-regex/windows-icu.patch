@@ -1,0 +1,316 @@
+diff --git a/include/boost/regex/v5/icu.hpp b/include/boost/regex/v5/icu.hpp
+index 213633aa0..e452e03cf 100644
+--- a/include/boost/regex/v5/icu.hpp
++++ b/include/boost/regex/v5/icu.hpp
+@@ -20,9 +20,16 @@
+ #define BOOST_REGEX_ICU_V5_HPP
+ 
+ #ifndef BOOST_REGEX_AS_MODULE
++#ifdef AEGISUB_SYSTEM_ICU
++#include <sdkddkver.h>
++#include <icucommon.h>
++#include <icui18n.h>
++#define AEGISUB_BOOST_REGEX_WINDOWS_ICU 1
++#else
+ #include <unicode/utypes.h>
+ #include <unicode/uchar.h>
+ #include <unicode/coll.h>
++#endif
+ #include <type_traits>
+ #include <functional>
+ #endif
+@@ -46,6 +53,39 @@ class icu_regex_traits_implementation
+    typedef UChar32                      char_type;
+    typedef std::size_t                  size_type;
+    typedef std::vector<char_type>       string_type;
++#ifdef AEGISUB_SYSTEM_ICU
++   typedef std::string locale_type;
++public:
++   explicit icu_regex_traits_implementation(const locale_type& locale) : m_locale(locale)
++   {
++      UErrorCode status = U_ZERO_ERROR;
++      m_collator.reset(ucol_open(locale.c_str(), &status));
++      if (U_FAILURE(status)) init_error();
++      ucol_setStrength(m_collator.get(), UCOL_IDENTICAL);
++      status = U_ZERO_ERROR;
++      m_primary_collator.reset(ucol_open(locale.c_str(), &status));
++      if (U_FAILURE(status)) init_error();
++      ucol_setStrength(m_primary_collator.get(), UCOL_PRIMARY);
++   }
++   locale_type getloc() const { return m_locale; }
++   string_type do_transform(const char_type* first, const char_type* last, const UCollator* collator) const
++   {
++      typedef u32_to_u16_iterator<const char_type*, ::UChar> iterator;
++      const std::vector<UChar> text{iterator(first), iterator(last)};
++      if (text.size() > static_cast<size_type>((std::numeric_limits<std::int32_t>::max)())) init_error();
++      const auto size = static_cast<std::int32_t>(text.size());
++      const UChar empty = 0;
++      const auto* data = text.empty() ? &empty : text.data();
++      std::uint8_t key[100];
++      const auto length = ucol_getSortKey(collator, data, size, key, sizeof(key));
++      if (length <= 0) init_error();
++      const auto used = length > 1 ? length - 1 : length;
++      if (static_cast<size_type>(length) <= sizeof(key)) return string_type(key, key + used);
++      std::vector<std::uint8_t> long_key(length);
++      if (ucol_getSortKey(collator, data, size, long_key.data(), length) != length) init_error();
++      return string_type(long_key.begin(), long_key.begin() + used);
++   }
++#else
+    typedef U_NAMESPACE_QUALIFIER Locale locale_type;
+    typedef std::uint_least32_t          char_class_type;
+ public:
+@@ -94,6 +134,7 @@ public:
+          --len;
+       return string_type(result, result + len);
+    }
++#endif
+    string_type transform(const char_type* p1, const char_type* p2) const
+    {
+       return do_transform(p1, p2, m_collator.get());
+@@ -103,7 +144,7 @@ public:
+       return do_transform(p1, p2, m_primary_collator.get());
+    }
+ private:
+-   void init_error()
++   static void init_error()
+    {
+       std::runtime_error e("Could not initialize ICU resources");
+ #ifndef BOOST_REGEX_STANDALONE
+@@ -112,12 +153,21 @@ private:
+       throw e;
+ #endif
+    }
++#ifdef AEGISUB_SYSTEM_ICU
++   locale_type m_locale;
++   std::unique_ptr<UCollator, decltype(&ucol_close)> m_collator{nullptr, ucol_close};
++   std::unique_ptr<UCollator, decltype(&ucol_close)> m_primary_collator{nullptr, ucol_close};
++};
++inline std::shared_ptr<icu_regex_traits_implementation> get_icu_regex_traits_implementation(const std::string& loc)
++{
++#else
+    U_NAMESPACE_QUALIFIER Locale m_locale;                                  // The ICU locale that we're using
+    std::unique_ptr< U_NAMESPACE_QUALIFIER Collator> m_collator;          // The full collation object
+    std::unique_ptr< U_NAMESPACE_QUALIFIER Collator> m_primary_collator;  // The primary collation object
+ };
+ inline std::shared_ptr<icu_regex_traits_implementation> get_icu_regex_traits_implementation(const U_NAMESPACE_QUALIFIER Locale& loc)
+ {
++#endif
+    return std::shared_ptr<icu_regex_traits_implementation>(new icu_regex_traits_implementation(loc));
+ }
+ 
+@@ -129,13 +179,21 @@ public:
+    typedef UChar32                      char_type;
+    typedef std::size_t                  size_type;
+    typedef std::vector<char_type>       string_type;
++#ifdef AEGISUB_SYSTEM_ICU
++   typedef std::string locale_type;
++#else
+    typedef U_NAMESPACE_QUALIFIER Locale locale_type;
++#endif
+    typedef std::uint64_t                char_class_type;
+ 
+    struct boost_extensions_tag{};
+ 
+    icu_regex_traits()
++#ifdef AEGISUB_SYSTEM_ICU
++      : m_pimpl(BOOST_REGEX_DETAIL_NS::get_icu_regex_traits_implementation(uloc_getDefault()))
++#else
+       : m_pimpl(BOOST_REGEX_DETAIL_NS::get_icu_regex_traits_implementation(U_NAMESPACE_QUALIFIER Locale()))
++#endif
+    {
+    }
+    static size_type length(const char_type* p)
+@@ -340,7 +398,11 @@ public:
+    }
+    locale_type getloc()const
+    {
++#ifdef AEGISUB_SYSTEM_ICU
++      return m_pimpl->getloc();
++#else
+       return locale_type();
++#endif
+    }
+    std::string error_string(::boost::regex_constants::error_type n) const
+    {
+@@ -697,7 +759,11 @@ inline u32regex do_make_u32regex(InputIterator i,
+ //
+ // Hence,
+ 
++#ifdef AEGISUB_SYSTEM_ICU
++#define BOOST_REGEX_UCHAR_IS_WCHAR_T 1
++#else
+ #define BOOST_REGEX_UCHAR_IS_WCHAR_T (U_ICU_VERSION_MAJOR_NUM < 59 && U_SIZEOF_WCHAR_T == 2)
++#endif
+ 
+ #if BOOST_REGEX_UCHAR_IS_WCHAR_T
+   static_assert((std::is_same<UChar, wchar_t>::value), "Configuration logic has failed!");
+@@ -752,10 +818,12 @@ inline u32regex make_u32regex(const std::basic_string<C, T, A>& s, boost::regex_
+ //
+ // Construction from ICU string type:
+ //
++#ifndef AEGISUB_SYSTEM_ICU
+ inline u32regex make_u32regex(const U_NAMESPACE_QUALIFIER UnicodeString& s, boost::regex_constants::syntax_option_type opt = boost::regex_constants::perl)
+ {
+    return BOOST_REGEX_DETAIL_NS::do_make_u32regex(s.getBuffer(), s.getBuffer() + s.length(), opt, static_cast<std::integral_constant<int, 2> const*>(0));
+ }
++#endif
+ 
+ //
+ // regex_match overloads that widen the character type as appropriate:
+@@ -891,6 +959,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
+    return BOOST_REGEX_DETAIL_NS::do_regex_match(s.begin(), s.end(), m, e, flags, static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
+ }
+ #endif
++#ifndef AEGISUB_SYSTEM_ICU
+ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER UnicodeString& s,
+                         match_results<const UChar*>& m, 
+                         const u32regex& e, 
+@@ -898,6 +967,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
+ {
+    return BOOST_REGEX_DETAIL_NS::do_regex_match(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, static_cast<std::integral_constant<int, 2> const*>(0));
+ }
++#endif
+ //
+ // regex_match overloads that do not return what matched:
+ //
+@@ -955,6 +1025,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
+    return BOOST_REGEX_DETAIL_NS::do_regex_match(s.begin(), s.end(), m, e, flags, static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
+ }
+ #endif
++#ifndef AEGISUB_SYSTEM_ICU
+ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER UnicodeString& s,
+                         const u32regex& e, 
+                         match_flag_type flags = match_default)
+@@ -962,6 +1033,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
+    match_results<const UChar*> m;
+    return BOOST_REGEX_DETAIL_NS::do_regex_match(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, static_cast<std::integral_constant<int, 2> const*>(0));
+ }
++#endif
+ 
+ //
+ // regex_search overloads that widen the character type as appropriate:
+@@ -1076,6 +1148,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
+    return BOOST_REGEX_DETAIL_NS::do_regex_search(s.begin(), s.end(), m, e, flags, s.begin(), static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
+ }
+ #endif
++#ifndef AEGISUB_SYSTEM_ICU
+ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIER UnicodeString& s,
+                         match_results<const UChar*>& m, 
+                         const u32regex& e, 
+@@ -1083,6 +1156,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
+ {
+    return BOOST_REGEX_DETAIL_NS::do_regex_search(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, s.getBuffer(), static_cast<std::integral_constant<int, 2> const*>(0));
+ }
++#endif
+ BOOST_REGEX_MODULE_EXPORT template <class BidiIterator>
+ inline bool u32regex_search(BidiIterator first, BidiIterator last, 
+                  const u32regex& e, 
+@@ -1137,6 +1211,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
+    return BOOST_REGEX_DETAIL_NS::do_regex_search(s.begin(), s.end(), m, e, flags, s.begin(), static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
+ }
+ #endif
++#ifndef AEGISUB_SYSTEM_ICU
+ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIER UnicodeString& s,
+                         const u32regex& e, 
+                         match_flag_type flags = match_default)
+@@ -1144,6 +1219,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
+    match_results<const UChar*> m;
+    return BOOST_REGEX_DETAIL_NS::do_regex_search(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, s.getBuffer(), static_cast<std::integral_constant<int, 2> const*>(0));
+ }
++#endif
+ 
+ //
+ // overloads for regex_replace with utf-8 and utf-16 data types:
+@@ -1298,6 +1374,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
+       );
+ }
+ 
++#ifndef AEGISUB_SYSTEM_ICU
+ BOOST_REGEX_MODULE_EXPORT template <class OutputIterator, class Iterator>
+ inline OutputIterator u32regex_replace(OutputIterator out,
+                          Iterator first,
+@@ -1317,6 +1394,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
+       );
+ }
+ 
++#endif
+ BOOST_REGEX_MODULE_EXPORT template <class charT>
+ std::basic_string<charT> u32regex_replace(const std::basic_string<charT>& s,
+                          const u32regex& e, 
+@@ -1341,6 +1419,7 @@ std::basic_string<charT> u32regex_replace(const std::basic_string<charT>& s,
+    return result;
+ }
+ 
++#ifndef AEGISUB_SYSTEM_ICU
+ namespace BOOST_REGEX_DETAIL_NS{
+ 
+ class unicode_string_out_iterator
+@@ -1392,6 +1471,7 @@ inline U_NAMESPACE_QUALIFIER UnicodeString u32regex_replace(const U_NAMESPACE_QU
+    return result;
+ }
+ 
++#endif
+ } // namespace boost.
+ 
+ #ifdef BOOST_REGEX_MSVC
+diff --git a/include/boost/regex/v5/u32regex_iterator.hpp b/include/boost/regex/v5/u32regex_iterator.hpp
+index b7ac61a1b..b056cfa17 100644
+--- a/include/boost/regex/v5/u32regex_iterator.hpp
++++ b/include/boost/regex/v5/u32regex_iterator.hpp
+@@ -182,10 +182,12 @@ inline u32regex_iterator<typename std::basic_string<charT, Traits, Alloc>::const
+    typedef typename std::basic_string<charT, Traits, Alloc>::const_iterator iter_type;
+    return u32regex_iterator<iter_type>(p.begin(), p.end(), e, m);
+ }
++#ifndef AEGISUB_SYSTEM_ICU
+ inline u32regex_iterator<const UChar*> make_u32regex_iterator(const U_NAMESPACE_QUALIFIER UnicodeString& s, const u32regex& e, regex_constants::match_flag_type m = regex_constants::match_default)
+ {
+    return u32regex_iterator<const UChar*>(s.getBuffer(), s.getBuffer() + s.length(), e, m);
+ }
++#endif
+ 
+ } // namespace boost
+ 
+diff --git a/include/boost/regex/v5/u32regex_token_iterator.hpp b/include/boost/regex/v5/u32regex_token_iterator.hpp
+index ea30de7c9..af1e42359 100644
+--- a/include/boost/regex/v5/u32regex_token_iterator.hpp
++++ b/include/boost/regex/v5/u32regex_token_iterator.hpp
+@@ -246,10 +246,12 @@ inline u32regex_token_iterator<typename std::basic_string<charT, Traits, Alloc>:
+    typedef typename std::basic_string<charT, Traits, Alloc>::const_iterator iter_type;
+    return u32regex_token_iterator<iter_type>(p.begin(), p.end(), e, submatch, m);
+ }
++#ifndef AEGISUB_SYSTEM_ICU
+ inline u32regex_token_iterator<const UChar*> make_u32regex_token_iterator(const U_NAMESPACE_QUALIFIER UnicodeString& s, const u32regex& e, int submatch = 0, regex_constants::match_flag_type m = regex_constants::match_default)
+ {
+    return u32regex_token_iterator<const UChar*>(s.getBuffer(), s.getBuffer() + s.length(), e, submatch, m);
+ }
++#endif
+ 
+ // construction from a reference to an array:
+ template <std::size_t N>
+@@ -277,11 +279,13 @@ inline u32regex_token_iterator<typename std::basic_string<charT, Traits, Alloc>:
+    typedef typename std::basic_string<charT, Traits, Alloc>::const_iterator iter_type;
+    return u32regex_token_iterator<iter_type>(p.begin(), p.end(), e, submatch, m);
+ }
++#ifndef AEGISUB_SYSTEM_ICU
+ template <std::size_t N>
+ inline u32regex_token_iterator<const UChar*> make_u32regex_token_iterator(const U_NAMESPACE_QUALIFIER UnicodeString& s, const u32regex& e, const int (&submatch)[N], regex_constants::match_flag_type m = regex_constants::match_default)
+ {
+    return u32regex_token_iterator<const UChar*>(s.getBuffer(), s.getBuffer() + s.length(), e, submatch, m);
+ }
++#endif
+ 
+ // construction from a vector of sub_match state_id's:
+ inline u32regex_token_iterator<const char*> make_u32regex_token_iterator(const char* p, const u32regex& e, const std::vector<int>& submatch, regex_constants::match_flag_type m = regex_constants::match_default)
+@@ -306,10 +310,12 @@ inline u32regex_token_iterator<typename std::basic_string<charT, Traits, Alloc>:
+    typedef typename std::basic_string<charT, Traits, Alloc>::const_iterator iter_type;
+    return u32regex_token_iterator<iter_type>(p.begin(), p.end(), e, submatch, m);
+ }
++#ifndef AEGISUB_SYSTEM_ICU
+ inline u32regex_token_iterator<const UChar*> make_u32regex_token_iterator(const U_NAMESPACE_QUALIFIER UnicodeString& s, const u32regex& e, const std::vector<int>& submatch, regex_constants::match_flag_type m = regex_constants::match_default)
+ {
+    return u32regex_token_iterator<const UChar*>(s.getBuffer(), s.getBuffer() + s.length(), e, submatch, m);
+ }
++#endif
+ 
+ #ifdef BOOST_REGEX_MSVC
+ #  pragma warning(pop)

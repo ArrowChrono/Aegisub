@@ -71,7 +71,7 @@ flowchart TD
 | **正式保留** | `libass` + `CSRI` | 主字幕渲染引擎与外部兼容字幕渲染插件接口均保留 |
 | **正式保留** | `LuaJIT` + DAP + LuaLS | 唯一内置自动化脚本引擎与外部调试/语言服务协议 |
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
-| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 随包交付唯一的目录监听库，按需加载。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
+| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 在首次订阅时协商监听接口。Windows x64 `/MT` 候选可静态链接 NativeAOT，其他配置按需加载随包库。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_renderer*`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
@@ -94,7 +94,7 @@ flowchart TD
   - Windows 一等公民，Core 维持标准 C++20 可移植；
   - 同进程 Core/UI 解耦，UI 宿主可替换；
   - 保持 Portable ZIP 绿色分发；
-  - Windows 默认使用 XAudio2，保留 `XAUDIO2_REDIST=ON` 和现有随包交付，备用输出为 miniaudio。其他平台统一使用 miniaudio；
+  - Windows 播放线程从 System32 按需加载系统 XAudio2 2.9，打开失败时回退到 miniaudio。其他平台统一使用 miniaudio；
   - 保留帧精确媒体解码管线（绝不以 WinRT `MediaPlayer` / Media Foundation 取代帧精确解码，也不在核心文档与高频循环中使用 WinRT ABI 对象或 `hstring` 转换）。
 - **待实验验证的技术候选**（仅代表探索方向，未立项实测前不得视为既定改写任务）：
   - `D3D11VA` 硬解与 `libplacebo` D3D11 后端零拷贝直连（替代 OpenGL + `WGL_NV_DX_interop2`）；

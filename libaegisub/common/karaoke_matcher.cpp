@@ -20,10 +20,8 @@
 #include "libaegisub/string_utils.h"
 #include "libaegisub/util.h"
 
-#include <boost/locale/boundary.hpp>
-#include <boost/locale/collator.hpp>
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
+#include <libaegisub/unicode.h>
+#include <libaegisub/icu.h>
 
 namespace {
 int32_t next_codepoint(const char *str, size_t *i) {
@@ -45,11 +43,6 @@ bool is_whitespace(std::string const& str) {
 	return true;
 }
 
-// strcmp but ignoring case and accents
-int compare(std::string const& a, std::string const& b) {
-	using namespace boost::locale;
-	return std::use_facet<collator<char>>(std::locale()).compare(collator_base::primary, a, b);
-}
 
 }
 
@@ -59,10 +52,8 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 	karaoke_match_result result = { 0, 0 };
 	if (source_strings.empty()) return result;
 
-	using namespace boost::locale::boundary;
-
 	result.source_length = 1;
-	ssegment_index destination_characters(character, begin(dest_string), end(dest_string));
+	auto destination_characters = unicode::graphemes(dest_string);
 	auto src = agi::util::strings::to_lower_copy(source_strings[0]);
 	auto dst = destination_characters.begin();
 	auto dst_end = destination_characters.end();
@@ -76,7 +67,7 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 		if (first_non_whitespace)
 			src = src.substr(first_non_whitespace);
 
-		while (dst != dst_end && is_whitespace(dst->str())) {
+		while (dst != dst_end && is_whitespace(std::string(*dst))) {
 			++dst;
 			++result.destination_length;
 		}
@@ -99,8 +90,8 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 	// character. If it does, match them and repeat.
 	while (!src.empty()) {
 		// First check for a basic match of the first character of the source and dest
-		auto first_src_char = ssegment_index(character, begin(src), end(src)).begin()->str();
-		if (compare(first_src_char, dst->str()) == 0) {
+		auto first_src_char = unicode::graphemes(src).front();
+		if (unicode::compare(first_src_char, *dst, unicode::Strength::Primary) == 0) {
 			++dst;
 			++result.destination_length;
 			src.erase(0, first_src_char.size());
@@ -109,7 +100,7 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 		}
 
 		auto check = [&](kana_pair const& kp) -> bool {
-			if (!agi::util::strings::starts_with(&*dst->begin(), kp.kana)) return false;
+			if (!agi::util::strings::starts_with(dst->data(), kp.kana)) return false;
 
 			src = src.substr(strlen(kp.romaji));
 			for (size_t i = 0; kp.kana[i]; ) {
@@ -164,10 +155,10 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 		std::vector<const char *> translit;
 		auto next = std::next(dst);
 		if (next != dst_end) {
-			auto next_translit = kana_to_romaji(dst->str() + next->str());
+			auto next_translit = kana_to_romaji(std::string(*dst) + std::string(*next));
 			std::copy(next_translit.begin(), next_translit.end(), back_inserter(translit));
 		}
-		auto current_translit = kana_to_romaji(dst->str());
+		auto current_translit = kana_to_romaji(std::string(*dst));
 		std::copy(current_translit.begin(), current_translit.end(), back_inserter(translit));
 
 		// Search for it and the transliterated version in the source
@@ -180,7 +171,7 @@ karaoke_match_result auto_match_karaoke(std::vector<std::string> const& source_s
 			if (src_lookahead_pos > src_lookahead_max) break;
 
 			std::string lsyl = agi::util::strings::to_lower_copy(syl);
-			if (!(agi::util::strings::starts_with(syl, dst->str()) || util::any_of(translit, [&](const char *str) { return agi::util::strings::starts_with(lsyl, str); })))
+			if (!(agi::util::strings::starts_with(syl, std::string(*dst)) || util::any_of(translit, [&](const char *str) { return agi::util::strings::starts_with(lsyl, str); })))
 				continue;
 
 			// The syllable immediately after the current one matched, so

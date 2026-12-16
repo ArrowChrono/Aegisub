@@ -1,8 +1,6 @@
 #include "subtitle_grid_renderer_contract.h"
 
-#include <unicode/ubidi.h>
-#include <unicode/stringpiece.h>
-#include <unicode/unistr.h>
+#include <libaegisub/unicode.h>
 
 #include <cmath>
 #include <cstdint>
@@ -14,9 +12,7 @@ SubtitleGridParagraphDirection ResolveSubtitleGridParagraphDirection(
 	std::string_view utf8) {
 	if (utf8.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
 		return SubtitleGridParagraphDirection::LeftToRight;
-	auto const text = icu::UnicodeString::fromUTF8(icu::StringPiece(
-		utf8.data(), static_cast<std::int32_t>(utf8.size())));
-	return ubidi_getBaseDirection(text.getBuffer(), text.length()) == UBIDI_RTL
+	return agi::unicode::is_rtl(utf8)
 		? SubtitleGridParagraphDirection::RightToLeft
 		: SubtitleGridParagraphDirection::LeftToRight;
 }

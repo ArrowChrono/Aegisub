@@ -15,9 +15,7 @@
 -- Aegisub Project http://www.aegisub.org/
 
 ffi = require 'ffi'
-ffi.cdef[[
-  void free(void *ptr);
-]]
+{:free} = require 'aegisub.__ffi_impl'
 
 char_ptr = ffi.typeof 'char *'
 
@@ -27,7 +25,7 @@ string = (cdata) ->
   return nil if cdata == nil
   str = ffi.string cdata
   if ffi.typeof(cdata) == char_ptr
-    ffi.C.free cdata
+    free cdata
   str
 
 err_buff = ffi.new 'char *[1]'
@@ -45,4 +43,4 @@ err_arg_to_multiple_return = (f) -> (arg) ->
     return nil, errmsg
   return result
 
-{:string, :err_arg_to_multiple_return}
+{:string, :err_arg_to_multiple_return, :free}

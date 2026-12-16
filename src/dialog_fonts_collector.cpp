@@ -40,8 +40,7 @@
 
 #include <exception>
 
-#include <unicode/uchar.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -106,8 +105,7 @@ std::string FormatMissingGlyphs(std::string const& str) {
 	std::string unprintable;
 	size_t i = 0;
 	while (i < str.size()) {
-		UChar32 c;
-		U8_NEXT((const uint8_t*)str.data(), i, (int32_t)str.size(), c);
+		auto const c = agi::unicode::next(str, i);
 		if (!u_isUWhiteSpace(c)) {
 			printable += str.substr(i - U8_LENGTH(c), U8_LENGTH(c));
 		}

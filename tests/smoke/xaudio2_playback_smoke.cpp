@@ -136,10 +136,12 @@ void CheckEndpointChanges() {
 	auto player = CreateXAudio2Player(&provider);
 	auto release = agi::make_scope_exit([&] { provider.ReleaseRead(); });
 	Require(!player->NeedsDeviceRecovery(), "idle healthy output requested recovery");
+	player->SetVolume(0.0);
 	player->Play(0, rate * 2);
 	Require(player->IsPlaying(), "XAudio2 did not start playback");
 	Require(!player->NeedsDeviceRecovery(), "playing healthy output requested recovery");
 	WaitFor([&] { return player->GetCurrentPosition() >= rate / 20; }, 500ms, "initial playback did not consume audio");
+	player->SetVolume(0.5);
 	auto reads = provider.ReadCount();
 	auto const shortened_end = rate / 4;
 	provider.BlockNextRead(shortened_end);

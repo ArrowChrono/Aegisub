@@ -1,5 +1,5 @@
 if(NOT DEFINED ENV{AEGISUB_CLANG_CL} OR NOT DEFINED ENV{VCPKG_ROOT})
-    message(FATAL_ERROR "Use build/build-win-clang.ps1 to initialize the clang-cl environment")
+    message(FATAL_ERROR "Use the windows-clang preset in an x64 Visual Studio developer shell with VCPKG_ROOT set")
 endif()
 
 set(CMAKE_C_COMPILER "$ENV{AEGISUB_CLANG_CL}" CACHE FILEPATH "")

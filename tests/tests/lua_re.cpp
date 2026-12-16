@@ -45,8 +45,8 @@ TEST(lua_re, invalid_pattern_reports_an_owned_error) {
 	ASSERT_TRUE(lua);
 	RunLua(lua.get(), R"lua(
 local ffi = require 'ffi'
+local buffers = require 'aegisub.__ffi_impl'
 ffi.cdef[[
-void free(void *);
 typedef struct agi_re_flag {
   const char *name;
   int value;
@@ -58,7 +58,7 @@ local regex = impl.compile('(', 0, err)
 assert(regex == nil)
 assert(err[0] ~= nil)
 local message = ffi.string(err[0])
-ffi.C.free(err[0])
+buffers.free(err[0])
 assert(type(message) == 'string' and #message > 0)
 )lua");
 }
@@ -68,8 +68,8 @@ TEST(lua_re, invalid_utf8_is_trapped_at_each_native_boundary) {
 	ASSERT_TRUE(lua);
 	RunLua(lua.get(), R"lua(
 local ffi = require 'ffi'
+local buffers = require 'aegisub.__ffi_impl'
 ffi.cdef[[
-void free(void *);
 typedef struct agi_re_flag {
   const char *name;
   int value;
@@ -83,11 +83,11 @@ assert(regex ~= nil and err[0] == nil)
 local invalid = string.char(255)
 local calls = {
   {call = function() return impl.search(regex, invalid, #invalid, 0, err) end,
-   cleanup = ffi.C.free},
+   cleanup = buffers.free},
   {call = function() return impl.match(regex, invalid, #invalid, 0, err) end,
    cleanup = impl.match_free},
   {call = function() return impl.replace(regex, 'x', invalid, #invalid, 1, err) end,
-   cleanup = ffi.C.free},
+   cleanup = buffers.free},
 }
 
 for _, entry in ipairs(calls) do
@@ -96,7 +96,7 @@ for _, entry in ipairs(calls) do
   if result ~= nil then entry.cleanup(result) end
   assert(err[0] ~= nil)
   local message = ffi.string(err[0])
-  ffi.C.free(err[0])
+  buffers.free(err[0])
   assert(message:find('UTF-8', 1, true))
 end
 

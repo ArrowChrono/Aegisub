@@ -2,8 +2,12 @@
 
 Run all commands from the repository root. Use separate build directories for
 MSVC, clang-cl and Linux clang; CMake cannot switch compiler or generator safely
-in an existing cache. The scripts do not delete build directories. They stop on
-configure, build or test failures.
+in an existing cache. The Clang workflows require CMake 3.25 or later. Use
+`CMAKE_BUILD_PARALLEL_LEVEL` to limit Ninja parallelism. Both workflows build
+Aegisub and the two C++ test executables, then run the `gtest` label. CTest
+stops on failure, fails on empty selection, applies a 60-second per-test
+timeout and writes `clang-unit-tests.xml` in the build directory. Set a job
+timeout in the invoking shell or CI for a total time limit.
 
 Install the .NET 11 SDK and put `dotnet` on PATH for GUI and Google Test builds.
 The first publish restores NativeAOT packs for the target architecture from NuGet.
@@ -33,8 +37,8 @@ cache. Do not share its installed directory with the MSVC triplet.
   C++ Clang tools for Windows, CMake/Ninja tools, and Windows SDK 10.0.26100.0.
 - PowerShell 7, Git, Python 3 and gettext tools (`msgfmt` for translations).
 - vcpkg with the baseline from `vcpkg.json`. Bootstrap it before configuring.
-  Set `VCPKG_ROOT` or pass `-VcpkgRoot`; otherwise the script uses VS's bundled
-  vcpkg. The selected checkout must be able to resolve that baseline.
+  Set `VCPKG_ROOT` after initializing the developer shell, which can select
+  Visual Studio’s bundled vcpkg.
 - The external headers/runtime assets used by the Windows build. The existing
   dependency preparation entry point is:
 
@@ -55,47 +59,28 @@ cache. Do not share its installed directory with the MSVC triplet.
 
 ### Commands
 
-```powershell
-pwsh -File ./build/build-win-clang.ps1 -Mode all -Jobs 8
+Open an x64 Visual Studio Developer PowerShell with the 10.0.26100.0 SDK.
+The preset uses `VSINSTALLDIR` to locate clang-cl. The same SDK environment
+is passed to vcpkg. SDK 28000 can fail the OpenGL port's SDK version check.
 
-# Separate stages; build/test do not explicitly reconfigure the cache.
-pwsh -File ./build/build-win-clang.ps1 -Mode configure
-pwsh -File ./build/build-win-clang.ps1 -Mode build -Jobs 8
-pwsh -File ./build/build-win-clang.ps1 -Mode test -Jobs 8
+```powershell
+$env:CMAKE_BUILD_PARALLEL_LEVEL = '8'
+cmake --workflow --preset windows-clang
+
+# Or run individual stages
+cmake --preset windows-clang
+cmake --build --preset windows-clang
+ctest --preset windows-clang
 ```
 
-`all` configures, builds `Aegisub`, builds the C++ unit-test executables, and runs
-CTest's `gtest` label. `test` is not a GUI/provider E2E run. It emits
-`clang-unit-tests.xml` inside the build directory; CTest's logs are under
-`Testing/Temporary`. Tests have a 60-second per-test timeout and a 15-minute total
-CTest timeout (`-TestTimeoutSeconds`), stop on the first failure, and fail if no
-tests are discovered.
-
-The script finds VS through `vswhere`, initializes its x64 developer environment,
-and uses the LLVM/CMake/Ninja bundled with that installation. `-VsInstallPath`
-selects another installation without editing the script. All SDK include roots,
-including WinRT, come from that developer environment and are passed through to
-vcpkg port builds. `-WindowsSdkVersion` selects an installed SDK; the default
-26100 version also avoids the OpenGL port's SDK whitelist problem observed with
-the newer 28000 SDK. The SDK selected for dependency builds is not silently
-different from the application SDK.
-
-Ninja is single-config: `-Configuration` is passed to `CMAKE_BUILD_TYPE` at
-configure time, not selected by `cmake --build --config`. Defaults reproduce the
-existing `build-dir-clang` **Release** configuration. For a new debug-symbol build:
+Ninja selects the configuration at configure time. The default is Release.
+For RelWithDebInfo use a separate directory and build it by path. Both use
+release-only dependencies. Debug needs a different triplet.
 
 ```powershell
-pwsh -File ./build/build-win-clang.ps1 -Mode all -BuildDir build-dir-clang-rwdi -Configuration RelWithDebInfo
-```
-
-Dependencies remain release-only for either optimized configuration. The script
-supports Release and RelWithDebInfo, not Debug. A Debug build needs a separate
-triplet/installed tree with appropriate debug dependencies.
-
-Additional configure options can be passed from PowerShell:
-
-```powershell
-./build/build-win-clang.ps1 -Mode configure -BuildDir build-dir-clang-new -CMakeArguments @('-DWITH_SMOKE=OFF')
+cmake --preset windows-clang -B build-dir-clang-rwdi -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-dir-clang-rwdi --target Aegisub gtest-run font-collector-state-test
+ctest --test-dir build-dir-clang-rwdi -L gtest --no-tests=error --timeout 60 --stop-on-failure --output-on-failure
 ```
 
 ### Settings carried over from build-dir-clang
@@ -117,14 +102,6 @@ Additional configure options can be passed from PowerShell:
   resources for icons, version metadata and manifests. The tradeoff is reduced
   automatic tracking of files included by `.rc`; after changing an included
   header/icon, make sure the resource object is rebuilt (or use a clean build).
-
-The old generated `build-dir-clang/configure-clang.cmd` and local triplets are
-not source-controlled and contain machine-specific paths. Keep an existing
-working cache for incremental `build`/`test` (pass its SDK version), or configure
-a new directory with the checked-in script. Moving from those local triplets to
-the checked-in triplet can change vcpkg ABI hashes and rebuild dependencies;
-this is not a no-cost cache migration. Do not overwrite another build's settings
-just to reuse its directory.
 
 Use the same PowerShell executable/version when reusing a Windows dependency
 cache. vcpkg's ABI inputs include PowerShell, not only the compiler; changing
@@ -154,7 +131,7 @@ MSVC flags/triplets.
 ## Linux: clang/clang++ and distro dependencies
 
 Use the native clang drivers, not clang-cl, and do not inherit the Windows
-presets/triplets. The default script uses distro packages, Ninja and
+presets/triplets. The `linux-clang` preset uses distro packages, Ninja and
 `RelWithDebInfo`; it does not invoke vcpkg. Bundled LuaJIT is built from source;
 system Lua/LuaJIT is not a replacement for it.
 
@@ -168,7 +145,7 @@ For Debian/Ubuntu with wxWidgets 3.2, a starting dependency set is:
 ```sh
 sudo apt-get update
 sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 \
-    libass-dev libboost-container-dev libboost-locale-dev libboost-regex-dev \
+    libass-dev libboost-container-dev libboost-regex-dev \
     libicu-dev zlib1g-dev libfontconfig1-dev \
     libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
     libebml-dev libmatroska-dev libgtest-dev \
@@ -176,7 +153,7 @@ sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 
 ```
 
 Package availability/names vary by release. In particular CMake needs Boost
-container/locale/regex config packages, Highway, CLI11, pugixml and the wxWidgets
+container/regex config packages, Highway, CLI11, pugixml and the wxWidgets
 `adv base core gl propgrid stc` components. Fontconfig is required on Linux.
 Boost Spirit is header-only and does not need a `Boost::spirit` CMake component.
 Keep the default libstdc++ toolchain; selecting libc++ is a separate dependency
@@ -189,7 +166,7 @@ The Windows vcpkg manifest supplies the same header. Linux playback uses the
 system PulseAudio or ALSA runtime libraries.
 
 For the default `AEGISUB_USE_STRINGZILLA=ON` feature/test profile, provide the
-StringZilla 4.6.0 headers matching the vcpkg baseline. The Linux script recognizes
+StringZilla 4.6.0 headers matching the vcpkg baseline. CMake recognizes
 headers in `include/stringzilla`, or you can pass `STRINGZILLA_INCLUDE_DIRS`
 explicitly. With `AEGISUB_USE_STRINGZILLA=OFF`, libaegisub uses its Unicode
 case-folding fallback. Both configurations run the same search tests.
@@ -232,52 +209,24 @@ PY
 ```sh
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 git submodule update --init --recursive
-bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
+cmake --workflow --preset linux-clang
 
-# Incremental stages
-bash build/build-linux-clang.sh build
-bash build/build-linux-clang.sh test
-
-# Another compiler version/build type must use another build directory.
-CC=clang-18 CXX=clang++-18 BUILD_DIR=build-dir-linux-clang18 BUILD_TYPE=Release \
-    bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
+# Or run individual stages with a total CTest timeout
+cmake --preset linux-clang
+cmake --build --preset linux-clang
+timeout --kill-after=5s 900s ctest --preset linux-clang
 ```
 
-`BUILD_DIR`, `BUILD_TYPE`, `JOBS`, `CC`, `CXX`, and `TEST_TIMEOUT_SECONDS` configure the script. Extra
-arguments after the mode go to CMake during `configure`/`all`. `build`/`test`
-reuse the configured directory. Unit-test selection, timeout and JUnit artifact
-match the Windows script. Lua automation tests (`test-automation`) additionally
-need LuaRocks/Busted/MoonScript and are not included in this C++ test stage.
-`TEST_TIMEOUT_SECONDS` must be an integer from 1 to 7200. Linux timeout commands
-allow at most five additional seconds for SIGTERM handling before forcing SIGKILL.
+To change compilers or build type, pass `-B` and `-D` overrides to the configure
+preset and use the new directory for build and test as in the Windows example.
+Lua automation tests (`test-automation`) additionally need LuaRocks/Busted/MoonScript.
 
-The explicit runtime-provider switches above give a distro-only baseline.
+The preset disables LsmasNative and SceneChange for a distro-only baseline.
 Enable those providers only with their Linux runtime dependencies available;
 Windows NativeAOT DLLs are not Linux binaries. If optional Skia renderers are
 needed, supply a Linux Skia package and enable the corresponding options
 explicitly. `AEGISUB_PREFER_STATIC_DEPS=ON` is optional, not a clang requirement;
 use it only when the intended static libraries exist, including ICU dependencies.
-
-For manual configuration equivalent to the script's compiler selection:
-
-```sh
-export LANG=C.UTF-8 LC_ALL=C.UTF-8
-bash build/version.sh .
-cmake -S . -B build-dir-linux-clang -G Ninja \
-    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DWITH_TEST=ON -DBUILD_TESTING=ON \
-    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF \
-    -DCMAKE_CXX_CLANG_TIDY= \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-    -DSTRINGZILLA_INCLUDE_DIRS="$PWD/include" \
-    -DWITH_LIBPLACEBO=OFF \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF
-cmake --build build-dir-linux-clang --parallel --target Aegisub gtest-run font-collector-state-test
-timeout --kill-after=5s 900s ctest --test-dir build-dir-linux-clang -L gtest --no-tests=error --timeout 60 \
-    --stop-on-failure --output-on-failure --output-junit clang-unit-tests.xml
-```
 
 Do not infer Linux build success from a Windows clang-cl build. Validate on the
 target distro, and retain the actual configure/build logs and JUnit output.
@@ -289,9 +238,8 @@ it does not require Docker Engine or Docker Desktop. Confirm that `wslc version`
 works before starting. `build/Dockerfile.linux-clang` supplies the .NET 11 SDK and distro
 dependencies inside the image. The container needs NuGet access for the initial
 NativeAOT publish.
-The image sets `LANG` and `LC_ALL` to `C.UTF-8`: the existing Boost.Locale tests
-initialize the system locale and require UTF-8 Unicode case-folding. A bare
-rootfs with the `C`/ASCII locale is not an equivalent test environment.
+The image sets `LANG` and `LC_ALL` to `C.UTF-8` for reproducible file and
+process encoding. Unicode text operations use ICU directly.
 
 From the repository root in Windows PowerShell:
 
@@ -302,12 +250,12 @@ if ($LASTEXITCODE -ne 0) { throw 'WSLC image build failed' }
 wslc run --rm -e JOBS=8 `
     --mount "type=bind,source=$($PWD.Path),target=/source,readonly" `
     --mount "type=bind,source=$($PWD.Path)/build-dir-linux-clang-wslc,target=/artifacts" `
-    aegisub-linux-clang:ubuntu24.04 bash /source/build/build-linux-clang-container.sh
+    aegisub-linux-clang:ubuntu24.04
 if ($LASTEXITCODE -ne 0) { throw 'Linux clang build/tests failed' }
 ```
 
 The container runner clones Git history into its Linux filesystem, overlays
-tracked working-tree files, and includes the new Linux build scripts. Other
+tracked working-tree files, and runs the `linux-clang` workflow. Other
 untracked/ignored source inputs are not copied except the required RagBag public
 ABI header at `include/ragbag/subtitle_plugin_api.h`, `include/miniaudio.h`
 and a prepared `include/stringzilla` header directory if present. Source is mounted read-only;

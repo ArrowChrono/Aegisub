@@ -2,7 +2,7 @@
 
 #include <libaegisub/string_utils.h>
 
-#include <unicode/unistr.h>
+#include <libaegisub/unicode.h>
 
 #include <algorithm>
 #include <limits>
@@ -15,9 +15,7 @@ namespace {
 std::string Fold(std::string_view name) {
 	if (name.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
 		return std::string(name);
-	auto text = icu::UnicodeString::fromUTF8(icu::StringPiece(name.data(), static_cast<int32_t>(name.size())));
-	std::string folded;
-	return text.foldCase().toUTF8String(folded);
+	return agi::unicode::filename_key(name);
 }
 
 std::string Bare(std::string_view name) {

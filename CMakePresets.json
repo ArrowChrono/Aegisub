@@ -7,16 +7,14 @@
   },
   "configurePresets": [
     {
-      "name": "windows-msvc-base",
+      "name": "windows-base",
       "hidden": true,
-      "generator": "Visual Studio 18 2026",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$penv{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
         "VCPKG_MANIFEST_FEATURES": "skia",
         "VCPKG_APPLOCAL_DEPS": "ON",
-        "XAUDIO2_REDIST": "ON",
         "AEGISUB_LUAJIT_SHARED": "ON",
         "LUA_WITH_LUASOCKET": "ON",
         "WITH_FFMS2": "ON",
@@ -34,20 +32,91 @@
         "WITH_SKIA_AUDIO_DISPLAY": "ON",
         "WITH_SKIA_SUBTITLE_GRID": "ON",
         "WITH_TEST": "ON",
-        "WITH_SMOKE": "ON",
-        "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /GR /EHsc /DUNICODE /D_UNICODE /MP",
-        "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DUNICODE /D_UNICODE /MP"
+        "WITH_SMOKE": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
       }
     },
     {
       "name": "release-x64",
       "displayName": "Release x64 (MSVC + vcpkg)",
-      "inherits": "windows-msvc-base",
+      "inherits": "windows-base",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build-dir",
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-windows-release",
-        "VCPKG_HOST_TRIPLET": "x64-windows-release"
+        "VCPKG_HOST_TRIPLET": "x64-windows-release",
+        "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /GR /EHsc /DUNICODE /D_UNICODE /MP",
+        "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DUNICODE /D_UNICODE /MP"
+      },
+      "generator": "Visual Studio 18 2026"
+    },
+    {
+      "name": "static-aot-x64",
+      "displayName": "Experimental static x64 with Windows ICU and NativeAOT",
+      "inherits": "release-x64",
+      "binaryDir": "${sourceDir}/build-dir/static-aot",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
+        "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
+        "AEGISUB_SYSTEM_ICU": "ON",
+        "AEGISUB_STATIC_RUNTIME": "ON"
+      }
+    },
+    {
+      "name": "clang-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE": "OFF",
+        "CMAKE_CXX_CLANG_TIDY": "",
+        "WITH_TEST": "ON",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "windows-clang",
+      "inherits": [
+        "clang-base",
+        "windows-base"
+      ],
+      "binaryDir": "${sourceDir}/build-dir-clang",
+      "environment": {
+        "AEGISUB_CLANG_CL": "$penv{VSINSTALLDIR}VC/Tools/Llvm/x64/bin/clang-cl.exe"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "$env{AEGISUB_CLANG_CL}",
+        "CMAKE_CXX_COMPILER": "$env{AEGISUB_CLANG_CL}",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-clang-cl",
+        "VCPKG_HOST_TRIPLET": "x64-windows-clang-cl",
+        "CMAKE_NINJA_CMCLDEPS_RC": "0",
+        "CMAKE_RC_COMPILE_OBJECT": "<CMAKE_RC_COMPILER> <DEFINES> <INCLUDES> <FLAGS> /fo <OBJECT> <SOURCE>",
+        "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS /DUNICODE /D_UNICODE",
+        "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /GR /EHsc /DUNICODE /D_UNICODE"
+      }
+    },
+    {
+      "name": "linux-clang",
+      "inherits": "clang-base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "binaryDir": "${sourceDir}/build-dir-linux-clang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "WITH_LIBPLACEBO": "OFF",
+        "WITH_LSMASNATIVE": "OFF",
+        "WITH_SCENECHANGE": "OFF"
       }
     }
   ],
@@ -68,6 +137,96 @@
       "configuration": "Release",
       "targets": [
         "Aegisub"
+      ]
+    },
+    {
+      "name": "static-aot-x64",
+      "inherits": "release-x64",
+      "configurePreset": "static-aot-x64"
+    },
+    {
+      "name": "clang-base",
+      "hidden": true,
+      "targets": [
+        "Aegisub",
+        "gtest-run",
+        "font-collector-state-test"
+      ]
+    },
+    {
+      "name": "windows-clang",
+      "inherits": "clang-base",
+      "configurePreset": "windows-clang"
+    },
+    {
+      "name": "linux-clang",
+      "inherits": "clang-base",
+      "configurePreset": "linux-clang"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "clang-base",
+      "hidden": true,
+      "filter": {
+        "include": {
+          "label": "gtest"
+        }
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60,
+        "stopOnFailure": true
+      },
+      "output": {
+        "outputOnFailure": true,
+        "outputJUnitFile": "clang-unit-tests.xml"
+      }
+    },
+    {
+      "name": "windows-clang",
+      "inherits": "clang-base",
+      "configurePreset": "windows-clang"
+    },
+    {
+      "name": "linux-clang",
+      "inherits": "clang-base",
+      "configurePreset": "linux-clang"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "windows-clang",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-clang"
+        },
+        {
+          "type": "build",
+          "name": "windows-clang"
+        },
+        {
+          "type": "test",
+          "name": "windows-clang"
+        }
+      ]
+    },
+    {
+      "name": "linux-clang",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-clang"
+        },
+        {
+          "type": "build",
+          "name": "linux-clang"
+        },
+        {
+          "type": "test",
+          "name": "linux-clang"
+        }
       ]
     }
   ]

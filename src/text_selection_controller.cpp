@@ -17,8 +17,7 @@
 #include "text_selection_controller.h"
 
 #include <algorithm>
-#include <unicode/utf8.h>
-#include <unicode/utf16.h>
+#include <libaegisub/icu.h>
 #include <wx/textctrl.h>
 
 #ifdef WITH_WXSTC
@@ -107,8 +106,7 @@ std::pair<long, long> TextSelectionController::ControlPositions(long start, long
 	long position = 0;
 	auto advance = [&](size_t target) {
 		while (offset < target && offset < utf8.length()) {
-			UChar32 c;
-			U8_NEXT(utf8.data(), offset, utf8.length(), c);
+			auto const c = agi::unicode::next({utf8.data(), utf8.length()}, offset);
 #if defined(__WXMSW__) || defined(__WXOSX__)
 			position += U16_LENGTH(c);
 #else

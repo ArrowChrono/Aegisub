@@ -18,6 +18,9 @@
 #include "libaegisub/make_unique.h"
 
 #include <boost/regex/icu.hpp>
+#if defined(AEGISUB_SYSTEM_ICU) && !defined(AEGISUB_BOOST_REGEX_WINDOWS_ICU)
+#error Reinstall Boost.Regex using the Windows ICU overlay in cmake/vcpkg-ports
+#endif
 
 using boost::u32regex;
 namespace {

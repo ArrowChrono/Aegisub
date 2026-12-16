@@ -7,17 +7,20 @@
 #include <utility>
 
 namespace file_watch {
+static WatchApi NegotiateWatchApi(GetWatchApi get) {
+	WatchApi api{};
+	if (get(1, &api) || api.version != 1 || api.size != sizeof(api) || api.input_size != sizeof(WatchInput) ||
+		api.output_size != sizeof(WatchOutput) || !api.create || !api.set || !api.cancel || !api.close)
+		throw std::runtime_error("Incompatible directory watch runtime");
+	return api;
+}
+
 WatchApi LoadWatchApi(std::string_view name) {
 	try {
 		auto library = agi::native::Library::Load(name);
 		// NativeAOT has no unload protocol, including on negotiation failure.
 		auto pin = agi::make_scope_exit([&] { library.ReleaseHandle(); });
-		auto get = library.ResolveSymbol<GetWatchApi>("aegisub_watch_get_api");
-		WatchApi api{};
-		if (get(1, &api) || api.version != 1 || api.size != sizeof(api) || api.input_size != sizeof(WatchInput) ||
-			api.output_size != sizeof(WatchOutput) || !api.create || !api.set || !api.cancel || !api.close)
-			throw std::runtime_error("Incompatible directory watch runtime");
-		return api;
+		return NegotiateWatchApi(library.ResolveSymbol<GetWatchApi>("aegisub_watch_get_api"));
 	}
 	catch (agi::Exception const& e) {
 		throw std::runtime_error(e.GetMessage());
@@ -73,7 +76,11 @@ class NativeDriver final : public Driver {
 };
 }
 std::unique_ptr<Driver> OpenNative(Receive receive) {
+#ifdef AEGISUB_STATIC_RUNTIME
+	static auto const api = NegotiateWatchApi(aegisub_watch_get_api);
+#else
 	static auto const api = LoadWatchApi("Aegisub.Runtime");
+#endif
 	return std::make_unique<NativeDriver>(api, std::move(receive));
 }
 }

@@ -22,7 +22,7 @@
 #include <libaegisub/io.h>
 #include <libaegisub/string_utils.h>
 
-#include <unicode/unistr.h>
+#include <libaegisub/unicode.h>
 
 #include <algorithm>
 #include <set>
@@ -125,8 +125,7 @@ std::string AttachmentLeafName(std::string name) {
 std::vector<agi::fs::path> PlanAttachmentExtraction(agi::fs::path const& directory, std::vector<std::string> const& names) {
 	std::set<std::string> used;
 	auto reserve = [&](agi::fs::path const& name) {
-		std::string key;
-		icu::UnicodeString::fromUTF8(agi::fs::PathToString(name)).foldCase().toUTF8String(key);
+		auto key = agi::unicode::filename_key(agi::fs::PathToString(name));
 		return used.insert(key).second;
 	};
 	for (auto const& item : std::filesystem::directory_iterator(directory))

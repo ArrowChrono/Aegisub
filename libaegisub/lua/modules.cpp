@@ -34,12 +34,19 @@ extern "C" int luaopen_mime_core(lua_State *L);
 namespace agi { namespace lua {
 int regex_init(lua_State *L);
 
+// FFI buffers must be released by the same CRT that allocated them.
+static int luaopen_ffi_impl(lua_State *L) {
+	register_lib_table(L, {}, "free", static_cast<void (*)(void *)>(std::free));
+	return 1;
+}
+
 void preload_modules(lua_State *L) {
 	luaL_openlibs(L);
 
 	lua_getglobal(L, "package");
 	lua_getfield(L, -1, "preload");
 
+	set_field(L, "aegisub.__ffi_impl", luaopen_ffi_impl);
 	set_field(L, "aegisub.__re_impl", luaopen_re_impl);
 	set_field(L, "aegisub.__unicode_impl", luaopen_unicode_impl);
 	set_field(L, "aegisub.__lfs_impl", luaopen_lfs_impl);

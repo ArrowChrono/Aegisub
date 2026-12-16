@@ -30,40 +30,15 @@
 #include <libaegisub/format.h>
 #include <libaegisub/util.h>
 
-#include <boost/locale.hpp>
-
 #include <chrono>
 #include <clocale>
 #include <cstdlib>
-#include <locale>
 #include <utility>
 
 namespace {
 
 RuntimeShellMode current_shell_mode = RuntimeShellMode::Unknown;
 bool runtime_commands_initialized = false;
-
-void InitializeGlobalLocale() {
-	auto locale = boost::locale::generator().generate("");
-
-	using codecvt = std::codecvt<wchar_t, char, std::mbstate_t>;
-	int result = std::codecvt_base::error;
-	if (std::has_facet<codecvt>(locale)) {
-		wchar_t test[] = L"\xFFFE";
-		char buff[8];
-		auto mb = std::mbstate_t();
-		const wchar_t* from_next;
-		char* to_next;
-		result = std::use_facet<codecvt>(locale).out(
-			mb,
-			test, std::end(test), from_next,
-			buff, std::end(buff), to_next);
-	}
-
-	if (result != std::codecvt_base::ok)
-		locale = boost::locale::generator().generate("en_US.UTF-8");
-	std::locale::global(locale);
-}
 
 void InitializeCommandsAndLocale(AppRuntimeInitOptions const& options, AegisubLocale& locale) {
 	agi::util::SetThreadName("AegiMain");
@@ -132,8 +107,6 @@ public:
 			if (options.process_host.prime_process_logging)
 				options.process_host.prime_process_logging();
 			auto const prime_process_logging_ms = finish_phase();
-			InitializeGlobalLocale();
-			auto const global_locale_ms = finish_phase();
 
 			InstallUiTimerHost(options.ui_timer_host);
 			auto const install_ui_timer_host_ms = finish_phase();
@@ -153,7 +126,6 @@ public:
 			InitializeRuntimeLoggingAndPerfTrace();
 			auto const logging_and_perf_trace_ms = finish_phase();
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.prime_process_logging", prime_process_logging_ms);
-			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.global_locale", global_locale_ms);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.install_ui_timer_host", install_ui_timer_host_ms);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.dispatch.init", dispatch_init_ms);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.paths_and_options", paths_and_options_ms);

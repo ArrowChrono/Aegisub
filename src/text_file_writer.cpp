@@ -22,12 +22,11 @@
 #include "text_file_writer.h"
 
 #include <libaegisub/charset_conv.h>
-#include <unicode/utf8.h>
+#include <libaegisub/icu.h>
 
 static bool IsValidUtf8(std::string const& text) {
 	for (size_t offset = 0; offset < text.size();) {
-		UChar32 codepoint;
-		U8_NEXT(reinterpret_cast<uint8_t const *>(text.data()), offset, text.size(), codepoint);
+		auto const codepoint = agi::unicode::next(text, offset);
 		if (codepoint < 0) {
 			return false;
 		}

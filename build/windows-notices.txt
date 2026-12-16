@@ -1,0 +1,63 @@
+Windows application license index
+
+Aegisub.txt contains the project license. Other files use the component
+name unless listed below. Some components depend on the build configuration.
+The original combined notices from upstream packages are kept intact.
+
+Shared license texts
+
+Apache-2.0.txt    Highway and StringZilla
+BSL-1.0.txt       Boost (including Boost.Regex) and UTF8-CPP in libebml
+LGPL-2.1.txt      libmatroska, libebml, FriBidi in libass and libplacebo
+GPL-2.0.txt       xy-VSFilter and the WWXD and Xvid SceneChange providers
+GPL-3.0.txt       FFMS2 5.0 MSVC binary distribution (COPYING.GPLv3)
+
+libmatroska 1.7.1 and libebml 1.4.5 are used under LGPL 2.1 or later.
+Matroska copyright (c) 2002-2022, Matroska (non-profit organisation)
+EBML copyright (C) 2002-2010 Steve Lhomme
+UTF8-CPP copyright 2006 Nemanja Trifunovic
+See the corresponding sources for individual copyright notices.
+The GNU libiconv and libcharset libraries are covered by libiconv.txt.
+Users may modify these LGPL libraries and reverse engineer the application
+for debugging such modifications.
+
+The Windows ICU adapter modifies Boost.Regex 1.90.0 under the Boost
+Software License. See cmake/vcpkg-ports/boost-regex in the source tree.
+Unicode 17.0 emoji property ranges derive from emoji-data.txt, copyright
+2025 Unicode, Inc. See the Unicode License V3 in icu.txt. Windows system
+ICU builds use the operating system's Unicode services.
+
+Bundled components
+
+NativeAOT.txt and NativeAOT-third-party.txt cover the .NET runtime pack.
+skia.txt includes the DNG SDK, piex and Wuffs notices. Image codecs and
+Expat have separate files. LuaJIT, LuaSocket, Luabins and CSRI notices
+come from the corresponding source directories. LuaLS includes its own
+license files under runtimes/LuaLS in the package.
+
+libass.txt, FreeType.txt and HarfBuzz.txt come from the libass distribution.
+Its libpng notice matches libpng.txt. The application's zlib.txt and the
+libass build's libass-zlib.txt carry different copyright dates. The two
+libdovi notices come from libplacebo and lsmasnative respectively.
+
+FFMS2 header notice (ffms2-5.0-msvc/include/ffms.h)
+
+//  Copyright (c) 2007-2018 Fredrik Mellbin
+//
+//  Permission is hereby granted, free of charge, to any person obtaining a copy
+//  of this software and associated documentation files (the "Software"), to deal
+//  in the Software without restriction, including without limitation the rights
+//  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//  copies of the Software, and to permit persons to whom the Software is
+//  furnished to do so, subject to the following conditions:
+//
+//  The above copyright notice and this permission notice shall be included in
+//  all copies or substantial portions of the Software.
+//
+//  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+//  THE SOFTWARE.

@@ -12,7 +12,6 @@ useradd --create-home --uid 1001 aegisub-build
 cd /source
 git -c safe.directory=/source clone --no-hardlinks . /work/source
 git -c safe.directory=/source ls-files -z | tar --exclude='.git' --null -T - -cf - | tar -xf - -C /work/source
-cp build/build-linux-clang.sh build/build-linux-clang-container.sh /work/source/build/
 mkdir -p /work/source/include/ragbag
 cp include/ragbag/subtitle_plugin_api.h /work/source/include/ragbag/
 if [[ -f include/miniaudio.h ]]; then
@@ -43,9 +42,8 @@ chown -R aegisub-build:aegisub-build /work/source
 } > "$artifact_dir/environment.txt"
 
 set +e
-timeout --kill-after=5s 1800s runuser -u aegisub-build -- env JOBS="${JOBS:-8}" BUILD_DIR=build-dir-linux-clang \
-    bash build/build-linux-clang.sh all \
-    -DWITH_LSMASNATIVE=OFF -DWITH_SCENECHANGE=OFF \
+timeout --kill-after=5s 1800s runuser -u aegisub-build -- env CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-8}" \
+    cmake --workflow --preset linux-clang \
     2>&1 | tee "$artifact_dir/build.log"
 status=${PIPESTATUS[0]}
 set -e

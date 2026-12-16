@@ -13,7 +13,6 @@
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 
-#include <boost/locale/generator.hpp>
 
 #include <wx/app.h>
 #include <wx/frame.h>
@@ -579,7 +578,6 @@ int main(int argc, char **argv) {
 	int result = 0;
 	try {
 		Require(wxTheApp->CallOnInit(), "wxApp initialization failed");
-		std::locale::global(boost::locale::generator().generate(""));
 		for (auto const& test : {std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
 								 std::pair{"RepeatedSelectionAfterReload", RepeatedSelectionAfterReload},
 								 std::pair{"FirstPaintAfterSplice", FirstPaintAfterSplice},

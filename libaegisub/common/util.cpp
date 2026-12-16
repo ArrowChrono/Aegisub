@@ -17,8 +17,7 @@
 #include "libaegisub/util.h"
 #include "libaegisub/util_osx.h"
 
-#include <boost/locale/boundary.hpp>
-#include <boost/locale/conversion.hpp>
+#include <libaegisub/unicode.h>
 #include <ctime>
 
 namespace {
@@ -35,7 +34,7 @@ size_t advance_both(Iterator& folded, Iterator& raw) {
 	else {
 		// This character was changed by case folding, so refold it and eat the
 		// appropriate number of characters from folded
-		len = boost::locale::fold_case(raw->str()).size();
+		len = agi::unicode::fold(*raw).size();
 		for (size_t folded_consumed = 0; folded_consumed < len; ++folded)
 			folded_consumed += folded->length();
 	}
@@ -83,8 +82,8 @@ std::string strftime(const char *fmt, const tm *tmptr) {
 }
 
 std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& needle) {
-	const auto folded_hs = boost::locale::fold_case(haystack);
-	const auto folded_n = boost::locale::fold_case(needle);
+	const auto folded_hs = agi::unicode::fold(haystack);
+	const auto folded_n = agi::unicode::fold(needle);
 	auto match = find_range(folded_hs, folded_n);
 	if (match == bad_match || folded_hs == haystack)
 		return match;
@@ -92,23 +91,16 @@ std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& 
 	// We have a match, but the position is an index into the folded string
 	// and we want an index into the unfolded string.
 
-	using namespace boost::locale::boundary;
-	const ssegment_index haystack_characters(character, begin(haystack), end(haystack));
-	const ssegment_index folded_characters(character, begin(folded_hs), end(folded_hs));
-	const size_t haystack_char_count = static_cast<size_t>(std::distance(begin(haystack_characters), end(haystack_characters)));
-	const size_t folded_char_count = static_cast<size_t>(std::distance(begin(folded_characters), end(folded_characters)));
+	auto const haystack_characters = unicode::graphemes(haystack);
+	auto const folded_characters = unicode::graphemes(folded_hs);
 
-	// As of Unicode 6.2, case folding can never reduce the number of
-	// characters, and can only reduce the number of bytes with UTF-8 when
-	// increasing the number of characters. As a result, iff the bytes and
-	// characters are unchanged, no folds changed the size of any characters
-	// and our indices are correct.
-	if (haystack.size() == folded_hs.size() && haystack_char_count == folded_char_count)
+	// Expansions and contractions can cancel out in the total byte count.
+	if (haystack.size() == folded_hs.size() && std::ranges::equal(
+		haystack_characters, folded_characters,
+		[](auto const& a, auto const& b) { return a.length() == b.length(); }))
 		return match;
 
 	const auto map_folded_to_raw = [&]() -> std::pair<size_t, size_t> {
-		size_t start = -1;
-
 		// Iterate over each pair of characters and refold each character which was
 		// changed by folding, so that we can find the corresponding positions in
 		// the unfolded string
@@ -123,14 +115,17 @@ std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& 
 		if (folded_pos > match.first)
 			return bad_match;
 
-		start = distance(begin(haystack), begin(*haystack_it));
+		auto const offset = [&]() -> size_t {
+			return haystack_it == end(haystack_characters) ? haystack.size() : haystack_it->data() - haystack.data();
+		};
+		auto const start = offset();
 
 		while (folded_pos < match.second)
 			folded_pos += advance_both(folded_it, haystack_it);
 		if (folded_pos > match.second)
 			return bad_match;
 
-		return {start, distance(begin(haystack), begin(*haystack_it))};
+		return {start, offset()};
 	};
 
 	auto ret = map_folded_to_raw();

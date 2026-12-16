@@ -1,16 +1,21 @@
 # Unit tests (gtest / automation). Included when WITH_TEST=ON.
 
+add_executable(aegisub-lua EXCLUDE_FROM_ALL automation/tests/aegisub.cpp)
+target_link_libraries(aegisub-lua PRIVATE libaegisub luabins luajit)
+
 if(UNIX)
-    add_executable(aegisub-lua EXCLUDE_FROM_ALL
-        automation/tests/aegisub.cpp
-    )
-    target_link_libraries(aegisub-lua PRIVATE libaegisub luabins luajit "Boost::locale" "ICU::in")
     add_custom_target(test-automation
         COMMAND sh -c "$(luarocks path); ${PROJECT_BINARY_DIR}/aegisub-lua tests/busted.lua -p moon tests/modules"
         VERBATIM
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/automation"
     )
     add_dependencies(test-automation aegisub-lua)
+elseif(WIN32)
+    add_custom_target(test-automation
+        COMMAND aegisub-lua tests/unicode_regex.lua
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/automation"
+        VERBATIM
+    )
 else()
     add_custom_target(test-automation)
 endif()
@@ -62,6 +67,16 @@ if(BUILD_TESTING)
         TIMEOUT 90
         LABELS "e2e;automation"
     )
+    if(WIN32)
+        # MSBuild interprets the fixture's expected Lua error as a build error.
+        add_custom_target(test-automation-runtime
+            COMMAND "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" -R "^automation_neutral_runtime$"
+                --no-tests=error --output-on-failure
+            DEPENDS automation-neutral-runtime-e2e
+            VERBATIM
+        )
+        add_dependencies(test-automation test-automation-runtime)
+    endif()
 endif()
 
 add_executable(lua-workspace-virtual-source-e2e EXCLUDE_FROM_ALL
@@ -690,7 +705,7 @@ if(GTEST_FOUND)
             "gtest-run reuses ${_aegisub_test_production_source_count} Aegisub production objects")
     endif()
     target_link_libraries(gtest-run PRIVATE ass::headers)
-    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" ${wxWidgets_LIBRARIES})
+    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" ${wxWidgets_LIBRARIES})
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor" "${PROJECT_SOURCE_DIR}/vendor/lsmasnative")
     aegisub_enable_highway(gtest-run)

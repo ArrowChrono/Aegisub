@@ -27,10 +27,45 @@ set(_project "${PROJECT_SOURCE_DIR}/managed/Aegisub.Runtime")
 set(_publish "${CMAKE_CURRENT_BINARY_DIR}/watch/${_rid}/$<CONFIG>")
 set(_library "${CMAKE_SHARED_LIBRARY_PREFIX}Aegisub.Runtime${CMAKE_SHARED_LIBRARY_SUFFIX}")
 file(GLOB _watch_sources CONFIGURE_DEPENDS "${_project}/*.cs" "${_project}/*.csproj")
-add_custom_command(OUTPUT "${_publish}/${_library}"
+option(AEGISUB_STATIC_RUNTIME "Link the experimental Windows x64 NativeAOT host runtime" OFF)
+if(AEGISUB_STATIC_RUNTIME)
+    if(NOT WIN32 OR NOT MSVC OR NOT _arch STREQUAL "x64" OR NOT CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded" OR CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
+        message(FATAL_ERROR "Static NativeAOT requires a Windows x64 /MT build")
+    endif()
+    set(_library Aegisub.Runtime.lib)
+    set(_host_inputs "${_publish}/host.rsp")
+    set(_targets "${CMAKE_CURRENT_LIST_DIR}/NativeAotHost.targets")
+    list(APPEND _watch_sources "${_targets}")
+    set(_publish_args -p:NativeLib=Static -p:IlcExportUnmanagedEntrypoints=true
+        "-p:CustomAfterMicrosoftCommonTargets=${_targets}" "-p:AegisubHostLibraries=${_host_inputs}")
+endif()
+add_custom_command(OUTPUT "${_publish}/${_library}" ${_host_inputs}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_publish}"
     COMMAND dotnet publish "${_project}" -r "${_rid}" -c "$<IF:$<CONFIG:Debug>,Debug,Release>"
-        -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
+        ${_publish_args} -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
     WORKING_DIRECTORY "${_project}" DEPENDS ${_watch_sources} "${PROJECT_SOURCE_DIR}/managed/global.json" VERBATIM)
+if(AEGISUB_STATIC_RUNTIME)
+    add_custom_target(aegisub_watch_runtime DEPENDS "${_publish}/${_library}" "${_host_inputs}")
+    # The watch driver can be compiled once in the object library shared by
+    # the application and gtest-run. Select its ABI at the source boundary.
+    set_property(SOURCE src/file_watch/native_driver.cpp src/font_collector/zip_archive_writer.cpp
+        tests/tests/directory_watch.cpp APPEND PROPERTY COMPILE_DEFINITIONS AEGISUB_STATIC_RUNTIME)
+    foreach(_host IN ITEMS Aegisub gtest-run font-collector-state-test)
+        if(TARGET ${_host})
+            add_dependencies(${_host} aegisub_watch_runtime)
+            target_link_libraries(${_host} PRIVATE "${_publish}/${_library}")
+            if(CMAKE_GENERATOR MATCHES "Visual Studio")
+                target_link_libraries(${_host} PRIVATE "${_targets}")
+            else()
+                target_link_options(${_host} PRIVATE "@${_host_inputs}")
+            endif()
+            # NativeAOT cannot run with incremental linker jump stubs.
+            target_link_options(${_host} PRIVATE /INCREMENTAL:NO
+                /MERGE:.managedcode=.text /MERGE:hydrated=.bss)
+        endif()
+    endforeach()
+    return()
+endif()
 set(_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}")
 if(CMAKE_CONFIGURATION_TYPES)
     string(APPEND _runtime_dir "/$<CONFIG>")

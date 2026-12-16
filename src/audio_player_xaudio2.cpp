@@ -332,9 +332,16 @@ void XAudio2Thread::Run() {
 	if (!COM_library.Init()) {
 		REPORT_ERROR("Could not initialise COM")
 	}
+	// A load-time import would prevent fallback to miniaudio on startup.
+	// Keep the module alive until all voices, callbacks and the engine are gone.
+	auto const module = LoadLibraryExW(XAUDIO2_DLL_W, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (!module) REPORT_ERROR("Could not load system XAudio2")
+	auto unload = agi::make_scope_exit([module] { FreeLibrary(module); });
+	auto const create_engine = reinterpret_cast<decltype(&XAudio2Create)>(GetProcAddress(module, "XAudio2Create"));
+	if (!create_engine) REPORT_ERROR("System XAudio2 has no XAudio2Create entry point")
 	IXAudio2* xaudio2_raw = nullptr;
 	HRESULT hr;
-	if (FAILED(hr = XAudio2Create(&xaudio2_raw, 0, XAUDIO2_DEFAULT_PROCESSOR))) {
+	if (FAILED(hr = create_engine(&xaudio2_raw, 0, XAUDIO2_DEFAULT_PROCESSOR))) {
 		REPORT_ERROR("Failed initializing XAudio2")
 	}
 	std::unique_ptr<IXAudio2, ReleaseCOMObject> xaudio2(xaudio2_raw);
