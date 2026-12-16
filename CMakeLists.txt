@@ -1510,8 +1510,10 @@ else()
 endif()
 
 if(WIN32)
+    find_program(PWSH_EXECUTABLE NAMES pwsh REQUIRED)
     add_custom_target(git_version
-        COMMAND "${PROJECT_SOURCE_DIR}/build/version.cmd" .
+        COMMAND "${PWSH_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/build/version.ps1" -RepoRoot "${PROJECT_SOURCE_DIR}"
         BYPRODUCTS "${PROJECT_SOURCE_DIR}/build/git_version.h"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         VERBATIM
