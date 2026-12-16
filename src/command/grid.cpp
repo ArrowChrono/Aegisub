@@ -48,8 +48,180 @@
 
 #include <libaegisub/make_unique.h>
 
+#include <wx/menu.h>
+
 namespace {
-	using cmd::Command;
+using cmd::Command;
+
+namespace ops = aegisub::subtitle_grid_ops;
+using ops::JumpDirection;
+using ops::JumpField;
+
+struct validate_jump : Command {
+	CMD_TYPE(COMMAND_VALIDATE)
+
+	bool Validate(const agi::Context *c) override {
+		return c->ui && c->GetUI().subsGrid && !c->GetCore().selectionController->GetSelectedSet().empty();
+	}
+};
+
+template <JumpDirection direction, JumpField field>
+struct jump_line : validate_jump {
+	void operator()(agi::Context *c) override {
+		if (!Validate(c))
+			return;
+		auto core = c->GetCore();
+		auto result = ops::FindJumpTarget(core.ass->Events, core.selectionController->GetSelectedSet(), direction, field);
+		switch (result.status) {
+			case ops::JumpStatus::Found:
+				c->GetUI().subsGrid->SelectAndRevealLine(result.target);
+				break;
+			case ops::JumpStatus::NotFound:
+				c->ShowStatus(from_wx(_("No matching subtitle line found")));
+				break;
+			case ops::JumpStatus::MixedStarts:
+				c->ShowStatus(from_wx(_("Selected lines have different start times")));
+				break;
+		}
+	}
+};
+
+struct grid_jump_next_text final : jump_line<JumpDirection::Next, JumpField::Text> {
+	CMD_NAME("grid/jump/next/text")
+	STR_MENU("Next Line with Different Text")
+	STR_DISP("Next Line with Different Text")
+	STR_HELP("Jump to the next line whose stripped text differs from every selected line")
+};
+
+struct grid_jump_next_style final : jump_line<JumpDirection::Next, JumpField::Style> {
+	CMD_NAME("grid/jump/next/style")
+	STR_MENU("Next Line with a Different Style")
+	STR_DISP("Next Line with a Different Style")
+	STR_HELP("Jump to the next line whose style differs from every selected line")
+};
+
+struct grid_jump_next_actor final : jump_line<JumpDirection::Next, JumpField::Actor> {
+	CMD_NAME("grid/jump/next/actor")
+	STR_MENU("Next Line with a Different Actor")
+	STR_DISP("Next Line with a Different Actor")
+	STR_HELP("Jump to the next line whose actor differs from every selected line")
+};
+
+struct grid_jump_next_effect final : jump_line<JumpDirection::Next, JumpField::Effect> {
+	CMD_NAME("grid/jump/next/effect")
+	STR_MENU("Next Line with a Different Effect")
+	STR_DISP("Next Line with a Different Effect")
+	STR_HELP("Jump to the next line whose effect differs from every selected line")
+};
+
+struct grid_jump_next_layer final : jump_line<JumpDirection::Next, JumpField::Layer> {
+	CMD_NAME("grid/jump/next/layer")
+	STR_MENU("Next Line with a Different Layer")
+	STR_DISP("Next Line with a Different Layer")
+	STR_HELP("Jump to the next line whose layer differs from every selected line")
+};
+
+struct grid_jump_next_same_start final : jump_line<JumpDirection::Next, JumpField::SameStart> {
+	CMD_NAME("grid/jump/next/same_start")
+	STR_MENU("Next Line with the Same Start Time")
+	STR_DISP("Next Line with the Same Start Time")
+	STR_HELP("Jump to the next line with the same start time as all selected lines")
+};
+
+struct grid_jump_next_comment final : jump_line<JumpDirection::Next, JumpField::Comment> {
+	CMD_NAME("grid/jump/next/comment")
+	STR_MENU("Next Comment Line")
+	STR_DISP("Next Comment Line")
+	STR_HELP("Jump to the next comment line")
+};
+
+struct grid_jump_prev_text final : jump_line<JumpDirection::Previous, JumpField::Text> {
+	CMD_NAME("grid/jump/prev/text")
+	STR_MENU("Previous Line with Different Text")
+	STR_DISP("Previous Line with Different Text")
+	STR_HELP("Jump to the previous line whose stripped text differs from every selected line")
+};
+
+struct grid_jump_prev_style final : jump_line<JumpDirection::Previous, JumpField::Style> {
+	CMD_NAME("grid/jump/prev/style")
+	STR_MENU("Previous Line with a Different Style")
+	STR_DISP("Previous Line with a Different Style")
+	STR_HELP("Jump to the previous line whose style differs from every selected line")
+};
+
+struct grid_jump_prev_actor final : jump_line<JumpDirection::Previous, JumpField::Actor> {
+	CMD_NAME("grid/jump/prev/actor")
+	STR_MENU("Previous Line with a Different Actor")
+	STR_DISP("Previous Line with a Different Actor")
+	STR_HELP("Jump to the previous line whose actor differs from every selected line")
+};
+
+struct grid_jump_prev_effect final : jump_line<JumpDirection::Previous, JumpField::Effect> {
+	CMD_NAME("grid/jump/prev/effect")
+	STR_MENU("Previous Line with a Different Effect")
+	STR_DISP("Previous Line with a Different Effect")
+	STR_HELP("Jump to the previous line whose effect differs from every selected line")
+};
+
+struct grid_jump_prev_layer final : jump_line<JumpDirection::Previous, JumpField::Layer> {
+	CMD_NAME("grid/jump/prev/layer")
+	STR_MENU("Previous Line with a Different Layer")
+	STR_DISP("Previous Line with a Different Layer")
+	STR_HELP("Jump to the previous line whose layer differs from every selected line")
+};
+
+struct grid_jump_prev_same_start final : jump_line<JumpDirection::Previous, JumpField::SameStart> {
+	CMD_NAME("grid/jump/prev/same_start")
+	STR_MENU("Previous Line with the Same Start Time")
+	STR_DISP("Previous Line with the Same Start Time")
+	STR_HELP("Jump to the previous line with the same start time as all selected lines")
+};
+
+struct grid_jump_prev_comment final : jump_line<JumpDirection::Previous, JumpField::Comment> {
+	CMD_NAME("grid/jump/prev/comment")
+	STR_MENU("Previous Comment Line")
+	STR_DISP("Previous Comment Line")
+	STR_HELP("Jump to the previous comment line")
+};
+
+struct grid_jump_choose final : validate_jump {
+	CMD_NAME("grid/jump/choose")
+	STR_MENU("Jump by Condition...")
+	STR_DISP("Jump by Condition...")
+	STR_HELP("Choose a direction and condition for jumping between subtitle lines")
+
+	void operator()(agi::Context *c) override {
+		if (!Validate(c))
+			return;
+		static constexpr char const *commands[] = {
+			"grid/jump/next/text",
+			"grid/jump/next/style",
+			"grid/jump/next/actor",
+			"grid/jump/next/effect",
+			"grid/jump/next/layer",
+			"grid/jump/next/same_start",
+			"grid/jump/next/comment",
+			"grid/jump/prev/text",
+			"grid/jump/prev/style",
+			"grid/jump/prev/actor",
+			"grid/jump/prev/effect",
+			"grid/jump/prev/layer",
+			"grid/jump/prev/same_start",
+			"grid/jump/prev/comment",
+		};
+		wxMenu menu;
+		constexpr int count = std::size(commands);
+		for (int i = 0; i < count; ++i) {
+			if (i == count / 2)
+				menu.AppendSeparator();
+			menu.Append(i + 1, cmd::get(commands[i])->StrDisplay(c));
+		}
+		auto *grid = c->GetUI().subsGrid;
+		int choice = grid->GetPopupMenuSelectionFromUser(menu, grid->FromDIP(wxPoint(8, 8)));
+		if (choice > 0 && choice <= count)
+			cmd::call(commands[choice - 1], c);
+	}
+};
 
 struct grid_line_next final : public Command {
 	CMD_NAME("grid/line/next")
@@ -125,19 +297,28 @@ struct grid_fold_create final : public Command {
 	STR_HELP("Group and collapse the real subtitle range between the first and last selected lines")
 	CMD_TYPE(COMMAND_VALIDATE)
 
-	bool Validate(const agi::Context *c) override {
+	static std::optional<ops::SelectionRange> Range(const agi::Context *c) {
 		auto core = c->GetCore();
-		auto selection = core.selectionController->GetSortedSelection();
-		return selection.size() >= 2 && core.ass->Folding().CanCreate(selection.front()->Row, selection.back()->Row);
+		auto const& selection = core.selectionController->GetSelectedSet();
+		if (selection.size() < 2)
+			return {};
+		auto range = ops::SelectionBounds(selection);
+		if (!core.ass->Folding().CanCreate(range->first->Row, range->last->Row))
+			return {};
+		return range;
+	}
+
+	bool Validate(const agi::Context *c) override {
+		return Range(c).has_value();
 	}
 
 	void operator()(agi::Context *c) override {
-		if (!Validate(c))
+		auto range = Range(c);
+		if (!range)
 			return;
 		auto core = c->GetCore();
-		auto selection = core.selectionController->GetSortedSelection();
-		int start = selection.front()->Row;
-		int end = selection.back()->Row;
+		int start = range->first->Row;
+		int end = range->last->Row;
 		activate_fold_start(c, start, end);
 		if (core.ass->Folding().Create(*core.ass, start, end))
 			core.ass->Commit(from_wx(_("create fold group")), AssFile::COMMIT_FOLD);
@@ -779,6 +960,21 @@ struct grid_swap final : public Command {
 
 namespace cmd {
 	void init_grid() {
+		reg(agi::make_unique<grid_jump_choose>());
+		reg(agi::make_unique<grid_jump_next_text>());
+		reg(agi::make_unique<grid_jump_next_style>());
+		reg(agi::make_unique<grid_jump_next_actor>());
+		reg(agi::make_unique<grid_jump_next_effect>());
+		reg(agi::make_unique<grid_jump_next_layer>());
+		reg(agi::make_unique<grid_jump_next_same_start>());
+		reg(agi::make_unique<grid_jump_next_comment>());
+		reg(agi::make_unique<grid_jump_prev_text>());
+		reg(agi::make_unique<grid_jump_prev_style>());
+		reg(agi::make_unique<grid_jump_prev_actor>());
+		reg(agi::make_unique<grid_jump_prev_effect>());
+		reg(agi::make_unique<grid_jump_prev_layer>());
+		reg(agi::make_unique<grid_jump_prev_same_start>());
+		reg(agi::make_unique<grid_jump_prev_comment>());
 		reg(agi::make_unique<grid_fold_create>());
 		reg(agi::make_unique<grid_fold_toggle>());
 		reg(agi::make_unique<grid_fold_expand>());

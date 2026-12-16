@@ -201,10 +201,7 @@ void DialogJumpTo::OnOK(wxCommandEvent &) {
 			return;
 		}
 		auto selected = &*std::next(events.begin(), number - 1);
-		bool already_active = core.selectionController->GetActiveLine() == selected;
-		core.selectionController->SetSelectionAndActive({selected}, selected);
-		if (already_active)
-			c->GetUI().subsGrid->MakeRowVisible(number - 1);
+		c->GetUI().subsGrid->SelectAndRevealLine(selected);
 	}
 	else {
 		core.videoController->JumpToFrame(jump_frame);

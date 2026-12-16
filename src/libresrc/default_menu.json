@@ -97,6 +97,7 @@
         { "submenu" : "main/subtitle/sort selected lines", "text" : "Sort Selected Lines" },
         { "command" : "grid/swap" },
         { "command" : "tool/line/select" },
+        { "submenu" : "main/subtitle/jump", "text" : "Jump by Condition" },
         { "command" : "subtitle/select/all" }
     ],
     "grid/folding" : [
@@ -121,6 +122,23 @@
         { "command" : "edit/line/join/with_line_breaks" },
         { "command" : "edit/line/join/keep_first" },
         { "command" : "edit/line/join/as_karaoke" }
+    ],
+    "main/subtitle/jump" : [
+        { "command" : "grid/jump/next/text" },
+        { "command" : "grid/jump/next/style" },
+        { "command" : "grid/jump/next/actor" },
+        { "command" : "grid/jump/next/effect" },
+        { "command" : "grid/jump/next/layer" },
+        { "command" : "grid/jump/next/same_start" },
+        { "command" : "grid/jump/next/comment" },
+        {},
+        { "command" : "grid/jump/prev/text" },
+        { "command" : "grid/jump/prev/style" },
+        { "command" : "grid/jump/prev/actor" },
+        { "command" : "grid/jump/prev/effect" },
+        { "command" : "grid/jump/prev/layer" },
+        { "command" : "grid/jump/prev/same_start" },
+        { "command" : "grid/jump/prev/comment" }
     ],
     "main/subtitle/sort lines" : [
         { "command" : "grid/sort/start" },

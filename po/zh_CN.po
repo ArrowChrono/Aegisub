@@ -11936,3 +11936,102 @@ msgstr "尚未选择要应用的修改"
 
 msgid "Style properties changed"
 msgstr "样式属性已更改"
+
+msgid "Next Line with Different Text"
+msgstr "下一条文本不同的行"
+
+msgid "Jump to the next line whose stripped text differs from every selected line"
+msgstr "跳转到下一条去标签后文本与所有选中行均不同的行"
+
+msgid "Next Line with a Different Style"
+msgstr "下一条样式不同的行"
+
+msgid "Jump to the next line whose style differs from every selected line"
+msgstr "跳转到下一条样式与所有选中行均不同的行"
+
+msgid "Next Line with a Different Actor"
+msgstr "下一条角色不同的行"
+
+msgid "Jump to the next line whose actor differs from every selected line"
+msgstr "跳转到下一条角色与所有选中行均不同的行"
+
+msgid "Next Line with a Different Effect"
+msgstr "下一条特效不同的行"
+
+msgid "Jump to the next line whose effect differs from every selected line"
+msgstr "跳转到下一条特效与所有选中行均不同的行"
+
+msgid "Next Line with a Different Layer"
+msgstr "下一条层级不同的行"
+
+msgid "Jump to the next line whose layer differs from every selected line"
+msgstr "跳转到下一条层级与所有选中行均不同的行"
+
+msgid "Next Line with the Same Start Time"
+msgstr "下一条开始时间相同的行"
+
+msgid "Jump to the next line with the same start time as all selected lines"
+msgstr "跳转到下一条与所有选中行开始时间相同的行"
+
+msgid "Next Comment Line"
+msgstr "下一条注释行"
+
+msgid "Jump to the next comment line"
+msgstr "跳转到下一条注释行"
+
+msgid "Previous Line with Different Text"
+msgstr "上一条文本不同的行"
+
+msgid "Jump to the previous line whose stripped text differs from every selected line"
+msgstr "跳转到上一条去标签后文本与所有选中行均不同的行"
+
+msgid "Previous Line with a Different Style"
+msgstr "上一条样式不同的行"
+
+msgid "Jump to the previous line whose style differs from every selected line"
+msgstr "跳转到上一条样式与所有选中行均不同的行"
+
+msgid "Previous Line with a Different Actor"
+msgstr "上一条角色不同的行"
+
+msgid "Jump to the previous line whose actor differs from every selected line"
+msgstr "跳转到上一条角色与所有选中行均不同的行"
+
+msgid "Previous Line with a Different Effect"
+msgstr "上一条特效不同的行"
+
+msgid "Jump to the previous line whose effect differs from every selected line"
+msgstr "跳转到上一条特效与所有选中行均不同的行"
+
+msgid "Previous Line with a Different Layer"
+msgstr "上一条层级不同的行"
+
+msgid "Jump to the previous line whose layer differs from every selected line"
+msgstr "跳转到上一条层级与所有选中行均不同的行"
+
+msgid "Previous Line with the Same Start Time"
+msgstr "上一条开始时间相同的行"
+
+msgid "Jump to the previous line with the same start time as all selected lines"
+msgstr "跳转到上一条与所有选中行开始时间相同的行"
+
+msgid "Previous Comment Line"
+msgstr "上一条注释行"
+
+msgid "Jump to the previous comment line"
+msgstr "跳转到上一条注释行"
+
+msgid "Jump by Condition"
+msgstr "按条件跳转"
+
+msgid "Jump by Condition..."
+msgstr "按条件跳转…"
+
+msgid "Choose a direction and condition for jumping between subtitle lines"
+msgstr "选择字幕跳转方向和条件"
+
+msgid "No matching subtitle line found"
+msgstr "未找到符合条件的字幕行"
+
+msgid "Selected lines have different start times"
+msgstr "所选行的开始时间不一致"

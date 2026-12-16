@@ -523,6 +523,16 @@ void BaseGrid::OnActiveLineChanged(AssDialogue *new_active) {
 	row_borrows_ready = true;
 }
 
+void BaseGrid::SelectAndRevealLine(AssDialogue *target) {
+	auto& selection = *context->GetCore().selectionController;
+	bool const already_active = selection.GetActiveLine() == target;
+	int const row = target->Row;
+	selection.SetSelectionAndActive({target}, target);
+	// An unchanged active line does not trigger OnActiveLineChanged.
+	if (already_active)
+		MakeRowVisible(row);
+}
+
 void BaseGrid::MakeRowVisible(int row) {
 	if (DisplayRow(row) < 0) {
 		// Some edit commands announce selection after mutating Events but before

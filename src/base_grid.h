@@ -160,6 +160,7 @@ class BaseGrid final : public wxWindow {
 	void OnSize(wxSizeEvent &event);
 	void OnSubtitlesCommit(AssFileCommitDetails commit);
 	void OnActiveLineChanged(AssDialogue *);
+	void MakeRowVisible(int row);
 	void OnCurrentFrameChanged(int frame_number);
 	void OnVideoProviderChanged();
 
@@ -215,7 +216,7 @@ public:
 
 	void SetDisplayMode(SubtitleTimeDisplayMode mode);
 	void SetByFrame(bool state);
-	void MakeRowVisible(int row);
+	void SelectAndRevealLine(AssDialogue *target);
 	void ScrollTo(int y);
 	void RestoreScrollPosition(int source_row);
 	void NextVisibleLine(int direction);
