@@ -3354,8 +3354,14 @@ TEST(lagi_audio_display, spectrum_analysis_cache_provider_detach_drops_inflight_
 	cache.SetMixPolicy(AudioMixPolicy::MonoAverage);
 	cache.SetResolution(9, 7);
 
+	using Clock = std::chrono::steady_clock;
+	auto const start = Clock::now();
 	cache.Prefetch(0, 0);
-	ASSERT_TRUE(WaitForBlockingProvider(provider));
+	auto const waiting = Clock::now();
+	ASSERT_TRUE(WaitForBlockingProvider(provider))
+		<< "prefetch: " << (waiting - start) << ", wait: " << (Clock::now() - waiting)
+		<< ", requests: " << cache.GetMetricsSnapshot().prefetch_requests
+		<< ", hints: " << provider.hint_calls.load() << ", reads: " << provider.fill_calls.load();
 	auto detach = std::async(std::launch::async, [&] {
 		cache.SetSource(nullptr);
 	});

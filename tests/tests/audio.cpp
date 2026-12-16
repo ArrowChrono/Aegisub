@@ -1107,10 +1107,17 @@ TEST(lagi_audio, ram_cache_recovers_entire_failed_block_before_publishing_sample
 TEST(lagi_audio, ram_cache_failed_recovery_stays_retryable_and_does_not_poison_other_blocks) {
 	auto source = agi::make_unique<FailingRamCacheAudioProvider>(3);
 	auto *raw = source.get();
+	using Clock = std::chrono::steady_clock;
+	auto const start = Clock::now();
 	auto provider = agi::CreateRAMAudioProvider(std::move(source));
+	auto const waiting = Clock::now();
+	int64_t decoded = 0;
 	ASSERT_TRUE(WaitUntil([&] {
-		return provider->GetDecodedSamples() == provider->GetNumSamples();
-	}));
+		decoded = provider->GetDecodedSamples();
+		return decoded == provider->GetNumSamples();
+	})) << "setup: " << (waiting - start) << ", wait: " << (Clock::now() - waiting)
+		<< ", decoded: " << decoded << '/' << provider->GetNumSamples()
+		<< ", block reads: " << raw->first_block_reads.load() << '/' << raw->second_block_reads.load();
 	ASSERT_EQ(1, raw->first_block_reads);
 
 	std::array<int16_t, 32> samples;
