@@ -602,17 +602,13 @@ TEST(host_boundary_policy, app_bootstrap_ui_fallback_lives_in_explicit_wx_servic
 	auto main_direct_notification_field_hits = FindLiteralHits(main_cpp, ".notification_sink");
 	auto main_direct_interaction_field_hits = FindLiteralHits(main_cpp, ".interaction_sink");
 	auto main_bootstrap_error_helper_hits = FindLiteralHits(main_cpp, "ShowBootstrapUiError(");
-	auto main_bootstrap_interaction_helper_hits = FindLiteralHits(main_cpp, "RequestBootstrapUiInteraction(");
 	auto main_gui_bootstrap_error_helper_hits = FindLiteralHits(main_cpp, "ShowGuiWxBootstrapUiError(");
-	auto main_gui_bootstrap_interaction_helper_hits = FindLiteralHits(main_cpp, "RequestGuiWxBootstrapUiInteraction(");
 	auto host_runtime_bootstrap_host_include_hits = FindLiteralHits(gui_wx_bootstrap_ui_host_h, "runtime_bootstrap_ui_host.h");
 	auto host_bootstrap_ui_include_hits = FindLiteralHits(gui_wx_bootstrap_ui_host_cpp, "wx_app_bootstrap_ui_services.h");
 	auto host_bootstrap_notification_hits = FindLiteralHits(gui_wx_bootstrap_ui_host_cpp, "AppBootstrapNotificationSink()");
-	auto host_bootstrap_interaction_hits = FindLiteralHits(gui_wx_bootstrap_ui_host_cpp, "AppBootstrapInteractionSink()");
 	auto host_bootstrap_single_choice_hits = FindLiteralHits(gui_wx_bootstrap_ui_host_cpp, "MakeAppBootstrapSingleChoiceInteractionSink()");
 
 	auto seam_notification_hits = FindLiteralHits(wx_app_bootstrap_ui_services_h, "WxMessageBoxNotificationSink");
-	auto seam_interaction_hits = FindLiteralHits(wx_app_bootstrap_ui_services_h, "WxMessageBoxInteractionSink");
 	auto seam_single_choice_hits = FindLiteralHits(wx_app_bootstrap_ui_services_h, "MakeWindowSingleChoiceInteractionSink(");
 
 	EXPECT_TRUE(main_message_box_include_hits.empty()) << JoinLines(main_message_box_include_hits);
@@ -629,18 +625,14 @@ TEST(host_boundary_policy, app_bootstrap_ui_fallback_lives_in_explicit_wx_servic
 	EXPECT_TRUE(main_direct_notification_field_hits.empty()) << JoinLines(main_direct_notification_field_hits);
 	EXPECT_TRUE(main_direct_interaction_field_hits.empty()) << JoinLines(main_direct_interaction_field_hits);
 	EXPECT_TRUE(main_bootstrap_error_helper_hits.empty()) << JoinLines(main_bootstrap_error_helper_hits);
-	EXPECT_TRUE(main_bootstrap_interaction_helper_hits.empty()) << JoinLines(main_bootstrap_interaction_helper_hits);
 	EXPECT_FALSE(main_gui_bootstrap_error_helper_hits.empty());
-	EXPECT_TRUE(main_gui_bootstrap_interaction_helper_hits.empty()) << JoinLines(main_gui_bootstrap_interaction_helper_hits);
 
 	EXPECT_FALSE(host_runtime_bootstrap_host_include_hits.empty());
 	EXPECT_FALSE(host_bootstrap_ui_include_hits.empty());
 	EXPECT_FALSE(host_bootstrap_notification_hits.empty());
-	EXPECT_FALSE(host_bootstrap_interaction_hits.empty());
 	EXPECT_FALSE(host_bootstrap_single_choice_hits.empty());
 
 	EXPECT_FALSE(seam_notification_hits.empty());
-	EXPECT_FALSE(seam_interaction_hits.empty());
 	EXPECT_FALSE(seam_single_choice_hits.empty());
 }
 
@@ -651,27 +643,17 @@ TEST(host_boundary_policy, gui_startup_orchestration_stays_localized_to_runtime_
 
 	auto main_startup_helper_hits = FindLiteralHits(main_cpp, "RunGuiWxAppStartupSequence(");
 	auto main_first_start_hits = FindLiteralHits(main_cpp, "OPT_GET(\"App/First Start\")");
-	auto main_update_check_hits = FindLiteralHits(main_cpp, "PerformVersionCheck(false)");
-	auto main_bootstrap_interaction_hits = FindLiteralHits(main_cpp, "RequestGuiWxBootstrapUiInteraction(");
 	auto main_config_flush_hits = FindLiteralHits(main_cpp, "config::opt->Flush()");
 
 	auto entry_host_startup_helper_hits = FindLiteralHits(gui_runtime_entry_host_cpp, "RunGuiWxAppStartupSequence(");
 	auto entry_host_first_start_hits = FindLiteralHits(gui_runtime_entry_host_cpp, "OPT_GET(\"App/First Start\")");
-	auto entry_host_update_check_hits = FindLiteralHits(gui_runtime_entry_host_cpp, "PerformVersionCheck(false)");
-	auto entry_host_bootstrap_interaction_hits = FindLiteralHits(gui_runtime_entry_host_cpp, "RequestGuiWxBootstrapUiInteraction(");
-	auto entry_host_config_flush_hits = FindLiteralHits(gui_runtime_entry_host_cpp, "config::opt->Flush()");
 
 	EXPECT_FALSE(main_startup_helper_hits.empty());
 	EXPECT_TRUE(main_first_start_hits.empty()) << JoinLines(main_first_start_hits);
-	EXPECT_TRUE(main_update_check_hits.empty()) << JoinLines(main_update_check_hits);
-	EXPECT_TRUE(main_bootstrap_interaction_hits.empty()) << JoinLines(main_bootstrap_interaction_hits);
 	EXPECT_TRUE(main_config_flush_hits.empty()) << JoinLines(main_config_flush_hits);
 
 	EXPECT_FALSE(entry_host_startup_helper_hits.empty());
 	EXPECT_FALSE(entry_host_first_start_hits.empty());
-	EXPECT_FALSE(entry_host_update_check_hits.empty());
-	EXPECT_FALSE(entry_host_bootstrap_interaction_hits.empty());
-	EXPECT_FALSE(entry_host_config_flush_hits.empty());
 }
 
 TEST(host_boundary_policy, preferences_interaction_usage_stays_centralized) {

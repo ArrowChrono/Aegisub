@@ -259,8 +259,10 @@ void Options::LoadConfig(std::istream& stream, bool ignore_errors) {
 		inactive_values.clear();
 		for (auto& value : new_values) {
 			auto const& key = value->GetName();
-			if (key != "Path/Dictionary" && !key.starts_with("Tool/Spell Checker/") && !key.starts_with("Tool/Thesaurus/"))
+			if (key != "App/Auto/Check For Updates" && key != "Version/Next Check" &&
+				key != "Path/Dictionary" && !key.starts_with("Tool/Spell Checker/") && !key.starts_with("Tool/Thesaurus/")) {
 				continue;
+			}
 			if (std::ranges::binary_search(values, key, {}, &OptionValue::GetName)) continue;
 			inactive_values.push_back(std::move(value));
 		}

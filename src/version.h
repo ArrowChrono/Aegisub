@@ -42,8 +42,6 @@ const char *GetAegisubBuildTime();
 /// Name of who built the binary
 const char *GetAegisubBuildCredit();
 #endif
-/// Is release?
-bool GetIsOfficialRelease();
 /// Version number
 const char *GetVersionNumber();
 /// Get SVN revision

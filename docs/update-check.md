@@ -1,24 +1,14 @@
-# Update discovery and consent
+# Update discovery after retirement of the legacy checker
 
-Decision proposal for `c3eb52f54` (plan baseline `323014eb1`). Keep the checker off by default. Leave the current opt-in build, settings and wire protocol intact until maintainers approve a feed and migration. Discovery ends at a user-activated release page. There is no download, install, publishing operation or change to the C ABI, CLI or Lua.
+Aegisub no longer checks for updates. Use the project's GitHub Releases page to download a portable build manually. Existing profiles retain their previous auto-check choice and reminder time for rollback. Neither setting is active. Help retains a disabled Check for Updates entry. The checker build option, server overrides, startup prompt and installer task have been removed.
 
-## What ships today
-
-| Entry | Observed contract |
-| --- | --- |
-| [CMake](../CMakeLists.txt#L1750) | `WITH_UPDATE_CHECKER` defaults to OFF. ON adds `dialog_version_check.cpp` and private definitions for the server and path to `Aegisub`. |
-| [Help](../src/command/app.cpp#L270) | Both default menu files name `app/updates`. Only ON [registers it](../src/command/app.cpp#L516). The [menu builder](../src/menu.cpp#L474) skips missing commands. [General preferences](../src/preferences.cpp#L432) always exposes the startup checkbox. |
-| [Startup](../src/gui_wx_runtime_entry_host.cpp#L107) | Both default configurations start with `App/First Start=true`, `App/Auto/Check For Updates=true`, `Version/Next Check=0`. Both builds clear first start. Only ON asks on first start, sets auto only for Yes, attempts to flush and reports a save error. ON schedules a background check even after No. The worker checks auto and due time. The phase markers are unconditional. [Automation profiles](../src/main.cpp#L278) force both booleans false. |
-| [Dispatch](../src/dialog_version_check.cpp#L358) | Manual checks bypass both gates. A process-wide try-lock drops overlapping attempts silently, including manual ones. Queued UI work and open dialogs outlive the lock. A later worker can enter before the timestamp write. |
-| [Wire](../src/dialog_version_check.cpp#L286) | Asio TCP to `updates.aegisub.org` service `http`, HTTP/1.0 GET `/trunk?rev=…&rel=…&os=…&lang=…&aegilang=…` with long version in User-Agent. Only 200 succeeds. Headers are discarded. Each six-column pipe record with `atoi(column 2) > GetSVNRevision()` yields decoded URL, name and description from columns 4–6. Other widths are skipped. There is no channel check or URL allowlist. |
-| [Presentation](../src/dialog_version_check.cpp#L338) | Manual shows results, no update or translated error. Background shows only matches. `MainAsyncIfAlive` guards delivery. The modeless window permits app exit and saves its checkbox on close. A match offers [remind in a week](../src/dialog_version_check.cpp#L154). |
-| Timing | After lock release every attempted check, including a manual failure, queues a separate UI write of current Unix seconds plus 3,600. Skipped attempts do not. A reminder writes click time plus 604,800. A subsequent completion can shorten it. These timestamps gate a future startup, with no periodic timer. |
+The following proposal and offline measurements describe the pre-removal checkout `c3eb52f54`. No replacement feed, download or installation service is enabled. Any future updater needs a separate design and approval.
 
 ## Release authority
 
 [CI](../.github/workflows/gha-ci.yml) handles `exp`, PRs and `exp-**` tags. The branch job checks `exp-` tags against the commit SHA to avoid a duplicate build. The Actions artifact `aegisub-win-x64-portable.zip` comes from `artifacts/win-portable/aegisub-portable.zip`. The tag job verifies the tag and publishes `aegisub-win-x64-portable.7z` as a **prerelease** after checking the portable contents, including absence of `Aegisub.Runtime.dll`. Local annotated tags `exp-20260613` and `exp-20261206` peel to `0cb375738` and `c0a85601a`. Neither a zip nor a date-shaped name establishes stable eligibility.
 
-[PowerShell](../build/version.ps1#L104) and [shell](../build/version.sh#L90) derive revision from 6962 plus the count since `16cd907f`, with zero possible for unavailable history or zero count. The inspected checkout counts 3564 commits after the anchor. Both use exact `git describe` tags or a revision/branch/hash/time display string in ordinary Git builds. Forced and cached builds exist. Tag detection and installer parsing differ (PowerShell requires a full numeric triple, shell uses a substring pattern). An `exp-YYYYMMDD` tag alone leaves installer version `0.0.0`. [GetIsOfficialRelease](../src/version.cpp#L68) always returns false. Counts can diverge across branches and timestamps can change on rebuild.
+[PowerShell](../build/version.ps1#L104) and [shell](../build/version.sh#L90) derive revision from 6962 plus the count since `16cd907f`, with zero possible for unavailable history or zero count. The inspected checkout counts 3564 commits after the anchor. Both use exact `git describe` tags or a revision/branch/hash/time display string in ordinary Git builds. Forced and cached builds exist. Tag detection and installer parsing differ (PowerShell requires a full numeric triple, shell uses a substring pattern). An `exp-YYYYMMDD` tag alone leaves installer version `0.0.0`. The retired `GetIsOfficialRelease()` always returned false. Counts can diverge across branches and timestamps can change on rebuild.
 
 | Source | Benefits | Cost and decision |
 | --- | --- | --- |
@@ -53,7 +43,7 @@ One fixed HTTPS path per distributor serves all supported targets. Example with 
 * Select the greatest eligible numeric `(sequence, repack)` strictly above the local pair. Same sequence requires the same commit and channel. Increase repack only for a deliberate packaging correction to the same release. Unchanged rebuilds stay equal. A source change requires a new sequence. Withdraw bad records and publish corrections at higher IDs. Never recommend a downgrade. Display labels have no ordering role.
 * Construct the clickable page locally from the approved origin, the build's fixed target path and both validated numbers, e.g. `https://release.invalid/windows-x64-portable/42/1`. Accept no arbitrary server URL. Match the exact canonical HTTPS origin, default port and fixed path pattern, with no credentials, query or fragment. No redirects on feed fetch. Recheck the constructed target on click. Browser navigation beyond that page is outside the checker's control.
 
-## Migration and privacy
+## Proposed migration and privacy
 
 | Input | Proposed treatment at an approved cutover |
 | --- | --- |
@@ -61,7 +51,7 @@ One fixed HTTPS path per distributor serves all supported targets. Example with 
 | ON with an official release record | Manual available without auto consent. Ask once for automatic use of this publisher and policy. Persist explicit consent separately from first start. If saving fails, report it and keep auto off. |
 | Existing booleans and `Version/Next Check` | Preserve false and future reminders. An old true can be the untouched OFF default. Require fresh consent before sending anything automatically. Never reset global first start. Changing publisher invalidates consent and cache. |
 | Branch, fork, shallow or missing local identity | No comparison or automatic request. Manual explains the missing provenance locally. A fork may provide its own approved identity, feed and page origin. No guessing from revision zero, tag or build credit. |
-| `UPDATE_CHECKER_SERVER` and `UPDATE_CHECKER_BASE_URL` | These quoted build settings select the host and path. Deprecate together at cutover. Require an explicit complete HTTPS feed and trusted page origin for custom builds. Diagnose old overrides at configure time rather than silently routing them to the official publisher. Keep legacy binaries on their existing protocol. |
+| `UPDATE_CHECKER_SERVER` and `UPDATE_CHECKER_BASE_URL` | Both build settings have been removed. Require an explicit complete HTTPS feed and trusted page origin for custom builds. Diagnose old overrides at configure time rather than silently routing them to the official publisher. Keep legacy binaries on their existing protocol. |
 
 Allow only GET, fixed path, required authority and protocol headers, constant product User-Agent, `Accept: application/json` and optionally a feed-wide `If-None-Match` validator. No query, body, cookies, credentials, referrer, language, OS, branch, version, client ID or analytics. Origin and proxy can still see network metadata including IP and timing. Do not log response text or proxy secrets. Avoid per-client validators. Start with no persistent cache.
 
@@ -124,6 +114,6 @@ A separate clean check used a private checkout of the manifest baseline and an e
 
 ## Decision before rollout
 
-Keep the current build policy. HttpClient addresses transport mechanics but adds measurable size, private interop, cancellation ownership and packaging work. It cannot retire Asio alone. Keep `boost-asio` in `vcpkg.json` until the checker, Discord presence, Automation debug service and their test doubles have all migrated. Verify removal from an empty dependency tree with every consumer enabled.
+Defer implementation. HttpClient addresses transport mechanics but adds measurable size, private interop, cancellation ownership and packaging work. It cannot retire Asio alone. Keep `boost-asio` in `vcpkg.json` while Discord presence, the Automation debug service and their test doubles still use it. Verify removal from an empty dependency tree with every consumer enabled.
 
 Maintainers must name the publisher and HTTPS origins, approve the stable/preview release process and numbering authority, define supported targets and fork migration, approve consent and proxy policy, and decide whether the host cost is acceptable. Before a production switch, run the complete host suite including `gtest-run`, exercise the matrix through the real GUI on supported platforms, check both package layouts and certificate stores, and verify OFF contains no additional HTTP payload. If any gate fails, keep discovery disabled. No cleartext fallback.

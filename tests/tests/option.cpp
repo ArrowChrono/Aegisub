@@ -72,18 +72,25 @@ TEST_F(lagi_option, spectrum_threads_upgrade_and_round_trip) {
 TEST_F(lagi_option, retired_options_survive_upgrade_and_rollback) {
 	constexpr auto file = "data/options/tmp";
 	static const char old_defaults[] = R"({"Valid":"","Path":{"Dictionary":""},
+		"App":{"Auto":{"Check For Updates":true}},"Version":{"Next Check":0},
 		"Tool":{"Spell Checker":{"Language":"en_US","Skip Comments":false},"Thesaurus":{"Language":""}}})";
-	std::ofstream(file) << R"({"Path":{"Dictionary":"custom"},"Tool":{"Spell Checker":{"Language":"fr","Skip Comments":true},"Thesaurus":{"Language":"de"}}})";
+	std::ofstream(file) << R"({"Path":{"Dictionary":"custom"},
+		"App":{"Auto":{"Check For Updates":false}},"Version":{"Next Check":2000000000},
+		"Tool":{"Spell Checker":{"Language":"fr","Skip Comments":true},"Thesaurus":{"Language":"de"}}})";
 	for (int launch = 0; launch < 2; ++launch) {
 		agi::Options options(file, default_opt);
 		options.ConfigUser();
 		EXPECT_THROW(options.Get("Path/Dictionary"), agi::InternalError);
+		EXPECT_THROW(options.Get("App/Auto/Check For Updates"), agi::InternalError);
+		EXPECT_THROW(options.Get("Version/Next Check"), agi::InternalError);
 		options.Get("Valid")->SetString("edited");
 	}
 	agi::Options rollback(file, old_defaults, agi::Options::FLUSH_SKIP);
 	rollback.ConfigUser();
 	EXPECT_EQ("edited", rollback.Get("Valid")->GetString());
 	EXPECT_EQ("custom", rollback.Get("Path/Dictionary")->GetString());
+	EXPECT_FALSE(rollback.Get("App/Auto/Check For Updates")->GetBool());
+	EXPECT_EQ(2000000000, rollback.Get("Version/Next Check")->GetInt());
 	EXPECT_EQ("fr", rollback.Get("Tool/Spell Checker/Language")->GetString());
 	EXPECT_TRUE(rollback.Get("Tool/Spell Checker/Skip Comments")->GetBool());
 	EXPECT_EQ("de", rollback.Get("Tool/Thesaurus/Language")->GetString());

@@ -3713,7 +3713,6 @@ msgstr ""
 
 #: ../src/dialog_attachments.cpp:98 ../src/dialog_automation.cpp:94
 #: ../src/dialog_automation.cpp:202 ../src/dialog_kara_timing_copy.cpp:505
-#: ../src/dialog_version_check.cpp:127
 msgid "&Close"
 msgstr ""
 
@@ -7050,57 +7049,6 @@ msgstr ""
 msgid "translation assistant"
 msgstr ""
 
-#: ../src/dialog_version_check.cpp:95
-msgid "Version Checker"
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:120
-msgid "&Auto Check for Updates"
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:125
-msgid "Remind me again in a &week"
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:290
-msgid "Could not connect to updates server."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:312
-msgid "Could not download from updates server."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:314
-#, c-format
-msgid "HTTP request failed, got HTTP response %d."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:346
-msgid "An update to Aegisub was found."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:348
-msgid "Several possible updates to Aegisub were found."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:350
-msgid "There are no updates to Aegisub."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:378
-#, c-format
-msgid ""
-"There was an error checking for updates to Aegisub:\n"
-"%s\n"
-"\n"
-"If other applications can access the Internet fine, this is probably a "
-"temporary server problem on our end."
-msgstr ""
-
-#: ../src/dialog_version_check.cpp:382
-msgid "An unknown error occurred while checking for updates to Aegisub."
-msgstr ""
-
 #: ../src/dialog_video_details.cpp:50
 msgid "Limited"
 msgstr ""
@@ -7348,16 +7296,6 @@ msgstr ""
 
 #: ../src/grid_column.cpp:346
 msgid "Characters Per Second"
-msgstr ""
-
-#: ../src/gui_wx_runtime_entry_host.cpp:107
-msgid "Check for updates?"
-msgstr ""
-
-#: ../src/gui_wx_runtime_entry_host.cpp:108
-msgid ""
-"Do you want Aegisub to check for updates whenever it starts? You can still "
-"do it manually via the Help menu."
 msgstr ""
 
 #: ../src/hotkey.cpp:431 ../src/hotkey.cpp:457 ../src/hotkey.cpp:478
@@ -7886,10 +7824,6 @@ msgstr ""
 #: ../src/preferences.cpp:426 ../src/preferences.cpp:1020
 #: ../src/preferences.cpp:1053 ../src/preferences.cpp:1779
 msgid "General"
-msgstr ""
-
-#: ../src/preferences.cpp:427
-msgid "Check for updates on startup"
 msgstr ""
 
 #: ../src/preferences.cpp:428
@@ -11031,16 +10965,6 @@ msgstr ""
 
 #: packages/win_installer/fragment_strings.iss:1
 msgid "Create a start menu icon"
-msgstr ""
-
-
-#: packages/win_installer/fragment_strings.iss:1
-msgid "Automatically check for new versions of Aegisub"
-msgstr ""
-
-
-#: packages/win_installer/fragment_strings.iss:1
-msgid "Update Checker:"
 msgstr ""
 
 

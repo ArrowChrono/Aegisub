@@ -277,7 +277,6 @@ bool AegisubApp::OnInit() {
 #endif
 	if (automation_profile) {
 		OPT_SET("App/First Start")->SetBool(false);
-		OPT_SET("App/Auto/Check For Updates")->SetBool(false);
 		OPT_SET("App/Auto/Save")->SetBool(false);
 	}
 	record_gui_test_phase("runtime.initialized");

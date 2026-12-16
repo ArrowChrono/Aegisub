@@ -5,17 +5,10 @@
 
 namespace agi {
 
-// This header is the explicit wx adapter seam for app bootstrap UI flows
-// which need message-box notifications, generic interaction prompts, and
-// startup single-choice dialogs before a project context exists.
+// Bootstrap notifications and language selection precede the project context.
 
 inline NotificationSink& AppBootstrapNotificationSink() {
 	static WxMessageBoxNotificationSink sink(nullptr);
-	return sink;
-}
-
-inline InteractionSink& AppBootstrapInteractionSink() {
-	static WxMessageBoxInteractionSink sink(nullptr);
 	return sink;
 }
 

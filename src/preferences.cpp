@@ -429,10 +429,8 @@ class PropertyGridOptionBinder {
 /// General preferences page
 void BuildGeneralPage(OptionPage *p) {
 	auto general = p->PageSizer(_("General"));
-	p->OptionAdd(general, _("Check for updates on startup"), "App/Auto/Check For Updates");
 	p->OptionAdd(general, _("Show main toolbar"), "App/Show Toolbar");
 	p->OptionAdd(general, _("Save UI state in subtitles files"), "App/Save UI State");
-	p->CellSkip(general);
 
 	p->OptionAdd(general, _("Toolbar Icon Size"), "App/Toolbar Icon Size");
 	wxString autoload_modes[] = {_("Never"), _("Always"), _("Ask")};

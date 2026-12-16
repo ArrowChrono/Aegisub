@@ -1742,14 +1742,6 @@ if(WITH_UCHARDET)
     target_link_libraries(libaegisub PRIVATE uchardet::libuchardet)
 endif()
 
-option(WITH_UPDATE_CHECKER "Enable update checker")
-if(WITH_UPDATE_CHECKER)
-    set(UPDATE_CHECKER_SERVER "\"updates.aegisub.org\"" CACHE STRING "Server for the update checker")
-    set(UPDATE_CHECKER_BASE_URL "\"/trunk\"" CACHE STRING "Base path for the update checker")
-    target_compile_definitions(Aegisub PRIVATE "WITH_UPDATE_CHECKER" "UPDATE_CHECKER_SERVER=${UPDATE_CHECKER_SERVER}" "UPDATE_CHECKER_BASE_URL=${UPDATE_CHECKER_BASE_URL}")
-    target_sources(Aegisub PRIVATE src/dialog_version_check.cpp)
-endif()
-
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h HINTS "${CMAKE_CURRENT_SOURCE_DIR}/include" REQUIRED)
 function(aegisub_add_miniaudio target)
     target_sources(${target} PRIVATE src/audio_player_miniaudio.cpp)
@@ -2076,7 +2068,6 @@ message(STATUS "\n"
     "Options\n"
     "  Translations:          ${WITH_TRANSLATION}\n"
     "  Startup log:           ${WITH_STARTUPLOG}\n"
-    "  Update checker:        ${WITH_UPDATE_CHECKER}\n"
     "  Unit tests:            ${WITH_TEST}\n"
     "  Smoke tests:           ${WITH_SMOKE}\n"
     "\n"

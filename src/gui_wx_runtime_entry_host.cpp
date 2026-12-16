@@ -1,8 +1,6 @@
 #include "gui_wx_runtime_entry_host.h"
 
 #include "auto4_base.h"
-#include "compat.h"
-#include "dialogs.h"
 #include "file_watch/native_driver.h"
 #include "gui_wx_bootstrap_ui_host.h"
 #include "gui_wx_dispatch_event.h"
@@ -11,11 +9,8 @@
 #include "options.h"
 #include "perf_trace.h"
 
-#include <libaegisub/fs.h>
-
 #include <chrono>
 #include <wx/app.h>
-#include <wx/arrstr.h>
 #include <wx/thread.h>
 
 namespace {
@@ -68,10 +63,6 @@ AppRuntimeInitOptions BuildGuiWxAppRuntimeInitOptions() {
 	return options;
 }
 
-agi::InteractionResult RequestGuiWxBootstrapUiInteraction(agi::InteractionRequest const& request) {
-	return RequestBootstrapUiInteraction(BuildGuiWxRuntimeEntryHostPack().bootstrap_ui_host, request);
-}
-
 void ShowGuiWxBootstrapUiError(std::string const& title, std::string const& message) {
 	ShowBootstrapUiError(BuildGuiWxRuntimeEntryHostPack().bootstrap_ui_host, title, message);
 }
@@ -106,29 +97,7 @@ void RunGuiWxAppStartupSequence(
 
 	if (OPT_GET("App/First Start")->GetBool()) {
 		OPT_SET("App/First Start")->SetBool(false);
-#ifdef WITH_UPDATE_CHECKER
-		auto request = agi::InteractionRequest{
-			from_wx(_("Check for updates?")),
-			from_wx(_("Do you want Aegisub to check for updates whenever it starts? You can still do it manually via the Help menu.")),
-			agi::InteractionButtons::YesNo,
-			agi::InteractionIcon::Question
-		};
-		auto result = RequestGuiWxBootstrapUiInteraction(request);
-		OPT_SET("App/Auto/Check For Updates")->SetBool(result == agi::InteractionResult::Yes);
-		try {
-			config::opt->Flush();
-		}
-		catch (agi::fs::FileSystemError const& e) {
-			ShowGuiWxBootstrapUiError("Error saving config file", e.GetMessage());
-		}
-#endif
 	}
-	observe_phase("startup.sequence.first_start_prompt");
-
-#ifdef WITH_UPDATE_CHECKER
-	PerformVersionCheck(false);
-#endif
-	observe_phase("startup.sequence.update_check.schedule");
 
 	if (args.size() > 1) {
 		std::vector<std::string> startup_files;

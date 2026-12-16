@@ -20,7 +20,6 @@
 RuntimeBootstrapUiHost BuildGuiWxRuntimeBootstrapUiHost() {
 	return {
 		&agi::AppBootstrapNotificationSink(),
-		&agi::AppBootstrapInteractionSink(),
 		agi::MakeAppBootstrapSingleChoiceInteractionSink()
 	};
 }

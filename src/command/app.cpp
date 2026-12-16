@@ -272,10 +272,10 @@ struct app_updates final : public Command {
 	STR_MENU("&Check for Updates...")
 	STR_DISP("Check for Updates")
 	STR_HELP("Check to see if there is a new version of Aegisub available")
+	CMD_TYPE(COMMAND_VALIDATE)
 
-	void operator()(agi::Context *c) override {
-		PerformVersionCheck(true);
-	}
+	bool Validate(const agi::Context *) override { return false; }
+	void operator()(agi::Context *) override {}
 };
 
 /// Character-marker view toggles. STR_MENU/STR_HELP use string literals so
@@ -503,6 +503,7 @@ namespace cmd {
 		reg(agi::make_unique<app_options>());
 		reg(agi::make_unique<app_toggle_global_hotkeys>());
 		reg(agi::make_unique<app_toggle_toolbar>());
+		reg(agi::make_unique<app_updates>());
 		reg(agi::make_unique<app_character_markers_space>());
 		reg(agi::make_unique<app_character_markers_ideographic_space>());
 		reg(agi::make_unique<app_character_markers_unicode_whitespace>());
@@ -513,8 +514,5 @@ namespace cmd {
 		reg(agi::make_unique<app_minimize>());
 		reg(agi::make_unique<app_maximize>());
 		reg(agi::make_unique<app_bring_to_front>());
-#ifdef WITH_UPDATE_CHECKER
-		reg(agi::make_unique<app_updates>());
-#endif
 	}
 }

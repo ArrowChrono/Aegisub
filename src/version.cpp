@@ -65,10 +65,6 @@ const char *GetAegisubBuildCredit() {
 }
 #endif
 
-bool GetIsOfficialRelease() {
-	return false;
-}
-
 const char *GetVersionNumber() {
 	return BUILD_GIT_VERSION_STRING;
 }

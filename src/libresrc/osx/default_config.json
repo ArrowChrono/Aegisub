@@ -2,7 +2,6 @@
 	"App" : {
 		"Auto" : {
 			"Backup" : true,
-			"Check For Updates" : true,
 			"Load Linked Files" : 2,
 			"Save" : true,
 			"Save Every Seconds" : 60,
@@ -692,8 +691,7 @@
 	},
 
 	"Version" : {
-		"Last Version" : 4040,
-		"Next Check" : 0
+		"Last Version" : 4040
 	},
 
 	"Video" : {

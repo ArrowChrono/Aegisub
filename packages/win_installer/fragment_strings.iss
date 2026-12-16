@@ -15,22 +15,6 @@ pt_PT.StartMenuIcon=Criar ícone no menu iniciar
 uk_UA.StartMenuIcon=Створити піктограму в меню Запустити
 zh_CN.StartMenuIcon=创建开始菜单图标
 zh_TW.StartMenuIcon=創建開始功能表圖示
-CheckForUpdates=Automatically check for new versions of Aegisub
-el.CheckForUpdates=Αυτόματος έλεγχος για καινούριες εκδόσεις του Aegisub
-eu.CheckForUpdates=Berezgaitasunez egiaztatu Aegisub-ren bertsio berririk dagoen
-id.CheckForUpdates=Otomatis cek versi terbaru Aegisub
-pt_PT.CheckForUpdates=Verifica automaticamente a existência de novas versões do Aegisub
-uk_UA.CheckForUpdates=Автоматично перевіряти Aegisub на нові версії
-zh_CN.CheckForUpdates=自动检查Aegisub的新版本
-zh_TW.CheckForUpdates=自動檢查Aegisub的新版本
-UpdatesGroup=Update Checker:
-el.UpdatesGroup=Έλεγχος Ενημερώσεων:
-eu.UpdatesGroup=Eguneraketa Egiaztatzailea:
-id.UpdatesGroup=Pemeriksa Pembaharuan
-pt_PT.UpdatesGroup=Verificar Actualizações:
-uk_UA.UpdatesGroup=Модуль Перевірки на Оновлення:
-zh_CN.UpdatesGroup=自动更新：
-zh_TW.UpdatesGroup=自動更新：
 
 ; Replacement for License page, no need to bother the user with legal mumbo-jumbo
 [Messages]
