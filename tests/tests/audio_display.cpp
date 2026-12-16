@@ -1688,11 +1688,13 @@ struct AnalysisEvents {
 	std::mutex mutex;
 	std::condition_variable ready;
 	int columns = 0;
+	int notifications = 0;
 	uint64_t serial = 0;
 	auto Callback() {
 		return [this](uint64_t generation, int, int count) {
 			std::scoped_lock lock(mutex);
 			serial = generation;
+			++notifications;
 			columns += count;
 			ready.notify_all();
 		};
@@ -1768,13 +1770,26 @@ TEST(lagi_audio_display, spectrum_jump_matches_serial_power_and_reads) {
 				AudioAnalysisSession session(provider, 1);
 				auto const threads = SpectrumThreadLimit(setting, 8);
 				AudioAnalysisRequest view{.count = 32, .pixel_ms = static_cast<double>(ms), .spectrum = true, .size = size, .format = AudioSpectrumInputFormat::Float32, .mix = mix, .spectrum_threads = threads};
+				auto progress = [&] {
+					auto const metrics = session.Snapshot();
+					std::scoped_lock lock(events.mutex);
+					testing::Message message;
+					message << "first=" << view.first << " count=" << view.count
+						<< " dispatches=" << metrics.dispatches << " queued_us=" << metrics.queued_us
+						<< " reads=" << metrics.reads << " transforms=" << metrics.transforms
+						<< " helper_groups=" << metrics.helper_groups << " waiting=" << metrics.waiting
+						<< " entries=" << metrics.entries << " inflight_bytes=" << metrics.inflight_bytes
+						<< " failures=" << metrics.failures << " notifications=" << events.notifications
+						<< " columns=" << events.columns << " serial=" << events.serial;
+					return message.GetString();
+				};
 				session.Submit(view, events.Callback());
-				ASSERT_TRUE(events.Wait(32));
+				ASSERT_TRUE(events.Wait(32)) << progress();
 				EXPECT_EQ(0u, session.Snapshot().helper_groups);
 				view.first = 512;
 				view.count = 513;
 				session.Submit(view, events.Callback());
-				ASSERT_TRUE(events.Wait(545));
+				ASSERT_TRUE(events.Wait(545)) << progress();
 				auto const stats = session.Snapshot();
 				EXPECT_EQ(0u, stats.inflight_bytes);
 				EXPECT_LE(stats.peak_bytes, stats.effective_budget);
