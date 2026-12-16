@@ -64,6 +64,7 @@ struct AudioWaveformSummaryCacheMetrics {
 	uint64_t prefetch_builds = 0;
 	uint64_t prefetch_busy_skips = 0;
 	bool prefetch_enabled = true;
+	uint64_t active_prefetch_generation = 0;
 	uint64_t stale_drops = 0;
 	uint64_t evictions = 0;
 	size_t cache_entries = 0;

@@ -515,6 +515,7 @@ AudioWaveformSummaryCacheMetrics AudioWaveformSummaryCache::GetMetricsSnapshot()
 	metrics.prefetch_builds = metrics_prefetch_builds;
 	metrics.prefetch_busy_skips = metrics_prefetch_busy_skips;
 	metrics.prefetch_enabled = prefetch_enabled.load(std::memory_order_relaxed);
+	metrics.active_prefetch_generation = active_prefetch_generation.load(std::memory_order_acquire);
 	metrics.stale_drops = metrics_stale_drops;
 	metrics.evictions = metrics_evictions;
 	metrics.cache_entries = cache_blocks.size();

@@ -540,6 +540,17 @@ bool WaitForSpectrumPrefetchBuilds(
 	return false;
 }
 
+// While the provider is blocked, only invalidation can clear the active generation.
+bool WaitForWaveformPrefetchInvalidation(AudioWaveformSummaryCache const& cache) {
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (std::chrono::steady_clock::now() < deadline) {
+		if (!cache.GetMetricsSnapshot().active_prefetch_generation)
+			return true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return false;
+}
+
 bool WaitForWaveformPrefetchBuilds(
 	AudioWaveformSummaryCache const& cache,
 	uint64_t expected,
@@ -1455,7 +1466,9 @@ TEST(lagi_audio_display, waveform_summary_cache_provider_detach_drops_inflight_p
 
 	cache.Prefetch(0, 0);
 	ASSERT_TRUE(WaitForBlockingProvider(provider));
+	EXPECT_NE(0u, cache.GetMetricsSnapshot().active_prefetch_generation);
 	auto detach = std::async(std::launch::async, [&] { cache.SetSource(nullptr); });
+	EXPECT_TRUE(WaitForWaveformPrefetchInvalidation(cache));
 	EXPECT_EQ(std::future_status::timeout, detach.wait_for(std::chrono::milliseconds(50)));
 	provider.Release();
 	ASSERT_EQ(std::future_status::ready, detach.wait_for(std::chrono::seconds(2)));
@@ -1499,9 +1512,11 @@ TEST(lagi_audio_display, waveform_summary_cache_zoom_change_drops_inflight_prefe
 
 	cache.Prefetch(0, 0);
 	ASSERT_TRUE(WaitForBlockingProvider(provider));
+	EXPECT_NE(0u, cache.GetMetricsSnapshot().active_prefetch_generation);
 	auto change_zoom = std::async(std::launch::async, [&] {
 		cache.SetMillisecondsPerPixel(10.0);
 	});
+	EXPECT_TRUE(WaitForWaveformPrefetchInvalidation(cache));
 	EXPECT_EQ(std::future_status::timeout, change_zoom.wait_for(std::chrono::milliseconds(50)));
 	provider.Release();
 	ASSERT_EQ(std::future_status::ready, change_zoom.wait_for(std::chrono::seconds(2)));
