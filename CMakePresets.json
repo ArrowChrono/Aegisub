@@ -48,6 +48,16 @@
         "VCPKG_TARGET_TRIPLET": "x64-windows-release",
         "VCPKG_HOST_TRIPLET": "x64-windows-release"
       }
+    },
+    {
+      "name": "static-x64",
+      "displayName": "Experimental static x64 (MSVC + vcpkg)",
+      "inherits": "release-x64",
+      "binaryDir": "${sourceDir}/build-dir/mt",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      }
     }
   ],
   "buildPresets": [
