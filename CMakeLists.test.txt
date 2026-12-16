@@ -109,6 +109,7 @@ if(GTEST_FOUND)
         tests/tests/audio_player_xaudio2_playback.cpp
         tests/tests/audio_player_selection.cpp
         tests/tests/app_launch_plan.cpp
+        tests/tests/gui_test_wx_boundary.cpp
         tests/tests/fontcollector_cli_encoding.cpp
         tests/tests/headless_service_output.cpp
         tests/tests/bgra_transform_test.cpp

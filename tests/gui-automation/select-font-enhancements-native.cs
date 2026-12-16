@@ -703,7 +703,13 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         }
     }
 
-    JsonElement Document() => Observe(0x7FFD, "visual-state", ++stateSequence);
+    JsonElement Document()
+    {
+        var state = Observe(0x7FFD, "visual-state", ++stateSequence);
+        if (state.TryGetProperty("error", out var error))
+            throw new InvalidOperationException($"visual-state/{stateSequence}: {error.GetString()}");
+        return state;
+    }
 
     VideoSample CaptureVideo(string name)
     {

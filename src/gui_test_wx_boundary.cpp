@@ -56,7 +56,6 @@
 #include <wx/filename.h>
 #include <wx/menu.h>
 #include <wx/textctrl.h>
-#include <wx/weakref.h>
 #include <commctrl.h>
 #include <windowsx.h>
 
@@ -1180,15 +1179,12 @@ class GuiTestWxBoundary final : public wxEventFilter {
 	}
 
 	static void Install(FrameMain& frame, agi::Context& context, agi::fs::path const& artifacts, WxBoundaryPublisher const& publish) {
-		wxWeakRef<VideoDisplay> observed(context.GetUI().videoDisplay);
-		auto target = [&context, observed] {
-			auto *display = context.GetUI().videoDisplay;
-			if (!agi::dispatch::IsMainThread() || !display || display != observed.get())
-				throw std::runtime_error("wx boundary target changed or is outside the GUI thread");
-			return display;
-		};
+		auto target = MakeWxBoundaryTarget([&context] { return context.GetUI().videoDisplay; });
 		frame.Bind(wxEVT_MENU, [&context, target, publish, sequence = 0](wxCommandEvent&) mutable {
-			auto state = State(context, *target());
+			json::Object state;
+			try { state = State(context, *target()); }
+			catch (agi::Exception const& error) { state["error"] = error.GetMessage(); }
+			catch (std::exception const& error) { state["error"] = error.what(); }
 			state["sequence"] = ++sequence;
 			publish("visual-state-" + std::to_string(sequence) + ".json", std::move(state)); }, 0x7FFD);
 		frame.Bind(wxEVT_MENU, [&frame, &context, artifacts, target, publish, sequence = 0, saved_position = std::optional<wxPoint>{}](wxCommandEvent&) mutable {
@@ -1305,7 +1301,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					else
 						throw std::runtime_error("unknown wx boundary request kind");
 				}
-				if (visual) reply["after"] = State(context, *display);
+				if (visual) reply["after"] = State(context, *target());
 				reply["status"] = "dispatched";
 			}
 			catch (agi::Exception const& error) { reply["error"] = error.GetMessage(); }
