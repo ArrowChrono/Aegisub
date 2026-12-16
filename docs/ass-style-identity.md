@@ -1,6 +1,6 @@
 # ASS style identity and repair
 
-Style pickers offer portable event names. The Styles Manager exposes every stored definition in file order under the [project compatibility rules](../DESIGN.md). The [offline prototype](prototypes/styles-manager/index.html) illustrates the workflow using sample data. Only the native application reads ASS, evaluates the complete document and writes changes. Scenario switches in the prototype simulate failures and document changes.
+Style pickers offer portable event names. The Styles Manager exposes every stored definition in file order under the [project compatibility rules](../DESIGN.md). Open [style-demo.ass](ass_samples/styles-manager.ass) in Aegisub to try the Foo and Missing scenario from the [offline prototype](prototypes/styles-manager/index.html). Only the native application reads ASS, evaluates the complete document and writes changes. Scenario switches in the prototype simulate failures and document changes.
 
 ## What the author sees
 
