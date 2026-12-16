@@ -52,10 +52,24 @@ class ManifestTest(PackageCliTestCase):
         for name in ("Aegisub.exe", "lua51.dll", "Aegisub.Runtime.dll", "icuuc78.dll",
                      "boost_locale.dll", "skia.dll", "aegisub_fontcollector.dll"):
             (self.root / name).write_bytes(b"fixture")
-        (self.root / "notices").mkdir()
-        (self.root / "notices/skia.txt").write_bytes(b"notice")
+        (self.root / "notices/NativeAOT").mkdir(parents=True)
+        (self.root / "notices/NativeAOT/LICENSE.TXT").write_bytes(b"old")
+        (self.root / "portable-notices").mkdir()
+        (self.root / "portable-notices/skia.txt").write_bytes(b"notice")
         with ZipFile(self.run_package({"package": rules}, static_aot=True)) as package:
-            self.assertCountEqual(package.namelist(), ["Aegisub.exe", "lua51.dll", "licenses/current/skia.txt"])
+            self.assertCountEqual(package.namelist(), ["Aegisub.exe", "lua51.dll", "licenses/skia.txt"])
+
+    def test_portable_licenses_come_from_current_sources(self):
+        manifest = json.loads(Path("build/package-win-portable.thirdparty.json").read_text(encoding="utf-8"))
+        legacy = next(item for item in manifest["package"] if item.get("name") == "aegisub9212")
+        self.assertFalse(any(rule["source"].startswith("licenses/") for rule in legacy["path"]))
+        repo = [item for item in manifest["package"] if item["sourceType"] == "repo"]
+        with ZipFile(self.run_package({"package": repo})) as package:
+            self.assertEqual(package.read("licenses/Aegisub.txt"), Path("LICENCE").read_bytes())
+            index = package.read("licenses/README.txt").decode("utf-8")
+            for component in ("Matroska", "EBML", "Highway", "StringZilla", "Boost.Regex"):
+                self.assertIn(component, index)
+            self.assertFalse(any(p.count("/") > 1 for p in package.namelist() if p.startswith("licenses/")))
 
     def test_omitted_dependency_defaults_to_empty(self):
         with ZipFile(self.run_package({"package": []})) as package:

@@ -51,7 +51,7 @@
       "staticAotPath": [
         { "source": "Aegisub.exe", "target": "Aegisub.exe", "required": true },
         { "source": "lua51.dll", "target": "lua51.dll", "required": true },
-        { "source": "notices/*", "target": "licenses/current/*", "required": true }
+        { "source": "portable-notices/*.txt", "target": "licenses/*.txt", "required": true }
       ],
       "path": [
         {
@@ -66,8 +66,9 @@
           "required": true
         },
         {
-          "source": "notices/*",
-          "target": "licenses/current/*"
+          "source": "portable-notices/*.txt",
+          "target": "licenses/*.txt",
+          "required": true
         },
         {
           "source": "*.dll",
@@ -83,15 +84,15 @@
           "target": "config.json"
         },
         {
-          "source": "vendor/luajit/COPYRIGHT", "target": "licenses/current/LuaJIT.txt", "required": true
+          "source": "vendor/luajit/COPYRIGHT", "target": "licenses/LuaJIT.txt", "required": true
         },
-        { "source": "vendor/luasocket/LICENSE", "target": "licenses/current/LuaSocket.txt", "required": true },
-        { "source": "vendor/luabins/COPYRIGHT", "target": "licenses/current/Luabins.txt", "required": true },
-        { "source": "vendor/csri/LICENSE", "target": "licenses/current/CSRI.txt", "required": true },
-        { "source": "build/windows-notices.txt", "target": "licenses/current/README.txt", "required": true },
+        { "source": "vendor/luasocket/LICENSE", "target": "licenses/LuaSocket.txt", "required": true },
+        { "source": "vendor/luabins/COPYRIGHT", "target": "licenses/Luabins.txt", "required": true },
+        { "source": "vendor/csri/LICENSE", "target": "licenses/CSRI.txt", "required": true },
+        { "source": "build/windows-notices.txt", "target": "licenses/README.txt", "required": true },
         {
           "source": "LICENCE",
-          "target": "licenses/Aegisub-LICENCE.txt"
+          "target": "licenses/Aegisub.txt"
         },
         {
           "source": "automation/autoload/*",
@@ -123,10 +124,6 @@
         {
           "source": "locale/*",
           "target": "locale/*"
-        },
-        {
-          "source": "licenses/*.txt",
-          "target": "licenses/*.txt"
         }
       ]
     },
@@ -178,6 +175,7 @@
       "sourceType": "archive",
       "name": "ffms2",
       "path": [
+        { "source": "ffms2-5.0-msvc/COPYING.GPLv3", "target": "licenses/GPL-3.0.txt", "required": true },
         {
           "source": "ffms2-5.0-msvc/x64/ffms2.dll",
           "target": "runtimes/ffms2.dll"
@@ -188,6 +186,10 @@
       "sourceType": "archive",
       "name": "libass",
       "path": [
+        { "source": "LICENSES/libass.txt", "target": "licenses/libass.txt", "required": true },
+        { "source": "LICENSES/freetype.txt", "target": "licenses/FreeType.txt", "required": true },
+        { "source": "LICENSES/harfbuzz.txt", "target": "licenses/HarfBuzz.txt", "required": true },
+        { "source": "LICENSES/zlib.txt", "target": "licenses/libass-zlib.txt", "required": true },
         {
           "source": "bin/ass.dll",
           "target": "runtimes/ass.dll",
@@ -199,6 +201,7 @@
       "sourceType": "archive",
       "name": "libplacebo",
       "path": [
+        { "source": "share/licenses/libdovi/LICENSE", "target": "licenses/libplacebo-libdovi.txt", "required": true },
         {
           "source": "bin/libplacebo.dll",
           "target": "runtimes/libplacebo.dll"
@@ -210,6 +213,7 @@
       "name": "lsmasnative",
       "url": "https://github.com/ArrowChrono/LsmasSharp/releases/download/202612/lsmasnative-win64-akarinvs_202612.zip",
       "path": [
+        { "source": "libdovi-LICENSE.txt", "target": "licenses/lsmasnative-libdovi.txt", "required": true },
         {
           "source": "lsmasnative.dll",
           "target": "runtimes/lsmasnative.dll"
@@ -221,6 +225,7 @@
       "name": "scenechange_wwxd",
       "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_wwxd-v0.1.0-win-x64.zip",
       "path": [
+        { "source": "LICENSE", "target": "licenses/GPL-2.0.txt", "required": true },
         {
           "source": "scenechange_wwxd.dll",
           "target": "runtimes/scenechange_wwxd.dll"

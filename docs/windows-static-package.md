@@ -19,6 +19,12 @@ The static application file list includes only Aegisub.exe and lua51.dll. The pa
 
 For the regular Windows build, install WindowsNotices into the configuration output directory and run the packager against that directory without `--static-aot`. The packager checks the Runtime DLL version. Other platforms retain their shared NativeAOT libraries.
 
+## License sources
+
+Install WindowsNotices before packaging either variant. It stages the selected vcpkg and NativeAOT texts in `portable-notices/`. The packager combines them with repository notices and files from the selected media archives in a single `licenses/` directory. [README.txt](../build/windows-notices.txt) maps shared texts to components. The 2021 archive supplies translations, VSFilter and AssDraw help only.
+
+When updating an archive or port, compare its notices with the shared texts and preserve any distinct attributions. Keep upstream combined notices intact. Verify both ZIPs have no duplicate standalone texts after normalizing line endings.
+
 ## Before distribution
 
 - Compare the final link inputs with the staged notices. Skia's copyright includes DNG SDK, piex and Wuffs. Retain the codec notices separately. The ICU notice covers Unicode 17.0 data. Check the Boost.Regex overlay and wxWidgets changes against the pinned ports. Include the NativeAOT runtime pack notices. Review the licenses and corresponding sources of uchardet and each optional media archive separately.

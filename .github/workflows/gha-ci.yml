@@ -200,7 +200,8 @@ jobs:
       run: |
         test -s Aegisub.exe
         test -s lua51.dll
-        test -s licenses/current/skia.txt
+        test -s licenses/skia.txt
+        test -s licenses/README.txt
         # The release job still builds the dynamic Runtime preset.
         test -s Aegisub.Runtime.dll
         ls locale/*/LC_MESSAGES/aegisub.mo

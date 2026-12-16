@@ -381,7 +381,6 @@ sealed class PackageTool(
                          name.Equals("XAudio2_9Redist.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("hunspell", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("libhunspell", StringComparison.OrdinalIgnoreCase))) continue;
-                    if (item.Name == "aegisub9212" && name.Equals("Hunspell.txt", StringComparison.OrdinalIgnoreCase)) continue;
                     // Versioned files have their own explicit copy rule.
                     if (item.Paths.Any(p => p.FileVersion != null &&
                         p.Source.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
