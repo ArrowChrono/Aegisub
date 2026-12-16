@@ -114,6 +114,6 @@ A separate clean check used a private checkout of the manifest baseline and an e
 
 ## Decision before rollout
 
-Defer implementation. HttpClient addresses transport mechanics but adds measurable size, private interop, cancellation ownership and packaging work. It cannot retire Asio alone. Keep `boost-asio` in `vcpkg.json` while Discord presence, the Automation debug service and their test doubles still use it. Verify removal from an empty dependency tree with every consumer enabled.
+Defer implementation. HttpClient addresses transport mechanics but adds measurable size, private interop, cancellation ownership and packaging work. Retiring the legacy checker and migrating Discord presence and the Automation debug service to NativeAOT removed the last uses of Boost.Asio.
 
 Maintainers must name the publisher and HTTPS origins, approve the stable/preview release process and numbering authority, define supported targets and fork migration, approve consent and proxy policy, and decide whether the host cost is acceptable. Before a production switch, run the complete host suite including `gtest-run`, exercise the matrix through the real GUI on supported platforms, check both package layouts and certificate stores, and verify OFF contains no additional HTTP payload. If any gate fails, keep discovery disabled. No cleartext fallback.
