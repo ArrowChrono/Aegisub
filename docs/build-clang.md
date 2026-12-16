@@ -156,6 +156,8 @@ Package availability/names vary by release. In particular CMake needs Boost
 container/regex config packages, Highway, CLI11, pugixml and the wxWidgets
 `adv base core gl propgrid stc` components. Fontconfig is required on Linux.
 Boost Spirit is header-only and does not need a `Boost::spirit` CMake component.
+Frame export uses Highway to convert BGRX/BGRA rows to RGB24. Dummy video and
+colour swatches use native fills. None of these paths requires Boost.GIL.
 Keep the default libstdc++ toolchain; selecting libc++ is a separate dependency
 ABI decision. PFFFT can be supplied separately; missing optional packages do not
 prove those features were built.

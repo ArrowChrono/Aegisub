@@ -204,6 +204,8 @@ if(GTEST_FOUND)
         src/align_video_fade.cpp
         src/video_color_pick.cpp
         src/video_color_pick_preview.cpp
+        src/simd/bgra_to_rgb.cpp
+        src/video_frame.cpp
         src/async_video_provider.cpp
         src/async_video_provider_host.cpp
         src/async_video_trace.cpp

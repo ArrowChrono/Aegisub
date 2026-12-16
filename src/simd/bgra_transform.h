@@ -9,6 +9,10 @@
 
 namespace aegisub::bgra {
 
+/// Convert a validated BGRX/BGRA frame into width * height * 3 packed RGB bytes.
+/// Ignore the fourth byte regardless of whether it contains alpha or padding.
+void ToRgb24(VideoFrame const& frame, unsigned char *dst);
+
 /// Mirror each row left-to-right. Operates in place on `data`.
 /// `width`/`height` are pixel dimensions; `src_stride` is bytes per source
 /// row (>= width*4). Equivalent to the original Flip > 0 loop.

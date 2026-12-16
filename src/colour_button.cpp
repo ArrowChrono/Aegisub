@@ -18,12 +18,6 @@
 
 #include "dialogs.h"
 
-#if BOOST_VERSION >= 106900
-#include <boost/gil.hpp>
-#else
-#include <boost/gil.hpp>
-#endif
-
 AGI_DEFINE_EVENT(EVT_COLOR, agi::Color)
 
 namespace {
@@ -57,9 +51,6 @@ ColourButton::ColourButton(wxWindow *parent, wxSize const& size, bool alpha, agi
 }
 
 void ColourButton::UpdateBitmap() {
-	using namespace boost::gil;
-	fill_pixels(interleaved_view(bmp.GetWidth(), bmp.GetHeight(),
-		(bgr8_pixel_t*)bmp.GetData(), 3 * bmp.GetWidth()),
-		bgr8_pixel_t(colour.r, colour.g, colour.b));
+	bmp.SetRGB(wxRect(bmp.GetSize()), colour.r, colour.g, colour.b);
 	SetBitmapLabel(bmp);
 }

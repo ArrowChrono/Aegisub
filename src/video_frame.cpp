@@ -16,35 +16,25 @@
 
 #include "video_frame_wx.h"
 
-#if BOOST_VERSION >= 106900
-#include <boost/gil.hpp>
-#else
-#include <boost/gil.hpp>
-#endif
+#include "simd/bgra_transform.h"
+
+#include <limits>
 #include <wx/image.h>
 
-namespace {
-	// We actually have bgr_, not bgra, so we need a custom converter which ignores the alpha channel
-	struct color_converter {
-		template <typename P1, typename P2>
-		void operator()(P1 const& src, P2& dst) const {
-			using namespace boost::gil;
-			dst = rgb8_pixel_t(
-				get_color(src, red_t()),
-				get_color(src, green_t()),
-				get_color(src, blue_t()));
-		}
-	};
-}
-
 wxImage GetImage(VideoFrame const& frame) {
-	using namespace boost::gil;
+	// wxImage takes signed dimensions. Only the last row may omit its padding.
+	if (frame.width == 0 || frame.height == 0 || frame.width > std::numeric_limits<int>::max() ||
+		frame.height > std::numeric_limits<int>::max() || frame.width > frame.pitch / 4) {
+		return {};
+	}
+	auto const row_bytes = frame.width * 4;
+	if (frame.data.size() < row_bytes || frame.height - 1 > (frame.data.size() - row_bytes) / frame.pitch) {
+		return {};
+	}
 
-	wxImage img(frame.width, frame.height);
-	auto src = interleaved_view(frame.width, frame.height, (bgra8_pixel_t*)frame.data.data(), frame.pitch);
-	auto dst = interleaved_view(frame.width, frame.height, (rgb8_pixel_t*)img.GetData(), 3 * frame.width);
-	if (frame.flipped)
-		src = flipped_up_down_view(src);
-	copy_and_convert_pixels(src, dst, color_converter());
+	wxImage img(static_cast<int>(frame.width), static_cast<int>(frame.height), false);
+	if (img.IsOk()) {
+		aegisub::bgra::ToRgb24(frame, img.GetData());
+	}
 	return img;
 }

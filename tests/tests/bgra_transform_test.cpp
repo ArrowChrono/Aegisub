@@ -1,17 +1,108 @@
 #include <main.h>
 
 #include "../../src/simd/bgra_transform.h"
+#include "../../src/video_frame_wx.h"
+#include "../../src/video_provider_dummy.h"
+
+#include <libaegisub/color.h>
+#include <wx/image.h>
 
 #ifdef AEGISUB_WITH_HIGHWAY
 #include "../../src/simd/bgra_transform_simd.h"
 #endif
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <vector>
 
 namespace {
+
+void CheckRgbImage(size_t width, size_t height, size_t padding, bool flipped) {
+	SCOPED_TRACE(testing::Message() << width << "x" << height << " pad=" << padding << " flipped=" << flipped);
+	VideoFrame frame{.width = width, .height = height, .pitch = width * 4 + padding, .flipped = flipped};
+	frame.data.resize(frame.pitch * height - padding, 0xae);
+	std::vector<unsigned char> expected;
+	expected.reserve(width * height * 3);
+	for (size_t y = 0; y < height; ++y) {
+		auto row = flipped ? height - 1 - y : y;
+		for (size_t x = 0; x < width; ++x) {
+			auto *pixel = frame.data.data() + row * frame.pitch + x * 4;
+			pixel[0] = static_cast<unsigned char>(19 + x);
+			pixel[1] = static_cast<unsigned char>(67 + y);
+			pixel[2] = static_cast<unsigned char>(211 - x - y);
+			pixel[3] = static_cast<unsigned char>(x * 127 + y);
+			expected.insert(expected.end(), {pixel[2], pixel[1], pixel[0]});
+		}
+	}
+	auto original = frame.data;
+	auto image = GetImage(frame);
+	ASSERT_TRUE(image.IsOk());
+	ASSERT_EQ(width, image.GetWidth());
+	ASSERT_EQ(height, image.GetHeight());
+	EXPECT_FALSE(image.HasAlpha());
+	EXPECT_TRUE(std::equal(expected.begin(), expected.end(), image.GetData()));
+
+	std::vector<unsigned char> guarded(expected.size() + 2, 0xcd);
+	aegisub::bgra::ToRgb24(frame, guarded.data() + 1);
+	EXPECT_EQ(0xcd, guarded.front());
+	EXPECT_EQ(0xcd, guarded.back());
+	EXPECT_TRUE(std::equal(expected.begin(), expected.end(), guarded.begin() + 1));
+	EXPECT_EQ(original, frame.data);
+}
+
+TEST(BgraToRgb, ImageMatchesScalarReference) {
+	for (size_t width : {1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1919}) {
+		for (size_t height : {1, 5}) {
+			for (size_t padding : {0, 3}) {
+				CheckRgbImage(width, height, padding, false);
+				CheckRgbImage(width, height, padding, true);
+			}
+		}
+	}
+}
+
+TEST(BgraToRgb, RejectsEmptyOrTruncatedFrames) {
+	EXPECT_FALSE(GetImage(VideoFrame{}).IsOk());
+	VideoFrame frame{.data = {1, 2, 3, 4, 5, 6, 7, 8}, .width = 1, .height = 2, .pitch = 3, .flipped = false};
+	EXPECT_FALSE(GetImage(frame).IsOk());
+	frame.pitch = 5;
+	EXPECT_FALSE(GetImage(frame).IsOk());
+	frame.pitch = std::numeric_limits<size_t>::max();
+	EXPECT_FALSE(GetImage(frame).IsOk());
+	frame.width = std::numeric_limits<size_t>::max();
+	EXPECT_FALSE(GetImage(frame).IsOk());
+}
+
+TEST(DummyVideo, RejectsInvalidDimensions) {
+	EXPECT_THROW(DummyVideoProvider(24, 1, 0, 1, {}, false), VideoOpenError);
+	EXPECT_THROW(DummyVideoProvider(24, 1, 1, -1, {}, true), VideoOpenError);
+}
+
+TEST(DummyVideo, OpaqueBgraAcrossTileEdges) {
+	for (bool pattern : {false, true}) {
+		DummyVideoProvider provider(24, 1, 19, 17, agi::Color(211, 67, 19, 128), pattern);
+		VideoFrame frame{};
+		provider.GetFrame(0, frame);
+		ASSERT_EQ(19U, frame.width);
+		ASSERT_EQ(17U, frame.height);
+		ASSERT_EQ(19U * 4, frame.pitch);
+		ASSERT_EQ(frame.pitch * frame.height, frame.data.size());
+		EXPECT_FALSE(frame.flipped);
+		// Includes the historical red/blue/green argument order of the HSL round trip.
+		constexpr std::array<unsigned char, 4> base{19, 67, 211, 255};
+		constexpr std::array<unsigned char, 4> alternate{42, 87, 235, 255};
+		for (size_t y = 0; y < frame.height; ++y) {
+			for (size_t x = 0; x < frame.width; ++x) {
+				auto const& pixel = pattern && (x / 8 + y / 8) % 2 == 1 ? alternate : base;
+				EXPECT_TRUE(std::equal(pixel.begin(), pixel.end(), frame.data.data() + y * frame.pitch + x * 4)) << x << "," << y;
+			}
+		}
+	}
+}
 
 struct BgraPixel {
 	unsigned char b, g, r, a;

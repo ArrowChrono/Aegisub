@@ -1327,6 +1327,7 @@ add_executable(Aegisub WIN32
     src/video_controller.cpp
     src/video_color_zoom_preview.cpp
     src/video_display.cpp
+    src/simd/bgra_to_rgb.cpp
     src/video_frame.cpp
     src/video_renderer_factory.cpp
     src/video_renderer_opengl.cpp

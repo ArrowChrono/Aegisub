@@ -6,7 +6,6 @@
     "boost-asio",
     "boost-container",
     "boost-flyweight",
-    "boost-gil",
     "boost-interprocess",
     "boost-multiprecision",
     "boost-regex",

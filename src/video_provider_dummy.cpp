@@ -38,19 +38,16 @@
 #include "video_frame.h"
 
 #include <libaegisub/color.h>
+#include <libaegisub/format.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/split.h>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/util.h>
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
-#include <libaegisub/format.h>
-#if BOOST_VERSION >= 106900
-#include <boost/gil.hpp>
-#else
-#include <boost/gil.hpp>
-#endif
 
 DummyVideoProvider::DummyVideoProvider(double fps, int frames, int width, int height, agi::Color colour, bool pattern)
 : framecount(frames)
@@ -58,37 +55,34 @@ DummyVideoProvider::DummyVideoProvider(double fps, int frames, int width, int he
 , width(width)
 , height(height)
 {
-	data.resize(width * height * 4);
+	if (width <= 0 || height <= 0 || data.max_size() / 4 / height < static_cast<size_t>(width))
+		throw VideoOpenError("Invalid dummy video dimensions");
 
-	auto red = colour.r;
-	auto green = colour.g;
-	auto blue = colour.b;
-
-	using namespace boost::gil;
-	auto dst = interleaved_view(width, height, (bgra8_pixel_t*)data.data(), 4 * width);
-
-	bgra8_pixel_t colors[2] = {
-		bgra8_pixel_t(blue, green, red, 0xff),
-		bgra8_pixel_t(blue, green, red, 0xff)
-	};
-
+	auto const pitch = static_cast<size_t>(width) * 4;
+	data.resize(pitch * height);
+	std::array<unsigned char, 4> const base{colour.b, colour.g, colour.r, 255};
+	auto alternate = base;
 	if (pattern) {
-		// Generate light version
+		// Preserve the historical red, blue, green order in both HSL conversions.
 		unsigned char h, s, l;
-		rgb_to_hsl(red, blue, green, &h, &s, &l);
+		rgb_to_hsl(colour.r, colour.b, colour.g, &h, &s, &l);
 		l += 24;
 		if (l < 24) l -= 48;
-		hsl_to_rgb(h, s, l, &red, &blue, &green);
-		colors[1] = bgra8_pixel_t(blue, green, red, 0xff);
-
-		// Divide into a 8x8 grid and use light colours when row % 2 != col % 2
-		auto out = dst.begin();
-		for (int y = 0; y < height; ++y)
-			for (int x = 0; x < width; ++x)
-				*out++ = colors[((y / 8) & 1) != ((x / 8) & 1)];
+		hsl_to_rgb(h, s, l, &alternate[2], &alternate[0], &alternate[1]);
 	}
-	else {
-		fill_pixels(dst, colors[0]);
+
+	// Only the first row of each checkerboard phase needs to be generated.
+	for (int y = 0; y < height; ++y) {
+		auto *out = data.data() + y * pitch;
+		int const source = pattern ? (y & 8) : 0;
+		if (y != source) {
+			std::copy_n(data.data() + source * pitch, pitch, out);
+			continue;
+		}
+		for (int x = 0; x < width; ++x) {
+			auto const& pixel = pattern && (x & 8) != source ? alternate : base;
+			out = std::ranges::copy(pixel, out).out;
+		}
 	}
 }
 
@@ -100,7 +94,7 @@ void DummyVideoProvider::GetFrame(int, VideoFrame &frame) {
 	frame.data    = data;
 	frame.width   = width;
 	frame.height  = height;
-	frame.pitch   = width * 4;
+	frame.pitch   = frame.width * 4;
 	frame.flipped = false;
 }
 
