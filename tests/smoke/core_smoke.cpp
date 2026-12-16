@@ -1,6 +1,7 @@
 #include "ass_file.h"
 #include "ass_dialogue.h"
 #include "ass_file_app.h"
+#include "ass_style.h"
 #include "audio_provider_factory.h"
 #include "export_framerate_transform.h"
 #include "options.h"
@@ -386,6 +387,19 @@ int RunSmoke(std::filesystem::path const& artifact_directory) {
 		throw std::runtime_error("unexpected projected subtitle text");
 	if (!window.rows[1].comment)
 		throw std::runtime_error("comment dialogue did not project as comment row");
+
+	// The unit test executable substitutes a fixed payload for this provider entry point.
+	struct Capture final : SubtitlesProvider {
+		std::string input;
+		void LoadSubtitles(const char *data, size_t length) override { input.assign(data, length); }
+		void DrawSubtitles(VideoFrame&, double) override {}
+	} renderer;
+	AssFile sample;
+	sample.Styles.push_back(*new AssStyle("Style: *Other;Family,Example;Font,24,&H00EFEFEF,&H000000FF,&H00010203,&H00040506,0,0,0,0,101,99,-3,3,1,2,1,2,11,12,13,1"));
+	renderer.SubtitlesProvider::LoadSubtitles(&sample);
+	if (renderer.input.find("[V4+ Styles]\nStyle: *Other;Family,Example;Font,24,&H00EFEFEF,&H000000FF,&H00010203,&H00040506,0,0,0,0,101,99,0,3,1,2,1,2,11,12,13,1\n[Events]") == std::string::npos
+		|| sample.Styles.front().spacing != -3)
+		throw std::runtime_error("render input must use the serialized style and preserve live spacing");
 
 	auto subtitle_provider_catalog = SubtitlesProviderFactory::GetCatalog("libass");
 	auto subtitle_provider_names = aegisub::provider_catalog::VisibleProviderNames(subtitle_provider_catalog);

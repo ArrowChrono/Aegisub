@@ -2,6 +2,8 @@
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
+#include "../../src/ass_io_core.h"
+#include "../../src/subtitle_format_ssa.h"
 #include "../../src/subtitle_format.h"
 
 #include <libaegisub/scope_exit.h>
@@ -71,6 +73,43 @@ void SaveCatalogStyle(
 	if (storage.CanSave()) storage.Save();
 	else storage.SaveNew(path);
 }
+}
+
+TEST(ass_file_app, style_output_matches_catalog_while_ssa_projects_its_own_fields) {
+	ScopedCatalogRoot root;
+	AssFile file;
+	file.Styles.push_back(*new AssStyle("Style: OtherFamily,Arial,24,&H00EFEFEF,&H000000FF,&H00010203,&H00040506,0,0,0,0,101,99,-3,3,1,2,1,2,11,12,13,1"));
+	auto& style = file.Styles.front();
+	style.name = "*Other,Family";
+	style.font = "Example,Font";
+	style.UpdateData();
+	auto original = style;
+	std::string const row = "Style: *Other;Family,Example;Font,24,&H00EFEFEF,&H000000FF,&H00010203,&H00040506,0,0,0,0,101,99,0,3,1,2,1,2,11,12,13,1";
+	ASSERT_EQ(row, style.GetEntryData());
+	ASSERT_EQ(-3, style.spacing);
+
+	auto ass = root.root / "sample.ass";
+	WriteAssFileForCore(&file, ass, {}, "UTF-8", {});
+	EXPECT_NE(std::string::npos, CatalogBytes(ass).find(row + AssStorageLineBreak()));
+	auto reopened = ReadAssFileForCore(ass, "UTF-8");
+	ASSERT_EQ(1u, reopened.Styles.size());
+	EXPECT_EQ(0, reopened.Styles.front().spacing);
+	EXPECT_EQ(row, reopened.Styles.front().GetEntryData());
+
+	auto path = root.root / "sample.sty";
+	AssStyleStorage storage;
+	storage.push_back(std::make_unique<AssStyle>(style));
+	storage.SaveNew(path);
+	storage.Load(path);
+	ASSERT_EQ(1u, storage.size());
+	EXPECT_EQ(reopened.Styles.front(), *storage[0]);
+	EXPECT_EQ(row, storage[0]->GetEntryData());
+
+	auto ssa = root.root / "sample.ssa";
+	SsaSubtitleFormat().WriteFile(&file, ssa, {}, "UTF-8", {});
+	EXPECT_NE(std::string::npos, CatalogBytes(ssa).find("Style: *Other;Family,Example;Font,24,15724527,255,0,263430,0,0,1,2,1,2,11,12,13,0,1"));
+	EXPECT_EQ(original, style);
+	EXPECT_EQ(row, style.GetEntryData());
 }
 
 TEST(ass_file_app, catalog_rejects_stale_copy_even_for_same_length_change) {

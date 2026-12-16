@@ -133,6 +133,7 @@ bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string co
 		if (!new_name) return true;
 		// An event name can contain characters which would start another override tag.
 		auto name = use.strict_lookup ? definition_key(*new_name) : *new_name;
+		AssCompat::NormalizeStyleField(name);
 		if (use.strict_lookup && (name.find_first_of("\\{}()") != std::string::npos || agi::util::strings::trim_copy(name) != name)) continue;
 		edits[i] = std::move(name);
 	}

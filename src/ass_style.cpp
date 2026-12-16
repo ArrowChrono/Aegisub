@@ -206,8 +206,8 @@ bool AssStyle::HasSameProperties(AssStyle const& other) const {
 }
 
 void AssStyle::UpdateData() {
-	replace(name.begin(), name.end(), ',', ';');
-	replace(font.begin(), font.end(), ',', ';');
+	AssCompat::NormalizeStyleField(name);
+	AssCompat::NormalizeStyleField(font);
 
 	data = "Style: ";
 	bool first = true;

@@ -163,6 +163,19 @@ TEST(ass_style_resolution, rename_targets_the_definition_used_by_each_reference)
 	EXPECT_EQ(R"({\pos( 1, 2 )}{\rNew}x{\r*Foo}y{\r}z)", line->Text.get());
 }
 
+TEST(ass_style_resolution, rename_writes_the_serializable_name_to_events_and_strict_resets) {
+	AssFile file;
+	auto *style = add_style(file, "Original");
+	auto *line = add_line(file, "Original", R"({\rOriginal}text)");
+	std::string const name = "*Other,Family";
+	ASSERT_TRUE(style_resolution::UpdateStyleReferences(file, *style, &name));
+	style->name = name;
+	style->UpdateData();
+	EXPECT_EQ("*Other;Family", style->name);
+	EXPECT_EQ(style->name, line->Style.get());
+	EXPECT_EQ(R"({\rOther;Family}text)", line->Text.get());
+}
+
 TEST(ass_style_resolution, rename_keeps_strict_reset_separate_from_event_default) {
 	AssFile file;
 	auto *event = add_style(file, "Default");

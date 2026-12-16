@@ -208,6 +208,18 @@ Use a disposable script with the definitions in the opening table, an event name
 | Copy case variants to a catalog | The second incoming conflict blocks acceptance. Skipping one row or giving it a distinct name resolves the conflict. Cancel publishes nothing. |
 | Replace a specific script definition from the catalog | The chosen row keeps its spelling and position. Undo restores the script while the catalog remains unchanged. |
 
+## Style serialization
+
+After changing public fields, call `AssStyle::UpdateData()` on the candidate before publishing it. The editor checks the name after replacing commas with semicolons. Reference updates use the same substitution. A named reset uses the definition key without the leading compatibility stars. Transfers reject commas in a proposed new name. Font changes are prepared and verified on a copy before `SwapFontState` exchanges the font, weight flags and cached row without allocating.
+
+| Consumer | Representation |
+| --- | --- |
+| ASS, catalog rows, clipboard and renderer input | Read the cached ASS row. Keep the exact compatibility spelling and ASS colors. Write negative scales, spacing, outline and shadow widths as zero. Line endings and container headers vary. |
+| Lua | Read the same row through `raw` and the live values through individual fields. Assignment rebuilds the row from those fields. |
+| SSA | Write the V4 fields directly with decimal colors and SSA alignment. SSA omits scale, spacing, rotation, underline and strikeout and has a different set of color fields. |
+
+Copying a definition leaves the source and its cached row untouched. A preview that needs different margins, alignment or a temporary name updates its own copy. Consume references returned by `GetEntryData()` before modifying, swapping or destroying the style.
+
 ## Implementation boundaries
 
 Extend the existing [style resolution graph](../src/ass_style_resolution.h) to derive choices, usages and diagnostics from the same ordered definitions. Keep matching and repair preparation independent of wx and renderer availability. The [manager](../src/dialog_style_manager.cpp) owns presentation and user decisions. A row index or borrowed pointer is valid only for the document snapshot it came from. Resolve again on replacement, undo, redo or catalog reload. Never persist a row number or add a style ID to ASS.

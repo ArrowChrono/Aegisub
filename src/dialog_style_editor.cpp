@@ -541,7 +541,7 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 			return;
 		}
 		std::string new_name = from_wx(StyleName->GetValue());
-		std::replace(new_name.begin(), new_name.end(), ',', ';');
+		AssCompat::NormalizeStyleField(new_name);
 
 		// Check if style name is unique
 		bool collision = false;

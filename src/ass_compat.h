@@ -14,6 +14,11 @@
 
 namespace AssCompat {
 
+/// ASS has no escaping for the field delimiter in style and font names.
+inline void NormalizeStyleField(std::string& value) {
+	std::ranges::replace(value, ',', ';');
+}
+
 struct StyleNameAnalysis {
 	std::string suggested_name;
 	bool has_compatibility_prefix = false;
