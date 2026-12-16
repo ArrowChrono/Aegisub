@@ -1777,6 +1777,26 @@ configure_file("src/libresrc/default_mru.json" "${CMAKE_CURRENT_BINARY_DIR}/src/
 configure_file("src/libresrc/default_toolbar.json" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_toolbar.json" COPYONLY)
 configure_file("src/libresrc/manifest.respack" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/manifest.respack" COPYONLY)
 
+# CoreAPI configurations share bin and lib. Check existing exports before any
+# file is installed, including on a full install and upgrades from older SDKs.
+install(CODE [[
+    get_filename_component(sdk_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/cmake/AegisubCoreCAPI" ABSOLUTE)
+    string(TOLOWER "${CMAKE_INSTALL_CONFIG_NAME}" sdk_config)
+    if(sdk_config STREQUAL "")
+        set(sdk_config noconfig)
+    endif()
+    file(GLOB sdk_exports RELATIVE "${sdk_dir}"
+        "${sdk_dir}/AegisubCoreCAPITargets-*.cmake"
+        "${sdk_dir}/AegisubCoreCAPISharedTargets-*.cmake")
+    foreach(export_file IN LISTS sdk_exports)
+        string(REGEX REPLACE "^AegisubCoreCAPI(Shared)?Targets-(.*)[.]cmake$" "\\2" installed_config "${export_file}")
+        if(NOT installed_config STREQUAL sdk_config)
+            message(FATAL_ERROR "CoreAPI configuration conflict: ${sdk_dir} contains ${installed_config}. "
+                "Install ${sdk_config} into a separate prefix.")
+        endif()
+    endforeach()
+]] COMPONENT CoreAPI)
+
 if(NOT WIN32)
     set(AEGISUB_COMMAND "aegisub" CACHE STRING "The executable name of Aegisub")
     set_target_properties(Aegisub PROPERTIES OUTPUT_NAME "${AEGISUB_COMMAND}")
