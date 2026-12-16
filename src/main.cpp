@@ -661,9 +661,12 @@ int AegisubApp::OnExit() {
 	ui_activation.Deactivate();
 	record_exit_phase("exit.ui-deactivated");
 
-	for (auto frame : frames)
+	// Deleting a frame can synchronously dispatch wxEVT_DESTROY and mutate frames.
+	while (!frames.empty()) {
+		auto *frame = frames.front();
+		frames.erase(frames.begin());
 		delete frame;
-	frames.clear();
+	}
 	record_exit_phase("exit.frames-cleared");
 
 	if (wxTheClipboard->Open()) {
