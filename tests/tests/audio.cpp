@@ -650,11 +650,25 @@ struct BlockingSequenceAudioProvider : agi::AudioProvider {
 	}
 };
 
+// Only the decoder writes these times. Inspect them after cache destruction joins it.
+struct CacheReadTiming {
+	using Clock = std::chrono::steady_clock;
+	Clock::time_point first{}, last{};
+
+	[[nodiscard]] std::string Describe(Clock::time_point start, Clock::time_point stopped) const {
+		if (first == Clock::time_point{}) return "no source read";
+		testing::Message message;
+		message << "first read after " << (first - start) << ", last read ended " << (stopped - last) << " before destruction finished";
+		return message.GetString();
+	}
+};
+
 struct SlowStopAudioProvider : agi::AudioProvider {
+	CacheReadTiming& timing;
 	int sleep_ms;
 
-	SlowStopAudioProvider(int sleep_ms, int64_t duration = 5000)
-	: sleep_ms(sleep_ms) {
+	SlowStopAudioProvider(CacheReadTiming& timing, int sleep_ms, int64_t duration = 5000)
+	: timing(timing), sleep_ms(sleep_ms) {
 		channels = 1;
 		num_samples = duration * 48000;
 		decoded_samples = num_samples;
@@ -664,10 +678,12 @@ struct SlowStopAudioProvider : agi::AudioProvider {
 	}
 
 	void FillBuffer(void *buf, int64_t start, int64_t count) const override {
+		if (start == 0) timing.first = CacheReadTiming::Clock::now();
 		agi::util::sleep_for(sleep_ms);
 		auto out = static_cast<uint16_t *>(buf);
 		for (int64_t end = start + count; start < end; ++start)
 			*out++ = static_cast<uint16_t>(start);
+		timing.last = CacheReadTiming::Clock::now();
 	}
 };
 
@@ -1222,8 +1238,9 @@ TEST(lagi_audio, hd_cache_zero_fills_undecoded_tail) {
 
 TEST(lagi_audio, hd_cache_destructor_stops_background_decode_promptly) {
 	using Clock = std::chrono::steady_clock;
+	CacheReadTiming timing;
 	auto const start = Clock::now();
-	auto provider = agi::CreateHDAudioProvider(agi::make_unique<SlowStopAudioProvider>(30), agi::Path().Decode("?temp"));
+	auto provider = agi::CreateHDAudioProvider(agi::make_unique<SlowStopAudioProvider>(timing, 30), agi::Path().Decode("?temp"));
 	auto const ready = Clock::now();
 	agi::util::sleep_for(5);
 	auto const stopping = Clock::now();
@@ -1232,7 +1249,7 @@ TEST(lagi_audio, hd_cache_destructor_stops_background_decode_promptly) {
 	auto const elapsed = stopped - start;
 	EXPECT_LT(elapsed, std::chrono::milliseconds(500))
 		<< "setup: " << (ready - start) << ", sleep: " << (stopping - ready)
-		<< ", destruction: " << (stopped - stopping);
+		<< ", destruction: " << (stopped - stopping) << ", " << timing.Describe(start, stopped);
 }
 
 TEST(lagi_audio, convert_8bit) {
@@ -1867,9 +1884,11 @@ TEST(lagi_audio, hd_cache_spectrum_recovery_matches_uncached_source) {
 
 namespace {
 class MultichannelCacheAudioProvider final : public agi::AudioProvider {
-	public:
+	CacheReadTiming& timing;
+public:
 	mutable std::atomic<int> reads{0};
-	MultichannelCacheAudioProvider(int channel_count, int sample_bytes, int64_t frames) {
+	MultichannelCacheAudioProvider(CacheReadTiming& timing, int channel_count, int sample_bytes, int64_t frames)
+	: timing(timing) {
 		channels = channel_count;
 		bytes_per_sample = sample_bytes;
 		sample_rate = 48000;
@@ -1880,12 +1899,14 @@ class MultichannelCacheAudioProvider final : public agi::AudioProvider {
 		return static_cast<unsigned char>(1 + (frame * 7 + byte) % 126);
 	}
 	void FillBuffer(void *buffer, int64_t start, int64_t count) const override {
+		if (start == 0) timing.first = CacheReadTiming::Clock::now();
 		++reads;
 		auto *bytes = static_cast<unsigned char *>(buffer);
 		int const frame_bytes = channels * bytes_per_sample;
 		for (int64_t frame = 0; frame < count; ++frame)
 			for (int byte = 0; byte < frame_bytes; ++byte)
 				bytes[frame * frame_bytes + byte] = ByteAt(start + frame, byte);
+		timing.last = CacheReadTiming::Clock::now();
 	}
 };
 }
@@ -1898,7 +1919,9 @@ TEST(lagi_audio, ram_cache_uses_whole_frames_for_multichannel_capacity) {
 			SCOPED_TRACE(channels);
 			SCOPED_TRACE(sample_bytes);
 			SCOPED_TRACE(frames);
-			auto source = std::make_unique<MultichannelCacheAudioProvider>(channels, sample_bytes, frames);
+			CacheReadTiming timing;
+			auto const start = CacheReadTiming::Clock::now();
+			auto source = std::make_unique<MultichannelCacheAudioProvider>(timing, channels, sample_bytes, frames);
 			auto *raw = source.get();
 			auto cache = agi::CreateRAMAudioProvider(agi::CreateConvertAudioProvider(std::move(source)));
 			ASSERT_EQ(channels, cache->GetChannels());
@@ -1908,7 +1931,15 @@ TEST(lagi_audio, ram_cache_uses_whole_frames_for_multichannel_capacity) {
 				decoded = cache->GetDecodedSamples();
 				return decoded == cache->GetNumSamples();
 			});
-			ASSERT_TRUE(complete) << "decoded=" << decoded << "/" << frames << " reads=" << raw->reads.load();
+			if (!complete) {
+				auto const reads = raw->reads.load();
+				auto const stopping = CacheReadTiming::Clock::now();
+				cache.reset();
+				auto const stopped = CacheReadTiming::Clock::now();
+				FAIL() << "decoded=" << decoded << "/" << frames << " reads=" << reads
+					<< " elapsed=" << (stopping - start) << " destruction=" << (stopped - stopping)
+					<< ", " << timing.Describe(start, stopped);
+			}
 			EXPECT_EQ(frames, cache->GetDecodedSamples());
 			EXPECT_EQ(frames / frames_per_block + (frames % frames_per_block != 0), raw->reads);
 			std::vector<unsigned char> tail(frame_bytes * 4, 0xCD);
