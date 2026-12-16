@@ -16,6 +16,10 @@
 
 #include "libaegisub/kana_table.h"
 
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+
 namespace {
 agi::kana_pair kana_to_romaji[] = {
 	{"\xE3\x81\x81", "a"},               // ぁ
