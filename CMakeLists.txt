@@ -1481,6 +1481,7 @@ if(AEGISUB_USE_STRINGZILLA)
     find_path(STRINGZILLA_INCLUDE_DIRS NAMES
         "stringzilla/stringzilla.h"
         "stringzilla/stringzilla.hpp"
+        PATHS "${PROJECT_SOURCE_DIR}/include"
     )
     if(STRINGZILLA_INCLUDE_DIRS)
         target_include_directories(libaegisub PRIVATE ${STRINGZILLA_INCLUDE_DIRS})

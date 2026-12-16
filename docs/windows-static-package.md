@@ -1,15 +1,17 @@
 # Windows x64 static package verification
 
-The release workflow still uses the dynamic Runtime. Keep the [static build](directory-watch-recovery.md#experimental-windows-static-build) isolated until compatibility and redistribution checks are complete. The [supported Windows versions](https://learn.microsoft.com/dotnet/core/install/windows#supported-versions) for .NET 11 omit Windows 10 1703. Check the [x86-64-v2 baseline](https://learn.microsoft.com/dotnet/core/compatibility/jit/11/minimum-hardware-requirements) on older machines. Test 1703, 1809 LTSC, newer Windows 10 and Windows 11 separately.
+GitHub Actions builds Release with the [static-aot-x64 preset](directory-watch-recovery.md#experimental-windows-static-build). The local `release-x64` preset keeps the dynamic runtime. Compatibility and redistribution checks remain open. The [supported Windows versions](https://learn.microsoft.com/dotnet/core/install/windows#supported-versions) for .NET 11 omit Windows 10 1703. Check the [x86-64-v2 baseline](https://learn.microsoft.com/dotnet/core/compatibility/jit/11/minimum-hardware-requirements) on older machines. Test 1703, 1809 LTSC, newer Windows 10 and Windows 11 separately.
 
-## Stage an internal candidate
+The workflow uses the existing NuGet binary cache. Target packages use vcpkg’s community triplet `x64-windows-static-release` with compiler tracking. Host tools keep `x64-windows-release`. A new target triplet or a compiler update can cause a cold cache for target packages.
+
+## Stage a static package
 
 Use a fresh prefix for each configuration. After building the full `static-aot-x64` preset, run these commands from the repository root.
 
 ```powershell
 $build = 'build-dir/static-aot'
 $stage = 'build-dir/stage-static-release'
-cmake --build $build --config Release --target Aegisub --parallel
+cmake --build --preset static-aot-x64 --parallel
 cmake --install $build --config Release --component WindowsStaticApp --prefix $stage
 cmake --install $build --config Release --component WindowsNotices --prefix $stage
 dotnet build/package-win-portable.cs -- --mode package --static-aot --build-dir $stage --output-dir build-dir/portable-static-release
@@ -17,7 +19,7 @@ dotnet build/package-win-portable.cs -- --mode package --static-aot --build-dir 
 
 The static application file list includes only Aegisub.exe and lua51.dll. The packager adds notices, Automation, translations, CSRI and optional media backends from the common manifest. Test an incremental staging directory containing stale Runtime, ICU, wxWidgets, Boost.Locale, SDK and XAudio2 Redist DLLs as well. Check the actual ZIP root and run the extracted application. Install the [SDK](../tests/smoke/installed_core_api/README.md) separately. The optional libplacebo DLL currently imports MSVCP140, VCRUNTIME140 and VCRUNTIME140_1. Test that backend with its prerequisites. The complete language server release belongs in `runtimes/LuaLS/`, matching the Lua Workspace default. Keep its private VC++ DLLs in `runtimes/LuaLS/bin/`.
 
-For the regular Windows build, install WindowsNotices into the configuration output directory and run the packager against that directory without `--static-aot`. The packager checks the Runtime DLL version. Other platforms retain their shared NativeAOT libraries.
+For the dynamic Windows build, install WindowsNotices into the configuration output directory and run the packager against that directory without `--static-aot`. The packager checks the Runtime DLL version. Other platforms retain their shared NativeAOT libraries.
 
 ## License sources
 

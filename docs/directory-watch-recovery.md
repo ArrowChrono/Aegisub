@@ -34,7 +34,7 @@ Single-run snapshots after the remount fix, relative to the preceding stop or in
 
 ## Experimental Windows static build
 
-Use the Visual Studio x64 presets in separate directories. `static-x64` changes the target CRT and library linkage. `static-rs2-x64` also selects the [Windows ICU overlay](../cmake/vcpkg-ports/README.md). `static-aot-x64` additionally links the runtime into the GUI and integration test hosts. Keep the default host triplet for build tools. The release-only target triplet has no Debug CRT libraries. Use Release or RelWithDebInfo. Targeting RS2 headers does not establish compatibility with Windows 10 build 15063.
+`static-aot-x64` uses the static CRT and libraries, selects the [Windows ICU overlay](../cmake/vcpkg-ports/README.md) and links the runtime into the GUI and integration test hosts. Keep the default host triplet for build tools. The release-only target triplet has no Debug CRT libraries. Use Release or RelWithDebInfo. Targeting RS2 headers does not establish compatibility with Windows 10 build 15063.
 
 ```powershell
 cmake --preset static-aot-x64

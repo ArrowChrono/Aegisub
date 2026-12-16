@@ -30,6 +30,11 @@
         {
           "source": "include/ass/*",
           "target": "include/ass/*"
+        },
+        {
+          "source": "bin/ass.dll",
+          "target": "runtimes/ass.dll",
+          "required": true
         }
       ]
     },

@@ -15,7 +15,7 @@ existing directory's configuration when rebuilding.
 
 - [vcpkg.json](vcpkg.json): vcpkg dependencies, optional features and pinned baseline.
 - [CMakeLists.txt](CMakeLists.txt): dependency discovery and `WITH_*` / `AEGISUB_*` options.
-- [CMakePresets.json](CMakePresets.json) and [cmake](cmake): Windows presets and vcpkg triplets.
+- [CMakePresets.json](CMakePresets.json) and [cmake](cmake): build presets and Windows vcpkg triplets.
 - [build/package-win-portable.cs](build/package-win-portable.cs) and
   [its dependency manifest](build/package-win-portable.thirdparty.json): preparation
   of external headers and runtimes not supplied by vcpkg.
@@ -24,13 +24,14 @@ existing directory's configuration when rebuilding.
 Building the GUI or `gtest-run` requires the .NET 11 SDK and the
 [NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 for a single x64 or arm64 target. CMake publishes the [directory watch service](docs/directory-watch-recovery.md)
-next to the executable. Keep the native library with the application when deploying.
+next to the executable for shared builds. Deploy that library with the application.
+The Windows [GitHub Actions package](docs/windows-static-package.md) links the service into the executable.
 The service needs no installed .NET runtime. Building the core and public SDK targets
 alone does not publish the service.
 
 ### Windows (MSVC)
 
-The checked-in presets use Visual Studio 2026, CMake 3.25+, PowerShell 7 and
+The MSVC presets use Visual Studio 2026, CMake 3.25+, PowerShell 7 and
 vcpkg. Install the C++ workload and Windows SDK, bootstrap vcpkg at the manifest
 baseline, and set `VCPKG_ROOT`. Use a developer shell with CMake available
 (Visual Studio includes it). The dependency preparation script runs on SDK 10 or 11.
@@ -42,15 +43,17 @@ cmake --preset release-x64
 cmake --build --preset relwithdebinfo-x64
 ```
 
-The configure preset `release-x64` uses `build-dir`; the build preset
-`relwithdebinfo-x64` selects `RelWithDebInfo`.
-For a scripted MSVC build, see [build/build-win-vcpkg.ps1](build/build-win-vcpkg.ps1)
-(`-Configuration RelWithDebInfo` selects the same build configuration).
+Dependency preparation stages the external headers and `runtimes/ass.dll` for the application and tests.
+The local `release-x64` preset uses `build-dir` and the dynamic CRT.
+The build preset `relwithdebinfo-x64` selects `RelWithDebInfo`.
+For the GitHub Actions configuration, use `cmake --preset static-aot-x64` and
+`cmake --build --preset static-aot-x64 --parallel`. Append `--target test-aegisub-all`
+to the build command to run the test targets.
 
 ### Clang, Linux
 
 [Building with Clang](docs/build-clang.md) covers prerequisites, dependency setup,
-Windows clang-cl and Linux clang scripts, tests, and WSLC containers. Start there
+Windows clang-cl and Linux clang presets, tests, and WSLC containers. Start there
 rather than reusing the Windows MSVC presets on Linux.
 For macOS, see the [platform notes](https://github.com/wangqr/Aegisub/wiki/Special-notice-for-macOS).
 

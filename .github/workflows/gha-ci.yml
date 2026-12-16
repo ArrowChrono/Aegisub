@@ -50,7 +50,7 @@ jobs:
       PROJECT_VCPKG_ROOT: ${{ github.workspace }}\vcpkg
       PROJECT_VCPKG_INSTALLED_ROOT: ${{ github.workspace }}\vcpkg_installed
       VCPKG_ROOT: ${{ github.workspace }}\vcpkg
-      VCPKG_DEFAULT_TRIPLET: x64-windows-release
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static-release
       VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-release
       VCPKG_BINARY_SOURCES: 'clear;nuget,https://nuget.pkg.github.com/ArrowChrono/index.json,readwrite'
       VCPKG_DISABLE_METRICS: '1'
@@ -137,28 +137,43 @@ jobs:
         & $nugetPath sources add -Source 'https://nuget.pkg.github.com/ArrowChrono/index.json' -Name 'GitHub' -UserName 'ArrowChrono' -Password $env:GITHUB_TOKEN -StorePasswordInClearText
         & $nugetPath setapikey $env:GITHUB_TOKEN -Source 'https://nuget.pkg.github.com/ArrowChrono/index.json'
 
+    - name: configure static Windows build
+      shell: pwsh
+      run: |
+        # The local preset selects VS 2026. Use the runner's installed toolset.
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+        $generator = switch (([version]$version).Major) {
+          17 { 'Visual Studio 17 2022' }
+          18 { 'Visual Studio 18 2026' }
+          default { throw "Unsupported Visual Studio version: $version" }
+        }
+        cmake --preset static-aot-x64 -G $generator `
+          "-DVCPKG_INSTALLED_DIR=$env:PROJECT_VCPKG_INSTALLED_ROOT" `
+          '-DVCPKG_INSTALL_OPTIONS=--x-abi-tools-use-exact-versions'
+
     - name: build
       id: build
       shell: pwsh
-      run: |
-        ./build/build-win-vcpkg.ps1 -Mode build -VcpkgRoot $env:PROJECT_VCPKG_ROOT -VcpkgInstalledRoot $env:PROJECT_VCPKG_INSTALLED_ROOT -VcpkgInstallOptions '--x-abi-tools-use-exact-versions'
+      run: cmake --build --preset static-aot-x64 --parallel
 
     - name: test
       id: test
       if: success()
       continue-on-error: true
       shell: pwsh
-      run: |
-        ./build/build-win-vcpkg.ps1 -Mode test -VcpkgRoot $env:PROJECT_VCPKG_ROOT -VcpkgInstalledRoot $env:PROJECT_VCPKG_INSTALLED_ROOT
+      run: cmake --build --preset static-aot-x64 --target test-aegisub-all --parallel
 
     - name: package portable
       id: package
       if: always() && steps.build.outcome == 'success'
       shell: pwsh
       run: |
-        cmake --install build-dir --config Release --component WindowsNotices --prefix build-dir/Release
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        dotnet build/package-win-portable.cs -- --mode package --build-dir build-dir/Release --cache-dir .cache/package-win-portable
+        foreach ($component in 'WindowsStaticApp', 'WindowsNotices') {
+          cmake --install build-dir/static-aot --config Release --component $component --prefix build-dir/portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+        dotnet build/package-win-portable.cs -- --mode package --static-aot --build-dir build-dir/portable --cache-dir .cache/package-win-portable
 
     - name: upload artifact
       if: always() && steps.package.outcome == 'success'
@@ -206,8 +221,7 @@ jobs:
         test -d runtimes/LuaLS/meta
         test -s licenses/skia.txt
         test -s licenses/README.txt
-        # The release job still builds the dynamic Runtime preset.
-        test -s Aegisub.Runtime.dll
+        test ! -e Aegisub.Runtime.dll
         ls locale/*/LC_MESSAGES/aegisub.mo
         archive=../aegisub-win-x64-portable.7z
         7z a "$archive" .
