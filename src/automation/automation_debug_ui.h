@@ -16,6 +16,7 @@
 
 #include "automation_debug_service.h"
 
+#include <stdexcept>
 #include <string>
 
 namespace Automation4 {
@@ -31,7 +32,13 @@ namespace Automation4 {
 			return {true, false, "Automation debug service is unavailable."};
 
 		bool const was_enabled = service->IsEnabled();
-		bool const enabled = service->Toggle();
+		bool enabled;
+		try {
+			enabled = service->Toggle();
+		}
+		catch (std::runtime_error const& error) {
+			return {.show_error = true, .message = error.what()};
+		}
 		if (!enabled) {
 			if (was_enabled)
 				return {false, false, "Automation debug mode disabled"};

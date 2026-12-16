@@ -1,4 +1,5 @@
 #include "app_runtime_facilities.h"
+#include "automation/dap_runtime.h"
 
 #include "app_runtime.h"
 
@@ -30,7 +31,7 @@ void InitializeRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
 	}
 
 	if (options.shell_mode == RuntimeShellMode::Gui && !config::automation_debug_service)
-		config::automation_debug_service = new Automation4::AutomationDebugService();
+		config::automation_debug_service = new Automation4::AutomationDebugService(dap_runtime::Listen);
 
 	if (options.register_export_filters) {
 		AssExportFilterChain::Register(agi::make_unique<AssFixStylesFilter>());

@@ -52,6 +52,7 @@ if(AEGISUB_STATIC_RUNTIME)
     # The watch driver can be compiled once in the object library shared by
     # the application and gtest-run. Select its ABI at the source boundary.
     set_property(SOURCE src/file_watch/native_driver.cpp src/font_collector/zip_archive_writer.cpp src/discord_presence_client.cpp
+        src/app_runtime_facilities.cpp tests/tests/automation_debug_adapter.cpp
         tests/tests/directory_watch.cpp APPEND PROPERTY COMPILE_DEFINITIONS AEGISUB_STATIC_RUNTIME)
     foreach(_host IN ITEMS Aegisub gtest-run font-collector-state-test)
         if(TARGET ${_host})

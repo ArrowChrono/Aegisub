@@ -15,6 +15,7 @@
 #pragma once
 
 #include "automation_debug_session.h"
+#include "automation_debug_adapter.h"
 
 #include <condition_variable>
 #include <cstddef>
@@ -39,7 +40,15 @@ namespace Automation4 {
 		AutomationDebugLiveEndpoint endpoint;
 	};
 
+	struct DebugListener {
+		virtual ~DebugListener() = default;
+		virtual std::unique_ptr<AutomationDebugAdapterConnection> Accept() = 0;
+		virtual void Cancel() = 0;
+	};
+
 	class AutomationDebugService final {
+		using Listen = std::unique_ptr<DebugListener> (*)(unsigned short&);
+		Listen listen;
 		class Impl;
 
 		mutable std::mutex mutex;
@@ -56,7 +65,7 @@ namespace Automation4 {
 		std::unique_ptr<Impl> impl;
 
 	public:
-		AutomationDebugService();
+		explicit AutomationDebugService(Listen factory);
 		~AutomationDebugService();
 
 		AutomationDebugService(AutomationDebugService const&) = delete;

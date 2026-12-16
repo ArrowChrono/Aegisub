@@ -17,16 +17,9 @@
 #include "../options.h"
 #include "automation_debug_adapter.h"
 
-#include <boost/asio/buffers_iterator.hpp>
-#include <boost/asio/ip/address.hpp>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/read.hpp>
-#include <boost/asio/read_until.hpp>
-#include <boost/asio/streambuf.hpp>
-#include <boost/asio/write.hpp>
-
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <iomanip>
 #include <memory>
 #include <random>
@@ -38,10 +31,6 @@
 
 namespace Automation4 {
 namespace {
-constexpr size_t kMaxDapHeaderBytes = 16 * 1024;
-constexpr size_t kMaxDapPayloadBytes = 16 * 1024 * 1024;
-constexpr char kDapHeaderTerminator[] = "\r\n\r\n";
-
 struct AutomationDebugListenerConfig {
 	unsigned short port = 0;
 	bool require_token = true;
@@ -96,176 +85,12 @@ std::string ResolveExpectedToken(AutomationDebugListenerConfig const& config)
 	return GenerateToken();
 }
 
-void WakeAutomationDebugAcceptor(unsigned short port)
-{
-	if (port == 0)
-		return;
-
-	boost::system::error_code ec;
-	auto address = boost::asio::ip::make_address("127.0.0.1", ec);
-	if (ec)
-		return;
-
-	boost::asio::io_context wake_context;
-	boost::asio::ip::tcp::socket wake_socket(wake_context);
-	wake_socket.connect({address, port}, ec);
-	if (ec)
-		return;
-
-	wake_socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, ec);
-	wake_socket.close(ec);
-}
-
-template<typename Socket>
-bool EnsureDapHeaderAvailable(Socket& socket, boost::asio::streambuf& input_buffer, std::string& error)
-{
-	for (;;) {
-		auto data = input_buffer.data();
-		auto begin = boost::asio::buffers_begin(data);
-		auto end = boost::asio::buffers_end(data);
-		if (std::search(begin, end, std::begin(kDapHeaderTerminator), std::end(kDapHeaderTerminator) - 1) != end)
-			return true;
-
-		if (input_buffer.size() >= kMaxDapHeaderBytes) {
-			error = "DAP header exceeds 16 KB limit";
-			return false;
-		}
-
-		boost::system::error_code ec;
-		size_t const remaining = kMaxDapHeaderBytes - input_buffer.size();
-		auto writable = input_buffer.prepare(std::min<size_t>(1024, remaining));
-		size_t const bytes_read = socket.read_some(writable, ec);
-		if (ec) {
-			error = ec.message();
-			return false;
-		}
-		if (bytes_read == 0) {
-			error = "socket closed while reading DAP header";
-			return false;
-		}
-		input_buffer.commit(bytes_read);
-	}
-}
-
-class AutomationDebugSocketConnection final : public AutomationDebugAdapterConnection {
-	using tcp = boost::asio::ip::tcp;
-
-	mutable std::mutex io_mutex;
-	tcp::socket socket;
-	boost::asio::streambuf input_buffer;
-
-public:
-	explicit AutomationDebugSocketConnection(tcp::socket socket)
-	: socket(std::move(socket))
-	{
-	}
-
-	bool ReadProtocolMessage(std::string& payload, std::string& error) override
-	{
-		try {
-			if (!EnsureDapHeaderAvailable(socket, input_buffer, error))
-				return false;
-
-			std::istream stream(&input_buffer);
-			std::string line;
-			size_t content_length = 0;
-			bool saw_header = false;
-			while (std::getline(stream, line)) {
-				saw_header = true;
-				if (!line.empty() && line.back() == '\r')
-					line.pop_back();
-				if (line.empty())
-					break;
-
-				auto separator = line.find(':');
-				if (separator == std::string::npos)
-					continue;
-				auto header = Trim(line.substr(0, separator));
-				auto value = Trim(line.substr(separator + 1));
-				if (header == "Content-Length") {
-					try {
-						content_length = static_cast<size_t>(std::stoul(value));
-					}
-					catch (...) {
-						error = "invalid Content-Length header";
-						return false;
-					}
-					if (content_length > kMaxDapPayloadBytes) {
-						error = "DAP payload exceeds 16 MB Content-Length limit";
-						return false;
-					}
-				}
-			}
-
-			if (!saw_header || content_length == 0) {
-				error = "missing DAP payload";
-				return false;
-			}
-
-			if (input_buffer.size() < content_length) {
-				boost::asio::read(
-					socket,
-					input_buffer,
-					boost::asio::transfer_exactly(content_length - input_buffer.size()));
-			}
-
-			payload.resize(content_length);
-			stream.read(payload.data(), static_cast<std::streamsize>(content_length));
-			if (static_cast<size_t>(stream.gcount()) != content_length) {
-				error = "truncated DAP payload";
-				return false;
-			}
-			return true;
-		}
-		catch (std::exception const& e) {
-			error = e.what();
-			return false;
-		}
-		catch (...) {
-			error = "socket read failed";
-			return false;
-		}
-	}
-
-	bool WriteProtocolMessage(std::string const& payload, std::string& error) override
-	{
-		std::ostringstream frame;
-		frame << "Content-Length: " << payload.size() << "\r\n\r\n" << payload;
-		auto serialized = frame.str();
-
-		try {
-			std::lock_guard<std::mutex> lock(io_mutex);
-			boost::asio::write(socket, boost::asio::buffer(serialized));
-			return true;
-		}
-		catch (std::exception const& e) {
-			error = e.what();
-			return false;
-		}
-		catch (...) {
-			error = "socket write failed";
-			return false;
-		}
-	}
-
-	void Close() override
-	{
-		std::lock_guard<std::mutex> lock(io_mutex);
-		boost::system::error_code ec;
-		socket.shutdown(tcp::socket::shutdown_both, ec);
-		socket.close(ec);
-	}
-};
-
 }
 
 class AutomationDebugService::Impl final {
-	using tcp = boost::asio::ip::tcp;
-
 	AutomationDebugService& service;
 	std::mutex mutex;
-	boost::asio::io_context io_context;
-	std::unique_ptr<tcp::acceptor> acceptor;
+	std::unique_ptr<DebugListener> listener;
 	std::shared_ptr<AutomationDebugAdapter> active_adapter;
 	std::thread active_adapter_thread;
 	std::thread listener_thread;
@@ -321,26 +146,18 @@ class AutomationDebugService::Impl final {
 	void AcceptLoop()
 	{
 		for (;;) {
-			tcp::socket socket(io_context);
-			boost::system::error_code ec;
-			acceptor->accept(socket, ec);
-
+			auto connection = listener->Accept();
 			{
 				std::lock_guard<std::mutex> lock(mutex);
 				if (stop_requested)
 					return;
 			}
-
-			if (ec) {
-				if (ec == boost::asio::error::operation_aborted)
-					return;
+			if (!connection) {
+				// A failed accept can be transient. Keep the advertised listener alive.
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
 				continue;
 			}
-
-			auto adapter = std::make_shared<AutomationDebugAdapter>(
-				service,
-				token,
-				std::make_unique<AutomationDebugSocketConnection>(std::move(socket)));
+			auto adapter = std::make_shared<AutomationDebugAdapter>(service, token, std::move(connection));
 			ReplaceActiveAdapter(std::move(adapter));
 
 			{
@@ -359,32 +176,15 @@ public:
 
 	bool Start(AutomationDebugLiveEndpoint& endpoint, AutomationDebugListenerConfig const& listener_config)
 	{
-		boost::system::error_code ec;
-		auto address = boost::asio::ip::make_address("127.0.0.1", ec);
-		if (ec)
-			return false;
-
-		acceptor = std::make_unique<tcp::acceptor>(io_context);
-		acceptor->open(tcp::v4(), ec);
-		if (ec)
-			return false;
-
-		acceptor->set_option(tcp::acceptor::reuse_address(true), ec);
-		if (ec)
-			return false;
-
-		acceptor->bind(tcp::endpoint(address, listener_config.port), ec);
-		if (ec)
-			return false;
-
-		acceptor->listen(1, ec);
-		if (ec)
+		auto port = listener_config.port;
+		listener = service.listen(port);
+		if (!listener)
 			return false;
 
 		token = ResolveExpectedToken(listener_config);
 		endpoint.available = true;
 		endpoint.host = "127.0.0.1";
-		endpoint.port = static_cast<int>(acceptor->local_endpoint().port());
+		endpoint.port = port;
 		endpoint.token = token;
 
 		listener_thread = std::thread([this] { AcceptLoop(); });
@@ -395,36 +195,22 @@ public:
 	{
 		std::shared_ptr<AutomationDebugAdapter> adapter;
 		std::thread adapter_thread;
-		unsigned short wake_port = 0;
 		{
 			std::lock_guard<std::mutex> lock(mutex);
 			stop_requested = true;
 			adapter = std::move(active_adapter);
 			adapter_thread = std::move(active_adapter_thread);
-			if (acceptor && acceptor->is_open()) {
-				boost::system::error_code ec;
-				auto local_endpoint = acceptor->local_endpoint(ec);
-				if (!ec)
-					wake_port = local_endpoint.port();
-			}
 		}
 
-		if (adapter)
-			adapter->Stop();
-		WakeAutomationDebugAcceptor(wake_port);
-		if (acceptor) {
-			boost::system::error_code ec;
-			acceptor->cancel(ec);
-			acceptor->close(ec);
-		}
-		io_context.stop();
+		listener->Cancel();
+		StopAdapter(adapter);
 		if (listener_thread.joinable())
 			listener_thread.join();
 		JoinAdapterThread(adapter_thread);
 	}
 };
 
-AutomationDebugService::AutomationDebugService() = default;
+AutomationDebugService::AutomationDebugService(Listen factory) : listen(factory) {}
 
 AutomationDebugService::~AutomationDebugService()
 {

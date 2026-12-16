@@ -1,12 +1,12 @@
 #include <main.h>
+#include "../../src/automation/dap_runtime.h"
+#include "../../src/automation/automation_debug_ui.h"
 
 #include "../../src/automation/automation_debug_adapter.h"
 #include "../../src/automation/automation_debug_service.h"
 #include "../../src/automation/automation_debug_session.h"
 #include "../../src/automation/automation_invocation.h"
 #include "../../src/options.h"
-
-#include <boost/asio/ip/tcp.hpp>
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/reader.h>
@@ -129,22 +129,6 @@ public:
 		OPT_SET(name)->SetString(original);
 	}
 };
-
-int FindFreeLoopbackPort() {
-	boost::asio::io_context io;
-	boost::asio::ip::tcp::acceptor acceptor(io);
-	boost::system::error_code ec;
-	acceptor.open(boost::asio::ip::tcp::v4(), ec);
-	if (ec)
-		return 0;
-	acceptor.bind({boost::asio::ip::make_address("127.0.0.1"), 0}, ec);
-	if (ec)
-		return 0;
-	acceptor.listen(boost::asio::socket_base::max_listen_connections, ec);
-	if (ec)
-		return 0;
-	return static_cast<int>(acceptor.local_endpoint().port());
-}
 
 std::string SerializeJson(json::Object const& value) {
 	std::ostringstream out;
@@ -457,7 +441,7 @@ std::optional<int> FindVariableReference(json::Object const& variables_response,
 }
 
 TEST(AutomationDebugAdapter, exposes_merged_aegisub_scope_and_continues_paused_session) {
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto connection = std::make_unique<FakeDebugConnection>();
@@ -775,7 +759,7 @@ TEST(AutomationDebugAdapter, exposes_merged_aegisub_scope_and_continues_paused_s
 }
 
 TEST(AutomationDebugAdapter, keeps_variable_trees_local_to_each_stop) {
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 	auto connection = std::make_unique<FakeDebugConnection>();
 	auto& wire = *connection;
@@ -887,7 +871,7 @@ TEST(AutomationDebugAdapter, keeps_variable_trees_local_to_each_stop) {
 }
 
 TEST(AutomationDebugAdapter, supports_multiple_sessions_on_single_attach) {
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto connection = std::make_unique<FakeDebugConnection>();
@@ -1003,7 +987,7 @@ TEST(AutomationDebugAdapter, supports_multiple_sessions_on_single_attach) {
 }
 
 TEST(AutomationDebugService, late_attach_prepares_future_sessions) {
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	EXPECT_FALSE(service.PrepareSession({
@@ -1058,7 +1042,7 @@ TEST(AutomationDebugService, late_attach_prepares_future_sessions) {
 }
 
 TEST(AutomationDebugService, disable_without_client_returns_promptly) {
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto endpoint = service.GetEndpoint();
@@ -1073,7 +1057,7 @@ TEST(AutomationDebugService, disable_without_client_returns_promptly) {
 TEST(AutomationDebugService, missing_debug_options_use_listener_defaults) {
 	ScopedReplaceDebugServiceOptions options(kDebugServicePartialOptionConfig);
 
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto endpoint = service.GetEndpoint();
@@ -1092,13 +1076,14 @@ TEST(AutomationDebugService, honors_configured_port_and_optional_token) {
 	ScopedBoolOption require_token_option("Automation/Debug/Require Token");
 	ScopedStringOption token_option("Automation/Debug/Token");
 
-	int const port = FindFreeLoopbackPort();
+	uint16_t port = 0;
+	ASSERT_TRUE(dap_runtime::Listen(port));
 	ASSERT_GT(port, 0);
 	OPT_SET("Automation/Debug/Listen Port")->SetInt(port);
 	OPT_SET("Automation/Debug/Require Token")->SetBool(false);
 	OPT_SET("Automation/Debug/Token")->SetString("ignored-when-auth-disabled");
 
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto endpoint = service.GetEndpoint();
@@ -1120,7 +1105,7 @@ TEST(AutomationDebugService, honors_configured_token_when_required) {
 	OPT_SET("Automation/Debug/Require Token")->SetBool(true);
 	OPT_SET("Automation/Debug/Token")->SetString("fixed-debug-token");
 
-	Automation4::AutomationDebugService service;
+	Automation4::AutomationDebugService service(dap_runtime::Listen);
 	ASSERT_TRUE(service.SetEnabled(true));
 
 	auto endpoint = service.GetEndpoint();
@@ -1130,5 +1115,17 @@ TEST(AutomationDebugService, honors_configured_token_when_required) {
 
 	EXPECT_FALSE(service.SetEnabled(false));
 	EXPECT_FALSE(service.IsEnabled());
+}
+
+TEST(AutomationDebugService, reports_runtime_load_failure_without_publishing_endpoint) {
+	ScopedDebugServiceOptions options;
+	Automation4::AutomationDebugService service([](unsigned short&) -> std::unique_ptr<Automation4::DebugListener> {
+		throw std::runtime_error("Aegisub.Runtime missing aegisub_dap_get_api");
+	});
+	auto result = Automation4::ToggleAutomationDebugService(&service);
+	EXPECT_TRUE(result.show_error);
+	EXPECT_NE(std::string::npos, result.message.find("aegisub_dap_get_api"));
+	EXPECT_FALSE(service.IsEnabled());
+	EXPECT_FALSE(service.GetEndpoint().available);
 }
 }
