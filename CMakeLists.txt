@@ -18,21 +18,8 @@ if(WIN32)
     option(AEGISUB_SYSTEM_ICU "Use Windows SDK ICU for migrated Unicode operations" OFF)
     if(AEGISUB_SYSTEM_ICU)
         add_compile_definitions(NTDDI_VERSION=NTDDI_WIN10_RS2 AEGISUB_SYSTEM_ICU)
-        # The vcpkg ICU libraries have the same names but a different ABI.
-        set(_sdk_version "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
-        if(NOT _sdk_version)
-            set(_sdk_version "$ENV{WindowsSDKVersion}")
-        endif()
-        file(TO_CMAKE_PATH "${_sdk_version}" _sdk_version)
-        get_filename_component(_sdk_root
-            "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
-        set(_sdk_um "${_sdk_root}/Lib/${_sdk_version}/um/${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
-        foreach(_lib IN ITEMS icuuc icuin)
-            set(AEGISUB_SDK_${_lib} "${_sdk_um}/${_lib}.lib")
-            if(NOT EXISTS "${AEGISUB_SDK_${_lib}}")
-                message(FATAL_ERROR "Missing Windows SDK ICU import library: ${AEGISUB_SDK_${_lib}}")
-            endif()
-        endforeach()
+        include(cmake/AegisubWindowsICU.cmake)
+        aegisub_find_windows_icu()
     endif()
 endif()
 
@@ -452,8 +439,8 @@ if(WIN32 AND AEGISUB_SYSTEM_ICU)
     if(NOT Boost_VERSION VERSION_EQUAL "1.90.0")
         message(FATAL_ERROR "Review the Windows ICU overlay for Boost.Regex ${Boost_VERSION} (expected 1.90.0)")
     endif()
-    set(AEGISUB_ICU_UC "${AEGISUB_SDK_icuuc}")
-    set(AEGISUB_ICU_IN "${AEGISUB_SDK_icuin}")
+    set(AEGISUB_ICU_UC Aegisub::icuuc)
+    set(AEGISUB_ICU_IN Aegisub::icuin)
 else()
     find_package(ICU REQUIRED uc dt in)
     set(AEGISUB_ICU_UC ICU::uc)
@@ -2025,7 +2012,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AegisubCoreCAPIConfig.cmake"
 )
 # Findass.cmake is no longer required by the Core C API package (libass is
 # runtime-loaded). Keep Finduchardet for static consumers that still need it.
-install(FILES cmake/Finduchardet.cmake
+install(FILES cmake/Finduchardet.cmake cmake/AegisubWindowsICU.cmake
     DESTINATION lib/cmake/AegisubCoreCAPI/modules
     COMPONENT CoreAPI
 )

@@ -10,9 +10,14 @@ macro(_aegisub_core_c_api_find_static_dependencies)
 	# consumers that request the Static component need the native dependency
 	# packages available to CMake as well.
 	# libass is loaded dynamically at runtime; consumers do not link ass.
-	find_dependency(Boost CONFIG REQUIRED COMPONENTS container locale regex)
+	find_dependency(Boost CONFIG REQUIRED COMPONENTS container regex)
 	find_dependency(hwy CONFIG REQUIRED)
-	find_dependency(ICU REQUIRED COMPONENTS uc dt in)
+	if(@AEGISUB_SYSTEM_ICU@)
+		include("${CMAKE_CURRENT_LIST_DIR}/modules/AegisubWindowsICU.cmake")
+		aegisub_find_windows_icu()
+	else()
+		find_dependency(ICU REQUIRED COMPONENTS uc dt in)
+	endif()
 	find_dependency(ZLIB REQUIRED)
 	find_dependency(Iconv REQUIRED)
 	find_dependency(pugixml CONFIG REQUIRED)
