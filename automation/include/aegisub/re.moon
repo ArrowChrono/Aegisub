@@ -48,7 +48,7 @@ search = (re, str, start) ->
   check_err!
   return unless res != nil
   first, last = res[0], res[1]
-  ffi.gc(res, ffi.C.free)
+  ffi.gc(res, ffi_util.free)
   first, last
 
 replace = (re, replacement, str, max_count) ->
