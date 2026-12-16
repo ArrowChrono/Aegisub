@@ -25,13 +25,16 @@
 // Similarity rotation/scale runs reject the complete plan.
 
 #include "types.h"
+#include "../ass_style.h"
 #include "../perspective_ass_bounds.h"
 
 #include <libaegisub/vfr.h>
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -251,6 +254,16 @@ bool ResolveDialogueOrigin(AssFile const& file, AssDialogue const& line,
 // copied into script_width/height.
 void FillApplyInputScriptResolution(ApplyPlanInput& input, AssFile const& file);
 
+// A named reset can depend on both the similarity and geometry lookup rules.
+struct MotionTrackStyleReference {
+	std::string name;
+	bool strict_reset = false;
+	auto operator<=>(MotionTrackStyleReference const&) const = default;
+	[[nodiscard]] AssStyle const *Resolve(AssFile const& file) const;
+};
+
+std::set<MotionTrackStyleReference> MotionTrackStyleReferences(std::vector<AssDialogue *> const& lines);
+
 // Identity tokens are compared only and never turned back into pointers.
 struct MotionTrackLineFingerprint {
 	std::uintptr_t identity = 0;
@@ -266,12 +279,12 @@ struct MotionTrackLineFingerprint {
 	std::string effect;
 	std::vector<std::uint32_t> extradata_ids;
 	std::string text;
-	std::string style_entry;
 };
 
 struct MotionTrackSourceSnapshot {
 	std::uintptr_t file_identity = 0;
 	std::vector<MotionTrackLineFingerprint> lines;
+	std::map<MotionTrackStyleReference, std::optional<AssStyle>> styles;
 	std::vector<std::string> script_info_entries;
 	agi::vfr::Framerate timecodes;
 	int video_frame_count = 0;

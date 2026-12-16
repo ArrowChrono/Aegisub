@@ -365,7 +365,7 @@ int ApplyResample(AssFile& file, ResampleSettings settings) {
 	for (auto& style : file.Styles) {
 		auto updated = style;
 		resample_style(state, updated);
-		if (updated.GetEntryData() != style.GetEntryData()) {
+		if (updated != style) {
 			styles.emplace_back(&style, std::move(updated));
 			changes |= AssFile::COMMIT_STYLES;
 		}

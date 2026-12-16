@@ -44,29 +44,6 @@ bool can_canonicalize_definition(std::string const& key) {
 	return !agi::util::strings::iequals(key, "Default") || key == "Default";
 }
 
-bool same_style_body(AssStyle const& a, AssStyle const& b) {
-	return a.font == b.font
-		&& a.fontsize == b.fontsize
-		&& a.primary == b.primary
-		&& a.secondary == b.secondary
-		&& a.outline == b.outline
-		&& a.shadow == b.shadow
-		&& a.bold == b.bold
-		&& a.italic == b.italic
-		&& a.underline == b.underline
-		&& a.strikeout == b.strikeout
-		&& a.scalex == b.scalex
-		&& a.scaley == b.scaley
-		&& a.spacing == b.spacing
-		&& a.angle == b.angle
-		&& a.borderstyle == b.borderstyle
-		&& a.outline_w == b.outline_w
-		&& a.shadow_w == b.shadow_w
-		&& a.alignment == b.alignment
-		&& a.Margin == b.Margin
-		&& a.encoding == b.encoding;
-}
-
 template<class AssFileT>
 auto resolve_event_style_impl(AssFileT& file, std::string const& name) -> decltype(&*file.Styles.begin()) {
 	for (auto it = file.Styles.rbegin(); it != file.Styles.rend(); ++it) {
@@ -177,7 +154,7 @@ Targets StyleResolutionGraph::Event(std::string const& raw) const {
 std::string StyleResolutionGraph::Choice(std::string const& raw) const {
 	auto [a, b] = Event(raw);
 	if (a.reason != Reason::Direct || b.reason != Reason::Direct) return {};
-	if (a != b && !same_style_body(*styles[a.row].style, *styles[b.row].style)) return {};
+	if (a != b && !styles[a.row].style->HasSameProperties(*styles[b.row].style)) return {};
 	return styles[a.row].definition_key;
 }
 
@@ -229,7 +206,7 @@ static void insert_xy(StyleResolutionGraph& graph, StyleRecord const& record) {
 	auto [it, inserted] = graph.xy.emplace(key, Target{.row = record.index, .reason = Reason::Direct});
 	if (inserted) return;
 	auto old = it->second;
-	if (old.row >= 0 && same_style_body(*graph.styles[old.row].style, *record.style)) {
+	if (old.row >= 0 && graph.styles[old.row].style->HasSameProperties(*record.style)) {
 		// xy keeps the first copy, but the key now has an explicit definition.
 		it->second.reason = Reason::Direct;
 		return;
@@ -285,7 +262,7 @@ StyleResolutionGraph BuildStyleDefinitions(AssFile& file) {
 			graph.styles[member].group_winner = winner;
 			graph.styles[member].shadowed = member != winner;
 			if (winner >= 0 && member != winner)
-				graph.styles[member].same_as_winner = same_style_body(*graph.styles[member].style, *graph.styles[winner].style);
+				graph.styles[member].same_as_winner = graph.styles[member].style->HasSameProperties(*graph.styles[winner].style);
 		}
 	}
 

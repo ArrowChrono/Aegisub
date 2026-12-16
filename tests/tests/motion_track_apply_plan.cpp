@@ -2002,6 +2002,37 @@ TEST(motion_track_apply_plan, compact_epsilon_measured_in_storage_pixels) {
 	run_case(3840, 2160, 0.8, false);
 }
 
+TEST(motion_track_apply_plan, source_rejects_hidden_event_and_reset_geometry_changes) {
+	Fixture fx;
+	auto& style = fx.file.Styles.front();
+	style.spacing = -3;
+	style.UpdateData();
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->scalex = -10;
+	alt->UpdateData();
+	fx.file.Styles.push_back(*alt);
+	auto *line = fx.AddLine(0, 1000, R"(A{\rAlt}B)");
+	auto original = line->GetEntryData();
+	auto snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+	ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	auto entry = style.GetEntryData();
+	style.spacing = 0;
+	style.UpdateData();
+	ASSERT_EQ(entry, style.GetEntryData());
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	style.spacing = -3;
+	style.UpdateData();
+	ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	entry = alt->GetEntryData();
+	alt->scalex = 0;
+	alt->UpdateData();
+	ASSERT_EQ(entry, alt->GetEntryData());
+	std::string message;
+	EXPECT_TRUE(ResolveMotionTrackSourceLines(fx.file, snapshot, message).empty());
+	EXPECT_EQ(original, line->GetEntryData());
+}
+
 TEST(motion_track_apply_plan, source_snapshot_rejects_stale_text_and_timecodes) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, "keep");

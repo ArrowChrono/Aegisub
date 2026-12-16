@@ -1414,6 +1414,23 @@ TEST(perspective_apply_plan, named_style_reset_is_captured_read_only_and_blocks_
 	EXPECT_FALSE(planned.plan);
 }
 
+TEST(perspective_apply_plan, rejects_spacing_change_hidden_by_ass_output) {
+	ApplyFixture fixture;
+	auto& style = fixture.file.Styles.front();
+	style.spacing = -3;
+	style.UpdateData();
+	auto entry = style.GetEntryData();
+	auto const capture = fixture.Capture();
+	ASSERT_TRUE(capture);
+	auto line = fixture.line->GetEntryData();
+	style.spacing = 0;
+	style.UpdateData();
+	ASSERT_EQ(entry, style.GetEntryData());
+	EXPECT_EQ(PerspectivePlanError::StaleSource, BuildPerspectiveMutationPlan(
+		fixture.file, fixture.context, *capture.source, Translate(CurrentQuad(capture), 1.0, 0.0)).error);
+	EXPECT_EQ(line, fixture.line->GetEntryData());
+}
+
 TEST(perspective_apply_plan, complete_fingerprint_rejects_line_style_script_and_context_changes) {
 	{
 		ApplyFixture fixture;

@@ -164,12 +164,16 @@ bool DoubleValidator::TransferFromWindow() {
 }
 
 bool DoubleSpinValidator::TransferToWindow() {
-	static_cast<wxSpinCtrlDouble*>(GetWindow())->SetValue(*value);
+	auto ctrl = static_cast<wxSpinCtrlDouble*>(GetWindow());
+	ctrl->SetValue(*value);
+	// A rounded display must not replace a more precise value on an unrelated edit.
+	if (has_default_value) displayed_text = ctrl->GetTextValue();
 	return true;
 }
 
 bool DoubleSpinValidator::TransferFromWindow() {
 	auto ctrl = static_cast<wxSpinCtrlDouble*>(GetWindow());
+	if (displayed_text == ctrl->GetTextValue()) return true;
 	if (has_default_value && is_blank(ctrl->GetTextValue()))
 		ctrl->SetValue(default_value);
 #ifndef wxHAS_NATIVE_SPINCTRLDOUBLE
@@ -177,6 +181,7 @@ bool DoubleSpinValidator::TransferFromWindow() {
 	ctrl->OnTextLostFocus(evt);
 #endif
 	*value = ctrl->GetValue();
+	if (displayed_text) displayed_text = ctrl->GetTextValue();
 	return true;
 }
 

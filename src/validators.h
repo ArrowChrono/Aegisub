@@ -67,6 +67,7 @@ class DoubleSpinValidator final : public wxValidator {
 	double *value;
 	bool has_default_value = false;
 	double default_value = 0.0;
+	std::optional<wxString> displayed_text;
 	wxValidator *Clone() const override { return new DoubleSpinValidator(*this); }
 	bool Validate(wxWindow*) override { return true; }
 	bool TransferToWindow() override;

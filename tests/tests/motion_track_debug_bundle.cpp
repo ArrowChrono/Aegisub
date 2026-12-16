@@ -204,6 +204,17 @@ TEST_F(motion_track_debug_bundle, exports_only_target_content_referenced_styles_
 	EXPECT_TRUE(bundle.file->Properties.video_file.empty());
 	EXPECT_TRUE(bundle.file->Extradata.empty());
 	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+
+	auto *unused = file.GetStyle("excluded-style");
+	ASSERT_NE(nullptr, unused);
+	unused->spacing = -3;
+	unused->UpdateData();
+	EXPECT_TRUE(MotionTrackSourceIsCurrent(file, source.Snapshot(), input.timecodes));
+	auto *reset = file.GetStyle("Reset");
+	ASSERT_NE(nullptr, reset);
+	reset->scaley = 100.0001;
+	reset->UpdateData();
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(file, source.Snapshot(), input.timecodes));
 }
 
 TEST_F(motion_track_debug_bundle, vfr_failed_gaps_and_fade_options_replay_without_losing_diagnostics) {

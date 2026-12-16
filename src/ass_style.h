@@ -78,6 +78,11 @@ public:
 	std::array<int, 3> Margin{{ DefaultMargin, DefaultMargin, DefaultMargin }}; ///< Left / Right / Vertical
 	int encoding = DefaultEncoding;         ///< ASS font encoding needed for some non-unicode fonts
 
+	/// Compare style attributes independently of the spelling of the definition name.
+	[[nodiscard]] bool HasSameProperties(AssStyle const& other) const;
+	/// Definition equality includes the exact name and unrounded in-memory fields.
+	bool operator==(AssStyle const& other) const { return name == other.name && HasSameProperties(other); }
+
 	/// Update the raw line data after one or more of the public members have been changed
 	void UpdateData();
 	/// Atomically exchange the font-related fields and serialized data with a staged style.

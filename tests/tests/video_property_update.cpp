@@ -354,6 +354,29 @@ protected:
 };
 }
 
+TEST_F(Resampling, resamples_spacing_even_when_serialized_style_is_unchanged) {
+	auto& style = file.Styles.front();
+	style.fontsize = style.outline_w = style.shadow_w = 0;
+	style.Margin = {};
+	style.spacing = -3;
+	style.UpdateData();
+	auto original = style.GetEntryData();
+	file.Commit("fixture", AssFile::COMMIT_STYLES);
+	changes.clear();
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	ResampleResolution(&file, settings);
+	ASSERT_EQ(1u, changes.size());
+	EXPECT_NE(0, changes.front() & AssFile::COMMIT_STYLES);
+	EXPECT_EQ(original, style.GetEntryData());
+	EXPECT_EQ(-6, style.spacing);
+	auto restore = [](SubtitleHistoryBookmark const&) {};
+	ASSERT_TRUE(history.Undo(file, restore));
+	EXPECT_EQ(-3, file.Styles.front().spacing);
+	ASSERT_TRUE(history.Redo(file, restore));
+	EXPECT_EQ(-6, file.Styles.front().spacing);
+}
+
 TEST_F(Resampling, identity_only_repairs_headers_once) {
 	settings.ar_mode = ResampleARMode::Manual;
 	settings.margin[0] = 30;

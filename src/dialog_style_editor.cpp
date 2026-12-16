@@ -217,6 +217,9 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 	};
 
 	auto num_text_ctrl = [&](double *value, double min, double max, double step, double default_value, bool trim_trailing_zeroes=false) -> wxSpinCtrlDouble * {
+		// Keep legacy values visible so entering zero is distinguishable from opening the dialog.
+		min = std::min(min, *value);
+		max = std::max(max, *value);
 		wxSpinCtrlDouble *scd = trim_trailing_zeroes ?
 			static_cast<wxSpinCtrlDouble *>(new TrimmedDoubleSpinCtrl(this, -1, wxEmptyString, wxDefaultPosition,
 				wxDefaultSize, wxSP_ARROW_KEYS, min, max, *value, step)) :
@@ -349,13 +352,13 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 	// Set encoding value
 	bool found = false;
 	for (size_t i=0;i<encodingStrings.Count();i++) {
-		if (encodingStrings[i].StartsWith(EncodingValue)) {
+		if (encodingStrings[i].StartsWith(EncodingValue + wxS(" - "))) {
 			Encoding->Select(i);
 			found = true;
 			break;
 		}
 	}
-	if (!found) Encoding->Select(0);
+	if (!found) Encoding->Select(Encoding->Append(EncodingValue));
 
 	// Style name sizer
 	NameSizer->Add(StyleName, 1, wxALL, 0);
@@ -620,7 +623,7 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 		font_variant_base_bold = BoxBold->GetValue();
 		font_variant_base_italic = BoxItalic->GetValue();
 
-		bool changed = is_new || did_rename || style->GetEntryData() != work->GetEntryData();
+		bool changed = is_new || did_rename || *style != *work;
 		if (changed) *style = *work;
 		if (is_new) {
 			if (store)
@@ -862,7 +865,7 @@ void DialogStyleEditor::ApplyLiveFontVariantProbe() {
 	if (!record)
 		return;
 	long charset = aegisub::ass::DefaultCharset;
-	Encoding->GetValue().BeforeFirst('-').ToLong(&charset);
+	Encoding->GetValue().BeforeFirst(' ').ToLong(&charset);
 	auto resolver = CreatePlatformFontVariantResolver();
 	auto live_profile = BuildFontVariantProfileForFamily(
 		*resolver, *record, static_cast<int>(charset), FontSize->GetValue());
@@ -903,12 +906,13 @@ void DialogStyleEditor::UpdateWorkStyle() {
 	work->font = from_wx(FontName->GetValue());
 
 	long templ = 0;
-	Encoding->GetValue().BeforeFirst('-').ToLong(&templ);
+	Encoding->GetValue().BeforeFirst(' ').ToLong(&templ);
 	work->encoding = templ;
 
-	work->borderstyle = OutlineType->IsChecked() ? 3 : 1;
-
-	work->alignment = ControlToAlign(Alignment->GetSelection());
+	if (OutlineType->IsChecked() != (work->borderstyle == 3))
+		work->borderstyle = OutlineType->IsChecked() ? 3 : 1;
+	if (Alignment->GetSelection() != AlignToControl(work->alignment))
+		work->alignment = ControlToAlign(Alignment->GetSelection());
 
 	for (size_t i = 0; i < 3; ++i)
 		work->Margin[i] = margin[i]->GetValue();

@@ -11,6 +11,7 @@
 #include "ass_file.h"
 #include "ass_info.h"
 #include "ass_style.h"
+#include "ass_style_resolution.h"
 
 #include <libaegisub/ass/time.h>
 
@@ -387,10 +388,30 @@ void FillApplyInputScriptResolution(ApplyPlanInput& input, AssFile const& file) 
 	input.script_height = std::max(1, h);
 }
 
-namespace {
+AssStyle const *MotionTrackStyleReference::Resolve(AssFile const& file) const {
+	return strict_reset ? ass_style_resolution::ResolveResetStyle(file, name)
+	                    : ass_style_resolution::ResolveEventStyle(file, name);
+}
 
-MotionTrackLineFingerprint FingerprintLine(AssFile const& file,
-										   AssDialogue const& line) {
+namespace {
+void CollectResetStyles(std::string_view body, std::set<MotionTrackStyleReference>& selection, int depth = 0) {
+	if (depth >= 32)
+		return;
+	ass_tag_scanner::ScanRawTags(body, [&](auto const& raw) {
+		AssOverrideTag tag("\\" + std::string(raw.name) +
+						   (raw.has_paren ? "(" + std::string(raw.args) + ")" : ""));
+		if (tag.Name == "\\r" && !tag.Params.empty()) {
+			auto name = tag.Params[0].Get<std::string>(std::string{});
+			// The simple and full-geometry planners have different reset resolvers.
+			selection.insert({.name = name, .strict_reset = true});
+			selection.insert({.name = name});
+		}
+		if (raw.has_paren && ass_tag_scanner::NameHasPrefix(raw.name, "t"))
+			CollectResetStyles(raw.args, selection, depth + 1);
+	});
+}
+
+MotionTrackLineFingerprint FingerprintLine(AssDialogue const& line) {
 	MotionTrackLineFingerprint fp;
 	fp.identity = reinterpret_cast<std::uintptr_t>(&line);
 	fp.id = line.Id;
@@ -405,20 +426,16 @@ MotionTrackLineFingerprint FingerprintLine(AssFile const& file,
 	fp.effect = line.Effect.get();
 	fp.extradata_ids = line.ExtradataIds.get();
 	fp.text = line.Text.get();
-	if (AssStyle const *style = const_cast<AssFile&>(file).GetStyle(line.Style))
-		fp.style_entry = style->GetEntryData();
 	return fp;
 }
 
-bool SameLineFingerprint(AssDialogue const& line,
-						 MotionTrackLineFingerprint const& expected,
-						 AssFile const& file) {
-	if (reinterpret_cast<std::uintptr_t>(&line) != expected.identity || line.Id != expected.id || line.Row != expected.row || line.Comment != expected.comment || line.Layer != expected.layer || line.Margin != expected.margins || int(line.Start) != expected.start_ms || int(line.End) != expected.end_ms || line.Style.get() != expected.style || line.Actor.get() != expected.actor || line.Effect.get() != expected.effect || line.ExtradataIds.get() != expected.extradata_ids || line.Text.get() != expected.text)
-		return false;
-	std::string style_entry;
-	if (AssStyle const *style = const_cast<AssFile&>(file).GetStyle(line.Style))
-		style_entry = style->GetEntryData();
-	return style_entry == expected.style_entry;
+bool SameLineFingerprint(AssDialogue const& line, MotionTrackLineFingerprint const& expected) {
+	return reinterpret_cast<std::uintptr_t>(&line) == expected.identity && line.Id == expected.id
+		&& line.Row == expected.row && line.Comment == expected.comment && line.Layer == expected.layer
+		&& line.Margin == expected.margins && static_cast<int>(line.Start) == expected.start_ms
+		&& static_cast<int>(line.End) == expected.end_ms
+		&& line.Style.get() == expected.style && line.Actor.get() == expected.actor && line.Effect.get() == expected.effect
+		&& line.ExtradataIds.get() == expected.extradata_ids && line.Text.get() == expected.text;
 }
 
 bool SameTimecodes(agi::vfr::Framerate const& left,
@@ -453,6 +470,19 @@ std::vector<std::string> ScriptInfoEntries(AssFile const& file) {
 
 } // namespace
 
+std::set<MotionTrackStyleReference> MotionTrackStyleReferences(std::vector<AssDialogue *> const& lines) {
+	std::set<MotionTrackStyleReference> refs;
+	for (auto *line : lines) {
+		if (!line) continue;
+		refs.insert({.name = line->Style.get()});
+		if (line->Text.get().find('\\') == std::string::npos) continue;
+		for (auto const& block : line->ParseTags())
+			if (block->GetType() == AssBlockType::OVERRIDE)
+				CollectResetStyles(block->GetRawText(), refs);
+	}
+	return refs;
+}
+
 MotionTrackSourceSnapshot CaptureMotionTrackSource(
 	AssFile const& file,
 	std::vector<AssDialogue *> const& lines,
@@ -463,11 +493,15 @@ MotionTrackSourceSnapshot CaptureMotionTrackSource(
 	snap.script_info_entries = ScriptInfoEntries(file);
 	snap.timecodes = timecodes;
 	snap.video_frame_count = video_frame_count;
+	for (auto const& ref : MotionTrackStyleReferences(lines)) {
+		auto& definition = snap.styles[ref];
+		if (auto *style = ref.Resolve(file)) definition = *style;
+	}
 	snap.lines.reserve(lines.size());
 	for (auto *line : lines) {
 		if (!line)
 			continue;
-		snap.lines.push_back(FingerprintLine(file, *line));
+		snap.lines.push_back(FingerprintLine(*line));
 	}
 	return snap;
 }
@@ -501,6 +535,13 @@ std::vector<AssDialogue *> ResolveMotionTrackSourceLines(
 		message = "no target lines were captured for this session";
 		return {};
 	}
+	for (auto const& [ref, definition] : expected.styles) {
+		auto *style = ref.Resolve(file);
+		if (style ? definition != *style : definition.has_value()) {
+			message = "a tracked style changed since Analyze; re-run Analyze";
+			return {};
+		}
+	}
 	for (auto const& fp : expected.lines) {
 		AssDialogue *found = nullptr;
 		for (auto& event : file.Events) {
@@ -513,7 +554,7 @@ std::vector<AssDialogue *> ResolveMotionTrackSourceLines(
 			message = "a tracked line is no longer in the file; re-run Analyze";
 			return {};
 		}
-		if (!SameLineFingerprint(*found, fp, file)) {
+		if (!SameLineFingerprint(*found, fp)) {
 			message = "a tracked line changed since Analyze; re-run Analyze";
 			return {};
 		}

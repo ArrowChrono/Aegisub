@@ -182,6 +182,29 @@ AssStyle::AssStyle(std::string const& str, int version) {
 	UpdateData();
 }
 
+bool AssStyle::HasSameProperties(AssStyle const& other) const {
+	return font == other.font
+		&& fontsize == other.fontsize
+		&& primary == other.primary
+		&& secondary == other.secondary
+		&& outline == other.outline
+		&& shadow == other.shadow
+		&& bold == other.bold
+		&& italic == other.italic
+		&& underline == other.underline
+		&& strikeout == other.strikeout
+		&& scalex == other.scalex
+		&& scaley == other.scaley
+		&& spacing == other.spacing
+		&& angle == other.angle
+		&& borderstyle == other.borderstyle
+		&& outline_w == other.outline_w
+		&& shadow_w == other.shadow_w
+		&& alignment == other.alignment
+		&& Margin == other.Margin
+		&& encoding == other.encoding;
+}
+
 void AssStyle::UpdateData() {
 	replace(name.begin(), name.end(), ',', ';');
 	replace(font.begin(), font.end(), ',', ';');

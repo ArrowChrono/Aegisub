@@ -61,6 +61,29 @@ TEST(lagi_ass_style, preserves_negative_style_values_in_memory_and_clamps_saved_
 		style.GetEntryData());
 }
 
+TEST(lagi_ass_style, distinguishes_properties_definition_and_serialized_output) {
+	AssStyle original;
+	auto candidate = original;
+	EXPECT_TRUE(original.HasSameProperties(candidate));
+	EXPECT_EQ(original, candidate);
+	candidate.name = "default";
+	candidate.UpdateData();
+	EXPECT_TRUE(original.HasSameProperties(candidate));
+	EXPECT_NE(original, candidate);
+	candidate.name = original.name;
+	candidate.spacing = -3;
+	candidate.UpdateData();
+	ASSERT_EQ(original.GetEntryData(), candidate.GetEntryData());
+	EXPECT_FALSE(original.HasSameProperties(candidate));
+	EXPECT_NE(original, candidate);
+	candidate.spacing = 0;
+	candidate.bold = true;
+	candidate.UpdateData();
+	EXPECT_NE(original.GetEntryData(), candidate.GetEntryData());
+	EXPECT_FALSE(original.HasSameProperties(candidate));
+	EXPECT_NE(original, candidate);
+}
+
 TEST(lagi_ass_style, parses_compatible_float_fields_and_normalizes_output) {
 	AssStyle style("Style: Default,Arial,48.5px,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,+110.25tail,99.5%,1.25em,-15deg,1,2.5px,3.75drop,2,10,20,30,1");
 

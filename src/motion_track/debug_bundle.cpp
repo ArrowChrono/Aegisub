@@ -4,8 +4,6 @@
 #include "../ass_dialogue.h"
 #include "../ass_info.h"
 #include "../ass_style.h"
-#include "../ass_style_resolution.h"
-#include "../ass_tag_scanner.h"
 
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/cajun/writer.h>
@@ -83,28 +81,6 @@ bool IsRenderingInfo(std::string const& key) {
 								  "Collisions", "Timer", "Kerning"};
 	return std::ranges::any_of(names, [&](auto name) {
 		return agi::util::strings::iequals(key, name);
-	});
-}
-
-struct StyleSelection {
-	AssFile const& file;
-	std::set<AssStyle const *> styles;
-};
-
-void CollectResetStyles(std::string_view body, StyleSelection& selection, int depth = 0) {
-	if (depth >= 32)
-		return;
-	ass_tag_scanner::ScanRawTags(body, [&](auto const& raw) {
-		AssOverrideTag tag("\\" + std::string(raw.name) +
-						   (raw.has_paren ? "(" + std::string(raw.args) + ")" : ""));
-		if (tag.Name == "\\r" && !tag.Params.empty()) {
-			auto name = tag.Params[0].Get<std::string>(std::string{});
-			// The simple and full-geometry planners have different reset resolvers.
-			selection.styles.insert(ass_style_resolution::ResolveResetStyle(selection.file, name));
-			selection.styles.insert(ass_style_resolution::ResolveEventStyle(selection.file, name));
-		}
-		if (raw.has_paren && ass_tag_scanner::NameHasPrefix(raw.name, "t"))
-			CollectResetStyles(raw.args, selection, depth + 1);
 	});
 }
 
@@ -406,7 +382,6 @@ void WriteMotionTrackDebugBundle(std::ostream& output, AssFile const& file,
 		info.emplace_back(std::move(value));
 	}
 	source["script_info"] = std::move(info);
-	StyleSelection selection{.file = file, .styles = {}};
 	json::Array dialogue;
 	for (auto *line : targets) {
 		if (!line)
@@ -424,15 +399,14 @@ void WriteMotionTrackDebugBundle(std::ostream& output, AssFile const& file,
 			margins.emplace_back(margin);
 		value["margins"] = std::move(margins);
 		dialogue.emplace_back(std::move(value));
-		selection.styles.insert(ass_style_resolution::ResolveEventStyle(file, line->Style));
-		for (auto const& block : line->ParseTags())
-			if (block->GetType() == AssBlockType::OVERRIDE)
-				CollectResetStyles(block->GetRawText(), selection);
 	}
 	source["dialogue"] = std::move(dialogue);
+	std::set<AssStyle const *> referenced;
+	for (auto const& ref : MotionTrackStyleReferences(targets))
+		referenced.insert(ref.Resolve(file));
 	json::Array styles;
 	for (auto const& style : file.Styles)
-		if (selection.styles.contains(&style))
+		if (referenced.contains(&style))
 			styles.emplace_back(Style(style));
 	source["styles"] = std::move(styles);
 	root["source"] = std::move(source);

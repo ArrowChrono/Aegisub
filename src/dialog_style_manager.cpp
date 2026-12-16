@@ -1268,7 +1268,7 @@ void DialogStyleManager::Transfer(std::vector<SourceRow> const& sources, bool st
 			incoming.UpdateData();
 			if (dest >= 0) {
 				auto const& old = *rows[dest];
-				if (old.GetEntryData() == incoming.GetEntryData()) {
+				if (old == incoming) {
 					item.feedback->SetLabelText(_("Identical style - skipped"));
 					++skipped;
 					continue;
@@ -1986,7 +1986,7 @@ bool DialogStyleManager::ReviewRepair(AssFile const& base, std::vector<int> cons
 		status->Show(!deleting || !choices.empty());
 		status->SetLabelText(result);
 		bool changed = deleting || count || comments || !created.empty() || !std::ranges::equal(after.styles, graph.styles,
-			[](auto const& a, auto const& b) { return a.style->GetEntryData() == b.style->GetEntryData(); });
+			[](auto const& a, auto const& b) { return *a.style == *b.style; });
 		buttons->GetAffirmativeButton()->Enable(changed && !pending);
 		dialog.Layout();
 	};

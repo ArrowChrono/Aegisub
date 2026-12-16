@@ -122,6 +122,7 @@ class motion_track_apply_source : public testing::Test {
 		auto const& actual = source.Snapshot();
 		EXPECT_EQ(expected.file_identity, actual.file_identity);
 		EXPECT_EQ(expected.script_info_entries, actual.script_info_entries);
+		EXPECT_EQ(expected.styles, actual.styles);
 		EXPECT_EQ(expected.video_frame_count, actual.video_frame_count);
 		ASSERT_EQ(expected.timecodes.IsLoaded(), actual.timecodes.IsLoaded());
 		for (int frame = 0; frame <= expected.video_frame_count; ++frame)
@@ -130,7 +131,7 @@ class motion_track_apply_source : public testing::Test {
 		auto fields = [](MotionTrackLineFingerprint const& line) {
 			return std::tie(line.identity, line.id, line.row, line.comment, line.layer, line.margins,
 							line.start_ms, line.end_ms, line.style, line.actor, line.effect,
-							line.extradata_ids, line.text, line.style_entry);
+							line.extradata_ids, line.text);
 		};
 		for (std::size_t index = 0; index < expected.lines.size(); ++index)
 			EXPECT_EQ(fields(expected.lines[index]), fields(actual.lines[index])) << index;
