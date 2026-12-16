@@ -2,8 +2,7 @@
 
 #ifdef AEGISUB_SYSTEM_ICU
 #include <sdkddkver.h>
-#include <icucommon.h>
-#include <icui18n.h>
+#include <icu.h>
 #else
 #include <unicode/ubidi.h>
 #include <unicode/ubrk.h>
@@ -21,7 +20,7 @@
 #include <string_view>
 
 namespace agi::unicode {
-// The RS2 U8_NEXT macro takes an int32_t* even on 64-bit hosts. Decode one
+// The Windows SDK U8_NEXT macro takes an int32_t* even on 64-bit hosts. Decode one
 // scalar at a time without narrowing the caller's absolute byte offset.
 inline UChar32 next(std::string_view text, size_t& offset) {
 	auto const remaining = text.substr(offset);

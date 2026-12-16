@@ -58,8 +58,8 @@ bool IsUnicodeWhiteSpace(char32_t cp) {
 
 bool IsExtendedPictographic(char32_t cp) {
 #ifdef AEGISUB_SYSTEM_ICU
-	// The RS2 ICU API predates both emoji properties. Keep the Unicode 17.0
-	// ranges, including reserved pictographs, to match the ICU 78 baseline.
+	// The SDK exposes Extended_Pictographic starting with Windows 10 1903.
+	// Keep Unicode 17.0 ranges, including reserved pictographs, for RS3.
 	// https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt
 	// © 2025 Unicode, Inc. Distributed under https://www.unicode.org/license.txt
 	using Range = std::pair<char32_t, char32_t>;
@@ -120,12 +120,7 @@ bool IsGraphemeBase(char32_t cp) {
 }
 
 bool IsEmojiModifier(char32_t cp) {
-#ifdef AEGISUB_SYSTEM_ICU
-	// Emoji_Modifier in the same Unicode 17.0 data as Extended_Pictographic.
-	return cp >= 0x1F3FB && cp <= 0x1F3FF;
-#else
 	return u_hasBinaryProperty(static_cast<UChar32>(cp), UCHAR_EMOJI_MODIFIER) != 0;
-#endif
 }
 
 bool IsGraphemeExtend(char32_t cp) {

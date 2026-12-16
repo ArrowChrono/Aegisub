@@ -8,6 +8,7 @@ function(aegisub_find_windows_icu)
     get_filename_component(_sdk_root
         "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
     set(_sdk_um "${_sdk_root}/Lib/${_sdk_version}/um/${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+    # RS3 provides icu.h, but the combined icu.dll requires Windows 10 1903.
     foreach(_lib IN ITEMS icuuc icuin)
         if(NOT EXISTS "${_sdk_um}/${_lib}.lib")
             message(FATAL_ERROR "Missing Windows SDK ICU import library: ${_sdk_um}/${_lib}.lib")

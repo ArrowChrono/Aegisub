@@ -2,14 +2,13 @@ diff --git a/include/boost/regex/v5/icu.hpp b/include/boost/regex/v5/icu.hpp
 index 213633aa0..e452e03cf 100644
 --- a/include/boost/regex/v5/icu.hpp
 +++ b/include/boost/regex/v5/icu.hpp
-@@ -20,9 +20,16 @@
+@@ -20,9 +20,15 @@
  #define BOOST_REGEX_ICU_V5_HPP
  
  #ifndef BOOST_REGEX_AS_MODULE
 +#ifdef AEGISUB_SYSTEM_ICU
 +#include <sdkddkver.h>
-+#include <icucommon.h>
-+#include <icui18n.h>
++#include <icu.h>
 +#define AEGISUB_BOOST_REGEX_WINDOWS_ICU 1
 +#else
  #include <unicode/utypes.h>
@@ -19,7 +18,7 @@ index 213633aa0..e452e03cf 100644
  #include <type_traits>
  #include <functional>
  #endif
-@@ -46,6 +53,39 @@ class icu_regex_traits_implementation
+@@ -46,6 +52,39 @@ class icu_regex_traits_implementation
     typedef UChar32                      char_type;
     typedef std::size_t                  size_type;
     typedef std::vector<char_type>       string_type;
@@ -59,7 +58,7 @@ index 213633aa0..e452e03cf 100644
     typedef U_NAMESPACE_QUALIFIER Locale locale_type;
     typedef std::uint_least32_t          char_class_type;
  public:
-@@ -94,6 +134,7 @@ public:
+@@ -94,6 +133,7 @@ public:
           --len;
        return string_type(result, result + len);
     }
@@ -67,7 +66,7 @@ index 213633aa0..e452e03cf 100644
     string_type transform(const char_type* p1, const char_type* p2) const
     {
        return do_transform(p1, p2, m_collator.get());
-@@ -103,7 +144,7 @@ public:
+@@ -103,7 +143,7 @@ public:
        return do_transform(p1, p2, m_primary_collator.get());
     }
  private:
@@ -76,7 +75,7 @@ index 213633aa0..e452e03cf 100644
     {
        std::runtime_error e("Could not initialize ICU resources");
  #ifndef BOOST_REGEX_STANDALONE
-@@ -112,12 +153,21 @@ private:
+@@ -112,12 +152,21 @@ private:
        throw e;
  #endif
     }
@@ -98,7 +97,7 @@ index 213633aa0..e452e03cf 100644
     return std::shared_ptr<icu_regex_traits_implementation>(new icu_regex_traits_implementation(loc));
  }
  
-@@ -129,13 +179,21 @@ public:
+@@ -129,13 +178,21 @@ public:
     typedef UChar32                      char_type;
     typedef std::size_t                  size_type;
     typedef std::vector<char_type>       string_type;
@@ -120,7 +119,7 @@ index 213633aa0..e452e03cf 100644
     {
     }
     static size_type length(const char_type* p)
-@@ -340,7 +398,11 @@ public:
+@@ -340,7 +397,11 @@ public:
     }
     locale_type getloc()const
     {
@@ -132,19 +131,19 @@ index 213633aa0..e452e03cf 100644
     }
     std::string error_string(::boost::regex_constants::error_type n) const
     {
-@@ -697,7 +759,11 @@ inline u32regex do_make_u32regex(InputIterator i,
+@@ -697,7 +758,11 @@ inline u32regex do_make_u32regex(InputIterator i,
  //
  // Hence,
  
 +#ifdef AEGISUB_SYSTEM_ICU
-+#define BOOST_REGEX_UCHAR_IS_WCHAR_T 1
++#define BOOST_REGEX_UCHAR_IS_WCHAR_T 0
 +#else
  #define BOOST_REGEX_UCHAR_IS_WCHAR_T (U_ICU_VERSION_MAJOR_NUM < 59 && U_SIZEOF_WCHAR_T == 2)
 +#endif
  
  #if BOOST_REGEX_UCHAR_IS_WCHAR_T
    static_assert((std::is_same<UChar, wchar_t>::value), "Configuration logic has failed!");
-@@ -752,10 +818,12 @@ inline u32regex make_u32regex(const std::basic_string<C, T, A>& s, boost::regex_
+@@ -752,10 +817,12 @@ inline u32regex make_u32regex(const std::basic_string<C, T, A>& s, boost::regex_
  //
  // Construction from ICU string type:
  //
@@ -157,7 +156,7 @@ index 213633aa0..e452e03cf 100644
  
  //
  // regex_match overloads that widen the character type as appropriate:
-@@ -891,6 +959,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
+@@ -891,6 +958,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
     return BOOST_REGEX_DETAIL_NS::do_regex_match(s.begin(), s.end(), m, e, flags, static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
  }
  #endif
@@ -165,7 +164,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER UnicodeString& s,
                          match_results<const UChar*>& m, 
                          const u32regex& e, 
-@@ -898,6 +967,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
+@@ -898,6 +966,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
  {
     return BOOST_REGEX_DETAIL_NS::do_regex_match(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, static_cast<std::integral_constant<int, 2> const*>(0));
  }
@@ -173,7 +172,7 @@ index 213633aa0..e452e03cf 100644
  //
  // regex_match overloads that do not return what matched:
  //
-@@ -955,6 +1025,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
+@@ -955,6 +1024,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const std::wstring& s,
     return BOOST_REGEX_DETAIL_NS::do_regex_match(s.begin(), s.end(), m, e, flags, static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
  }
  #endif
@@ -181,7 +180,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER UnicodeString& s,
                          const u32regex& e, 
                          match_flag_type flags = match_default)
-@@ -962,6 +1033,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
+@@ -962,6 +1032,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_match(const U_NAMESPACE_QUALIFIER
     match_results<const UChar*> m;
     return BOOST_REGEX_DETAIL_NS::do_regex_match(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, static_cast<std::integral_constant<int, 2> const*>(0));
  }
@@ -189,7 +188,7 @@ index 213633aa0..e452e03cf 100644
  
  //
  // regex_search overloads that widen the character type as appropriate:
-@@ -1076,6 +1148,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
+@@ -1076,6 +1147,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
     return BOOST_REGEX_DETAIL_NS::do_regex_search(s.begin(), s.end(), m, e, flags, s.begin(), static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
  }
  #endif
@@ -197,7 +196,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIER UnicodeString& s,
                          match_results<const UChar*>& m, 
                          const u32regex& e, 
-@@ -1083,6 +1156,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
+@@ -1083,6 +1155,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
  {
     return BOOST_REGEX_DETAIL_NS::do_regex_search(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, s.getBuffer(), static_cast<std::integral_constant<int, 2> const*>(0));
  }
@@ -205,7 +204,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT template <class BidiIterator>
  inline bool u32regex_search(BidiIterator first, BidiIterator last, 
                   const u32regex& e, 
-@@ -1137,6 +1211,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
+@@ -1137,6 +1210,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const std::wstring& s,
     return BOOST_REGEX_DETAIL_NS::do_regex_search(s.begin(), s.end(), m, e, flags, s.begin(), static_cast<std::integral_constant<int, sizeof(wchar_t)> const*>(0));
  }
  #endif
@@ -213,7 +212,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIER UnicodeString& s,
                          const u32regex& e, 
                          match_flag_type flags = match_default)
-@@ -1144,6 +1219,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
+@@ -1144,6 +1218,7 @@ BOOST_REGEX_MODULE_EXPORT inline bool u32regex_search(const U_NAMESPACE_QUALIFIE
     match_results<const UChar*> m;
     return BOOST_REGEX_DETAIL_NS::do_regex_search(s.getBuffer(), s.getBuffer() + s.length(), m, e, flags, s.getBuffer(), static_cast<std::integral_constant<int, 2> const*>(0));
  }
@@ -221,7 +220,7 @@ index 213633aa0..e452e03cf 100644
  
  //
  // overloads for regex_replace with utf-8 and utf-16 data types:
-@@ -1298,6 +1374,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
+@@ -1298,6 +1373,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
        );
  }
  
@@ -229,7 +228,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT template <class OutputIterator, class Iterator>
  inline OutputIterator u32regex_replace(OutputIterator out,
                           Iterator first,
-@@ -1317,6 +1394,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
+@@ -1317,6 +1393,7 @@ inline OutputIterator u32regex_replace(OutputIterator out,
        );
  }
  
@@ -237,7 +236,7 @@ index 213633aa0..e452e03cf 100644
  BOOST_REGEX_MODULE_EXPORT template <class charT>
  std::basic_string<charT> u32regex_replace(const std::basic_string<charT>& s,
                           const u32regex& e, 
-@@ -1341,6 +1419,7 @@ std::basic_string<charT> u32regex_replace(const std::basic_string<charT>& s,
+@@ -1341,6 +1418,7 @@ std::basic_string<charT> u32regex_replace(const std::basic_string<charT>& s,
     return result;
  }
  
@@ -245,7 +244,7 @@ index 213633aa0..e452e03cf 100644
  namespace BOOST_REGEX_DETAIL_NS{
  
  class unicode_string_out_iterator
-@@ -1392,6 +1471,7 @@ inline U_NAMESPACE_QUALIFIER UnicodeString u32regex_replace(const U_NAMESPACE_QU
+@@ -1392,6 +1470,7 @@ inline U_NAMESPACE_QUALIFIER UnicodeString u32regex_replace(const U_NAMESPACE_QU
     return result;
  }
  
