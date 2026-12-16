@@ -45,9 +45,11 @@
 #include "video_controller.h"
 
 #include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
+#include <iterator>
 #include <wx/checkbox.h>
 #include <wx/sizer.h>
 #include <wx/settings.h>
@@ -60,9 +62,11 @@ static void add_hotkey(wxSizer *sizer, wxWindow *parent, const char *command, wx
 }
 
 // Skip over override blocks, comments, and whitespace between blocks
-static bool bad_block(std::unique_ptr<AssDialogueBlock> &block) {
-	bool is_whitespace = std::all_of(block->GetText().begin(), block->GetText().end(), agi::util::strings::is_space);
-	return block->GetType() != AssBlockType::PLAIN || (is_whitespace && OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool());
+static bool bad_block(AssDialogueBlock const& block) {
+	if (block.GetType() != AssBlockType::PLAIN) return true;
+	auto const& text = block.GetRawText();
+	return OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool() &&
+		   std::ranges::all_of(text, agi::util::strings::is_space);
 }
 
 DialogTranslation::DialogTranslation(agi::Context *c)
@@ -72,7 +76,6 @@ DialogTranslation::DialogTranslation(agi::Context *c)
 , active_line_connection(c->GetCore().selectionController->AddActiveLineListener(&DialogTranslation::OnActiveLineChanged, this))
 , command_session(agi::make_unique<aegisub::SubtitleCommandSession>(c->GetCore().ass.get()))
 , active_line(c->GetCore().selectionController->GetActiveLine())
-, line_count(c->GetCore().ass->Events.size())
 #ifdef WITH_WXSTC
 , use_stc(OPT_GET("Subtitle/Use STC")->GetBool())
 #endif
@@ -105,29 +108,19 @@ DialogTranslation::DialogTranslation(agi::Context *c)
 			translated_text_stc = new SubsStyledTextEditCtrl(this, FromDIP(wxSize(320, 80)), 0, nullptr);
 			translated_text_stc->SetWrapMode(wxSTC_WRAP_WORD);
 			translated_text_stc->SetMarginWidth(1, 0);
-			translated_text_stc->SetFocus();
-			translated_text_stc->Bind(wxEVT_CHAR_HOOK, &DialogTranslation::OnKeyDown, this);
+			editor = translated_text_stc;
 		}
 		else {
 #endif
 			translated_text_tc = new SubsTextEditCtrl(this, FromDIP(wxSize(320, 80)), 0, nullptr);
-			translated_text_tc->SetFocus();
-			translated_text_tc->Bind(wxEVT_CHAR_HOOK, &DialogTranslation::OnKeyDown, this);
+			editor = translated_text_tc;
 #ifdef WITH_WXSTC
 		}
 #endif
 
-		wxSizer *translated_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Translation"));
-#ifdef WITH_WXSTC
-		if (use_stc) {
-			translated_box->Add(translated_text_stc, 1, wxEXPAND, 0);
-		}
-		else {
-#endif
-			translated_box->Add(translated_text_tc, 1, wxEXPAND, 0);
-#ifdef WITH_WXSTC
-		}
-#endif
+		editor->Bind(wxEVT_CHAR_HOOK, &DialogTranslation::OnKeyDown, this);
+		auto *translated_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Translation"));
+		translated_box->Add(editor, 1, wxEXPAND, 0);
 		translation_sizer->Add(translated_box, 1, wxTOP|wxEXPAND, 5);
 	}
 	main_sizer->Add(translation_sizer, 1, wxALL | wxEXPAND, 5);
@@ -186,25 +179,25 @@ DialogTranslation::DialogTranslation(agi::Context *c)
 
 	Bind(wxEVT_KEY_DOWN, &DialogTranslation::OnKeyDown, this);
 
-	blocks = active_line->ParseTags();
-	if (bad_block(blocks[0])) {
-		if (!NextBlock())
-			throw NothingToTranslate();
-	}
-	else
-		UpdateDisplay();
+	if (!StartLine(active_line))
+		throw NothingToTranslate();
 }
 
-DialogTranslation::~DialogTranslation() { }
+DialogTranslation::~DialogTranslation() = default;
+
+bool DialogTranslation::StartLine(AssDialogue *line) {
+	if (!line) return false;
+	active_line = line;
+	blocks = line->ParseTags();
+	cur_block = 0;
+	if (bad_block(*blocks.front()))
+		return NextBlock();
+	UpdateDisplay(true);
+	return true;
+}
 
 void DialogTranslation::OnActiveLineChanged(AssDialogue *new_line) {
-	if (switching_lines) return;
-
-	active_line = new_line;
-	blocks = active_line->ParseTags();
-	cur_block = 0;
-
-	if (bad_block(blocks[cur_block]) && !NextBlock()) {
+	if (!StartLine(new_line)) {
 		c->ShowInfo(from_wx(_("No more lines to translate.")));
 		EndModal(1);
 	}
@@ -214,104 +207,98 @@ void DialogTranslation::OnExternalCommit(int commit_type, AssDialogue const* cha
 	if (command_session->IsLocalCommitInProgress() && !command_session->ShouldObserveLocalCommit())
 		return;
 
-	if (commit_type == AssFile::COMMIT_NEW || commit_type & AssFile::COMMIT_DIAG_ADDREM) {
-		line_count = c->GetCore().ass->Events.size();
-		line_number_display->SetLabel(fmt_tl("Current line: %d/%d", active_line->Row + 1, line_count));
-	}
-
+	// History replacement and deletion publish before selection is restored.
+	if (commit_type == AssFile::COMMIT_NEW || !active_line->is_linked())
+		return;
 	if ((commit_type & AssFile::COMMIT_DIAG_TEXT) && (!changed || changed == active_line))
 		OnActiveLineChanged(active_line);
+	else if (commit_type & (AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_ORDER))
+		UpdateLineNumber();
 }
 
 bool DialogTranslation::NextBlock() {
-	switching_lines = true;
-	auto core = c->GetCore();
-	do {
-		if (cur_block == blocks.size() - 1) {
-			core.selectionController->NextLine();
-			AssDialogue *new_line = core.selectionController->GetActiveLine();
-			if (active_line == new_line || !new_line) return false;
-
-			active_line = new_line;
-			blocks = active_line->ParseTags();
-			cur_block = 0;
-		}
-		else
-			++cur_block;
-	} while (bad_block(blocks[cur_block]));
-	switching_lines = false;
-
-	UpdateDisplay();
-	return true;
+	return MoveBlock(1);
 }
 
 bool DialogTranslation::PrevBlock() {
-	switching_lines = true;
-	auto core = c->GetCore();
-	do {
-		if (cur_block == 0) {
-			core.selectionController->PrevLine();
-			AssDialogue *new_line = core.selectionController->GetActiveLine();
-			if (active_line == new_line || !new_line) return false;
-
-			active_line = new_line;
-			blocks = active_line->ParseTags();
-			cur_block = blocks.size() - 1;
-		}
-		else
-			--cur_block;
-	} while (bad_block(blocks[cur_block]));
-	switching_lines = false;
-
-	UpdateDisplay();
-	return true;
+	return MoveBlock(-1);
 }
 
-void DialogTranslation::UpdateDisplay() {
-	line_number_display->SetLabel(fmt_tl("Current line: %d/%d", active_line->Row, line_count));
+bool DialogTranslation::MoveBlock(int step) {
+	auto core = c->GetCore();
+	auto line = core.ass->iterator_to(*active_line);
+	auto const& events = core.ass->Events;
+	decltype(blocks) candidate;
+	auto index = static_cast<std::ptrdiff_t>(cur_block) + step;
+	for (;;) {
+		auto const& parsed = &*line == active_line ? blocks : candidate;
+		for (; index >= 0 && index < std::ssize(parsed); index += step) {
+			if (bad_block(*parsed[index])) continue;
 
-	original_text->SetReadOnly(false);
-	original_text->ClearAll();
-
-	size_t i = 0;
-	for (auto& block : blocks) {
-		if (block->GetType() == AssBlockType::PLAIN) {
-			int initial_pos = original_text->GetLength();
-			original_text->AppendTextRaw(block->GetText().c_str());
-			if (i == cur_block) {
-#if wxCHECK_VERSION (3, 1, 0)
-				original_text->StartStyling(initial_pos);
-#else
-				original_text->StartStyling(initial_pos, 31);
-#endif
-				original_text->SetStyling(block->GetText().size(), 1);
+			cur_block = index;
+			if (&*line != active_line) {
+				active_line = &*line;
+				blocks = std::move(candidate);
+				active_line_connection.Block();
+				auto unblock = agi::make_scope_exit([this] { active_line_connection.Unblock(); });
+				core.selectionController->SetSelectionAndActive({active_line}, active_line);
 			}
+			UpdateDisplay(true);
+			return true;
 		}
-		else
-			original_text->AppendTextRaw(block->GetText().c_str());
-		++i;
-	}
 
+		if (step > 0) {
+			if (++line == events.end()) return false;
+		}
+		else {
+			if (line == events.begin()) return false;
+			--line;
+		}
+		candidate = line->ParseTags();
+		index = step > 0 ? 0 : std::ssize(candidate) - 1;
+	}
+}
+
+void DialogTranslation::UpdateLineNumber() {
+	line_number_display->SetLabel(fmt_tl("Current line: %d/%d", active_line->Row + 1, c->GetCore().ass->Events.size()));
+}
+
+size_t DialogTranslation::BlockOffset() const {
+	size_t offset = 0;
+	for (size_t i = 0; i < cur_block; ++i)
+		offset += blocks[i]->GetRawLength();
+	return offset;
+}
+
+void DialogTranslation::UpdateDisplay(bool reset_translation) {
+	UpdateLineNumber();
+	original_text->SetReadOnly(false);
+	original_text->SetTextRaw(active_line->Text.get().c_str());
+#if wxCHECK_VERSION(3, 1, 0)
+	original_text->StartStyling(BlockOffset());
+#else
+	original_text->StartStyling(BlockOffset(), 31);
+#endif
+	original_text->SetStyling(blocks[cur_block]->GetRawLength(), 1);
 	original_text->SetReadOnly(true);
 
 	if (seek_video->IsChecked())
 		c->GetCore().videoController->JumpToTime(active_line->Start);
 
+	if (reset_translation) {
 #ifdef WITH_WXSTC
-	if (use_stc) {
-		translated_text_stc->ClearAll();
-		translated_text_stc->SetFocus();
-	}
-	else {
+		if (use_stc)
+			translated_text_stc->ClearAll();
+		else
 #endif
-		translated_text_tc->Clear();
-		translated_text_tc->SetFocus();
-#ifdef WITH_WXSTC
+			translated_text_tc->Clear();
 	}
-#endif
+	editor->SetFocus();
 }
 
 void DialogTranslation::Commit(bool next) {
+	if (blocks[cur_block]->GetType() != AssBlockType::PLAIN) return;
+
 	std::string new_value;
 #ifdef WITH_WXSTC
 	if (use_stc) {
@@ -326,10 +313,17 @@ void DialogTranslation::Commit(bool next) {
 	agi::util::strings::replace_all_inplace(new_value, "\r\n", "\\N");
 	agi::util::strings::replace_all_inplace(new_value, "\r", "\\N");
 	agi::util::strings::replace_all_inplace(new_value, "\n", "\\N");
-	command_session->Run(from_wx(_("translation assistant")), AssFile::COMMIT_DIAG_TEXT, -1, active_line, [&] {
-		*blocks[cur_block] = AssDialogueBlockPlain(new_value);
-		active_line->UpdateText(blocks);
-	});
+	auto& block = blocks[cur_block];
+	if (new_value != block->GetRawText()) {
+		auto text = active_line->Text.get();
+		text.replace(BlockOffset(), block->GetRawLength(), new_value);
+		// Keep the edit slot even after an empty preview, and preserve surrounding ASS bytes.
+		auto replacement = agi::make_unique<AssDialogueBlockPlain>(new_value);
+		command_session->Run(from_wx(_("translation assistant")), AssFile::COMMIT_DIAG_TEXT, -1, active_line, [&] {
+			active_line->Text = std::move(text);
+			block = std::move(replacement);
+		});
+	}
 
 	if (next) {
 		if (!NextBlock()) {
@@ -338,12 +332,12 @@ void DialogTranslation::Commit(bool next) {
 		}
 	}
 	else {
-		UpdateDisplay();
+		UpdateDisplay(false);
 	}
 }
 
 void DialogTranslation::InsertOriginal() {
-	auto const& text = blocks[cur_block]->GetText();
+	auto const& text = blocks[cur_block]->GetRawText();
 #ifdef WITH_WXSTC
 	if (use_stc) {
 		translated_text_stc->AddTextRaw(text.data(), text.size());
@@ -370,28 +364,10 @@ void DialogTranslation::OnKeyDown(wxKeyEvent &evt) {
 
 void DialogTranslation::OnPlayVideoButton(wxCommandEvent &) {
 	c->GetCore().videoController->PlayLine();
-#ifdef WITH_WXSTC
-	if (use_stc) {
-		translated_text_stc->SetFocus();
-	}
-	else {
-#endif
-		translated_text_tc->SetFocus();
-#ifdef WITH_WXSTC
-	}
-#endif
+	editor->SetFocus();
 }
 
 void DialogTranslation::OnPlayAudioButton(wxCommandEvent &) {
 	cmd::call("audio/play/selection", c);
-#ifdef WITH_WXSTC
-	if (use_stc) {
-		translated_text_stc->SetFocus();
-	}
-	else {
-#endif
-		translated_text_tc->SetFocus();
-#ifdef WITH_WXSTC
-	}
-#endif
+	editor->SetFocus();
 }

@@ -29,6 +29,7 @@ class SubsStyledTextEditCtrl;
 class wxCheckBox;
 class wxStaticText;
 class wxStyledTextCtrl;
+class wxTextCtrl;
 namespace aegisub { class SubtitleCommandSession; }
 
 /// Assistant for translating subtitles in one language to another language
@@ -46,12 +47,7 @@ class DialogTranslation final : public wxDialog {
 	/// Which dialogue block in the active line is currently being translated
 	size_t cur_block = 0;
 
-	/// Total number of dialogue lines in the file
-	size_t line_count;
-
-	/// Should active line change announcements be ignored?
-	bool switching_lines = false;
-
+	wxWindow *editor;
 	wxStaticText *line_number_display;
 	wxStyledTextCtrl *original_text;
 #ifdef WITH_WXSTC
@@ -68,7 +64,11 @@ class DialogTranslation final : public wxDialog {
 	void OnKeyDown(wxKeyEvent &evt);
 	void OnExternalCommit(int commit_type, AssDialogue const* changed);
 
-	void UpdateDisplay();
+	bool StartLine(AssDialogue *line);
+	bool MoveBlock(int step);
+	size_t BlockOffset() const;
+	void UpdateLineNumber();
+	void UpdateDisplay(bool reset_translation);
 
 	void OnActiveLineChanged(AssDialogue *new_line);
 
