@@ -156,6 +156,54 @@ increase in solver CPU cost. The historical timings alone cannot identify
 what kept the thread off CPU. The test measures input preparation and solving
 with fixed text extents, excluding event dispatch and drawing.
 
+### R62 full-suite comparison (2026-12-16)
+
+R62 `full3.log` lines 5018–5022 recorded 49.87 ms wall and 4.22 ms thread
+CPU per solve, a gap of 4.56 seconds over 100 solves. The next affine test
+took 216 ms. In `recheck.log` it took 1 ms and the entire preview case took
+333 ms. The two suites took 214 s and 50 s respectively. Neither log records
+thread states, so the original delay cannot be attributed to a specific wait
+or competing process.
+
+The follow-up used one Windows x64 RelWithDebInfo `gtest-run.exe` from the
+R62 build directory (SHA-256 prefix `9c2ed278c530fd81`). It had been rebuilt
+since the failure (3,362 cases versus 3,345). Each run used a fresh process
+and fixture directory. The filtered runs used logical CPU 2. Full runs used
+default affinity until `perspective_apply_plan` began, then CPU 2 through the
+preview case. Loaded runs started ten CPU-bound processes on the indicated
+CPU before the preview and stopped them when the case finished.
+
+An external sampler queried the main thread via `NtQuerySystemInformation`
+(`SystemProcessInformation`) between GoogleTest's case start and end messages.
+Median sample intervals ranged from 15 to 21 ms. Ready means runnable but
+awaiting CPU time. A control thread blocked on an event returned Waiting in
+all 25 samples. Counts cover the sampled case, including setup and reporting,
+and cannot measure exact wait durations or exclude brief waits.
+
+| Run order | Added workers | Wall ms/solve | Thread CPU ms/solve | Ready / Running / Waiting | Result |
+| --- | --- | ---: | ---: | ---: | --- |
+| Filtered | None | 2.76 | 2.66 | 0 / 14 / 0 | Pass |
+| Filtered | None | 3.97 | 3.75 | 3 / 18 / 0 | Pass |
+| Full | None | 5.13 | 3.91 | 4 / 20 / 0 | Pass |
+| Filtered | CPU 2 | 56.40 | 3.28 | 290 / 19 / 21 | Fail |
+| Full | CPU 2 | 86.13 | 4.06 | 388 / 16 / 0 | Fail |
+| Filtered | CPU 12 | 7.27 | 4.06 | 13 / 19 / 0 | Pass |
+| Full | CPU 12 | 10.37 | 4.69 | 28 / 22 / 0 | Fail |
+| Filtered | None | 9.69 | 4.22 | 30 / 15 / 1 | Fail |
+
+Sharing CPU 2 reproduced a large wall-time gap in both modes. In the full
+run, 388 of 404 samples found the thread ready and none found it waiting.
+In the filtered run, all 21 waits fell in the last 0.36 s of sampling, too
+late to explain the 5.31 s gap. Scheduling delay best explains these overruns.
+The samples cannot place those late waits precisely inside or outside the loop.
+
+External load varied. Process start times confirmed that four Ninja processes
+and a clang-tidy process were alive during the final filtered run. Their CPU
+usage was not recorded. Even without added workers, that run exceeded 8 ms
+with the thread ready in 30 of 46 samples. These results cannot isolate a
+suite-order effect or establish a solver regression. Each full run skipped
+54 cases and had no failures outside the preview budget.
+
 Keep the 8 ms wall-time gate on an idle runner. For an overrun, retain the
 failed XML and compare the same binary before, during and after a separate
 build. If the slowdown persists at idle, compare the candidate and baseline
