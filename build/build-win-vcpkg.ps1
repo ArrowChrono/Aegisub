@@ -107,7 +107,6 @@ function Configure-CMake([string]$CMakePath, [string]$GeneratorName) {
         "-DVCPKG_INSTALL_OPTIONS=$VcpkgInstallOptions",
         '-DLUA_WITH_LUASOCKET=ON',
         '-DAEGISUB_LUAJIT_SHARED=ON',
-        '-DXAUDIO2_REDIST=ON',
         "-Dass_INCLUDE_DIR=$resolvedLibassIncludeDir",
         "-Dass_RUNTIME_LIBRARY=$resolvedLibassRuntimeLibrary",
         '-DWITH_FFMS2=ON',

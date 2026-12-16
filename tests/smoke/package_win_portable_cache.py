@@ -35,6 +35,14 @@ class PackageCliTestCase(unittest.TestCase):
 
 
 class ManifestTest(PackageCliTestCase):
+    def test_incremental_build_omits_retired_xaudio_redist(self):
+        for name in ("XAudio2_9Redist.dll", "lua51.dll"):
+            (self.root / name).write_bytes(b"fixture")
+        rule = {"source": "*.dll", "target": "*.dll"}
+        spec = {"package": [{"sourceType": "build", "path": [rule]}]}
+        with ZipFile(self.run_package(spec)) as package:
+            self.assertEqual(package.namelist(), ["lua51.dll"])
+
     def test_omitted_dependency_defaults_to_empty(self):
         with ZipFile(self.run_package({"package": []})) as package:
             self.assertEqual(package.namelist(), [])

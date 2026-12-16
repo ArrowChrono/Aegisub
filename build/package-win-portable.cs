@@ -364,6 +364,7 @@ sealed class PackageTool(
                     if (item.SourceType == "build" &&
                         (name.Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("XAudio2_9Redist.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("hunspell", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("libhunspell", StringComparison.OrdinalIgnoreCase))) continue;
                     if (item.Name == "aegisub9212" && name.Equals("Hunspell.txt", StringComparison.OrdinalIgnoreCase)) continue;

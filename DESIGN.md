@@ -94,7 +94,7 @@ flowchart TD
   - Windows 一等公民，Core 维持标准 C++20 可移植；
   - 同进程 Core/UI 解耦，UI 宿主可替换；
   - 保持 Portable ZIP 绿色分发；
-  - Windows 默认使用 XAudio2，保留 `XAUDIO2_REDIST=ON` 和现有随包交付，备用输出为 miniaudio。其他平台统一使用 miniaudio；
+  - Windows 播放线程从 System32 按需加载系统 XAudio2 2.9，打开失败时回退到 miniaudio。其他平台统一使用 miniaudio；
   - 保留帧精确媒体解码管线（绝不以 WinRT `MediaPlayer` / Media Foundation 取代帧精确解码，也不在核心文档与高频循环中使用 WinRT ABI 对象或 `hstring` 转换）。
 - **待实验验证的技术候选**（仅代表探索方向，未立项实测前不得视为既定改写任务）：
   - `D3D11VA` 硬解与 `libplacebo` D3D11 后端零拷贝直连（替代 OpenGL + `WGL_NV_DX_interop2`）；

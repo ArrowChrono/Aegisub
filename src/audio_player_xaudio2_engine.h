@@ -2,11 +2,7 @@
 
 #include <atomic>
 
-#ifndef XAUDIO2_REDIST
 #include <xaudio2.h>
-#else
-#include <xaudio2redist.h>
-#endif
 
 class XAudio2EngineCallback final : public IXAudio2EngineCallback {
 	std::atomic<HRESULT>& critical_error;

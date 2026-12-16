@@ -37,8 +37,7 @@
     "pugixml",
     "stringzilla",
     "uchardet",
-    "wxwidgets",
-    "xaudio2redist"
+    "wxwidgets"
   ],
   "features": {
     "bench": {

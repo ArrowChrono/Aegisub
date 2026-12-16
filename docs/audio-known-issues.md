@@ -23,8 +23,8 @@ can change which sounds are visible.
 
 ## Output backend validation
 
-Windows defaults to XAudio2 with its redistributable and falls back to
-miniaudio. Other platforms use miniaudio. The manifest baseline selects
+Windows loads XAudio2 2.9 from System32 when opening playback. If the
+system library or device cannot be opened, playback falls back to miniaudio. Other platforms use miniaudio. The manifest baseline selects
 miniaudio 0.11.25 (Unlicense or MIT-0). For a prepared toolchain, set
 `MINIAUDIO_INCLUDE_DIR` to the directory containing that version's `miniaudio.h`.
 The implementation is compiled into the GUI and device smoke only. Linux needs

@@ -16,7 +16,6 @@
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
         "VCPKG_MANIFEST_FEATURES": "skia",
         "VCPKG_APPLOCAL_DEPS": "ON",
-        "XAUDIO2_REDIST": "ON",
         "AEGISUB_LUAJIT_SHARED": "ON",
         "LUA_WITH_LUASOCKET": "ON",
         "WITH_FFMS2": "ON",
