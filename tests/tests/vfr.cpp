@@ -175,6 +175,21 @@ TEST(lagi_vfr, checked_midpoints_only_require_final_result_to_fit) {
 	EXPECT_THROW(static_cast<void>(fps.CheckedTimeAtFrame(int64_t{INT_MAX} + 1)), std::overflow_error);
 }
 
+TEST(lagi_vfr, checked_conversions_validate_before_narrowing_small_inputs) {
+	// At three billion ms per frame, only the midpoint fits in int.
+	Framerate const slow(1, 3'000'000);
+	EXPECT_EQ(1'500'000'000, slow.CheckedTimeAtFrame(0, END));
+	EXPECT_EQ(-1'500'000'000, slow.CheckedTimeAtFrame(0, START));
+	EXPECT_THROW(static_cast<void>(slow.CheckedTimeAtFrame(1)), std::overflow_error);
+	EXPECT_THROW(static_cast<void>(slow.CheckedTimeAtFrame(-1)), std::overflow_error);
+
+	// Replay rates can exceed 1000 fps. Even a small time can overflow the frame index.
+	auto const fast = Framerate::FromState({.numerator = 100'000'000'000, .denominator = 1});
+	EXPECT_EQ(2'049'999'999, fast.CheckedFrameAtTime(20));
+	EXPECT_THROW(static_cast<void>(fast.CheckedFrameAtTime(21)), std::overflow_error);
+	EXPECT_THROW(static_cast<void>(fast.CheckedFrameAtTime(-22)), std::overflow_error);
+}
+
 TEST(lagi_vfr, checked_conversions_cover_full_int64_inputs_and_rational_rates) {
 	auto const max = std::numeric_limits<int64_t>::max();
 	auto const min = std::numeric_limits<int64_t>::min();

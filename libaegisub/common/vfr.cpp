@@ -40,10 +40,11 @@ using agi::line_iterator;
 using namespace agi::vfr;
 using boost::multiprecision::int256_t;
 
-int checked_int(int256_t const& value) {
+template <class Integer>
+int checked_int(Integer const& value) {
 	if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
 		throw std::overflow_error("Frame/time conversion is outside the supported range");
-	return value.convert_to<int>();
+	return static_cast<int>(value);
 }
 
 /// @brief Verify that timecodes monotonically increase
@@ -296,13 +297,29 @@ struct Framerate::Mapping {
 		return (rate.numerator | rate.denominator) < (int64_t{1} << 37);
 	}
 
+	static bool FitsFrame(Framerate const& rate, int64_t ms) {
+		return ms > -time_limit && ms < time_limit && FitsRate(rate);
+	}
+
+	// At most 2^22 adjacent frames times 1000 times a 30-bit denominator
+	// leaves room for rounding, phase and the difference between neighbors.
+	static constexpr int frame_limit = 1 << 22;
+	static constexpr int64_t denominator_limit = int64_t{1} << 30;
+	static bool FitsTimestamp(Framerate const& rate, auto frame) {
+		return frame > -frame_limit && frame < frame_limit && rate.denominator < denominator_limit &&
+			(rate.last | rate.numerator) < (int64_t{1} << 60);
+	}
+
 	// Keep native inputs in registers across the lookup call and borrow wide values.
 	template <class Integer>
 	using Input = std::conditional_t<std::is_same_v<Integer, int64_t>, int64_t, Integer const&>;
 
-	// END is EXACT one millisecond earlier. START is the following frame.
-	template <class Integer>
-	static Integer Frame(Framerate const& rate, Input<Integer> time, Time type) {
+	// Keep int and int64_t entry points distinct so MSVC can inline the native
+	// formulas in both callers. Widen before applying any adjacent offset.
+	template <class Integer, class Source>
+	static Integer Frame(Framerate const& rate, Source ms_input, Time type) {
+		Integer const time(ms_input);
+		// END is EXACT one millisecond earlier. START is the following frame.
 		// Past a single zero timestamp the tail's ceil division minus one
 		// reduces to a floor. Leave adjusted time zero in the table.
 		if (rate.timecodes.size() == 1 && time > 1 && time < time_limit && FitsRate(rate)) {
@@ -333,8 +350,9 @@ struct Framerate::Mapping {
 		return TailTime<Integer>(rate, frame - size + 1);
 	}
 
-	template <class Integer>
-	[[nodiscard]] static Integer Timestamp(Framerate const& rate, Integer frame, Time type) {
+	template <class Integer, class Source>
+	[[nodiscard]] static Integer Timestamp(Framerate const& rate, Source frame_input, Time type) {
+		Integer frame(frame_input);
 		if (type == EXACT) return ExactTime(rate, frame);
 		if (type == START) --frame;
 		Integer const left = ExactTime(rate, frame);
@@ -349,7 +367,7 @@ struct Framerate::Mapping {
 	}
 
 	static int64_t ShortTable(std::vector<int> const& times, int ms, Time type);
-	static int64_t WideFrame(Framerate const& rate, int ms, Time type);
+	static int64_t WideFrame(Framerate const& rate, int64_t ms, Time type);
 	static int WideTime(Framerate const& rate, int frame, Time type);
 };
 
@@ -378,7 +396,7 @@ Integer Framerate::Mapping::Lookup(Framerate const& rate, Input<Integer> time, T
 		return Integer(first - times.data()) + (type == START);
 	}
 	if constexpr (std::is_same_v<Integer, int64_t>) {
-		if (time <= -time_limit || time >= time_limit || !FitsRate(rate)) return WideFrame(rate, static_cast<int>(time), type);
+		if (!FitsFrame(rate, time)) return WideFrame(rate, time, type);
 	}
 	return Extrapolate<Integer>(rate, ms, type);
 }
@@ -400,12 +418,12 @@ Integer Framerate::Mapping::Extrapolate(Framerate const& rate, Input<Integer> ms
 }
 
 // Keep multiprecision temporaries off the common path's stack.
-int64_t Framerate::Mapping::WideFrame(Framerate const& rate, int ms, Time type) {
+int64_t Framerate::Mapping::WideFrame(Framerate const& rate, int64_t ms, Time type) {
 	return Narrow(Frame<int256_t>(rate, ms, type));
 }
 
 int Framerate::Mapping::WideTime(Framerate const& rate, int frame, Time type) {
-	return Narrow(Timestamp<int256_t>(rate, frame, type));
+	return Narrow(Timestamp<int256_t>(rate, int64_t{frame}, type));
 }
 
 int Framerate::FrameAtTime(int ms, Time type) const {
@@ -414,28 +432,29 @@ int Framerate::FrameAtTime(int ms, Time type) const {
 
 int Framerate::TimeAtFrame(int frame, Time type) const {
 	if (!numerator) return 0;
-	// At most 2^22 adjacent frames times 1000 times a 30-bit denominator
-	// leaves room for rounding, phase and the difference between neighbors.
-	constexpr int limit = 1 << 22;
-	constexpr int64_t max_den = int64_t{1} << 30;
 	if (type == EXACT) {
 		if (static_cast<size_t>(frame) < timecodes.size()) return timecodes[frame];
 		// A single timestamp has zero phase. Even INT64_MAX / 2 fits
 		// beside the largest product (1000 * 2^52) in this branch.
-		if (timecodes.size() == 1 && static_cast<unsigned>(frame) < limit && denominator < max_den)
+		if (timecodes.size() == 1 && static_cast<unsigned>(frame) < Mapping::frame_limit && denominator < Mapping::denominator_limit)
 			return static_cast<int>(Mapping::TailTime<int64_t>(*this, frame));
 	}
-	if (frame <= -limit || frame >= limit || denominator >= max_den || (last | numerator) >= (int64_t{1} << 60))
+	if (!Mapping::FitsTimestamp(*this, frame))
 		return Mapping::WideTime(*this, frame, type);
 	return static_cast<int>(Mapping::Timestamp<int64_t>(*this, frame, type));
 }
 
 int Framerate::CheckedFrameAtTime(int64_t ms, Time type) const {
+	// Select the width before Lookup can enter the ordinary narrowing fallback.
+	if (Mapping::FitsFrame(*this, ms))
+		return checked_int(Mapping::Frame<int64_t>(*this, ms, type));
 	return checked_int(Mapping::Frame<int256_t>(*this, ms, type));
 }
 
 int Framerate::CheckedTimeAtFrame(int64_t frame, Time type) const {
 	if (!numerator) return 0;
+	if (Mapping::FitsTimestamp(*this, frame))
+		return checked_int(Mapping::Timestamp<int64_t>(*this, frame, type));
 	return checked_int(Mapping::Timestamp<int256_t>(*this, frame, type));
 }
 
