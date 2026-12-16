@@ -402,6 +402,7 @@ void CollectResetStyles(std::string_view body, std::set<MotionTrackStyleReferenc
 						   (raw.has_paren ? "(" + std::string(raw.args) + ")" : ""));
 		if (tag.Name == "\\r" && !tag.Params.empty()) {
 			auto name = tag.Params[0].Get<std::string>(std::string{});
+			if (name.empty()) return; // A bare reset reuses the event style already captured.
 			// The simple and full-geometry planners have different reset resolvers.
 			selection.insert({.name = name, .strict_reset = true});
 			selection.insert({.name = name});

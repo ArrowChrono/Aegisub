@@ -2033,6 +2033,24 @@ TEST(motion_track_apply_plan, source_rejects_hidden_event_and_reset_geometry_cha
 	EXPECT_EQ(original, line->GetEntryData());
 }
 
+TEST(motion_track_apply_plan, bare_reset_depends_only_on_the_event_style) {
+	Fixture fx;
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->UpdateData();
+	fx.file.Styles.push_back(*alt);
+	auto *line = fx.AddLine(0, 1000, R"(A{\r}B)");
+	line->Style = "Alt";
+	auto snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+	auto& unused = fx.file.Styles.front();
+	unused.angle = 15;
+	unused.UpdateData();
+	EXPECT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	alt->angle = 15;
+	alt->UpdateData();
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+}
+
 TEST(motion_track_apply_plan, source_snapshot_rejects_stale_text_and_timecodes) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, "keep");
