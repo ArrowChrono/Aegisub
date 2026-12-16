@@ -18,7 +18,7 @@ class PackageCliTestCase(unittest.TestCase):
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
 
-    def run_package(self, spec, *, refresh=False):
+    def run_package(self, spec, *, refresh=False, static_aot=False):
         manifest = self.root / "spec.json"
         manifest.write_text(json.dumps(spec), encoding="utf-8")
         output = self.root / "out"
@@ -27,6 +27,8 @@ class PackageCliTestCase(unittest.TestCase):
             "--build-dir", str(self.root), "--spec", str(manifest),
             "--cache-dir", str(self.cache), "--output-dir", str(output),
         ]
+        if static_aot:
+            command.append("--static-aot")
         if refresh:
             command.append("--refresh")
         run = subprocess.run(command, capture_output=True, text=True, timeout=120)
@@ -36,12 +38,24 @@ class PackageCliTestCase(unittest.TestCase):
 
 class ManifestTest(PackageCliTestCase):
     def test_incremental_build_omits_retired_xaudio_redist(self):
-        for name in ("XAudio2_9Redist.dll", "lua51.dll"):
+        for name in ("XAudio2_9Redist.dll", "lua51.dll", "boost_locale-vc145-mt-x64-1_90.dll",
+                     "aegisub_core_c_api.dll", "aegisub_fontcollector.dll"):
             (self.root / name).write_bytes(b"fixture")
         rule = {"source": "*.dll", "target": "*.dll"}
         spec = {"package": [{"sourceType": "build", "path": [rule]}]}
         with ZipFile(self.run_package(spec)) as package:
             self.assertEqual(package.namelist(), ["lua51.dll"])
+
+    def test_static_aot_uses_only_app_and_lua_from_incremental_build(self):
+        manifest = json.loads(Path("build/package-win-portable.thirdparty.json").read_text(encoding="utf-8"))
+        rules = [item for item in manifest["package"] if item["sourceType"] == "build"]
+        for name in ("Aegisub.exe", "lua51.dll", "Aegisub.Runtime.dll", "icuuc78.dll",
+                     "boost_locale.dll", "skia.dll", "aegisub_fontcollector.dll"):
+            (self.root / name).write_bytes(b"fixture")
+        (self.root / "notices").mkdir()
+        (self.root / "notices/skia.txt").write_bytes(b"notice")
+        with ZipFile(self.run_package({"package": rules}, static_aot=True)) as package:
+            self.assertCountEqual(package.namelist(), ["Aegisub.exe", "lua51.dll", "licenses/current/skia.txt"])
 
     def test_omitted_dependency_defaults_to_empty(self):
         with ZipFile(self.run_package({"package": []})) as package:

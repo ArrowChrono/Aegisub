@@ -48,6 +48,11 @@
   "package": [
     {
       "sourceType": "build",
+      "staticAotPath": [
+        { "source": "Aegisub.exe", "target": "Aegisub.exe", "required": true },
+        { "source": "lua51.dll", "target": "lua51.dll", "required": true },
+        { "source": "notices/*", "target": "licenses/current/*", "required": true }
+      ],
       "path": [
         {
           "source": "Aegisub.exe",
@@ -59,6 +64,10 @@
           "target": "Aegisub.Runtime.dll",
           "fileVersion": "1.0.0.0",
           "required": true
+        },
+        {
+          "source": "notices/*",
+          "target": "licenses/current/*"
         },
         {
           "source": "*.dll",
@@ -73,6 +82,13 @@
           "source": "packages/win_installer/portable/config.json",
           "target": "config.json"
         },
+        {
+          "source": "vendor/luajit/COPYRIGHT", "target": "licenses/current/LuaJIT.txt", "required": true
+        },
+        { "source": "vendor/luasocket/LICENSE", "target": "licenses/current/LuaSocket.txt", "required": true },
+        { "source": "vendor/luabins/COPYRIGHT", "target": "licenses/current/Luabins.txt", "required": true },
+        { "source": "vendor/csri/LICENSE", "target": "licenses/current/CSRI.txt", "required": true },
+        { "source": "build/windows-notices.txt", "target": "licenses/current/README.txt", "required": true },
         {
           "source": "LICENCE",
           "target": "licenses/Aegisub-LICENCE.txt"

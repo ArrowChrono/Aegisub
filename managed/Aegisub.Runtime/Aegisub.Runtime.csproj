@@ -13,4 +13,11 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Aegisub.Runtime.Tests" />
   </ItemGroup>
+  <Target Name="CopyWindowsRuntimeNotices" AfterTargets="Publish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <RuntimeNotice Include="$(IlcSdkPath)../../../LICENSE.TXT;$(IlcSdkPath)../../../THIRD-PARTY-NOTICES.TXT" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeNotice)" DestinationFolder="$(PublishDir)notices" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

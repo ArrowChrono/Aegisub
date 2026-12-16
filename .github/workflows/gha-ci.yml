@@ -156,6 +156,8 @@ jobs:
       if: always() && steps.build.outcome == 'success'
       shell: pwsh
       run: |
+        cmake --install build-dir --config Release --component WindowsNotices --prefix build-dir/Release
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
         dotnet build/package-win-portable.cs -- --mode package --build-dir build-dir/Release --cache-dir .cache/package-win-portable
 
     - name: upload artifact
@@ -197,6 +199,9 @@ jobs:
       working-directory: portable
       run: |
         test -s Aegisub.exe
+        test -s lua51.dll
+        test -s licenses/current/skia.txt
+        # The release job still builds the dynamic Runtime preset.
         test -s Aegisub.Runtime.dll
         ls locale/*/LC_MESSAGES/aegisub.mo
         archive=../aegisub-win-x64-portable.7z

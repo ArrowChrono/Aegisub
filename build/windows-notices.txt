@@ -1,0 +1,25 @@
+Windows application notices
+
+The texts in this directory cover build dependencies and bundled code.
+Some dependencies are used only in particular configurations. The older
+notices one level up accompany the legacy runtime bundle.
+
+libmatroska 1.7.1 and libebml 1.4.5 are used under LGPL 2.1 or later.
+Copyright (c) 2002-2022, Matroska (non-profit organisation)
+Copyright (C) 2002-2010 Steve Lhomme
+See matroska.txt and ebml.txt and the complete notices in their sources.
+The embedded UTF8-CPP code is Copyright 2006 Nemanja Trifunovic and
+uses the Boost Software License 1.0 reproduced in boost-regex.txt.
+The GNU libiconv and libcharset libraries are covered by libiconv.txt.
+Users may modify these LGPL libraries and reverse engineer the application
+for debugging such modifications.
+
+The Windows ICU adapter modifies Boost.Regex 1.90.0 under the Boost
+Software License. See cmake/vcpkg-ports/boost-regex in the source tree.
+Unicode 17.0 emoji property ranges derive from emoji-data.txt, copyright
+2025 Unicode, Inc. See the Unicode License V3 in icu.txt. Windows system
+ICU builds use the operating system's Unicode services.
+
+skia.txt includes the DNG SDK, piex and Wuffs notices. Image codecs and
+Expat have separate files. LuaJIT, LuaSocket, Luabins and CSRI notices
+come from the corresponding source directories.

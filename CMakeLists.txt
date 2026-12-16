@@ -2033,6 +2033,7 @@ if(WITH_SMOKE)
 endif()
 
 include(cmake/DirectoryWatch.cmake)
+include(cmake/WindowsPortable.cmake)
 
 # Optional developer overlay (gitignored). Example:
 #   include("${CMAKE_SOURCE_DIR}/benchmarks/CMakeLists.txt")

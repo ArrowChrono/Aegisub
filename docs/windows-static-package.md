@@ -1,0 +1,27 @@
+# Windows x64 static package verification
+
+The release workflow still uses the dynamic Runtime. Keep the [static build](directory-watch-recovery.md#experimental-windows-static-build) isolated until compatibility and redistribution checks are complete. The [supported Windows versions](https://learn.microsoft.com/dotnet/core/install/windows#supported-versions) for .NET 11 omit Windows 10 1703. Check the [x86-64-v2 baseline](https://learn.microsoft.com/dotnet/core/compatibility/jit/11/minimum-hardware-requirements) on older machines. Test 1703, 1809 LTSC, newer Windows 10 and Windows 11 separately.
+
+## Stage an internal candidate
+
+Use a fresh prefix for each configuration. After building the full `static-aot-x64` preset, run these commands from the repository root.
+
+```powershell
+$build = 'build-dir/static-aot'
+$stage = 'build-dir/stage-static-release'
+cmake --build $build --config Release --target Aegisub --parallel
+cmake --install $build --config Release --component WindowsStaticApp --prefix $stage
+cmake --install $build --config Release --component WindowsNotices --prefix $stage
+dotnet build/package-win-portable.cs -- --mode package --static-aot --build-dir $stage --output-dir build-dir/portable-static-release
+```
+
+The static application file list includes only Aegisub.exe and lua51.dll. The packager adds notices, Automation, translations, CSRI and optional media backends from the common manifest. Test an incremental staging directory containing stale Runtime, ICU, wxWidgets, Boost.Locale, SDK and XAudio2 Redist DLLs as well. Check the actual ZIP root and run the extracted application. Install the [SDK](../tests/smoke/installed_core_api/README.md) separately. The optional libplacebo DLL currently imports MSVCP140, VCRUNTIME140 and VCRUNTIME140_1. Test that backend with its prerequisites. The VC++ DLLs under LuaLS belong to the language server.
+
+For the regular Windows build, install WindowsNotices into the configuration output directory and run the packager against that directory without `--static-aot`. The packager checks the Runtime DLL version. Other platforms retain their shared NativeAOT libraries.
+
+## Before distribution
+
+- Compare the final link inputs with the staged notices. Skia's copyright includes DNG SDK, piex and Wuffs. Retain the codec notices separately. The ICU notice covers Unicode 17.0 data. Check the Boost.Regex overlay and wxWidgets changes against the pinned ports. Include the NativeAOT runtime pack notices. Review the licenses and corresponding sources of uchardet and each optional media archive separately.
+- Preserve the exact Matroska, EBML and GNU libiconv source archives, port files, patches, triplet and build instructions. Check archive SHA512 against each installed vcpkg SPDX record and patch hashes against vcpkg_abi_info.txt. Matroska 1.7.1 and EBML 1.4.5 use unpatched upstream sources. The libiconv 1.18 port applies three patches for MSVC configuration, exports and module paths.
+- Keep a separate relink kit with application objects, resources, manifest, static archives, Lua import library and permitted NativeAOT inputs from the same build. Preserve the link order and options in a relative response file. Use compiler and Windows SDK libraries from the recipient's toolchain. Document the matching MSVC version for LTCG. Replace matroska.lib, ebml.lib, iconv.lib and charset.lib as needed and verify `link.exe @link.rsp` from the kit in an x64 developer prompt. Run the relinked application with the staged resources.
+- Review the kit for embedded local paths, redistribution permissions and completeness. Keep the source and relink materials available with the corresponding binary. Packaging alone does not establish compliance.

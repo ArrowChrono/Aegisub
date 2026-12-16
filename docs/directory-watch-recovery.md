@@ -44,6 +44,8 @@ dotnet run --project managed/Aegisub.Runtime.Tests -c Release
 
 Static hosting depends on .NET SDK implementation details outside the supported NativeAOT shared-library contract. After SDK upgrades, publish from a clean tree. Compare the generated `watch/win-x64/<configuration>/host.rsp` with the SDK's native link inputs. Check the DLL bootstrapper, workstation GC, compression and system libraries, excluding the DLL entry stub. Verify both `aegisub_watch_get_api` and `aegisub_zip_get_api` in the archive. Investigate any CRT or duplicate symbol diagnostic before proceeding. Repeat the native recovery tests and ZIP tests without a runtime DLL, run the private desktop recovery scenario and exercise both SceneChange providers through shutdown. Retain the shared runtime configuration if the host contract changes.
 
+For the Windows x64 application package, see [portable staging and release checks](windows-static-package.md).
+
 ## Windows C++ and NativeAOT comparison
 
 Three fresh processes per implementation ran the same x64 RelWithDebInfo test executable with Plugin Bridge off. The order rotated each round. The table gives medians. The first subscription includes lazy driver creation. Subsequent resource deltas are relative to the preceding cancellation. The original baseline measures a physical watcher per request and has no group recovery. Both candidates use the same service, temporary paths, group requests, dispatch and measurement code.

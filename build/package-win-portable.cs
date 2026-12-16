@@ -71,6 +71,11 @@ var skipZipOption = new Option<bool>("--skip-zip")
     Description = "Skip zip creation in package mode."
 };
 
+var staticAotOption = new Option<bool>("--static-aot")
+{
+    Description = "Package the static-aot-x64 build using its explicit application file list."
+};
+
 var rootCommand = new RootCommand("Prepare dependencies and build a Windows portable package.");
 rootCommand.Options.Add(modeOption);
 rootCommand.Options.Add(buildDirOption);
@@ -80,6 +85,7 @@ rootCommand.Options.Add(specOption);
 rootCommand.Options.Add(packageNameOption);
 rootCommand.Options.Add(refreshOption);
 rootCommand.Options.Add(skipZipOption);
+rootCommand.Options.Add(staticAotOption);
 
 rootCommand.SetAction(async parseResult =>
 {
@@ -102,7 +108,7 @@ rootCommand.SetAction(async parseResult =>
         refresh,
         skipZip);
 
-    await app.RunAsync(mode);
+    await app.RunAsync(mode, parseResult.GetValue(staticAotOption));
 });
 
 return await rootCommand.Parse(args).InvokeAsync();
@@ -135,7 +141,7 @@ sealed class PackageTool(
         return new PackageTool(repoRoot, spec, cacheRoot, outputRoot, buildRoot, packageName, refresh, skipZip);
     }
 
-    public async Task RunAsync(string mode)
+    public async Task RunAsync(string mode, bool staticAot)
     {
         if (mode == "prepare-dependency")
         {
@@ -150,6 +156,11 @@ sealed class PackageTool(
             throw new InvalidOperationException("--build-dir is required in package mode.");
 
         Log("mode", "package", "green");
+        if (staticAot)
+        {
+            foreach (var item in spec.Package.Where(item => item.SourceType == "build"))
+                item.Paths = item.StaticAotPaths ?? throw new InvalidOperationException("Missing staticAotPath in build item.");
+        }
         foreach (var rule in spec.Package.Where(item => item.SourceType == "build").SelectMany(item => item.Paths))
         {
             if (rule.FileVersion is null) continue;
@@ -364,6 +375,9 @@ sealed class PackageTool(
                     if (item.SourceType == "build" &&
                         (name.Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("aegisub_core_c_api.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("aegisub_fontcollector.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.StartsWith("boost_locale", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("XAudio2_9Redist.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("hunspell", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("libhunspell", StringComparison.OrdinalIgnoreCase))) continue;
@@ -536,7 +550,10 @@ sealed class SourceItem
     public string? Url { get; init; }
 
     [JsonPropertyName("path")]
-    public PathRule[] Paths { get; init; } = [];
+    public PathRule[] Paths { get; set; } = [];
+
+    [JsonPropertyName("staticAotPath")]
+    public PathRule[]? StaticAotPaths { get; init; }
 }
 
 sealed class PathRule
