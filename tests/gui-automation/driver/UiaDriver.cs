@@ -248,6 +248,46 @@ public static class UiaDriver
             $"UIA element {automationId} did not report an observable state change");
     }
 
+    public static AutomationElement? FindMenuBarItem(AutomationElement main, int processId, string name)
+    {
+        var bars = main.FindAll(TreeScope.Children,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuBar));
+        return MenuItems(bars.Cast<AutomationElement>(), TreeScope.Children, processId)
+            .SingleOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Element;
+    }
+
+    public static AutomationElement? FindVisibleMenuCommand(IEnumerable<nint> popups, int processId, string name)
+    {
+        var matches = MenuItems(popups.Select(AutomationElement.FromHandle), TreeScope.Descendants, processId)
+            .Where(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var exact = matches.Where(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (exact.Length == 1) return exact[0].Element;
+        if (matches.Length > 1) throw new InvalidOperationException($"Ambiguous visible menu command: {name}");
+        return matches.SingleOrDefault().Element;
+    }
+
+    // Read each popup in one UIA snapshot. The returned element still needs live validation before invocation.
+    private static IEnumerable<(AutomationElement Element, string Name)> MenuItems(
+        IEnumerable<AutomationElement> roots, TreeScope scope, int processId)
+    {
+        var cache = new CacheRequest();
+        cache.Add(AutomationElement.ProcessIdProperty);
+        cache.Add(AutomationElement.NameProperty);
+        cache.Add(AutomationElement.IsOffscreenProperty);
+        var condition = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem);
+        foreach (var root in roots)
+        {
+            AutomationElementCollection items;
+            using (cache.Activate()) items = root.FindAll(scope, condition);
+            foreach (AutomationElement item in items)
+            {
+                var info = item.Cached;
+                if (info.ProcessId == processId && !info.IsOffscreen)
+                    yield return (item, info.Name.Replace("&", "").Split('\t')[0]);
+            }
+        }
+    }
+
     public static void Invoke(AutomationElement element)
     {
         if (!element.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))

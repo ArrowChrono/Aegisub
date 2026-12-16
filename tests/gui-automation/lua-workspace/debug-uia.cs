@@ -2537,7 +2537,7 @@ static void AssertVariableTreePause(AutomationElement workspace, Process host)
 
 static AutomationElement FindButton(AutomationElement window, string name)
 {
-    var buttons = Native.ChildElements(window, "Button").Where(item => item.Current.ControlType == ControlType.Button
+    var buttons = Native.ChildElements(window, "Button", name).Where(item => item.Current.ControlType == ControlType.Button
         && item.Current.Name == name).ToArray();
     Ensure(buttons.Length == 1, $"Expected one exact {name} button, found {buttons.Length}");
     return buttons[0];
@@ -2722,28 +2722,13 @@ static void VerifySeed(AutomationElement main, Process host, string input, IRead
 }
 
 static AutomationElement? FindVisibleMenuCommand(Process host, string name)
-{
-    var matches = Native.HostWindows(host.Id).Where(handle => Native.WindowClass(handle) == "#32768")
-        .Select(AutomationElement.FromHandle).SelectMany(root => root.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem)).Cast<AutomationElement>())
-        .Where(item => !item.Current.IsOffscreen && (item.Current.Name ?? "").Replace("&", "", StringComparison.Ordinal)
-            .Contains(name, StringComparison.OrdinalIgnoreCase)).ToArray();
-    var exact = matches.Where(item => item.Current.Name.Replace("&", "", StringComparison.Ordinal).Split('\t')[0]
-        .Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
-    if (exact.Length == 1) return exact[0];
-    Ensure(exact.Length == 0 && matches.Length <= 1, $"Ambiguous visible menu command: {name}");
-    return matches.SingleOrDefault();
-}
+    => UiaDriver.FindVisibleMenuCommand(Native.HostWindows(host.Id).Where(handle => Native.WindowClass(handle) == "#32768"), host.Id, name);
 
 static void InvokeMenu(AutomationElement main, Process host, string name, TimeSpan timeout, string menuName = "Automation",
     Action? commandReady = null)
 {
     AutomationElement? menu = null;
-    WaitUntil(() => main.Current.IsEnabled && (menu = main.FindAll(TreeScope.Descendants,
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
-        .Cast<AutomationElement>().SingleOrDefault(item => item.Current.ProcessId == host.Id && !item.Current.IsOffscreen
-            && (item.Current.Name ?? "").Replace("&", "", StringComparison.Ordinal)
-                .Equals(menuName, StringComparison.OrdinalIgnoreCase))) is not null,
+    WaitUntil(() => main.Current.IsEnabled && (menu = UiaDriver.FindMenuBarItem(main, host.Id, menuName)) is not null,
         timeout, $"Main menu {menuName} was not exposed after execution UI completed");
     var opened = false;
     if (menu!.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
@@ -2762,18 +2747,32 @@ static void InvokeMenu(AutomationElement main, Process host, string name, TimeSp
             : throw new InvalidOperationException($"Menu {menuName} has no observed mnemonic");
         Native.PostSystemMenu(new nint(main.Current.NativeWindowHandle), mnemonic);
     }
-    AutomationElement? command = null;
-    WaitUntil(() => (command = FindVisibleMenuCommand(host, name)) is not null, timeout, $"Menu command {name} was unavailable");
-    var current = command!.Current;
-    var hasInvoke = command.TryGetCurrentPattern(InvokePattern.Pattern, out _);
-    var menuSnapshot = MenuObservation.Capture(menuName, name, current, hasInvoke);
+    MenuObservation.Snapshot? snapshot = null;
+    object? pattern = null;
+    WaitUntil(() =>
+    {
+        try
+        {
+            var command = FindVisibleMenuCommand(host, name);
+            if (command is null) return false;
+            var hasInvoke = command.TryGetCurrentPattern(InvokePattern.Pattern, out pattern);
+            snapshot = MenuObservation.Capture(menuName, name, command.Current, hasInvoke);
+            return true;
+        }
+        catch (ElementNotAvailableException)
+        {
+            // The native popup can be rebuilt during discovery. Never replay a dispatched macro.
+            return false;
+        }
+    }, timeout, $"Menu command {name} was unavailable");
+    var menuSnapshot = snapshot!;
     MenuObservation.Record(menuSnapshot, "before-invoke", null);
-    Ensure(current.IsEnabled && !current.IsOffscreen && hasInvoke,
+    Ensure(menuSnapshot.ProcessId == host.Id && menuSnapshot.IsEnabled && !menuSnapshot.IsOffscreen && menuSnapshot.HasInvokePattern,
         $"Exact visible menu command {name} was not enabled and invokable");
     commandReady?.Invoke();
     try
     {
-        UiaDriver.Invoke(command!);
+        ((InvokePattern)pattern!).Invoke();
         MenuObservation.Record(menuSnapshot, "invoke-returned", null);
     }
     catch (Exception error)
@@ -3165,20 +3164,22 @@ static class Native
         }, 0);
         return result.ToArray();
     }
-    public static IEnumerable<AutomationElement> ChildElements(AutomationElement parent, string className)
+    public static IEnumerable<AutomationElement> ChildElements(AutomationElement parent, string className, string? title = null)
     {
         var current = parent.Current;
+        var processId = current.ProcessId;
         var handles = new List<nint>();
         EnumChildWindows(new nint(current.NativeWindowHandle), (handle, _) =>
         {
             GetWindowThreadProcessId(handle, out var owner);
-            if (owner == current.ProcessId && WindowClass(handle) == className) handles.Add(handle);
+            if (owner == processId && WindowClass(handle) == className
+                && (title is null || WindowText(handle).Replace("&", "") == title)) handles.Add(handle);
             return true;
         }, 0);
         foreach (var handle in handles)
         {
             var element = AutomationElement.FromHandle(handle);
-            Ensure(element.Current.ProcessId == current.ProcessId && element.Current.NativeWindowHandle == handle,
+            Ensure(element.Current.ProcessId == processId && element.Current.NativeWindowHandle == handle,
                 "Discovered HWND no longer belongs to the expected host");
             yield return element;
         }

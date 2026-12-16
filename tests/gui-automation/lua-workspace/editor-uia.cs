@@ -186,7 +186,7 @@ static int Run(string[] args)
     DriverTiming.Start(artifacts);
     var results = new List<StepResult>();
     var allSteps = (editorUnavailable ? new[] { "host-ready", "open-workspace", "language-unavailable" } : new[] { "host-ready", "open-workspace" })
-        .Concat(new[] { "edit-local-undo-redo", "format-apply-save", "main-undo-redo-isolation", "dirty-close-cancel-discard", "lua-file-save-success", "lua-file-save-failure", "external-text-conflict", "multi-code-switch", "host-close-dirty", "lua-file-external-change", "change-ass-dirty", "target-effect-style-comment", "target-deletion", "invalid-source", "explicit-reload", "file-conflict-branches", "successful-ass-generation" }).ToArray();
+        .Concat(new[] { "edit-local-undo-redo", "format-apply-save", "main-undo-redo-isolation", "dirty-close-cancel-discard", "lua-file-save-success", "lua-file-save-failure", "external-text-conflict", "multi-code-switch", "host-close-dirty", "lua-file-external-change", "change-ass-dirty", "target-effect-style-comment", "target-deletion", "invalid-source", "explicit-reload", "file-conflict-branches", "successful-ass-generation", "normal-close" }).ToArray();
     Process? host = null;
     AutomationElement? workspace = null;
     AutomationElement? saveSubtitles = null;
@@ -389,10 +389,10 @@ static int Run(string[] args)
             Ensure(ReadEditor(sourceEditor) == "return 'workspace dirty before main close'", "Main close cancellation lost dirty source");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Z');
-            Ensure(ReadEditor(sourceEditor) == "return 'ass dirty before main close'", "Main close cancellation lost Workspace Undo history");
+            WaitUntil(() => ReadEditor(sourceEditor) == "return 'ass dirty before main close'", TimeSpan.FromSeconds(5), "Main close cancellation lost Workspace Undo history");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Y');
-            Ensure(ReadEditor(sourceEditor) == "return 'workspace dirty before main close'", "Workspace Redo did not restore dirty source");
+            WaitUntil(() => ReadEditor(sourceEditor) == "return 'workspace dirty before main close'", TimeSpan.FromSeconds(5), "Workspace Redo did not restore dirty source");
             RequestClose(workspace);
             InvokeButton(WaitWindow(host, "Unsaved Lua source", TimeSpan.FromSeconds(5)), "Discard");
             WaitUntil(() => FindWindow(host, "Lua Workspace") is null, TimeSpan.FromSeconds(5), "Workspace did not close after main-close coverage");
@@ -432,10 +432,10 @@ static int Run(string[] args)
             Ensure(ReadEditor(sourceEditor) == "return 'picker cancellation must retain me'", "Cancelled ASS picker lost the dirty Workspace source");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Z');
-            Ensure(NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, "Cancelled ASS picker lost Workspace Undo history");
+            WaitUntil(() => NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, TimeSpan.FromSeconds(5), "Cancelled ASS picker lost Workspace Undo history");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Y');
-            Ensure(ReadEditor(sourceEditor) == "return 'picker cancellation must retain me'", "Cancelled ASS picker lost Workspace Redo history");
+            WaitUntil(() => ReadEditor(sourceEditor) == "return 'picker cancellation must retain me'", TimeSpan.FromSeconds(5), "Cancelled ASS picker lost Workspace Redo history");
             var currentAss = File.ReadAllText(input);
             var first = currentAss.IndexOf("Comment: 0,", StringComparison.Ordinal);
             if (first < 0) throw new FormatException("Fixture ASS has no expected first Comment event");
@@ -447,10 +447,10 @@ static int Run(string[] args)
             Ensure((main.Current.Name ?? "").Contains("input.ass", StringComparison.OrdinalIgnoreCase), "Failed ASS load replaced the active subtitle document");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Z');
-            Ensure(NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, "Failed ASS load lost Workspace Undo history");
+            WaitUntil(() => NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, TimeSpan.FromSeconds(5), "Failed ASS load lost Workspace Undo history");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Y');
-            Ensure(ReadEditor(sourceEditor) == "return 'picker cancellation must retain me'", "Failed ASS load lost Workspace Redo history");
+            WaitUntil(() => ReadEditor(sourceEditor) == "return 'picker cancellation must retain me'", TimeSpan.FromSeconds(5), "Failed ASS load lost Workspace Redo history");
             RequestClose(workspace);
             InvokeButton(WaitWindow(host, "Unsaved Lua source", TimeSpan.FromSeconds(5)), "Discard");
             WaitUntil(() => FindWindow(host, "Lua Workspace") is null, TimeSpan.FromSeconds(5), "ASS-change workspace did not close");
@@ -570,7 +570,7 @@ static int Run(string[] args)
             File.Copy(input, Path.Combine(artifacts, "invalid-source-restored.ass"), overwrite: true);
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Z');
-            Ensure(NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, "Invalid-source Undo did not restore the valid coding baseline");
+            WaitUntil(() => NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, TimeSpan.FromSeconds(5), "Invalid-source Undo did not restore the valid coding baseline");
             RequestClose(workspace);
             WaitUntil(() => FindWindow(host, "Lua Workspace") is null, TimeSpan.FromSeconds(5), "Invalid-source Workspace did not close after Undo");
         });
@@ -589,10 +589,10 @@ static int Run(string[] args)
             Ensure(NormalizeSource(ReadEditor(sourceEditor)) == dirty, "Rejected Reload lost dirty source");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Z');
-            Ensure(NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, "Rejected Reload lost Undo history");
+            WaitUntil(() => NormalizeSource(ReadEditor(sourceEditor)) == cleanSource, TimeSpan.FromSeconds(5), "Rejected Reload lost Undo history");
             GuardedKeyboard.FocusEditor(sourceEditor, host);
             GuardedKeyboard.SendChord(sourceEditor, host, 'Y');
-            Ensure(NormalizeSource(ReadEditor(sourceEditor)) == dirty, "Rejected Reload lost Redo history");
+            WaitUntil(() => NormalizeSource(ReadEditor(sourceEditor)) == dirty, TimeSpan.FromSeconds(5), "Rejected Reload lost Redo history");
             reloadTask = Task.Run(() => InvokeButton(workspace, "Reload"));
             prompt = WaitWindow(host, "Reload Lua source", TimeSpan.FromSeconds(5));
             SaveNativeDialogEvidence(prompt, artifacts, "reload-confirm");
@@ -667,6 +667,14 @@ static int Run(string[] args)
             Ensure(File.ReadAllBytes(input).SequenceEqual(oldAssBytes) && File.ReadAllBytes(alternatePath).SequenceEqual(alternateBytes), "Unapplied old source was written to a subtitle document");
             SaveNativeDialogEvidence(workspace, artifacts, "generation-invalidated");
         });
+        Step("normal-close", () =>
+        {
+            SaveUiEvidence(workspace!, artifacts, "final");
+            GuardedKeyboard.StabilizeOwnedClipboard(host.Id);
+            RequestClose(main);
+            Ensure(host.WaitForExit(TimeSpan.FromSeconds(7)) && host.ExitCode == 0,
+                "Editor GUI host did not close normally with exit code zero");
+        });
         foreach (var step in allSteps.Where(step => results.All(result => result.Name != step)))
             results.Add(new StepResult(step, "not-run", "Scenario is not yet implemented in this driver version"));
         exitStatus = results.All(result => result.Status == "passed") ? "passed" : "incomplete";
@@ -688,10 +696,10 @@ static int Run(string[] args)
     }
     finally
     {
-        if (workspace is not null) TryEvidence(workspace, artifacts, "final");
         Exception? stabilizationError = null;
         if (host is not null && !host.HasExited)
         {
+            if (workspace is not null) TryEvidence(workspace, artifacts, "failure");
             try { GuardedKeyboard.StabilizeOwnedClipboard(host.Id); }
             catch (Exception error) { stabilizationError = error; }
             host.Kill(entireProcessTree: true);
@@ -2638,7 +2646,13 @@ static AutomationElement? FindNamed(AutomationElement root, string name)
 
 static bool IsStyledTextPane(AutomationElement element)
 {
-    var current = element.Current;
+    var request = new CacheRequest();
+    request.Add(AutomationElement.ControlTypeProperty);
+    request.Add(AutomationElement.ClassNameProperty);
+    request.Add(AutomationElement.NativeWindowHandleProperty);
+    request.Add(AutomationElement.ProcessIdProperty);
+    request.Add(AutomationElement.NameProperty);
+    var current = element.GetUpdatedCache(request).Cached;
     return current.ControlType == ControlType.Pane && current.ClassName == "wxWindow"
         && current.NativeWindowHandle != 0 && current.ProcessId != 0
         && (current.Name == "stcwindow" || element.TryGetCurrentPattern(ScrollPattern.Pattern, out _));
@@ -2666,20 +2680,11 @@ static AutomationElement? FindLuaSourceEditor(AutomationElement workspace)
 
 static AutomationElement? FindMainSubsEditBox(AutomationElement main)
 {
-    using var timing = DriverTiming.Measure("FindMainSubsEditBox:bounded-panes");
-    static IEnumerable<AutomationElement> Panes(AutomationElement parent) => parent.FindAll(TreeScope.Children,
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane)).Cast<AutomationElement>();
-    var contents = Panes(main).Where(item => item.Current.Name == "panel").ToArray();
-    DriverTiming.Mark("FindMainSubsEditBox:contents:" + contents.Length);
-    var splitters = contents.SelectMany(Panes).Where(item => item.Current.Name == "splitter").ToArray();
-    DriverTiming.Mark("FindMainSubsEditBox:splitters:" + splitters.Length);
-    var editAreas = splitters.SelectMany(Panes).Where(item => item.Current.Name == "panel").ToArray();
-    DriverTiming.Mark("FindMainSubsEditBox:edit-areas:" + editAreas.Length);
-    var boxes = editAreas.SelectMany(Panes).Where(item => item.Current.Name == "SubsEditBox"
-        && item.Current.ProcessId == main.Current.ProcessId && !item.Current.IsOffscreen).ToArray();
-    Ensure(boxes.Length <= 1, $"Main edit area exposes {boxes.Length} visible SubsEditBox controls");
-    DriverTiming.Mark("FindMainSubsEditBox:bounded-panes:" + boxes.Length);
-    return boxes.Length == 1 ? boxes[0] : null;
+    using var timing = DriverTiming.Measure("FindMainSubsEditBox:native");
+    var processId = main.Current.ProcessId;
+    return NativeMessage.DescendantsWithTitle((nint)main.Current.NativeWindowHandle, "SubsEditBox")
+        .Select(AutomationElement.FromHandle).SingleOrDefault(item => item.Current.ControlType == ControlType.Pane
+            && item.Current.Name == "SubsEditBox" && item.Current.ProcessId == processId && !item.Current.IsOffscreen);
 }
 
 static void InvokeButton(AutomationElement root, string name)
@@ -2693,16 +2698,18 @@ static void InvokeButton(AutomationElement root, string name)
     AutomationElement? button;
     using (DriverTiming.Measure("InvokeButton:native-query-validation:" + name))
     {
-        var native = NativeMessage.DescendantsWithTitle((nint)root.Current.NativeWindowHandle, name).Select(AutomationElement.FromHandle).Where(item =>
+        var native = NativeMessage.DescendantsWithTitle((nint)root.Current.NativeWindowHandle, name).Select(NativeMessage.ButtonFromHandle).Where(item =>
         {
-            try { return item.Current.ControlType == ControlType.Button && IsInvokableMatch(item); }
+            try { return item.Cached.ControlType == ControlType.Button && item.Cached.IsEnabled
+                && item.Cached.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
+                && item.TryGetCachedPattern(InvokePattern.Pattern, out _); }
             catch (ElementNotAvailableException) { return false; }
         }).ToArray();
         Ensure(native.Length <= 1, $"More than one enabled native button exactly matches '{name}'");
         if (native.Length == 1)
         {
             DriverTiming.Mark("InvokeButton:native-exact:" + name);
-            UiaDriver.Invoke(native[0]);
+            ((InvokePattern)native[0].GetCachedPattern(InvokePattern.Pattern)).Invoke();
             return;
         }
     }
@@ -2755,7 +2762,7 @@ static void InvokeKnownButton(AutomationElement button, string name)
 
 static void InvokeDialogStockButton(AutomationElement dialog, int stockId)
 {
-    var button = UiaDriver.FindDescendantByAutomationId(dialog, stockId.ToString(System.Globalization.CultureInfo.InvariantCulture), ControlType.Button)
+    var button = FindNativeDialogControl(dialog, stockId, ControlType.Button)
         ?? throw new InvalidOperationException($"Expected dialog has no stock button ID {stockId}");
     Ensure(button.Current.IsEnabled && button.TryGetCurrentPattern(InvokePattern.Pattern, out _), $"Stock dialog button {stockId} cannot be invoked");
     UiaDriver.Invoke(button);
@@ -2864,12 +2871,16 @@ static void OpenLuaFile(AutomationElement workspace, Process host, string path, 
             throw new InvalidOperationException("Open Lua source dialog has no UIA File name ValuePattern");
         ((ValuePattern)pattern).SetValue(path);
         timings.Add($"filename-set-ms={elapsed.ElapsedMilliseconds}");
-        var open = FindNativeDialogControl(dialog, 1, ControlType.Button)
-            ?? throw new InvalidOperationException("Open Lua source dialog has no native stock button ID 1");
-        Ensure(open.Current.IsEnabled && open.TryGetCurrentPattern(InvokePattern.Pattern, out _), "Open Lua source stock button cannot be invoked");
-        UiaDriver.Invoke(open);
+        AutomationElement? open = null;
+        WaitUntil(() => (open = FindNativeDialogControl(dialog, 1, ControlType.Button)) is not null
+            && open.Current.IsEnabled && open.TryGetCurrentPattern(InvokePattern.Pattern, out _),
+            TimeSpan.FromSeconds(6) - elapsed.Elapsed, "Open Lua source stock button ID 1 was not invokable");
+        UiaDriver.Invoke(open!);
         timings.Add($"stock-button-invoked-ms={elapsed.ElapsedMilliseconds}");
-        if (!openTask.Wait(TimeSpan.FromSeconds(6))) throw new TimeoutException("Open Lua source dialog did not complete");
+        WaitUntil(() => openTask.IsCompleted && FindWindow(host, "Open Lua source") is null
+            && workspace.Current.IsEnabled && workspace.Current.Name.Contains(Path.GetFileName(path), StringComparison.Ordinal),
+            TimeSpan.FromSeconds(6), "Open Lua source dialog did not close and bind the selected file");
+        openTask.GetAwaiter().GetResult();
         timings.Add($"open-task-completed-ms={elapsed.ElapsedMilliseconds}");
     }
     finally
@@ -2923,7 +2934,7 @@ static void OpenAssWithDirtyDecision(AutomationElement main, Process host, strin
     }
     else
     {
-        var filename = UiaDriver.FindDescendantByAutomationId(picker, "1148", ControlType.Edit);
+        var filename = FindNativeDialogControl(picker, 1148, ControlType.Edit);
         if (filename is null || !filename.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
             throw new InvalidOperationException("Open Subtitles picker has no File name ValuePattern");
         ((ValuePattern)value).SetValue(path);
@@ -2935,22 +2946,18 @@ static void OpenAssWithDirtyDecision(AutomationElement main, Process host, strin
             InvokeTaskDialogButton(error, "OK");
         }
     }
-    if (!openTask.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException("Open Subtitles did not finish after the picker decision");
+    // Invoke can return while the native picker still owns the modal loop.
+    WaitUntil(() => openTask.IsCompleted && FindWindow(host, "Open Subtitles") is null
+        && main.Current.IsEnabled && FindWindow(host, "Lua Workspace")?.Current.IsEnabled == true,
+        TimeSpan.FromSeconds(8), "Open Subtitles did not release the main window and Workspace after the picker decision");
+    openTask.GetAwaiter().GetResult();
 }
 
 static void InvokeMenu(AutomationElement main, Process process, string menuName, string itemName, TimeSpan timeout)
 {
     using var timing = DriverTiming.Measure("InvokeMenu:" + menuName + "/" + itemName);
-    var bars = main.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuBar))
-        .Cast<AutomationElement>();
-    AutomationElement? menu = null;
-    foreach (var bar in bars)
-    {
-        menu = bar.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
-            .Cast<AutomationElement>().FirstOrDefault(item => string.Equals((item.Current.Name ?? "").Replace("&", ""), menuName, StringComparison.OrdinalIgnoreCase));
-        if (menu is not null) break;
-    }
-    if (menu is null) throw new InvalidOperationException($"Application menu '{menuName}' is unavailable");
+    var menu = UiaDriver.FindMenuBarItem(main, process.Id, menuName)
+        ?? throw new InvalidOperationException($"Application menu '{menuName}' is unavailable");
     var opened = false;
     if (menu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
     {
@@ -2981,20 +2988,19 @@ static void InvokeMenu(AutomationElement main, Process process, string menuName,
     AutomationElement? command = null;
     WaitUntil(() =>
     {
-        command = menu.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
-            .Cast<AutomationElement>().FirstOrDefault(item => (item.Current.Name ?? "").Replace("&", "").Contains(itemName, StringComparison.OrdinalIgnoreCase));
-        if (command is not null) return true;
-        var windows = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id));
-        foreach (AutomationElement window in windows)
+        try
         {
-            if (window.Current.ControlType != ControlType.Menu && window.Current.ClassName != "#32768") continue;
-            command = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
-                .Cast<AutomationElement>().FirstOrDefault(item => (item.Current.Name ?? "").Replace("&", "").Contains(itemName, StringComparison.OrdinalIgnoreCase));
-            if (command is not null) return true;
+            command = UiaDriver.FindVisibleMenuCommand(NativeMessage.TopLevelWindows(process.Id, "", "#32768"), process.Id, itemName);
+            return command is not null && command.Current.IsEnabled && !command.Current.IsOffscreen;
         }
-        return false;
+        catch (ElementNotAvailableException) { return false; }
     }, timeout, $"Menu command '{itemName}' is unavailable");
+    var dispatch = Stopwatch.StartNew();
     UiaDriver.Invoke(command!);
+    // Undo and Redo here always follow a physical save. Wait for the commit before dispatching Save again.
+    if (menuName == "Edit" && itemName is "Undo" or "Redo")
+        WaitUntil(() => main.Current.Name.StartsWith("* ", StringComparison.Ordinal), timeout - dispatch.Elapsed,
+            $"Main {itemName} did not mark the subtitle document modified");
 }
 
 static string ReadEditor(AutomationElement editor)
@@ -3008,25 +3014,24 @@ static string ReadEditor(AutomationElement editor)
             return ((ValuePattern)value).Current.Value;
         return NativeMessage.GetWindowText(hwnd);
     }
-    var root = editor;
-    while (TreeWalker.ControlViewWalker.GetParent(root) is { } parent && parent.Current.ControlType != ControlType.Window)
-        root = parent;
-    var frame = TreeWalker.ControlViewWalker.GetParent(root) ?? root;
-    var copy = frame.FindFirst(TreeScope.Descendants, new AndCondition(
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-        new PropertyCondition(AutomationElement.NameProperty, "Copy source")))
+    var processId = editor.Current.ProcessId;
+    var frame = NativeMessage.EditorFrame(hwnd, processId);
+    var copy = NativeMessage.DescendantsWithTitle(frame, "Copy source").Select(NativeMessage.ButtonFromHandle)
+        .SingleOrDefault(item => item.Cached.ProcessId == processId && item.Cached.ControlType == ControlType.Button
+            && item.Cached.Name == "Copy source")
         ?? throw new InvalidOperationException("Lua source has no readable UIA or clipboard path");
-    Ensure(copy.Current.IsEnabled && copy.TryGetCurrentPattern(InvokePattern.Pattern, out _), "Lua source Copy source button is not invokable");
+    if (!copy.Cached.IsEnabled || !copy.TryGetCachedPattern(InvokePattern.Pattern, out var invoke))
+        throw new InvalidOperationException("Lua source Copy source button is not invokable");
     ClipboardReceipt.VerifyCurrent();
     var previousSequence = GuardedKeyboard.ClipboardSequence();
     Console.WriteLine("editor-uia.clipboard-stage=invoke");
-    UiaDriver.Invoke(copy);
+    ((InvokePattern)invoke).Invoke();
     WaitUntil(() => GuardedKeyboard.ClipboardSequence() != previousSequence, TimeSpan.FromSeconds(3), "Copy source did not change the clipboard");
     var copiedSequence = GuardedKeyboard.ClipboardSequence();
-    GuardedKeyboard.AssertClipboardState(copiedSequence, editor.Current.ProcessId);
+    GuardedKeyboard.AssertClipboardState(copiedSequence, processId);
     var copied = ClipboardSafety.ReadText();
-    GuardedKeyboard.AssertClipboardState(copiedSequence, editor.Current.ProcessId);
-    ClipboardReceipt.Record("copy-source", editor.Current.ProcessId, copiedSequence);
+    GuardedKeyboard.AssertClipboardState(copiedSequence, processId);
+    ClipboardReceipt.Record("copy-source", processId, copiedSequence);
     Console.WriteLine($"editor-uia.clipboard-stage=host-read;length={copied.Length};sha256={Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(copied)))}");
     return copied;
 }
@@ -3094,15 +3099,28 @@ static void AssertPhysicalEventLines(string ass, int expectedEvents)
 static void SaveUiEvidence(AutomationElement window, string artifacts, string name)
 {
     using var timing = DriverTiming.Measure("SaveUiEvidence:" + name);
+    // Batch the tree and pattern availability instead of probing every pattern across processes per node.
+    var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None };
+    request.Add(AutomationElement.ControlTypeProperty);
+    request.Add(AutomationElement.NameProperty);
+    request.Add(AutomationElement.AutomationIdProperty);
+    request.Add(AutomationElement.ClassNameProperty);
+    request.Add(AutomationElement.NativeWindowHandleProperty);
+    request.Add(AutomationElement.IsEnabledProperty);
+    var patterns = typeof(AutomationElement).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(field => field.Name.StartsWith("Is", StringComparison.Ordinal)
+            && field.Name.EndsWith("PatternAvailableProperty", StringComparison.Ordinal))
+        .Select(field => (Property: (AutomationProperty)field.GetValue(null)!,
+            Name: field.Name[2..^"AvailableProperty".Length] + "Identifiers.Pattern")).ToArray();
+    foreach (var pattern in patterns) request.Add(pattern.Property);
+    AutomationElementCollection elements;
+    using (request.Activate()) elements = window.FindAll(TreeScope.Descendants, Condition.TrueCondition);
     var nodes = new List<string>();
-    foreach (AutomationElement element in window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().Take(400))
+    foreach (var element in elements.Cast<AutomationElement>().Take(400))
     {
-        try
-        {
-            var current = element.Current;
-            nodes.Add($"{current.ControlType.ProgrammaticName}\t{current.Name}\t{current.AutomationId}\t{current.ClassName}\t{current.NativeWindowHandle}\t{current.IsEnabled}\t{string.Join(',', element.GetSupportedPatterns().Select(pattern => pattern.ProgrammaticName))}");
-        }
-        catch (ElementNotAvailableException) { nodes.Add("<element became unavailable during bounded evidence capture>"); }
+        var current = element.Cached;
+        var supported = patterns.Where(p => element.GetCachedPropertyValue(p.Property) is true).Select(p => p.Name);
+        nodes.Add($"{current.ControlType.ProgrammaticName}\t{current.Name}\t{current.AutomationId}\t{current.ClassName}\t{current.NativeWindowHandle}\t{current.IsEnabled}\t{string.Join(',', supported)}");
     }
     File.WriteAllLines(Path.Combine(artifacts, name + "-uia.txt"), nodes);
     ScreenCapture.SaveWindowPng(window, Path.Combine(artifacts, name + ".png"));
@@ -3516,10 +3534,9 @@ static class GuardedKeyboard
 
     private static void PrepareFocus(AutomationElement editor, Process host)
     {
-        var frame = editor;
-        while (frame.Current.ControlType != ControlType.Window)
-            frame = TreeWalker.ControlViewWalker.GetParent(frame) ?? throw new InvalidOperationException("Editor has no top-level frame");
-        UiaDriver.FocusAndVerify(frame, host, TimeSpan.FromSeconds(3));
+        var frame = NativeMessage.EditorFrame((nint)editor.Current.NativeWindowHandle, host.Id);
+        if (GetForegroundWindow() != frame)
+            UiaDriver.FocusAndVerify(AutomationElement.FromHandle(frame), host, TimeSpan.FromSeconds(3));
         editor.SetFocus();
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < TimeSpan.FromSeconds(3))
@@ -3794,6 +3811,29 @@ static class NativeMessage
 
     public static nint EnabledPopup(nint owner) => GetWindow(owner, 6);
 
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+
+    public static AutomationElement ButtonFromHandle(nint handle)
+    {
+        var request = new CacheRequest();
+        request.Add(AutomationElement.ProcessIdProperty);
+        request.Add(AutomationElement.ControlTypeProperty);
+        request.Add(AutomationElement.NameProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(InvokePattern.Pattern);
+        using (request.Activate()) return AutomationElement.FromHandle(handle);
+    }
+
+    public static nint EditorFrame(nint editor, int processId)
+    {
+        const uint GA_ROOT = 2;
+        var frame = GetAncestor(editor, GA_ROOT);
+        if (frame == 0 || ProcessId(editor) != processId || ProcessId(frame) != processId)
+            throw new InvalidOperationException("Editor has no top-level frame in its GUI host");
+        return frame;
+    }
+
     public static bool IsVisible(nint hwnd) => IsWindowVisible(hwnd) != 0;
 
     public static int PrimaryWorkAreaWidth() => Screen.PrimaryScreen?.WorkingArea.Width ?? 1280;
@@ -3829,7 +3869,7 @@ static class NativeMessage
         return new HorizontalScrollObservation(info.Minimum, info.Maximum, info.Page, info.Position, scrollable);
     }
 
-    public static IReadOnlyList<nint> TopLevelWindows(int processId, string titlePrefix)
+    public static IReadOnlyList<nint> TopLevelWindows(int processId, string titlePrefix, string? windowClass = null)
     {
         var handles = new List<nint>();
         var visited = 0;
@@ -3837,6 +3877,12 @@ static class NativeMessage
         {
             if (++visited > 2048) return 0;
             if (ProcessId(hwnd) != processId || !IsVisible(hwnd)) return 1;
+            if (windowClass is not null)
+            {
+                var observed = new StringBuilder(256);
+                _ = GetClassName(hwnd, observed, observed.Capacity);
+                if (observed.ToString() != windowClass) return 1;
+            }
             var title = new StringBuilder(256);
             _ = GetWindowTitle(hwnd, title, title.Capacity);
             if (title.ToString().StartsWith(titlePrefix, StringComparison.OrdinalIgnoreCase)) handles.Add(hwnd);
