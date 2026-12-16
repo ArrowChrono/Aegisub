@@ -12,420 +12,250 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-/// @file charset_conv.cpp
-/// @brief Wrapper for libiconv to present a more C++-friendly API
-/// @ingroup libaegisub
-
-#include <errno.h>
-#include <cstdint>
-
-#include <algorithm>
-#include <array>
-#include <cassert>
 #include <libaegisub/charset_conv.h>
-#include <iconv.h>
-
+#include <libaegisub/icu.h>
 #include "charset_6937.h"
 
-// Check if we can use advanced fallback capabilities added in GNU's iconv
-// implementation
-#if !defined(_LIBICONV_VERSION) || _LIBICONV_VERSION < 0x010A || defined(LIBICONV_PLUG)
-#define ICONV_POSIX
+#include <algorithm>
+#include <bit>
+#include <cerrno>
+#include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#include <clocale>
+#else
+#include <langinfo.h>
 #endif
 
-static const iconv_t iconv_invalid = (iconv_t)-1;
-static const size_t iconv_failed = (size_t)-1;
+namespace agi::charset {
+std::string GetEncodingName(std::string const& name) {
+	struct Encoding { char const *display; char const *id; };
+	static constexpr Encoding encodings[] = {
+#define ADD(pretty, real) {pretty, real},
+#include <libaegisub/charsets.def>
+#undef ADD
+	};
+	auto const *entry = std::ranges::find(encodings, name, &Encoding::display);
+	return entry == std::end(encodings) ? name : entry->id;
+}
 
 namespace {
-	using namespace agi::charset;
-
-	Converter *get_converter(bool subst, const char *src, const char *dst);
-
-/// @brief Map a user-friendly encoding name to the real encoding name
-	const char *get_real_encoding_name(const char *name) {
-		struct pair { const char *pretty; const char *real; };
-		static const auto pretty_names = [] {
-			auto names = std::to_array<pair>({
-#			define ADD(pretty, real) pair{pretty, real},
-#			include <libaegisub/charsets.def>
-#			undef ADD
-			});
-			std::ranges::sort(names, [](pair a, pair b) {
-				return strcmp(a.pretty, b.pretty) < 0;
-			});
-			return names;
-		}();
-
-		auto enc = std::lower_bound(std::begin(pretty_names), std::end(pretty_names), name, [](pair a, const char *b) {
-			return strcmp(a.pretty, b) < 0;
-		});
-
-		if (enc != std::end(pretty_names) && strcmp(enc->pretty, name) == 0)
-			return enc->real;
-		return name;
-	}
-
-	size_t get_bom_size(Iconv& cd) {
-		// Most (but not all) iconv implementations automatically insert a BOM
-		// at the beginning of text converted to UTF-8, UTF-16 and UTF-32, but
-		// we usually don't want this, as some of the wxString using code
-		// assumes there is no BOM (as the exact encoding is known externally)
-		// As such, when doing conversions we will strip the BOM if it exists,
-		// then manually add it when writing files
-
-		char buff[8];
-		const char* src = "";
-		char *dst = buff;
-		size_t srcLen = 1;
-		size_t dstLen = 8;
-
-		size_t res = cd(&src, &srcLen, &dst, &dstLen);
-		assert(res != iconv_failed);
-		assert(srcLen == 0);
-
-		size_t size = 0;
-		for (src = buff; src < dst; ++src) {
-			if (*src) ++size;
-		}
-		if (size) {
-			// If there is a BOM, it will always be at least as big as the NUL
-			size = std::max(size, (8 - dstLen) / 2);
-		}
-		return size;
-	}
-
-	void eat_bom(Iconv& cd, size_t bomSize, const char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft) {
-		// If this encoding has a forced BOM (i.e. it's UTF-16 or UTF-32 without
-		// a specified byte order), skip over it
-		if (bomSize > 0 && inbytesleft && *inbytesleft) {
-			// libiconv marks the bom as written after writing the first
-			// character after the bom rather than when it writes the bom, so
-			// convert at least one extra character
-			char bom[8];
-			char *dst = bom;
-			size_t dstSize = std::min((size_t)8, bomSize + *outbytesleft);
-			const char *src = *inbuf;
-			size_t srcSize = *inbytesleft;
-			cd(&src, &srcSize, &dst, &dstSize);
-		}
-	}
-
-	// Calculate the size of NUL in the given character set
-	size_t nul_size(const char *encoding) {
-		// We need a character set to convert from with a known encoding of NUL
-		// UTF-8 seems like the obvious choice
-		std::unique_ptr<Converter> cd(get_converter(false, "UTF-8", encoding));
-
-		char dbuff[4];
-		char sbuff[] = "";
-		char* dst = dbuff;
-		const char* src = sbuff;
-		size_t dstLen = sizeof(dbuff);
-		size_t srcLen = 1;
-
-		size_t ret = cd->Convert(&src, &srcLen, &dst, &dstLen);
-		assert(ret != iconv_failed);
-		assert(dst - dbuff > 0);
-
-		return dst - dbuff;
-	}
-
-#ifdef ICONV_POSIX
-	class ConverterImpl final : public Converter {
-		size_t bomSize;
-		Iconv cd;
-	public:
-		// subst is not used here because POSIX doesn't let you disable substitution
-		ConverterImpl(bool, const char* sourceEncoding, const char* destEncoding)
-		{
-			const char *dstEnc = get_real_encoding_name(destEncoding);
-			cd = Iconv("utf-8", dstEnc);
-
-			bomSize = get_bom_size(cd);
-			cd = Iconv(get_real_encoding_name(sourceEncoding), dstEnc);
-		}
-
-		size_t Convert(const char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft) {
-			eat_bom(cd, bomSize, inbuf, inbytesleft, outbuf, outbytesleft);
-
-			size_t res = cd(inbuf, inbytesleft, outbuf, outbytesleft);
-
-			// This loop never does anything useful with a POSIX-compliant iconv
-			// implementation, but those don't seem to actually exist
-			while (res == iconv_failed && errno != E2BIG) {
-				++*inbuf;
-				--*inbytesleft;
-				res = cd(inbuf, inbytesleft, outbuf, outbytesleft);
-			}
-
-			return res;
-		}
-	};
-
+std::string local_encoding() {
+#ifdef _WIN32
+#ifdef _MSC_VER
+	// The CRT locale can override the process code page on just this thread.
+	auto cp = ___lc_codepage_func();
+	if (cp == 0) cp = GetACP();
 #else
+	auto cp = GetACP();
+#endif
+	return cp == CP_UTF8 ? "UTF-8" : "windows-" + std::to_string(cp);
+#else
+	return nl_langinfo(CODESET);
+#endif
+}
 
-	class ConverterImpl final : public iconv_fallbacks, public Converter {
-		size_t bomSize;
-		char invalidRep[8];
-		size_t invalidRepSize;
-		Iconv cd;
-		static void fallback(
-			unsigned int code,
-			void (*callback) (const char *buf, size_t buflen, void* callback_arg),
-			void *callback_arg,
-			void *convPtr)
-		{
-			// At some point in the future, this should probably switch to a real mapping
-			// For now, there's just three cases: BOM to nothing, '\' to itself
-			// (for Shift-JIS, which does not have \) and everything else to '?'
-			if (code == 0xFEFF) return;
-			if (code == 0x5C) callback("\\", 1, callback_arg);
-			else {
-				ConverterImpl *self = static_cast<ConverterImpl *>(convPtr);
-				callback(self->invalidRep, self->invalidRepSize, callback_arg);
-			}
+using Handle = std::unique_ptr<UConverter, decltype(&ucnv_close)>;
+Handle open_converter(std::string name, bool output) {
+	if (name.empty() || name == "char" || name == "CHAR") name = local_encoding();
+	if (name == "wchar_t" || name == "WCHAR_T") {
+		constexpr bool le = std::endian::native == std::endian::little;
+		if constexpr (sizeof(wchar_t) == 2)
+			name = le ? "UTF-16LE" : "UTF-16BE";
+		else
+			name = le ? "UTF-32LE" : "UTF-32BE";
+	}
+	// Writers add their own BOM. Unqualified Unicode output historically uses big endian.
+	if (output && !ucnv_compareNames(name.c_str(), "UTF-16")) name = "UTF-16BE";
+	if (output && !ucnv_compareNames(name.c_str(), "UTF-32")) name = "UTF-32BE";
+	UErrorCode status = U_ZERO_ERROR;
+	Handle handle(ucnv_open(name.c_str(), &status), ucnv_close);
+	if (U_FAILURE(status)) throw UnsupportedConversion("Cannot open encoding " + name + ": " + u_errorName(status));
+	return handle;
+}
+
+void U_CALLCONV substitute(const void*, UConverterFromUnicodeArgs *args, const UChar*, int32_t,
+                          UChar32 cp, UConverterCallbackReason reason, UErrorCode *status) {
+	if (reason != UCNV_UNASSIGNED) return;
+	*status = U_ZERO_ERROR;
+	if (cp == 0xfeff) return;
+	// Encode substitutions through the target converter, including its shift state.
+	const UChar *text = u"?";
+	switch (cp) {
+		case 0x2026: text = u"..."; break;
+		case 0x2013: case 0x2014: text = u"-"; break;
+		case 0x2018: case 0x2019: text = u"'"; break;
+		case 0x201c: case 0x201d: text = u"\""; break;
+	}
+	auto const *end = text + u_strlen(text);
+	ucnv_cbFromUWriteUChars(args, &text, end, 0, status);
+}
+
+// ICU's STOP callback silently discards unmappable default-ignorable characters.
+// Keep the incoming error, including for a BOM in strict mode.
+void U_CALLCONV reject(const void*, UConverterFromUnicodeArgs*, const UChar*, int32_t,
+                       UChar32, UConverterCallbackReason, UErrorCode*) { }
+
+void check(UErrorCode status) {
+	if (U_SUCCESS(status)) return;
+	if (status == U_INVALID_CHAR_FOUND || status == U_ILLEGAL_CHAR_FOUND || status == U_TRUNCATED_CHAR_FOUND ||
+	    status == U_ILLEGAL_ESCAPE_SEQUENCE || status == U_UNSUPPORTED_ESCAPE_SEQUENCE)
+		throw BadInput(u_errorName(status));
+	throw ConversionFailure(u_errorName(status));
+}
+
+size_t byte_length(char const *str, size_t width) {
+	if (width == 1) return std::strlen(str);
+	size_t n = 0;
+	while (std::memcmp(str + n, "\0\0\0", width)) n += width;
+	return n;
+}
+}
+
+struct CharsetConverter::Impl {
+	Handle source;
+	Handle target;
+	bool subst;
+	UChar pivot[512];
+	UChar *read = pivot;
+	UChar *write = pivot;
+	bool pending = false;
+	int trailing_byte = -1;
+
+	Impl(std::string const& from, std::string const& to, bool subst)
+	: source(open_converter(from, false))
+	, target(to == "ISO-6937-2" ? Handle(nullptr, ucnv_close) : open_converter(to, true))
+	, subst(subst) {
+		UErrorCode status = U_ZERO_ERROR;
+		ucnv_setToUCallBack(source.get(), UCNV_TO_U_CALLBACK_STOP, nullptr, nullptr, nullptr, &status);
+		if (target)
+			ucnv_setFromUCallBack(target.get(), subst ? substitute : reject, nullptr, nullptr, nullptr, &status);
+		check(status);
+	}
+
+	UErrorCode encode6937(char const*& in, char const *end, char *&out, char const *limit) {
+		if (!pending) {
+			ucnv_resetToUnicode(source.get());
+			trailing_byte = -1;
 		}
-
-	public:
-		ConverterImpl(bool subst, const char* sourceEncoding, const char* destEncoding)
-		{
-			const char *dstEnc = get_real_encoding_name(destEncoding);
-			cd = Iconv("utf-8", dstEnc);
-
-			bomSize = get_bom_size(cd);
-
-			// Get fallback character
-			const char sbuff[] = "?";
-			const char *src = sbuff;
-			char *dst = invalidRep;
-			size_t dstLen = 4;
-			size_t srcLen = 1;
-
-			size_t res = Convert(&src, &srcLen, &dst, &dstLen);
-			assert(res != iconv_failed);
-			assert(srcLen == 0);
-
-			invalidRepSize = 4 - dstLen;
-
-			cd = Iconv(get_real_encoding_name(sourceEncoding), dstEnc);
-
-			if (subst) {
-				data = this;
-				mb_to_uc_fallback = nullptr;
-				mb_to_wc_fallback = nullptr;
-				uc_to_mb_fallback = fallback;
-				wc_to_mb_fallback = nullptr;
-
-				int transliterate = 1;
-				iconvctl(cd, ICONV_SET_TRANSLITERATE, &transliterate);
-				iconvctl(cd, ICONV_SET_FALLBACKS, static_cast<iconv_fallbacks*>(this));
-			}
+		if (trailing_byte >= 0) {
+			if (out == limit) return U_BUFFER_OVERFLOW_ERROR;
+			*out++ = static_cast<char>(trailing_byte);
+			trailing_byte = -1;
 		}
-
-		size_t Convert(const char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft) override {
-			eat_bom(cd, bomSize, inbuf, inbytesleft, outbuf, outbytesleft);
-			size_t res = cd(inbuf, inbytesleft, outbuf, outbytesleft);
-
-			if (res == iconv_failed && errno == E2BIG && *outbytesleft == 0) {
-				// libiconv checks if there are any bytes left in the output buffer
-				// before checking if the conversion would actually write any
-				// characters to the output buffer, resulting in occasional invalid
-				// E2BIG false positives
-				char buff[8];
-				size_t buffsize = 8;
-				char* out = buff;
-				const char* in = *inbuf;
-				size_t insize = *inbytesleft;
-
-				res = cd(&in, &insize, &out, &buffsize);
-				// If no bytes of the output buffer were used, the original
-				// conversion may have been successful
-				if (buffsize != 8) {
-					errno = E2BIG;
-					res = iconv_failed;
+		while (in < end) {
+			if (out == limit) return U_BUFFER_OVERFLOW_ERROR;
+			UErrorCode status = U_ZERO_ERROR;
+			auto cp = ucnv_getNextUChar(source.get(), &in, end, &status);
+			if (U_FAILURE(status)) return status;
+			int value = Encode6937(cp);
+			if (value == 0 && cp != 0) {
+				if (!subst) return U_INVALID_CHAR_FOUND;
+				value = '?';
+			}
+			if (value > 255) {
+				*out++ = static_cast<char>(value >> 8);
+				if (out == limit) {
+					trailing_byte = value & 0xff;
+					return U_BUFFER_OVERFLOW_ERROR;
 				}
 			}
-
-			return res;
+			*out++ = static_cast<char>(value);
 		}
-	};
-#endif
-
-	Converter *get_converter(bool subst, const char *src, const char *dst) {
-		try {
-			return new ConverterImpl(subst, src, dst);
-		}
-		catch (UnsupportedConversion const&) {
-			if (strcmp(dst, "ISO-6937-2"))
-				throw;
-			return new Converter6937(subst, src);
-		}
+		return U_ZERO_ERROR;
 	}
-} // namespace {
 
-namespace agi { namespace charset {
-std::string GetEncodingName(std::string const& name) {
-	auto const *resolved = get_real_encoding_name(name.c_str());
-	return resolved == name.c_str() ? name : resolved;
-}
-
-Iconv::Iconv() : cd(iconv_invalid) { }
-
-Iconv::Iconv(const char *source, const char *dest)
-: cd(iconv_open(dest, source))
-{
-	if (cd == iconv_invalid)
-		throw UnsupportedConversion(std::string("Cannot convert from ") + source + " to " + dest);
-}
-
-Iconv::~Iconv() {
-	if (cd != iconv_invalid) iconv_close(cd);
-}
-
-size_t Iconv::operator()(const char **inbuf, size_t *inbytesleft, char **outbuf, size_t *outbytesleft) {
-	struct InbufConstCast{
-		const char** p;
-		InbufConstCast(const char** p) : p(p) {}
-		operator const char** () const { return p; }
-		operator char** () const { return const_cast<char**>(p); }
-	} inbuf_const_cast(inbuf);
-	return iconv(cd, inbuf_const_cast, inbytesleft, outbuf, outbytesleft);
-}
-
-IconvWrapper::IconvWrapper(const char* sourceEncoding, const char* destEncoding, bool enableSubst)
-: conv(get_converter(enableSubst, sourceEncoding, destEncoding))
-{
-	// These need to be set only after we verify that the source and dest
-	// charsets are valid
-	toNulLen = nul_size(destEncoding);
-	fromNulLen = nul_size(sourceEncoding);
-}
-
-IconvWrapper::~IconvWrapper() { }
-
-std::string IconvWrapper::Convert(const char *source, size_t len) {
-	std::string dest;
-	Convert(source, len, dest);
-	return dest;
-}
-
-void IconvWrapper::Convert(const char *src, size_t srcLen, std::string &dest) {
-	char buff[512];
-
-	size_t res;
-	do {
-		char *dst = buff;
-		size_t dstLen = sizeof(buff);
-		res = conv->Convert(&src, &srcLen, &dst, &dstLen);
-		if (res == 0) conv->Convert(nullptr, nullptr, &dst, &dstLen);
-
-		dest.append(buff, sizeof(buff) - dstLen);
-	} while (res == iconv_failed && errno == E2BIG);
-
-	if (res == iconv_failed) {
-		switch (errno) {
-			case EILSEQ:
-			case EINVAL:
-				throw BadInput(
-					"One or more characters in the input string were not valid "
-					"characters in the given input encoding");
-			default:
-				throw ConversionFailure("An unknown conversion failure occurred");
-		}
+	bool drain(char const*& in, char const *end, char *&out, char const *limit) {
+		UErrorCode status = U_ZERO_ERROR;
+		if (target)
+			ucnv_convertEx(target.get(), source.get(), &out, limit, &in, end, pivot, &read, &write,
+		               std::end(pivot), !pending, true, &status);
+		else
+			status = encode6937(in, end, out, limit);
+		pending = status == U_BUFFER_OVERFLOW_ERROR;
+		if (!pending) check(status);
+		return !pending;
 	}
-}
 
-size_t IconvWrapper::Convert(const char* source, size_t sourceSize, char *dest, size_t destSize) {
-	if (sourceSize == (size_t)-1)
-		sourceSize = SrcStrLen(source);
-
-	size_t res = conv->Convert(&source, &sourceSize, &dest, &destSize);
-	if (res == 0) res = conv->Convert(nullptr, nullptr, &dest, &destSize);
-
-	if (res == iconv_failed) {
-		switch (errno) {
-			case E2BIG:
-				throw BufferTooSmall(
-					"Destination buffer was not large enough to fit converted "
-					"string.");
-			case EINVAL:
-			case EILSEQ:
-				throw BadInput(
-					"One or more characters in the input string were not valid "
-					"characters in the given input encoding");
-			default:
-				throw ConversionFailure("An unknown conversion failure occurred");
-		}
+	template<typename Sink>
+	void convert(char const *src, size_t len, Sink sink) {
+		pending = false;
+		auto end = src + len;
+		do {
+			char buffer[1024];
+			char *out = buffer;
+			drain(src, end, out, std::end(buffer));
+			sink(buffer, out - buffer);
+		} while (pending);
 	}
-	return res;
+};
+
+CharsetConverter::CharsetConverter(char const *from, char const *to, bool subst)
+: impl(std::make_unique<Impl>(GetEncodingName(from), GetEncodingName(to), subst)) { }
+CharsetConverter::~CharsetConverter() = default;
+
+std::string CharsetConverter::Convert(char const *src, size_t len) {
+	std::string result;
+	Convert(src, len, result);
+	return result;
 }
 
-size_t IconvWrapper::Convert(const char** source, size_t* sourceSize, char** dest, size_t* destSize) {
-	return conv->Convert(source, sourceSize, dest, destSize);
+void CharsetConverter::Convert(char const *src, size_t len, std::string& dest) {
+	impl->convert(src, len, [&](char const *data, size_t n) { dest.append(data, n); });
 }
 
-size_t IconvWrapper::RequiredBufferSize(std::string const& str) {
+size_t CharsetConverter::Convert(char const *src, size_t len, char *dest, size_t capacity) {
+	if (len == std::string::npos) len = SrcStrLen(src);
+	impl->convert(src, len, [&](char const *data, size_t n) {
+		if (n > capacity) throw BufferTooSmall("Destination buffer too small");
+		if (n) std::memcpy(dest, data, n);
+		dest += n;
+		capacity -= n;
+	});
+	return 0;
+}
+
+size_t CharsetConverter::Convert(char const **src, size_t *len, char **dest, size_t *capacity) {
+	if (src == nullptr || *src == nullptr) {
+		impl->pending = false;
+		return 0;
+	}
+	auto end = *src + *len;
+	auto limit = *dest + *capacity;
+	bool done = impl->drain(*src, end, *dest, limit);
+	*len = end - *src;
+	*capacity = limit - *dest;
+	if (done) return 0;
+	errno = E2BIG;
+	return std::string::npos;
+}
+
+size_t CharsetConverter::RequiredBufferSize(std::string const& str) {
 	return RequiredBufferSize(str.data(), str.size());
 }
 
-size_t IconvWrapper::RequiredBufferSize(const char* src, size_t srcLen) {
-	char buff[65536];
-	size_t charsWritten = 0;
-	size_t res;
+size_t CharsetConverter::RequiredBufferSize(char const *src, size_t len) {
+	size_t size = 0;
+	impl->convert(src, len, [&](char const*, size_t n) { size += n; });
+	return size;
+}
 
-	do {
-		char* dst = buff;
-		size_t dstSize = sizeof(buff);
-		res = conv->Convert(&src, &srcLen, &dst, &dstSize);
-		conv->Convert(nullptr, nullptr, &dst, &dstSize);
+size_t CharsetConverter::SourceUnitSize() const {
+	return ucnv_getMinCharSize(impl->source.get());
+}
 
-		charsWritten += dst - buff;
-	} while (res == iconv_failed && errno == E2BIG);
+size_t CharsetConverter::SrcStrLen(char const *str) {
+	return byte_length(str, SourceUnitSize());
+}
+size_t CharsetConverter::DstStrLen(char const *str) {
+	return byte_length(str, impl->target ? ucnv_getMinCharSize(impl->target.get()) : 1);
+}
 
-	if (res == iconv_failed) {
-		switch (errno) {
-			case EINVAL:
-			case EILSEQ:
-				throw BadInput(
-					"One or more characters in the input string were not valid "
-					"characters in the given input encoding");
-			default:
-				throw ConversionFailure("An unknown conversion failure occurred");
-		}
+bool IsConversionSupported(char const *src, char const *dst) {
+	try {
+		CharsetConverter converter(src, dst);
+		return true;
 	}
-	return charsWritten;
+	catch (UnsupportedConversion const&) { return false; }
 }
-
-static size_t mbstrlen(const char* str, size_t nulLen) {
-	const char *ptr;
-	switch (nulLen) {
-		case 1:
-			return strlen(str);
-		case 2:
-			for (ptr = str; *reinterpret_cast<const uint16_t *>(ptr) != 0; ptr += 2) ;
-			return ptr - str;
-		case 4:
-			for (ptr = str; *reinterpret_cast<const uint32_t *>(ptr) != 0; ptr += 4) ;
-			return ptr - str;
-		default:
-			return (size_t)-1;
-	}
-}
-
-size_t IconvWrapper::SrcStrLen(const char* str) {
-	return mbstrlen(str, fromNulLen);
-
-}
-size_t IconvWrapper::DstStrLen(const char* str) {
-	return mbstrlen(str, toNulLen);
-}
-
-bool IsConversionSupported(const char *src, const char *dst) {
-	iconv_t cd = iconv_open(dst, src);
-	bool supported = cd != iconv_invalid;
-	if (supported) iconv_close(cd);
-	return supported;
-}
-
-	}
 }

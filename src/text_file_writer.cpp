@@ -42,12 +42,12 @@ TextFileWriter::TextFileWriter(agi::fs::path const& filename, std::string const&
 : TextFileWriter(filename)
 {
 	auto const name = agi::charset::GetEncodingName(encoding);
-	// An empty argument defaults to UTF-8, but "Local" resolves to iconv's empty locale name.
+	// An empty argument defaults to UTF-8, but "Local" resolves to the current locale.
 	if (encoding.empty() || name == "utf-8" || name == "UTF-8") {
 		validate_utf8 = name != encoding;
 	}
 	else {
-		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", name.c_str(), true);
+		conv = std::make_unique<agi::charset::CharsetConverter>("utf-8", name.c_str(), true);
 		newline = conv->Convert(newline);
 	}
 
@@ -71,7 +71,7 @@ void TextFileWriter::Close() {
 void TextFileWriter::WriteLineToFile(std::string const& line, bool addLineBreak) {
 	// Only the display name historically passed malformed UTF-8 through the platform converter.
 	if (validate_utf8 && !IsValidUtf8(line)) {
-		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", "utf-8", true);
+		conv = std::make_unique<agi::charset::CharsetConverter>("utf-8", "utf-8", true);
 		validate_utf8 = false;
 	}
 	if (conv) {

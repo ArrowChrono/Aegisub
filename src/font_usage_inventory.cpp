@@ -643,7 +643,7 @@ Result Scan(Options const& options) {
 	}
 	if (!options.encoding.empty()) {
 		try {
-			agi::charset::IconvWrapper converter(options.encoding.c_str(), "utf-8");
+			agi::charset::CharsetConverter converter(options.encoding.c_str(), "utf-8");
 		}
 		catch (agi::Exception const& e) {
 			return InvalidOptions(options, e.GetMessage());

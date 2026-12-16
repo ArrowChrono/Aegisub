@@ -239,7 +239,7 @@ void RunExecutableCase(fs::path const& fixtures, fs::path const& artifacts, std:
 	Require(serialized.Succeeded(), "Serialization failed: " + (serialized.diagnostic ? serialized.diagnostic->message : std::string()));
 	WriteFile(artifacts / "serialized.lua", serialized.source);
 	Require(serialized.source.find_first_of("\r\n") == std::string::npos, "Serialized source contains a physical line break");
-	agi::charset::IconvWrapper("UTF-8", "UTF-8", false).Convert(serialized.source.data(), serialized.source.size());
+	agi::charset::CharsetConverter("UTF-8", "UTF-8", false).Convert(serialized.source.data(), serialized.source.size());
 	Require(!Automation4::ValidateLuaSource(serialized.source), "Serialized source failed validation");
 	if (name == "member-access") {
 		CheckMemberAccessFormat(serialized.source, "Serialization");

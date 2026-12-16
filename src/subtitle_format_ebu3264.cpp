@@ -419,7 +419,7 @@ namespace
 		return subs_list;
 	}
 
-	std::string convert_subtitle_line(EbuSubtitle const& sub, agi::charset::IconvWrapper *encoder, bool enable_formatting)
+	std::string convert_subtitle_line(EbuSubtitle const& sub, agi::charset::CharsetConverter *encoder, bool enable_formatting)
 	{
 		std::string fullstring;
 		for (auto const& row : sub.text_rows)
@@ -559,7 +559,7 @@ namespace
 		std::string scriptinfo_translation = copy.GetScriptInfo("Original Translation");
 		std::string scriptinfo_editing = copy.GetScriptInfo("Original Editing");
 
-		agi::charset::IconvWrapper gsi_encoder("UTF-8", "CP850");
+		agi::charset::CharsetConverter gsi_encoder("UTF-8", "CP850");
 
 		BlockGSI gsi;
 		memset(&gsi, 0x20, sizeof(gsi)); // fill with spaces

@@ -21,12 +21,6 @@
 
 #include <filesystem>
 
-#ifdef _MSC_VER
-#define WCHAR_T_ENC "utf-16le"
-#else
-#define WCHAR_T_ENC "utf-32le"
-#endif
-
 template class boost::interprocess::basic_vectorstream<std::string>;
 template class boost::interprocess::basic_vectorstream<std::wstring>;
 template class boost::interprocess::basic_vectorbuf<std::string>;
@@ -55,7 +49,7 @@ void do_write_str(std::basic_ostream<Char>& out, const Char *str, int len) {
 template<typename Src, typename Dst>
 void convert_and_write(std::basic_ostream<Dst>& out, const Src *str, int len, const char *src_enc, const char *dst_enc) {
 	Dst buffer[512];
-	agi::charset::Iconv cd(src_enc, dst_enc);
+	agi::charset::CharsetConverter cd(src_enc, dst_enc, false);
 	size_t in_len = len * sizeof(Src);
 	const char *in = reinterpret_cast<const char *>(str);
 
@@ -63,19 +57,18 @@ void convert_and_write(std::basic_ostream<Dst>& out, const Src *str, int len, co
 	do {
 		char *out_buf = reinterpret_cast<char *>(buffer);
 		size_t out_len = sizeof(buffer);
-		res = cd(&in, &in_len, &out_buf, &out_len);
-		if (res == 0) cd(nullptr, nullptr, &out_buf, &out_len);
+		res = cd.Convert(&in, &in_len, &out_buf, &out_len);
 
 		out.write(buffer, (sizeof(buffer) - out_len) / sizeof(Dst));
-	} while (res == (size_t)-1 && errno == E2BIG);
+	} while (res == std::string::npos);
 }
 
 void do_write_str(std::ostream& out, const wchar_t *str, int len) {
-	convert_and_write(out, str, len, WCHAR_T_ENC, "utf-8");
+	convert_and_write(out, str, len, "wchar_t", "utf-8");
 }
 
 void do_write_str(std::wostream& out, const char *str, int len) {
-	convert_and_write(out, str, len, "utf-8", WCHAR_T_ENC);
+	convert_and_write(out, str, len, "utf-8", "wchar_t");
 }
 
 template<typename Char>

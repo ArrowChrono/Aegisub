@@ -25,7 +25,7 @@
 #include <libaegisub/io.h>
 
 namespace agi {
-	namespace charset { class IconvWrapper; }
+	namespace charset { class CharsetConverter; }
 }
 
 class TextFileWriter {
@@ -35,7 +35,7 @@ class TextFileWriter {
 	std::string newline = "\n";
 #endif
 	bool validate_utf8 = false;
-	std::unique_ptr<agi::charset::IconvWrapper> conv;
+	std::unique_ptr<agi::charset::CharsetConverter> conv;
 	agi::io::Save file;
 
 	explicit TextFileWriter(agi::fs::path const& filename);

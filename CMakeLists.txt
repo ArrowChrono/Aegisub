@@ -450,7 +450,6 @@ else()
     endif()
 endif()
 find_package(ZLIB REQUIRED)
-find_package(Iconv REQUIRED)
 find_package(pugixml CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 option(AEGISUB_PREFER_STATIC_DEPS "Prefer available static dependency targets" OFF)
@@ -616,7 +615,7 @@ function(aegisub_enable_highway target_name)
     target_link_libraries(${target_name} PRIVATE hwy::hwy)
 endfunction()
 
-# libaegisub's own codec deps (Boost/regex/ICU/Iconv) -- linked here, after the
+# libaegisub's own codec deps (Boost/regex/ICU) -- linked here, after the
 # shared find_package calls above, so the imported targets exist.
 target_link_libraries(libaegisub PRIVATE ${AEGISUB_ICU_UC} ${AEGISUB_ICU_IN})
 target_link_libraries(libaegisub PUBLIC "Boost::headers" "Boost::container")
@@ -624,7 +623,6 @@ target_link_libraries(libaegisub PRIVATE ${AEGISUB_REGEX_TARGET})
 if(NOT AEGISUB_SYSTEM_ICU AND NOT TARGET Boost::regex_icu)
     target_link_libraries(libaegisub PRIVATE "ICU::uc" "ICU::dt" "ICU::in")
 endif()
-target_link_libraries(libaegisub PRIVATE "Iconv::Iconv")
 
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.cpp" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.h"
@@ -1594,7 +1592,7 @@ else()
     target_link_libraries(Aegisub PRIVATE "Fontconfig::Fontconfig")
 endif()
 
-# Boost / regex / ICU / Highway / Iconv / ZLIB are pulled in transitively via
+# Boost / regex / ICU / Highway / ZLIB are pulled in transitively via
 # aegisub_core and libaegisub. libass is NOT linked: the core only needs
 # compile-time headers (BUILD_INTERFACE) and loads ass.dll / libass at runtime.
 # The GUI also uses ICU directly.

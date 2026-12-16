@@ -23,7 +23,7 @@ set(_share "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
 install_portable_notice("${_share}/boost-regex/copyright" BSL-1.0)
 install_portable_notice("${_share}/ebml/copyright" LGPL-2.1)
 install_portable_notice("${_share}/highway/copyright" Apache-2.0)
-foreach(_port IN ITEMS cli11 expat icu libiconv libjpeg-turbo liblzma libpng libwebp
+foreach(_port IN ITEMS cli11 expat icu libjpeg-turbo liblzma libpng libwebp
         miniaudio nanosvg pffft pugixml skia tiff uchardet wxwidgets zlib)
     install_portable_notice("${_share}/${_port}/copyright" "${_port}")
 endforeach()

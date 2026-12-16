@@ -18,8 +18,8 @@
 
 #include "charset_6937.h"
 
-#include <cerrno>
-#include <iconv.h>
+#include <algorithm>
+#include <iterator>
 
 namespace {
 
@@ -109,21 +109,6 @@ struct extended_range {
 	const int value;
 };
 
-#ifdef _MSC_VER
-// Needed for msvc's debug assertions
-bool operator<(extended_range const& lft, extended_range const& rgt) {
-	return lft.codepoint < rgt.codepoint;
-}
-
-bool operator<(int lft, extended_range const& rgt) {
-	return lft < rgt.codepoint;
-}
-#endif
-
-bool operator<(extended_range const& lft, int rgt) {
-	return lft.codepoint < rgt;
-}
-
 // ISO-6937-2 values for codepoints that don't come in a nice contiguous block
 const extended_range iso6937_extended_codepoints[] = {
 	{ 0x02C7, 0xCF20 },
@@ -150,95 +135,14 @@ const extended_range iso6937_extended_codepoints[] = {
 	{ 0x266A, 0xD5 }
 };
 
-#define countof(array) (sizeof(array) / sizeof((array)[0]))
+} // namespace
 
-/// Get the ISO-6937-2 value for the given unicode codepoint or 0 if it cannot be mapped
-int get_iso6937(int codepoint) {
-	if (static_cast<size_t>(codepoint) < countof(iso6937_codepoints))
+int agi::charset::Encode6937(int codepoint) {
+	if (static_cast<size_t>(codepoint) < std::size(iso6937_codepoints))
 		return iso6937_codepoints[codepoint];
 
-	auto ext = std::lower_bound(std::begin(iso6937_extended_codepoints), std::end(iso6937_extended_codepoints), codepoint);
+	auto const *ext = std::ranges::lower_bound(iso6937_extended_codepoints, codepoint, {}, &extended_range::codepoint);
 	if (ext == std::end(iso6937_extended_codepoints) || ext->codepoint != codepoint)
 		return 0;
 	return ext->value;
 }
-
-} // namespace {
-
-namespace agi { namespace charset {
-
-#ifdef _LIBICONV_VERSION
-#define INTERNAL_CHARSET "UCS-4-INTERNAL"
-#else
-#define INTERNAL_CHARSET "WCHAR_T"
-#endif
-
-Converter6937::Converter6937(bool subst, const char *src)
-: to_ucs4(new IconvWrapper(src, INTERNAL_CHARSET))
-, subst(subst)
-{
-}
-
-size_t Converter6937::Convert(const char **inbuf, size_t *inbytesleft, char **outbuf, size_t *outbytesleft) {
-	// No state to reset
-	if (!inbuf || !inbytesleft)
-		return 0;
-
-	size_t bytes_written = 0;
-
-	while (*inbytesleft > 0) {
-		int in_val = 0;
-
-		// Copy inbuf/inbytesleft so that we don't update them if the
-		// conversion fails (due to not enough space or a bad sequence)
-		const char *inbuftmp = *inbuf;
-		size_t inbyteslefttmp = *inbytesleft;
-
-		char *val_buf = reinterpret_cast<char *>(&in_val);
-		size_t val_buf_size = sizeof(in_val);
-
-		// Get the next unicode character from the input
-		size_t ret = to_ucs4->Convert(&inbuftmp, &inbyteslefttmp, &val_buf, &val_buf_size);
-		if (ret == (size_t)-1 && errno != E2BIG)
-			return ret;
-
-		// And convert that to ISO-6937-2
-		int val = get_iso6937(in_val);
-		if (!val && in_val) {
-			if (subst) {
-				val = '?';
-			}
-			else {
-				errno = EILSEQ;
-				return (size_t)-1;
-			}
-		}
-
-		if (*outbytesleft < 1 || (val > 255 && *outbytesleft < 2)) {
-			errno = E2BIG;
-			return (size_t)-1;
-		}
-
-#define WRITE_BYTE(b) \
-		do { \
-			*(*outbuf)++ = (b); \
-			--*outbytesleft; \
-			++bytes_written; \
-		} while(0)
-
-		if (val <= 255)
-			WRITE_BYTE(val);
-		else {
-			WRITE_BYTE((val >> 8) & 0xFF);
-			WRITE_BYTE(val & 0xFF);
-		}
-
-		// Update the input pointers now that the conversion has succeeded
-		*inbuf = inbuftmp;
-		*inbytesleft = inbyteslefttmp;
-	}
-
-	return bytes_written;
-}
-
-} } // namespace agi::charset

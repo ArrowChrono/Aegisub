@@ -26,11 +26,11 @@
 
 namespace agi {
 
-namespace charset { class IconvWrapper; }
+namespace charset { class CharsetConverter; }
 
 class line_iterator_base {
 	std::istream *stream = nullptr; ///< Stream to iterate over
-	std::shared_ptr<agi::charset::IconvWrapper> conv;
+	std::shared_ptr<agi::charset::CharsetConverter> conv;
 	int cr = '\r'; ///< CR character in the source encoding
 	int lf = '\n'; ///< LF character in the source encoding
 	size_t width = 1;  ///< width of LF character in the source encoding

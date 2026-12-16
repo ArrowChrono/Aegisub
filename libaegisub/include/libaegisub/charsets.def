@@ -13,8 +13,6 @@ ADD("Arabic (IBM-864)",                  "ibm864")
 ADD("Arabic (ISO-8859-6)",               "iso-8859-6")
 ADD("Arabic (Windows-1256)",             "windows-1256")
 
-ADD("Armenian (ARMSCII-8)",              "armscii-8")
-
 ADD("Baltic (ISO-8859-13)",              "iso-8859-13")
 ADD("Baltic (ISO-8859-4)",               "iso-8859-4")
 ADD("Baltic (Windows-1257)",             "windows-1257")
@@ -57,8 +55,6 @@ ADD("Korean (ISO-2022-KR)",              "iso-2022-kr")
 
 ADD("Nordic (ISO-8859-10)",              "iso-8859-10")
 
-ADD("Romanian (ISO-8859-16)",            "iso-8859-16")
-
 ADD("South European (ISO-8859-3)",       "iso-8859-3")
 
 ADD("Thai (ISO-8859-11)",                "iso-8859-11")
@@ -69,7 +65,6 @@ ADD("Turkish (IBM-857)",                 "ibm857")
 ADD("Turkish (ISO-8859-9)",              "iso-8859-9")
 ADD("Turkish (Windows-1254)",            "windows-1254")
 
-ADD("Vietnamese (VISCII)",               "viscii")
 ADD("Vietnamese (Windows-1258)",         "windows-1258")
 
 ADD("Western (IBM-850)",                 "ibm850")

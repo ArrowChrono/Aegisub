@@ -16,30 +16,9 @@
 /// @brief A charset converter for ISO-6937-2
 /// @ingroup libaegisub
 
-#include <libaegisub/charset_conv.h>
-#include <memory>
+#pragma once
 
-namespace agi { namespace charset {
-
-/// @brief A charset converter for ISO-6937-2
-///
-/// While glibc iconv supports ISO-6937-2, GNU libiconv does not due to that
-/// it's not used by anything but old subtitle formats
-class Converter6937 final : public Converter {
-	/// Converter to UCS-4 so that we only have to deal with unicode codepoints
-	std::unique_ptr<IconvWrapper> to_ucs4;
-
-	/// Should unsupported characters be replaced with '?'
-	const bool subst;
-
-public:
-	/// Constructor
-	/// @param subst Enable substitution for unsupported characters
-	/// @param src Source encoding
-	Converter6937(bool subst, const char *src);
-
-	/// Convert a string. Interface is the same as iconv.
-	size_t Convert(const char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft);
-};
-
-} }
+namespace agi::charset {
+/// Packed ISO-6937-2 bytes, or zero for an unmappable nonzero scalar.
+int Encode6937(int codepoint);
+}

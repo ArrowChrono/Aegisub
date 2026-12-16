@@ -27,7 +27,7 @@
 #include <memory>
 #include <string>
 
-namespace agi { namespace charset { class IconvWrapper; } }
+namespace agi { namespace charset { class CharsetConverter; } }
 
 #pragma pack(push, 1)
 /// A binary timecode representation, packed
@@ -105,7 +105,7 @@ public:
 	agi::vfr::Framerate GetFramerate() const;
 
 	/// Get a charset encoder for the current text encoding
-	std::unique_ptr<agi::charset::IconvWrapper> GetTextEncoder() const;
+	std::unique_ptr<agi::charset::CharsetConverter> GetTextEncoder() const;
 
 	/// Load saved export settings from options
 	/// @param prefix Option name prefix

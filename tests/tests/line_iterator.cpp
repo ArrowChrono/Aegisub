@@ -49,9 +49,16 @@ void expect_eq(const char *str, Values... values) {
 	std::string utf8(str);
 	test<T>(utf8, "utf-8", values...);
 
-	agi::charset::IconvWrapper conv("utf-8", "utf-16");
+	agi::charset::CharsetConverter conv("utf-8", "utf-16");
 	auto utf16 = conv.Convert(utf8);
 	test<T>(utf16, "utf-16", values...);
+}
+
+TEST(lagi_line, StatefulEncodingPrefixesAreNotPartOfTheNewline) {
+	for (auto name : {"iso-2022-kr", "hz-gb-2312"}) {
+		SCOPED_TRACE(name);
+		test<std::string>("one\r\ntwo", name, "one", "two");
+	}
 }
 
 TEST(lagi_line, int) {

@@ -24,11 +24,15 @@ line_iterator_base::line_iterator_base(std::istream &stream, std::string encodin
 	std::string encoding_lower{ encoding };
 	agi::util::strings::to_lower_inplace(encoding_lower);
 	if (encoding_lower != "utf-8") {
-		agi::charset::IconvWrapper c("utf-8", encoding.c_str());
-		c.Convert("\r", 1, reinterpret_cast<char *>(&cr), sizeof(int));
-		c.Convert("\n", 1, reinterpret_cast<char *>(&lf), sizeof(int));
-		width = c.RequiredBufferSize("\n");
-		conv = std::make_shared<agi::charset::IconvWrapper>(encoding.c_str(), "utf-8");
+		conv = std::make_shared<agi::charset::CharsetConverter>(encoding.c_str(), "utf-8");
+		// Stateful encodings may prefix an encoded newline with a shift sequence.
+		width = conv->SourceUnitSize();
+		if (width > 1) {
+			agi::charset::CharsetConverter c("utf-8", encoding.c_str());
+			cr = lf = 0;
+			c.Convert("\r", 1, reinterpret_cast<char *>(&cr), sizeof(cr));
+			c.Convert("\n", 1, reinterpret_cast<char *>(&lf), sizeof(lf));
+		}
 	}
 }
 

@@ -17,7 +17,6 @@ Matroska copyright (c) 2002-2022, Matroska (non-profit organisation)
 EBML copyright (C) 2002-2010 Steve Lhomme
 UTF8-CPP copyright 2006 Nemanja Trifunovic
 See the corresponding sources for individual copyright notices.
-The GNU libiconv and libcharset libraries are covered by libiconv.txt.
 Users may modify these LGPL libraries and reverse engineer the application
 for debugging such modifications.
 

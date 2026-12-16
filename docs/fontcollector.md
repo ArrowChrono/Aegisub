@@ -40,7 +40,9 @@ implementation. The main build supplies CLI11 and links the command into
 When `--encoding` is omitted, BOMs and strictly valid UTF-8 are handled
 deterministically before consulting the main build's charset detector for
 legacy byte encodings. Use `--encoding` when an ambiguous legacy file needs a
-specific interpretation.
+specific interpretation. Legacy names and mappings follow ICU. For example,
+Shift_JIS byte `0x5C` decodes to a backslash. Convert ARMSCII-8, ISO-8859-16
+and VISCII files to UTF-8 before scanning them.
 
 ## CLI
 

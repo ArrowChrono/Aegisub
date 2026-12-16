@@ -303,7 +303,7 @@ if(GTEST_FOUND)
         tests/tests/hotkey.cpp
         tests/tests/hotkey_migration.cpp
         tests/tests/host_boundary_policy.cpp
-        tests/tests/iconv.cpp
+        tests/tests/charset_converter.cpp
         tests/tests/ifind.cpp
         tests/tests/io.cpp
         tests/tests/karaoke_matcher.cpp
@@ -707,7 +707,7 @@ if(GTEST_FOUND)
             "gtest-run reuses ${_aegisub_test_production_source_count} Aegisub production objects")
     endif()
     target_link_libraries(gtest-run PRIVATE ass::headers)
-    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" ${wxWidgets_LIBRARIES})
+    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" pugixml::pugixml "ZLIB::ZLIB" ${wxWidgets_LIBRARIES})
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor" "${PROJECT_SOURCE_DIR}/vendor/lsmasnative")
     aegisub_enable_highway(gtest-run)

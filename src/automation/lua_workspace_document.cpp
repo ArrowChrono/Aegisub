@@ -37,7 +37,7 @@ std::optional<std::string> ValidateText(std::string_view source) {
 	if (source.find('\0') != std::string_view::npos || source.starts_with("\x1b"))
 		return "Lua Workspace accepts text source, not binary data";
 	try {
-		agi::charset::IconvWrapper converter("UTF-8", "UTF-8", false);
+		agi::charset::CharsetConverter converter("UTF-8", "UTF-8", false);
 		converter.Convert(source.data(), source.size());
 	}
 	catch (agi::Exception const&) {

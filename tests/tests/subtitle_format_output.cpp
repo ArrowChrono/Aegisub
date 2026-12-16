@@ -18,7 +18,6 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
-#include <iconv.h>
 
 namespace {
 class SubtitleOutput : public testing::Test {
@@ -242,7 +241,6 @@ TEST_F(SubtitleOutput, SrtUtf8NamesPreserveExactBytes) {
 	}
 }
 
-#if defined(_LIBICONV_VERSION) && _LIBICONV_VERSION >= 0x010A && !defined(LIBICONV_PLUG)
 #ifdef _MSC_VER
 TEST_F(SubtitleOutput, SrtLocalUsesTheLocaleCodePage) {
 	// A UTF-8 system locale would hide a mistaken fallback to the default encoding.
@@ -262,7 +260,7 @@ TEST_F(SubtitleOutput, SrtLocalUsesTheLocaleCodePage) {
 }
 #endif
 
-TEST_F(SubtitleOutput, SrtLibiconvSubstitutesUnrepresentableCharacters) {
+TEST_F(SubtitleOutput, SrtSubstitutesUnrepresentableCharacters) {
 	auto path = dir / "out.srt";
 	auto const *writer = SubtitleFormat::GetWriter(path);
 	auto& line = Add(0, 1000, "\xe4\xb8\xad\xe6\x96\x87");
@@ -274,7 +272,7 @@ TEST_F(SubtitleOutput, SrtLibiconvSubstitutesUnrepresentableCharacters) {
 	EXPECT_EQ(SrtCueBytes("A\\B?"), Read(path));
 }
 
-TEST_F(SubtitleOutput, SrtLibiconvRejectsMalformedUtf8BeforePublishing) {
+TEST_F(SubtitleOutput, SrtRejectsMalformedUtf8BeforePublishing) {
 	auto path = dir / "out.srt";
 	auto const *writer = SubtitleFormat::GetWriter(path);
 	auto& line = Add(0, 1000, "");
@@ -287,7 +285,6 @@ TEST_F(SubtitleOutput, SrtLibiconvRejectsMalformedUtf8BeforePublishing) {
 		EXPECT_EQ("\xef\xbb\xbf" + SrtCueBytes(text), Read(path));
 	}
 }
-#endif
 
 TEST_F(SubtitleOutput, SrtPreservesMillisecondGapsAndOverlaps) {
 	Add(1004, 2000, "A");

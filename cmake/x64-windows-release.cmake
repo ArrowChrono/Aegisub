@@ -5,7 +5,6 @@ set(VCPKG_LIBRARY_LINKAGE static)
 
 if(PORT STREQUAL "fftw3"
    OR PORT STREQUAL "icu"
-   OR PORT STREQUAL "iconv"
    OR PORT STREQUAL "matroska"
    OR PORT STREQUAL "skia"
    OR PORT STREQUAL "uchardet"
