@@ -2,24 +2,20 @@
 
 #include "ass_dialogue.h"
 #include "compat.h"
-#include "gl_text.h"
 #include "include/aegisub/context.h"
 #include "options.h"
 #include "selection_controller.h"
 #include "video_display.h"
-#include "video_overlay_draw_context_legacy_gl.h"
 #include "visual_tool_shear_policy.h"
 
 #include <libaegisub/scope_exit.h>
 
 VisualToolShear::VisualToolShear(VideoDisplay *parent, agi::Context *context)
-	: VisualTool<VisualDraggableFeature>(parent, context), text(parent->CreateTextRenderer()) {
+	: VisualTool<VisualDraggableFeature>(parent, context) {
 	connections.emplace_back(context->GetCore().selectionController->AddSelectionListener(
 		&VisualToolShear::OnSelectionChanged, this));
 	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [this](agi::OptionValue const&) { this->parent->Render(); }));
 }
-
-VisualToolShear::~VisualToolShear() = default;
 
 void VisualToolShear::RetireDerivedSubtitleRowBorrows() noexcept {
 	VisualTool<VisualDraggableFeature>::RetireDerivedSubtitleRowBorrows();
@@ -133,9 +129,8 @@ bool VisualToolShear::Reset(VisualShearAxis axis) {
 	return true;
 }
 
-void VisualToolShear::Draw() {
+void VisualToolShear::DrawOverlay(VideoOverlayDrawContext& target) {
 	if (!active_line) return;
-	LegacyVideoOverlayDrawContext context(gl, *text);
 	aegisub::visual_shear::OverlayState state;
 	state.coefficients = shear;
 	state.video_position = video_pos;
@@ -155,5 +150,5 @@ void VisualToolShear::Draw() {
 		}
 		state.hint = from_wx(_("Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0"));
 	}
-	aegisub::visual_shear::DrawOverlay(context, state);
+	aegisub::visual_shear::DrawOverlay(target, state);
 }

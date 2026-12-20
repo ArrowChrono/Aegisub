@@ -47,12 +47,21 @@ void ResolveSymbols(agi::native::Library& library, Api& api) {
 	ResolveSymbol(library, api.log_destroy, "pl_log_destroy");
 	ResolveSymbol(library, api.version, "pl_version");
 	ResolveSymbol(library, api.fix_ver, "pl_fix_ver");
-	ResolveSymbol(library, api.opengl_create, "pl_opengl_create");
-	ResolveSymbol(library, api.opengl_destroy, "pl_opengl_destroy");
+	TryResolveSymbol(library, api.opengl_create, "pl_opengl_create");
+	TryResolveSymbol(library, api.opengl_destroy, "pl_opengl_destroy");
 	ResolveSymbol(library, api.renderer_create, "pl_renderer_create");
 	ResolveSymbol(library, api.renderer_destroy, "pl_renderer_destroy");
 	ResolveSymbol(library, api.renderer_flush_cache, "pl_renderer_flush_cache");
-	ResolveSymbol(library, api.opengl_wrap, "pl_opengl_wrap");
+	TryResolveSymbol(library, api.opengl_wrap, "pl_opengl_wrap");
+#ifdef _WIN32
+	TryResolveSymbol(library, api.d3d11_create, "pl_d3d11_create");
+	TryResolveSymbol(library, api.d3d11_destroy, "pl_d3d11_destroy");
+	TryResolveSymbol(library, api.d3d11_wrap, "pl_d3d11_wrap");
+	if (!api.HasOpenGL() && !api.HasD3D11())
+		throw agi::EnvironmentError("libplacebo provides neither D3D11 nor OpenGL.");
+#else
+	if (!api.HasOpenGL()) throw agi::EnvironmentError("libplacebo does not provide OpenGL.");
+#endif
 	ResolveSymbol(library, api.plane_data_from_mask, "pl_plane_data_from_mask");
 	ResolveSymbol(library, api.plane_data_align, "pl_plane_data_align");
 	ResolveSymbol(library, api.upload_plane, "pl_upload_plane");

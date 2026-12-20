@@ -28,5 +28,6 @@ struct VideoRendererCreateResult {
 	std::string fallback_reason;
 };
 
+bool ConfiguredVideoRendererUsesNativeWindow();
 VideoRendererCreateResult CreateConfiguredVideoRenderer();
 VideoRendererCreateResult CreateVideoRendererForOption(std::string_view option_value);

@@ -28,7 +28,6 @@
 #include "options.h"
 #include "selection_controller.h"
 #include "video_overlay_draw_context.h"
-#include "video_overlay_draw_context_opengl.h"
 #include "video_overlay_helpers.h"
 #include "visual_ass_edit.h"
 #include "visual_tool_render_snapshot.h"
@@ -41,11 +40,6 @@
 
 namespace {
 using RotateXYState = aegisub::visual_transform::RotateXYOverlayState;
-
-void DrawRotateXYGeometry(OpenGLWrapper& gl, RotateXYState const& state, VideoOverlayPreparedPerspectiveBatches const& prepared) {
-	OpenGLVideoOverlayDrawContext context(gl);
-	aegisub::visual_transform::DrawRotateXYOverlay(context, state, prepared);
-}
 
 class RotateXYRenderSnapshot final : public VisualToolRenderSnapshot {
 	RotateXYState state;
@@ -83,25 +77,6 @@ VisualToolRotateXY::VisualToolRotateXY(VideoDisplay *parent, agi::Context *conte
 	org = new Feature;
 	org->type = DRAG_BIG_TRIANGLE;
 	features.push_back(*org);
-}
-
-void VisualToolRotateXY::Draw() {
-	if (!active_line) return;
-
-	DrawAllFeatures();
-	RotateXYState const state{
-		.origin = org->pos,
-		.angle_x = angle_x,
-		.angle_y = angle_y,
-		.angle_z = angle_z,
-		.fax = fax,
-		.fay = fay,
-		.perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-		.primary_colour = line_color_primary_opt->GetColor(),
-		.secondary_colour = line_color_secondary_opt->GetColor(),
-		.feature_fill_colour = {},
-	};
-	DrawRotateXYGeometry(gl, state, *overlay_geometry.Get(state.secondary_colour));
 }
 
 std::shared_ptr<const VisualToolRenderSnapshot> VisualToolRotateXY::CaptureRenderSnapshot(

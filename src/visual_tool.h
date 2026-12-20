@@ -20,7 +20,6 @@
 
 #pragma once
 
-#include "gl_wrap.h"
 #include "deadline_pacing_policy.h"
 #include "vector2d.h"
 #include "options.h"
@@ -143,8 +142,6 @@ virtual void OnMouseCaptureLost(wxMouseCaptureLostEvent&);
 
 void OnCommitIdResetTimer(wxTimerEvent&);
 
-OpenGLWrapper gl;
-
 	/// Called when the user double-clicks
 virtual void OnDoubleClick() {}
 
@@ -263,11 +260,9 @@ public:
 	bool HasActiveLine() const { return subtitle_rows_ready && active_line != nullptr; }
 	bool SubtitleRowsReady() const noexcept { return subtitle_rows_ready; }
 	void RetireSubtitleRowBorrows() noexcept;
-	virtual void Draw()=0;
 	virtual std::shared_ptr<const VisualToolRenderSnapshot> CaptureRenderSnapshot(
 		std::shared_ptr<const VisualToolRenderContext> const&) const { return {}; }
-	virtual bool SupportsOverlayContext() const { return false; }
-	virtual void DrawOverlay(VideoOverlayDrawContext &) { }
+	virtual void DrawOverlay(VideoOverlayDrawContext& target) = 0;
 	virtual void SetCanvasSize(int w, int h);
 	virtual void SetDisplayArea(int x, int y, int w, int h);
 	virtual void SetToolbar(wxToolBar *) { }
@@ -323,7 +318,6 @@ void RetireDerivedSubtitleRowBorrows() noexcept override {
 	feature_list features;
 
 	/// Draw all of the features in the list
-	void DrawAllFeatures();
 	void DrawAllFeatures(VideoOverlayDrawContext &context);
 
 	/// @brief Remove a feature from the selection

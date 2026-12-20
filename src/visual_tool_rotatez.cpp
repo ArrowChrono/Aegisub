@@ -28,7 +28,6 @@
 #include "options.h"
 #include "selection_controller.h"
 #include "video_overlay_draw_context.h"
-#include "video_overlay_draw_context_opengl.h"
 #include "video_overlay_helpers.h"
 #include "visual_ass_edit.h"
 #include "visual_tool_render_snapshot.h"
@@ -42,15 +41,10 @@
 namespace {
 using RotateZState = aegisub::visual_transform::RotateZOverlayState;
 
-void DrawRotateZGeometry(OpenGLWrapper& gl, RotateZState const& state) {
-	OpenGLVideoOverlayDrawContext context(gl);
-	aegisub::visual_transform::DrawRotateZOverlay(context, state);
-}
-
-void DrawRotateZMouseGuide(OpenGLWrapper& gl, Vector2D origin, Vector2D mouse_pos, agi::Color const& line_colour) {
+void DrawRotateZMouseGuide(VideoOverlayDrawContext& target, Vector2D origin, Vector2D mouse_pos, agi::Color const& line_colour) {
 	if (mouse_pos && (mouse_pos - origin).SquareLen() > 100) {
-		gl.SetLineColour(line_colour);
-		gl.DrawLine(origin, mouse_pos);
+		target.SetLineColour(line_colour);
+		target.DrawLine(origin, mouse_pos);
 	}
 }
 
@@ -80,9 +74,8 @@ public:
 		aegisub::visual_transform::DrawRotateZOverlay(context, state);
 	}
 
-	void DrawLiveFeedback(Vector2D const& mouse_pos) const override {
-		OpenGLWrapper gl;
-		DrawRotateZMouseGuide(gl, state.origin, mouse_pos, state.secondary_colour);
+	void DrawLiveFeedback(VideoOverlayDrawContext& target, Vector2D const& mouse_pos) const override {
+		DrawRotateZMouseGuide(target, state.origin, mouse_pos, state.secondary_colour);
 	}
 
 	[[nodiscard]] bool HasMouseDrivenFeedback() const override { return true; }
@@ -95,27 +88,6 @@ VisualToolRotateZ::VisualToolRotateZ(VideoDisplay *parent, agi::Context *context
 {
 	features.push_back(*org);
 	org->type = DRAG_BIG_TRIANGLE;
-}
-
-void VisualToolRotateZ::Draw() {
-	if (!active_line) return;
-
-	DrawAllFeatures();
-	RotateZState const state{
-		.origin = org->pos,
-		.pos = pos,
-		.scale = scale,
-		.rotation_x = rotation_x,
-		.rotation_y = rotation_y,
-		.angle = angle,
-		.perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-		.primary_colour = line_color_primary_opt->GetColor(),
-		.secondary_colour = line_color_secondary_opt->GetColor(),
-		.highlight_colour = highlight_color_primary_opt->GetColor(),
-		.feature_fill_colour = {},
-	};
-	DrawRotateZGeometry(gl, state);
-	DrawRotateZMouseGuide(gl, state.origin, mouse_pos, state.secondary_colour);
 }
 
 std::shared_ptr<const VisualToolRenderSnapshot> VisualToolRotateZ::CaptureRenderSnapshot(
@@ -161,11 +133,7 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 															   .secondary_colour = line_color_secondary_opt->GetColor(),
 															   .highlight_colour = highlight_color_primary_opt->GetColor(),
 														   });
-	if (mouse_pos && (mouse_pos - org->pos).SquareLen() > 100) {
-		context.SetLineColour(from_wx(to_wx(line_color_secondary_opt->GetColor())), 1.0f, 1);
-		context.SetFillColour(from_wx(to_wx(line_color_secondary_opt->GetColor())), 0.0f);
-		context.DrawLine(org->pos, mouse_pos);
-	}
+	DrawRotateZMouseGuide(context, org->pos, mouse_pos, line_color_secondary_opt->GetColor());
 }
 
 bool VisualToolRotateZ::InitializeHold() {

@@ -19,14 +19,35 @@
 
 #ifdef WITH_LIBPLACEBO
 #include "video_renderer_placebo_gl.h"
+#if defined(_WIN32)
+#include "video_renderer_placebo_d3d11.h"
+#endif
 #endif
 
 #include <libaegisub/exception.h>
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
+#include <cstdlib>
+
 namespace {
-constexpr char const *kPlaceboLogTag = "video/out/placebo";
+VideoRendererBackendDecision SelectBackend(std::string_view option) {
+#ifdef WITH_LIBPLACEBO
+	constexpr bool available = true;
+#else
+	constexpr bool available = false;
+#endif
+#ifdef _WIN32
+	auto const *override_backend = std::getenv("AEGISUB_LIBPLACEBO_BACKEND");
+	return ResolveVideoRendererBackend(option, available, true, override_backend ? override_backend : "");
+#else
+	return ResolveVideoRendererBackend(option, available, false);
+#endif
+}
+}
+
+bool ConfiguredVideoRendererUsesNativeWindow() {
+	return SelectBackend(OPT_GET("Video/Renderer/Backend")->GetString()).actual == VideoRendererBackend::PlaceboD3D11;
 }
 
 VideoRendererCreateResult CreateConfiguredVideoRenderer() {
@@ -34,30 +55,31 @@ VideoRendererCreateResult CreateConfiguredVideoRenderer() {
 }
 
 VideoRendererCreateResult CreateVideoRendererForOption(std::string_view option_value) {
+	auto const decision = SelectBackend(option_value);
 	VideoRendererCreateResult result;
-	result.requested = ParseVideoRendererBackend(option_value);
-	result.actual = VideoRendererBackend::OpenGL;
-
-	if (result.requested == VideoRendererBackend::PlaceboOpenGL) {
-#ifdef WITH_LIBPLACEBO
-		try {
-			result.renderer = agi::make_unique<PlaceboRendererGL>();
-			result.actual = VideoRendererBackend::PlaceboOpenGL;
-			return result;
-		}
-		catch (agi::Exception const& err) {
-			result.fell_back = true;
-			result.fallback_reason = err.GetMessage();
-			LOG_W(kPlaceboLogTag) << "Failed to activate runtime-loaded libplacebo backend; falling back to OpenGLVideoRenderer: "
-				<< result.fallback_reason;
-		}
-#else
-		result.fell_back = true;
+	result.requested = decision.requested;
+	result.actual = decision.actual;
+	result.fell_back = decision.fell_back;
+	if (decision.fell_back)
 		result.fallback_reason = "libplacebo support was not compiled into this build.";
-		LOG_W(kPlaceboLogTag) << "libplacebo backend was requested, but support is not compiled in; falling back to OpenGLVideoRenderer.";
+#ifdef WITH_LIBPLACEBO
+	try {
+#ifdef _WIN32
+		if (decision.actual == VideoRendererBackend::PlaceboD3D11)
+			result.renderer = agi::make_unique<PlaceboRendererD3D11>();
 #endif
+		if (decision.actual == VideoRendererBackend::PlaceboOpenGL)
+			result.renderer = agi::make_unique<PlaceboRendererGL>();
 	}
-
-	result.renderer = agi::make_unique<OpenGLVideoRenderer>();
+	catch (agi::Exception const& err) {
+		result.fell_back = true;
+		result.actual = VideoRendererBackend::OpenGL;
+		result.fallback_reason = err.GetMessage();
+	}
+#endif
+	if (result.fell_back)
+		LOG_W("video/out/placebo") << "Falling back to OpenGLVideoRenderer: " << result.fallback_reason;
+	if (result.actual == VideoRendererBackend::OpenGL)
+		result.renderer = agi::make_unique<OpenGLVideoRenderer>();
 	return result;
 }

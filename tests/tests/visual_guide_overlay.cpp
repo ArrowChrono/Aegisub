@@ -183,7 +183,8 @@ TEST(visual_guide_overlay, draws_selected_measurement_with_filled_quads_and_labe
 	VisualGuideOverlayStyle style;
 	style.line_colour = agi::Color(10, 20, 30);
 	style.highlight_colour = agi::Color(40, 50, 60);
-	VisualGuideOverlay().Draw(context, MakeViewport(), ViewFrom(snapshot), style);
+	std::vector<VisualGuideLabelGeometry> labels;
+	VisualGuideOverlay().Draw(context, MakeViewport(), ViewFrom(snapshot), style, &labels);
 
 	// Two line-stroke quads (outline + core) then two arrowhead triangles
 	// (outline + core) at the second endpoint.
@@ -200,8 +201,11 @@ TEST(visual_guide_overlay, draws_selected_measurement_with_filled_quads_and_labe
 	EXPECT_EQ(40, context.polygons[3].fill_colour.r);
 	EXPECT_EQ(0, context.invert_count);
 
-	// Label background rectangle plus the seven metric rows.
+	// Hit testing must use the exact bounds painted by this text backend.
 	ASSERT_EQ(1u, context.rectangles.size());
+	ASSERT_EQ(1u, labels.size());
+	EXPECT_EQ(context.rectangles[0].first, labels[0].origin);
+	EXPECT_EQ(context.rectangles[0].second, labels[0].origin + labels[0].size);
 	EXPECT_GE(context.rectangles[0].first.X(), 100.0f);
 	EXPECT_GE(context.rectangles[0].first.Y(), 50.0f);
 	EXPECT_LE(context.rectangles[0].second.X(), 900.0f);

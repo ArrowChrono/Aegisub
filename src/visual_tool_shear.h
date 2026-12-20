@@ -8,12 +8,10 @@
 #include <memory>
 #include <string>
 
-class OpenGLText;
 
 using VisualShearAxis = aegisub::visual_shear::Axis;
 
 class VisualToolShear final : public VisualTool<VisualDraggableFeature> {
-	std::unique_ptr<OpenGLText> text;
 	VisualDraggableFeature *fax_handle = nullptr;
 	VisualDraggableFeature *fay_handle = nullptr;
 	Vector2D shear;
@@ -29,11 +27,10 @@ class VisualToolShear final : public VisualTool<VisualDraggableFeature> {
 	void RetireDerivedSubtitleRowBorrows() noexcept override;
 	bool InitializeDrag(VisualDraggableFeature *feature) override;
 	void UpdateDrag(VisualDraggableFeature *feature) override;
-	void Draw() override;
+	void DrawOverlay(VideoOverlayDrawContext& target) override;
 
 	public:
 	VisualToolShear(VideoDisplay *parent, agi::Context *context);
-	~VisualToolShear() override;
 	bool CanReset(VisualShearAxis axis) const;
 	bool Reset(VisualShearAxis axis);
 	bool Nudge(Vector2D direction, VisualNudgeMagnitude magnitude) override;

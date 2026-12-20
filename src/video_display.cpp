@@ -61,6 +61,7 @@
 #ifdef _WIN32
 #include "opengl_presenter_d3d11.h"
 #endif
+#include "video/presentation.h"
 #include "video_renderer_factory.h"
 #include "video_renderer_error.h"
 #include "video_renderer_opengl.h"
@@ -75,6 +76,8 @@
 #include "video_controller.h"
 #include "video_frame_wx.h"
 #include "visual_guide_overlay.h"
+#include "visual_guide_interaction.h"
+#include "gl_wrap.h"
 #include "visual_tool.h"
 #include "visual_tool_measure.h"
 #include "visual_tool_scale.h"
@@ -115,12 +118,16 @@
 #endif
 
 
+#ifndef _WIN32
 /// Attribute list for gl canvases; set the canvases to doublebuffered rgba with an 8 bit stencil buffer
 #if wxCHECK_VERSION (3, 1, 1)
 // Explicitly set buffer to 24-bit color + 8-bit alpha. See https://github.com/wangqr/Aegisub/issues/55
 int attribList[] = { WX_GL_RGBA , WX_GL_DOUBLEBUFFER, WX_GL_STENCIL_SIZE, 8, WX_GL_BUFFER_SIZE, 24, WX_GL_MIN_ALPHA, 8, 0 };
 #else
 int attribList[] = { WX_GL_RGBA , WX_GL_DOUBLEBUFFER, WX_GL_STENCIL_SIZE, 8, 0 };
+#endif
+
+VideoWindowHost::VideoWindowHost(wxWindow *parent) : wxGLCanvas(parent, -1, attribList) {}
 #endif
 
 /// An OpenGL error occurred while uploading or displaying a frame
@@ -134,7 +141,7 @@ public:
 #define E(cmd) cmd; if (GLenum err = glGetError()) throw OpenGlException(#cmd, err)
 
 namespace {
-void TraceVideoGlLifecycle(char const *phase, VideoDisplay const *display, wxGLContext const *context,
+void TraceVideoGlLifecycle(char const *phase, VideoDisplay const *display, VideoGLContext const *context,
 						   std::uintptr_t old_tool, std::uintptr_t new_tool, bool activated = false) noexcept try {
 	if (!aegisub::AudioTileDiagnosticsEnabled() || !agi::log::log)
 		return;
@@ -168,7 +175,7 @@ Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
 	return nullptr;
 }
 
-void TraceVideoPresentationConfiguration(wxGLCanvas *canvas) {
+void TraceVideoPresentationConfiguration(wxWindow *canvas) {
 	// Status: 0=non-WGL, 1=no extension list, 2=extension absent,
 	// 3=getter absent, 4=reported nonnegative, 5=reported negative.
 	// Negative detail fields are omitted by the trace API, so the reported
@@ -181,7 +188,7 @@ void TraceVideoPresentationConfiguration(wxGLCanvas *canvas) {
 	using GetSwapIntervalProc = int(WINAPI *)();
 	char const *extensions = nullptr;
 	if (auto get_extensions = LoadOptionalProc<GetExtensionsArbProc>("wglGetExtensionsStringARB"))
-		extensions = get_extensions(canvas->GetHDC());
+		extensions = get_extensions(wglGetCurrentDC());
 	if (!extensions) {
 		if (auto get_extensions = LoadOptionalProc<GetExtensionsExtProc>("wglGetExtensionsStringEXT"))
 			extensions = get_extensions();
@@ -462,7 +469,7 @@ bool ReadEnvFlagDefaultOn(char const *name) {
 }
 
 VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBox, wxWindow *parent, agi::Context *c)
-: wxGLCanvas(parent, -1, attribList)
+: VideoWindowHost(parent)
 , autohideTools(OPT_GET("Tool/Visual/Autohide"))
 , scrollAction(OPT_GET("Video/Scroll Action"))
 , ctrlScrollAction(OPT_GET("Video/Ctrl Scroll Action"))
@@ -580,24 +587,22 @@ VisualGuideViewport VideoDisplay::GetVisualGuideViewport() const {
 	return viewport;
 }
 
-void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext &draw_context) {
-	auto controller = con->GetUI().visualGuideController;
-	if (!controller)
-		return;
-
-	VisualGuideOverlayStyle style;
-	style.line_colour = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
-	style.highlight_colour = OPT_GET("Colour/Visual Tools/Highlight Primary")->GetColor();
-	style.label_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
-
-	VisualGuideOverlay overlay;
-	overlay.Draw(draw_context, GetVisualGuideViewport(), controller->CaptureView(), style);
-}
-
 double VideoDisplay::GetVideoScaleFactor() const {
 	if (!OPT_GET("Video/Scale with DPI")->GetBool())
 		return 1.0;
 	return GetWindowScaleFactor(const_cast<VideoDisplay *>(this));
+}
+
+bool VideoDisplay::NativeWindowRequested() const {
+	return !con->videoController->UseFallbackRenderer() && ConfiguredVideoRendererUsesNativeWindow();
+}
+
+bool VideoDisplay::ActivateGL() {
+#ifdef _WIN32
+	return glContext->Activate();
+#else
+	return SetCurrent(*glContext);
+#endif
 }
 
 bool VideoDisplay::InitContext() {
@@ -611,7 +616,7 @@ bool VideoDisplay::InitContext() {
 
 	bool const created_context = !glContext;
 	if (created_context) {
-		glContext = agi::make_unique<wxGLContext>(this);
+		glContext = agi::make_unique<VideoGLContext>(this);
 	}
 
 	bool made_current = false;
@@ -623,16 +628,16 @@ bool VideoDisplay::InitContext() {
 		perf_trace::VideoUiDurationScope trace("video_display.context_activate");
 #ifdef _WIN32
 		bool const context_matches = glContext->GetGLRC() != nullptr && wglGetCurrentContext() == glContext->GetGLRC();
-		bool const drawable_matches = GetHDC() != nullptr && wglGetCurrentDC() == GetHDC();
+		bool const drawable_matches = glContext->GetHDC() != nullptr && wglGetCurrentDC() == glContext->GetHDC();
 		if (trace.IsActive()) {
 			context_was_current = context_matches ? 1 : 0;
 			drawable_was_current = drawable_matches ? 1 : 0;
 		}
 		// Other canvases can change the thread's binding. Reuse it only when both
 		// native identities currently match; rebinding even the same pair can stall.
-		made_current = glContext->IsOK() && ((context_matches && drawable_matches) || SetCurrent(*glContext));
+		made_current = glContext->IsOK() && ((context_matches && drawable_matches) || ActivateGL());
 #else
-		made_current = glContext->IsOK() && SetCurrent(*glContext);
+		made_current = glContext->IsOK() && ActivateGL();
 #endif
 		trace.SetDetails(made_current ? 1 : 0, created_context ? 1 : 0);
 	}
@@ -841,8 +846,12 @@ bool VideoDisplay::EnsureSceneCache(int canvas_width, int canvas_height) {
 void VideoDisplay::ResetRenderers() {
 	ResetToolPresentation();
 	if (glContext)
-		SetCurrent(*glContext);
+		ActivateGL();
 
+#ifdef _WIN32
+	dxgi_presenter.reset();
+	dxgi_presentation_attempted = false;
+#endif
 	if (videoRenderer)
 		videoRenderer->Reset();
 	videoRenderer.reset();
@@ -853,6 +862,25 @@ void VideoDisplay::ResetRenderers() {
 	ResetDisplayedSubtitleScene();
 	ResetSceneCacheRetryBlock();
 	InvalidateSceneCache();
+}
+
+void VideoDisplay::FallBackToOpenGL(std::string const& reason) {
+	// The framebuffer and render guards have unwound. Discard native packets
+	// before asking the provider for a fresh BGRA frame at the same position.
+	LOG_W("video/out/placebo") << "D3D11 rendering failed at frame " << con->videoController->GetFrameN()
+		<< "; switching to OpenGL: " << reason;
+	con->videoController->SetUseFallbackRenderer(true);
+	ResetRenderers();
+	DestroySceneCache();
+	pending_packet = {};
+	displayed_packet = {};
+	has_pending_packet = has_displayed_packet = false;
+	pending_packet_deferred_for_visual_interaction = false;
+	last_frame_had_separate_overlay = false;
+	videoRenderer = CreateVideoRendererForOption("opengl").renderer;
+	if (!ApplyRendererSourceModePreference())
+		con->videoController->InvalidateRenderPacketCache();
+	con->videoController->RefreshCurrentFrame();
 }
 
 bool VideoDisplay::ApplyRendererSourceModePreference() {
@@ -867,6 +895,9 @@ bool VideoDisplay::ApplyRendererSourceModePreference() {
 }
 
 void VideoDisplay::OnRendererBackendChanged(agi::OptionValue const&) {
+	if (con->GetUI().videoDisplay != this)
+		return;
+	con->videoController->SetUseFallbackRenderer(false);
 	CancelReleaseToolFeedback();
 	if (!con->project->VideoProvider())
 		return;
@@ -901,7 +932,7 @@ void VideoDisplay::ApplyVideoProvider(AsyncVideoProvider *provider) {
 	pan_y = 0.0;
 	ResetRenderers();
 	if (glContext)
-		SetCurrent(*glContext);
+		ActivateGL();
 	DestroySceneCache();
 
 	if (!provider)
@@ -1260,46 +1291,12 @@ wxImage VideoDisplay::CapturePacketImage(VideoRenderPacket const& packet) {
 	if (width <= 0 || height <= 0)
 		return {};
 
-	auto const& gl = GetCaptureFramebufferFunctions();
-	if (!gl.BindFramebuffer
-		|| !gl.DeleteFramebuffers
-		|| !gl.GenFramebuffers
-		|| !gl.FramebufferTexture2D
-		|| !gl.CheckFramebufferStatus) {
+	auto renderer_result = con->videoController->UseFallbackRenderer() ? CreateVideoRendererForOption("opengl") : CreateConfiguredVideoRenderer();
+	if (renderer_result.requested == VideoRendererBackend::PlaceboD3D11 && renderer_result.fell_back)
+		throw VideoOutD3D11Exception(renderer_result.fallback_reason);
+	// A newly selected GL renderer cannot consume a native packet retained by the display.
+	if (renderer_result.actual == VideoRendererBackend::OpenGL && packet.source_frame.output_mode == SourceFrameOutputMode::Native)
 		return {};
-	}
-
-	ScopedFramebufferState restore_state(gl);
-
-	GLuint framebuffer = 0;
-	GLuint texture = 0;
-	auto cleanup = agi::make_scope_exit([&] {
-		if (texture)
-			glDeleteTextures(1, &texture);
-		if (framebuffer)
-			gl.DeleteFramebuffers(1, &framebuffer);
-	});
-
-	gl.GenFramebuffers(1, &framebuffer);
-	if (GLenum err = glGetError())
-		throw OpenGlException("glGenFramebuffers", err);
-	gl.BindFramebuffer(GL_FRAMEBUFFER_EXT, framebuffer);
-	if (GLenum err = glGetError())
-		throw OpenGlException("glBindFramebuffer", err);
-	E(glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT));
-	E(glReadBuffer(GL_COLOR_ATTACHMENT0_EXT));
-	E(glGenTextures(1, &texture));
-	E(glBindTexture(GL_TEXTURE_2D, texture));
-	E(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
-	E(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-	E(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
-	gl.FramebufferTexture2D(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, texture, 0);
-	if (GLenum err = glGetError())
-		throw OpenGlException("glFramebufferTexture2D", err);
-	if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER_EXT) != GL_FRAMEBUFFER_COMPLETE_EXT)
-		throw agi::InternalError("Failed to create an offscreen framebuffer for video capture.");
-
-	auto renderer_result = CreateConfiguredVideoRenderer();
 	auto capture_renderer = std::move(renderer_result.renderer);
 	std::unique_ptr<IVideoRenderer> capture_overlay_renderer;
 
@@ -1327,37 +1324,16 @@ wxImage VideoDisplay::CapturePacketImage(VideoRenderPacket const& packet) {
 		capture_renderer->UploadOverlay(nullptr);
 	}
 
-	capture_renderer->Render({ 0, 0, width, height }, width, height);
-	if (capture_overlay_renderer)
-		capture_overlay_renderer->Render({ 0, 0, width, height }, width, height);
-	gl.BindFramebuffer(GL_FRAMEBUFFER_EXT, framebuffer);
-	if (GLenum err = glGetError())
-		throw OpenGlException("glBindFramebuffer", err);
-	E(glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT));
-	E(glReadBuffer(GL_COLOR_ATTACHMENT0_EXT));
-	E(glViewport(0, 0, width, height));
-	E(glFlush());
-
-	VideoFrame frame;
-	frame.width = width;
-	frame.height = height;
-	frame.pitch = static_cast<size_t>(width) * 4;
-	frame.flipped = true;
-	frame.data.resize(frame.pitch * frame.height);
-	E(glReadPixels(0, 0, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, frame.data.data()));
-	return GetImage(frame);
+	if (auto *native = dynamic_cast<VideoPresentation *>(capture_renderer.get())) {
+		wxImage image(width, height, false);
+		if (!image.IsOk()) return {};
+		native->CaptureImage(width, height, {image.GetData(), static_cast<size_t>(width) * height * 3});
+		return image;
+	}
+	return CaptureGLImage(*capture_renderer, capture_overlay_renderer.get(), width, height);
 }
 
-wxImage VideoDisplay::CaptureCurrentRenderersImage() {
-	auto* provider = con->project->VideoProvider();
-	if (!provider || !videoRenderer)
-		return {};
-
-	int const width = provider->GetWidth();
-	int const height = provider->GetHeight();
-	if (width <= 0 || height <= 0)
-		return {};
-
+wxImage VideoDisplay::CaptureGLImage(IVideoRenderer& renderer, IVideoRenderer *overlay, int width, int height) {
 	auto const& gl = GetCaptureFramebufferFunctions();
 	if (!gl.BindFramebuffer
 		|| !gl.DeleteFramebuffers
@@ -1397,9 +1373,9 @@ wxImage VideoDisplay::CaptureCurrentRenderersImage() {
 	if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER_EXT) != GL_FRAMEBUFFER_COMPLETE_EXT)
 		throw agi::InternalError("Failed to create an offscreen framebuffer for video capture.");
 
-	videoRenderer->Render({ 0, 0, width, height }, width, height);
-	if (subtitleOverlayRenderer)
-		subtitleOverlayRenderer->Render({ 0, 0, width, height }, width, height);
+	RenderViewport const viewport{.width = width, .height = height};
+	renderer.Render(viewport, width, height);
+	if (overlay) overlay->Render(viewport, width, height);
 	gl.BindFramebuffer(GL_FRAMEBUFFER_EXT, framebuffer);
 	if (GLenum err = glGetError())
 		throw OpenGlException("glBindFramebuffer", err);
@@ -1425,7 +1401,7 @@ wxImage VideoDisplay::GetFrameImage(bool raw) {
 
 	int const frame_number = con->videoController->GetFrameN();
 	double const frame_time = con->project->Timecodes().TimeAtFrame(frame_number);
-	if (!InitContext())
+	if (!NativeWindowRequested() && !InitContext())
 		return GetBgraFallbackImage(con, frame_number, frame_time, raw);
 
 	VideoRenderPacket packet;
@@ -1437,11 +1413,28 @@ wxImage VideoDisplay::GetFrameImage(bool raw) {
 	}
 
 	try {
-		auto image = CapturePacketImage(packet);
+		wxImage image;
+		try {
+			image = CapturePacketImage(packet);
+		}
+		catch (VideoOutDeviceLost const& error) {
+			// Each capture owns a separate device. Retry the same packet on a
+			// fresh device without discarding the live display or changing frames.
+			if (!NativeWindowRequested() || !con->videoController->BeginDeviceRebuild()) throw;
+			LOG_W("video/display/capture") << "Rebuilding capture device: " << error.GetMessage();
+			image = CapturePacketImage(packet);
+		}
 		if (image.IsOk())
 			return image;
 	}
-	catch (agi::Exception const&) {
+	catch (VideoOutDeviceLost const& error) {
+		FallBackToOpenGL(error.GetMessage());
+	}
+	catch (VideoOutD3D11Exception const& error) {
+		FallBackToOpenGL(error.GetMessage());
+	}
+	catch (agi::Exception const& error) {
+		LOG_W("video/display/capture") << "Using BGRA capture after renderer failure: " << error.GetMessage();
 	}
 
 	return GetBgraFallbackImage(con, frame_number, frame_time, raw);
@@ -1576,67 +1569,72 @@ void VideoDisplay::DrawSceneCache(wxSize const&, int canvas_width, int canvas_he
 		throw OpenGlException("legacy_gl::DrawTexturedQuad", err);
 }
 
-void VideoDisplay::DrawLegacyOverlayPass(wxSize const& client_size) {
-	auto const canvas = OpenGLWindowOverlayPass::SetupCanvas(client_size.GetWidth() * scale_factor,
-															 client_size.GetHeight() * scale_factor, client_size.GetWidth(), client_size.GetHeight(), 1000.0);
-
+void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext& target) {
 	if (OPT_GET("Video/Overscan Mask")->GetBool()) {
 		double ar = con->videoController->GetAspectRatioValue();
 
 		// Based on BBC's guidelines: http://www.bbc.co.uk/guidelines/dq/pdf/tv/tv_standards_london.pdf
 		// 16:9 or wider
 		if (ar > 1.75) {
-			DrawOverscanMask(.1f, .05f);
-			DrawOverscanMask(0.035f, 0.035f);
+			DrawOverscanMask(target, .1f, .05f);
+			DrawOverscanMask(target, 0.035f, 0.035f);
 		}
 		// Less wide than 16:9 (use 4:3 standard)
 		else {
-			DrawOverscanMask(.067f, .05f);
-			DrawOverscanMask(0.033f, 0.035f);
+			DrawOverscanMask(target, .067f, .05f);
+			DrawOverscanMask(target, 0.033f, 0.035f);
 		}
 	}
 
-	if (con->GetUI().visualGuideController) {
-		if (!visualGuideText)
-			visualGuideText = CreateTextRenderer();
-		OpenGLWrapper guide_gl;
-		LegacyVideoOverlayDrawContext guide_context(guide_gl, *visualGuideText);
-		DrawVisualGuides(guide_context);
-	}
+	auto controller = con->GetUI().visualGuideController;
+	if (!controller)
+		return;
 
-	if ((mouse_pos || !autohideTools->GetBool()) && tool && tool->SubtitleRowsReady()) {
-		OpenGLWindowOverlayPass pass(canvas, true, maximum_clip_planes);
-		if (tool_presentation.IsActive() && (con->GetUI().videoDisplay != this || con->videoController->IsPlaying()))
-			ResetToolPresentation();
-		if (auto snapshot = GetToolPresentationSnapshot()) {
-			perf_trace::VideoUiDurationScope trace("video_display.tool_snapshot.draw");
-			if (!visualGuideText)
-				visualGuideText = CreateTextRenderer();
-			OpenGLWrapper snapshot_gl;
-			LegacyVideoOverlayDrawContext snapshot_context(snapshot_gl, *visualGuideText, pass);
-			snapshot->Draw(snapshot_context);
-			snapshot->DrawLiveFeedback(mouse_pos);
-			pass.Finish();
-		}
-		else {
-			perf_trace::VideoUiDurationScope trace("video_display.tool_live.draw");
-			if (tool->SupportsOverlayContext()) {
-				if (!visualGuideText)
-					visualGuideText = CreateTextRenderer();
-				OpenGLWrapper live_gl;
-				LegacyVideoOverlayDrawContext live_context(live_gl, *visualGuideText, pass);
-				tool->DrawOverlay(live_context);
-			}
-			else
-				tool->Draw();
-			pass.Finish();
-		}
+	VisualGuideOverlayStyle style;
+	style.line_colour = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
+	style.highlight_colour = OPT_GET("Colour/Visual Tools/Highlight Primary")->GetColor();
+	style.label_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
+
+	// Hit testing uses the exact label bounds produced by this backend. It
+	// must never need to activate a graphics context during mouse dispatch.
+	auto const view = controller->CaptureView();
+	auto const viewport = GetVisualGuideViewport();
+	VisualGuideOverlay overlay;
+	overlay.Draw(target, viewport, view, style, &guide_labels);
+	guide_generation = view.generation;
+}
+
+void VideoDisplay::DrawToolOverlay(VideoOverlayDrawContext& target) {
+	if (tool_presentation.IsActive() && (con->GetUI().videoDisplay != this || con->videoController->IsPlaying()))
+		ResetToolPresentation();
+	if (auto snapshot = GetToolPresentationSnapshot()) {
+		perf_trace::VideoUiDurationScope trace("video_display.tool_snapshot.draw");
+		snapshot->Draw(target);
+		snapshot->DrawLiveFeedback(target, mouse_pos);
+	}
+	else {
+		perf_trace::VideoUiDurationScope trace("video_display.tool_live.draw");
+		tool->DrawOverlay(target);
 	}
 }
 
-
 void VideoDisplay::DrawOverlayPass(wxSize const& client_size) {
-	DrawLegacyOverlayPass(client_size);
+	auto const canvas = OpenGLWindowOverlayPass::SetupCanvas(client_size.GetWidth() * scale_factor,
+															 client_size.GetHeight() * scale_factor, client_size.GetWidth(), client_size.GetHeight(), 1000.0);
+
+	if (!visualGuideText) {
+		if (!text_texture_deleter) text_texture_deleter = std::make_shared<OpenGLTextTextureDeleter>();
+		visualGuideText = std::make_unique<OpenGLText>(text_texture_deleter);
+	}
+	OpenGLWrapper gl;
+	LegacyVideoOverlayDrawContext guides(gl, *visualGuideText);
+	DrawVisualGuides(guides);
+	if ((mouse_pos || !autohideTools->GetBool()) && tool && tool->SubtitleRowsReady()) {
+		OpenGLWindowOverlayPass pass(canvas, true, maximum_clip_planes);
+		LegacyVideoOverlayDrawContext target(gl, *visualGuideText, pass);
+		DrawToolOverlay(target);
+		pass.Finish();
+	}
 }
 
 void VideoDisplay::RefreshDisplayedSubtitleSceneSnapshot() {
@@ -1715,6 +1713,95 @@ void VideoDisplay::OnSubtitlesCommit(int type, AssDialogue const* changed) {
 	render_after_commit();
 }
 
+void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, int canvas_height, bool skip_scene_cache_for_renderer_warmup) {
+	bool rendered_from_scene_cache = false;
+	char const* direct_render_phase = nullptr;
+	bool attempt_scene_cache = false;
+	if (skip_scene_cache_for_renderer_warmup)
+		direct_render_phase = "video_display.scene_cache.direct.warmup";
+	else if (scene_cache_waiting_for_subtitle_packet)
+		direct_render_phase = "video_display.scene_cache.direct.waiting";
+	else if (!IsSceneCacheUsableForCurrentPlayback())
+		direct_render_phase = "video_display.scene_cache.direct.playback";
+	else if (!ShouldAttemptSceneCache(canvas_width, canvas_height))
+		direct_render_phase = "video_display.scene_cache.direct.policy";
+	else
+		attempt_scene_cache = true;
+
+	if (attempt_scene_cache) {
+		try {
+			if (scene_cache_dirty
+				|| !scene_cache_valid
+				|| scene_cache_width != canvas_width
+				|| scene_cache_height != canvas_height) {
+				perf_trace::VideoUiDurationScope fill_trace(
+					"video_display.scene_cache.fill",
+					canvas_width,
+					canvas_height);
+				if (!RenderSceneToCache(client_size, canvas_width, canvas_height)) {
+					LOG_W("video/display/scene_cache")
+						<< "Video scene cache could not be created for canvas "
+						<< canvas_width << "x" << canvas_height
+						<< "; falling back to direct backend rendering until the display size changes or the renderer resets.";
+					BlockSceneCacheUntilRetry(canvas_width, canvas_height);
+				}
+				if (!scene_cache_retry_blocked) {
+					DrawSceneCache(client_size, canvas_width, canvas_height);
+					rendered_from_scene_cache = true;
+				}
+			}
+			else {
+				perf_trace::VideoUiDurationScope reuse_trace(
+					"video_display.scene_cache.reuse",
+					canvas_width,
+					canvas_height);
+				DrawSceneCache(client_size, canvas_width, canvas_height);
+				rendered_from_scene_cache = true;
+			}
+		}
+		catch (VideoOutDeviceLost const&) {
+			throw;
+		}
+		catch (VideoOutD3D11Exception const&) {
+			// Retrying the same failed registration outside the cache is unsafe.
+			throw;
+		}
+		catch (agi::Exception const& err) {
+			LOG_W("video/display/scene_cache")
+				<< "Video scene cache failed for canvas "
+				<< canvas_width << "x" << canvas_height
+				<< "; falling back to direct backend rendering until the display size changes or the renderer resets: "
+				<< err.GetMessage();
+			BlockSceneCacheUntilRetry(canvas_width, canvas_height);
+		}
+		if (!rendered_from_scene_cache)
+			direct_render_phase = "video_display.scene_cache.direct.fallback";
+	}
+	if (!rendered_from_scene_cache) {
+		perf_trace::VideoUiDurationScope direct_trace(
+			direct_render_phase ? direct_render_phase : "video_display.scene_cache.direct.policy",
+			canvas_width,
+			canvas_height);
+		BindWindowFramebufferForDisplayRender();
+		RenderBackendScene(canvas_width, canvas_height);
+		scene_cache_valid = false;
+		scene_cache_dirty = true;
+	}
+
+	// When the scene cache is video-only (separate overlay mode), the subtitle
+	// overlay pass was skipped during cache fill and must be applied now.
+	if (rendered_from_scene_cache && last_frame_had_separate_overlay && subtitleOverlayRenderer) {
+		BindWindowFramebufferForDisplayRender();
+		subtitleOverlayRenderer->Render(
+			{ .x = viewport_left, .y = viewport_bottom, .width = viewport_width, .height = viewport_height },
+			canvas_width,
+			canvas_height);
+	}
+	DrawOverlayPass(client_size);
+	if (viewport_capture)
+		ReadRenderedViewport(canvas_width, canvas_height);
+}
+
 void VideoDisplay::DoRender() try {
 	if (render_in_progress) {
 		render_requested = true;
@@ -1738,8 +1825,12 @@ void VideoDisplay::DoRender() try {
 	tool_feedback_dirty = false;
 	last_render_succeeded = false;
 
-	if (!con->project->VideoProvider() || !InitContext() || (!videoRenderer && !has_pending_packet))
+	if (!con->project->VideoProvider() || !IsShownOnScreen() || GetClientSize().x <= 0 || GetClientSize().y <= 0
+		|| (!videoRenderer && !has_pending_packet))
 		return;
+	auto *native = dynamic_cast<VideoPresentation *>(videoRenderer.get());
+	bool const needs_gl = videoRenderer ? !native : !NativeWindowRequested();
+	if (needs_gl && !InitContext()) return;
 
 	bool presented_new_frame = false;
 	int presented_frame_number = -1;
@@ -1747,8 +1838,13 @@ void VideoDisplay::DoRender() try {
 
 	bool renderer_was_just_created = false;
 	if (!videoRenderer) {
-		auto renderer_result = CreateConfiguredVideoRenderer();
+		auto renderer_result = con->videoController->UseFallbackRenderer() ? CreateVideoRendererForOption("opengl") : CreateConfiguredVideoRenderer();
+		if (renderer_result.requested == VideoRendererBackend::PlaceboD3D11 && renderer_result.fell_back) {
+			con->videoController->SetUseFallbackRenderer(true);
+			if (!InitContext()) return;
+		}
 		videoRenderer = std::move(renderer_result.renderer);
+		native = dynamic_cast<VideoPresentation *>(videoRenderer.get());
 		renderer_was_just_created = true;
 		if (ApplyRendererSourceModePreference()) {
 			pending_packet = { };
@@ -1857,89 +1953,29 @@ void VideoDisplay::DoRender() try {
 	int const canvas_width = client_size.GetWidth() * scale_factor;
 	int const canvas_height = client_size.GetHeight() * scale_factor;
 
-	bool const skip_scene_cache_for_renderer_warmup = first_presented_frame || renderer_was_just_created;
-
-	bool rendered_from_scene_cache = false;
-	char const* direct_render_phase = nullptr;
-	bool attempt_scene_cache = false;
-	if (skip_scene_cache_for_renderer_warmup)
-		direct_render_phase = "video_display.scene_cache.direct.warmup";
-	else if (scene_cache_waiting_for_subtitle_packet)
-		direct_render_phase = "video_display.scene_cache.direct.waiting";
-	else if (!IsSceneCacheUsableForCurrentPlayback())
-		direct_render_phase = "video_display.scene_cache.direct.playback";
-	else if (!ShouldAttemptSceneCache(canvas_width, canvas_height))
-		direct_render_phase = "video_display.scene_cache.direct.policy";
-	else
-		attempt_scene_cache = true;
-
-	if (attempt_scene_cache) {
-		try {
-			if (scene_cache_dirty
-				|| !scene_cache_valid
-				|| scene_cache_width != canvas_width
-				|| scene_cache_height != canvas_height) {
-				perf_trace::VideoUiDurationScope fill_trace(
-					"video_display.scene_cache.fill",
-					canvas_width,
-					canvas_height);
-				if (!RenderSceneToCache(client_size, canvas_width, canvas_height)) {
-					LOG_W("video/display/scene_cache")
-						<< "Video scene cache could not be created for canvas "
-						<< canvas_width << "x" << canvas_height
-						<< "; falling back to direct backend rendering until the display size changes or the renderer resets.";
-					BlockSceneCacheUntilRetry(canvas_width, canvas_height);
-				}
-				if (!scene_cache_retry_blocked) {
-					DrawSceneCache(client_size, canvas_width, canvas_height);
-					rendered_from_scene_cache = true;
-				}
-			}
-			else {
-				perf_trace::VideoUiDurationScope reuse_trace(
-					"video_display.scene_cache.reuse",
-					canvas_width,
-					canvas_height);
-				DrawSceneCache(client_size, canvas_width, canvas_height);
-				rendered_from_scene_cache = true;
-			}
-		}
-		catch (agi::Exception const& err) {
-			LOG_W("video/display/scene_cache")
-				<< "Video scene cache failed for canvas "
-				<< canvas_width << "x" << canvas_height
-				<< "; falling back to direct backend rendering until the display size changes or the renderer resets: "
-				<< err.GetMessage();
-			BlockSceneCacheUntilRetry(canvas_width, canvas_height);
-		}
-		if (!rendered_from_scene_cache)
-			direct_render_phase = "video_display.scene_cache.direct.fallback";
-	}
-	if (!rendered_from_scene_cache) {
-		perf_trace::VideoUiDurationScope direct_trace(
-			direct_render_phase ? direct_render_phase : "video_display.scene_cache.direct.policy",
-			canvas_width,
-			canvas_height);
-		BindWindowFramebufferForDisplayRender();
-		RenderBackendScene(canvas_width, canvas_height);
-		scene_cache_valid = false;
-		scene_cache_dirty = true;
-	}
-
-	// When the scene cache is video-only (separate overlay mode), the subtitle
-	// overlay pass was skipped during cache fill and must be applied now.
-	if (rendered_from_scene_cache && last_frame_had_separate_overlay && subtitleOverlayRenderer) {
-		BindWindowFramebufferForDisplayRender();
-		subtitleOverlayRenderer->Render(
-			{ viewport_left, viewport_bottom, viewport_width, viewport_height },
-			canvas_width,
-			canvas_height);
-	}
-
 	int const overlay_frame_number = con->videoController->GetPresentedFrameN();
-	DrawOverlayPass(client_size);
-	if (viewport_capture)
-		ReadRenderedViewport(canvas_width, canvas_height);
+	if (native) {
+		wxImage capture;
+		std::span<unsigned char> pixels;
+		if (viewport_capture && capture.Create(canvas_width, canvas_height, false))
+			pixels = {capture.GetData(), static_cast<size_t>(canvas_width) * canvas_height * 3};
+		bool const drawn = native->DrawWindow(GetHandle(),
+			{.x = viewport_left, .y = viewport_bottom, .width = viewport_width, .height = viewport_height},
+			canvas_width, canvas_height, 96.0f * scale_factor, [&](VideoOverlayDrawContext& target) {
+				DrawVisualGuides(target);
+				if ((mouse_pos || !autohideTools->GetBool()) && tool && tool->SubtitleRowsReady())
+					DrawToolOverlay(target);
+			}, pixels);
+		if (!drawn) return;
+		if (viewport_capture) {
+			viewport_capture->image = std::move(capture);
+			viewport_capture->frame = displayed_packet.frame_number;
+			viewport_capture->backing_scale = scale_factor;
+			viewport_capture->current = has_displayed_packet && con->project->VideoProvider()->IsCurrent(displayed_packet.delivery_version);
+		}
+	}
+	else
+		RenderGLScene(client_size, canvas_width, canvas_height, first_presented_frame || renderer_was_just_created);
 
 	bool swapped = false;
 	{
@@ -1960,52 +1996,65 @@ void VideoDisplay::DoRender() try {
 					.duration_ms = static_cast<double>(end_ns - begin_ns) / 1'000'000.0});
 			}
 		};
+		if (native) {
+			auto const begin_ns = capture_present_timestamp();
+			swapped = native->PresentWindow();
+			record_present_call("display_native_dxgi_present_call", begin_ns, capture_present_timestamp());
+			if (first_presented_frame)
+				perf_trace::ObserveVideoUiDuration("video_display.presentation_backend", 0.0, 2);
+		}
+		else {
 #ifdef _WIN32
-		bool const initialize_presentation = !dxgi_presentation_attempted;
-		bool record_presentation_backend = initialize_presentation;
-		if (!dxgi_presentation_attempted) {
-			dxgi_presentation_attempted = true;
-			if (ReadEnvFlagDefaultOn("AEGISUB_ENABLE_DXGI_PRESENTATION") && OpenGLPresenterD3D11::IsSupportedForCurrentContext()) {
+			bool const initialize_presentation = !dxgi_presentation_attempted;
+			bool record_presentation_backend = initialize_presentation;
+			if (!dxgi_presentation_attempted) {
+				dxgi_presentation_attempted = true;
+				if (ReadEnvFlagDefaultOn("AEGISUB_ENABLE_DXGI_PRESENTATION") && OpenGLPresenterD3D11::IsSupportedForCurrentContext()) {
+					try {
+						dxgi_presenter = std::make_unique<OpenGLPresenterD3D11>(GetHandle());
+					}
+					catch (std::exception const& error) {
+						LOG_W("video/display/presentation") << "DXGI presentation initialization failed: " << error.what();
+					}
+				}
+			}
+			if (dxgi_presenter) {
+				auto const begin_ns = capture_present_timestamp();
+				std::int64_t return_ns = 0;
 				try {
-					dxgi_presenter = std::make_unique<OpenGLPresenterD3D11>(GetHandle());
+					dxgi_presenter->Present(canvas_width, canvas_height);
+					return_ns = capture_present_timestamp();
+					swapped = true;
+					if (initialize_presentation)
+						LOG_I("video/display/presentation") << "Using D3D11/DXGI flip presentation";
 				}
 				catch (std::exception const& error) {
-					LOG_W("video/display/presentation") << "DXGI presentation initialization failed: " << error.what();
+					auto const failure_ns = capture_present_timestamp();
+					LOG_W("video/display/presentation") << "DXGI presentation failed; reverting to native OpenGL: " << error.what();
+					dxgi_presenter.reset();
+					record_presentation_backend = true;
+					record_present_call("display_dxgi_present_error", begin_ns, failure_ns);
 				}
+				if (swapped)
+					record_present_call("display_dxgi_present_call", begin_ns, return_ns);
 			}
-		}
-		if (dxgi_presenter) {
-			auto const begin_ns = capture_present_timestamp();
-			std::int64_t return_ns = 0;
-			try {
-				dxgi_presenter->Present(canvas_width, canvas_height);
-				return_ns = capture_present_timestamp();
-				swapped = true;
-				if (initialize_presentation)
-					LOG_I("video/display/presentation") << "Using D3D11/DXGI flip presentation";
-			}
-			catch (std::exception const& error) {
-				auto const failure_ns = capture_present_timestamp();
-				LOG_W("video/display/presentation") << "DXGI presentation failed; reverting to native OpenGL: " << error.what();
-				dxgi_presenter.reset();
-				record_presentation_backend = true;
-				record_present_call("display_dxgi_present_error", begin_ns, failure_ns);
-			}
-			if (swapped)
-				record_present_call("display_dxgi_present_call", begin_ns, return_ns);
-		}
-		if (!swapped)
+			if (!swapped)
 #endif
-		{
-			auto const begin_ns = capture_present_timestamp();
-			swapped = SwapBuffers();
-			record_present_call(swapped ? "display_swap_buffers" : "display_swap_buffers_error",
-				begin_ns, capture_present_timestamp());
-		}
+			{
+				auto const begin_ns = capture_present_timestamp();
 #ifdef _WIN32
-		if (record_presentation_backend)
-			perf_trace::ObserveVideoUiDuration("video_display.presentation_backend", 0.0, dxgi_presenter ? 1 : 0);
+				swapped = ::SwapBuffers(glContext->GetHDC()) != FALSE;
+#else
+				swapped = SwapBuffers();
 #endif
+				record_present_call(swapped ? "display_swap_buffers" : "display_swap_buffers_error",
+					begin_ns, capture_present_timestamp());
+			}
+#ifdef _WIN32
+			if (record_presentation_backend)
+				perf_trace::ObserveVideoUiDuration("video_display.presentation_backend", 0.0, dxgi_presenter ? 1 : 0);
+#endif
+		}
 		swap_trace.SetDetails(swapped ? 1 : 0, presented_new_frame ? 1 : 0);
 	}
 	last_render_succeeded = swapped;
@@ -2050,6 +2099,23 @@ void VideoDisplay::DoRender() try {
 		}
 	}
 }
+catch (VideoOutDeviceLost const& err) {
+	if (!NativeWindowRequested() || !con->videoController->BeginDeviceRebuild()) {
+		FallBackToOpenGL(err.GetMessage());
+		return;
+	}
+	LOG_W("video/display/presentation") << "Rebuilding video device: " << err.GetMessage();
+	ResetRenderers();
+	pending_packet = {};
+	displayed_packet = {};
+	has_pending_packet = has_displayed_packet = false;
+	pending_packet_deferred_for_visual_interaction = false;
+	con->videoController->InvalidateRenderPacketCache();
+	con->videoController->RefreshCurrentFrame();
+}
+catch (VideoOutD3D11Exception const& err) {
+	FallBackToOpenGL(err.GetMessage());
+}
 catch (const agi::Exception &err) {
 	wxLogError(
 		wxS("An error occurred trying to render the video frame on the screen.\n"
@@ -2058,7 +2124,7 @@ catch (const agi::Exception &err) {
 	con->project->CloseVideo();
 }
 
-void VideoDisplay::DrawOverscanMask(float horizontal_percent, float vertical_percent) const {
+void VideoDisplay::DrawOverscanMask(VideoOverlayDrawContext& target, float horizontal_percent, float vertical_percent) const {
 	// This pass renders in logical client coordinates, so keep the clip rect and
 	// mask geometry in the same space on HiDPI displays.
 	Vector2D viewport_pos = Vector2D(viewport_left, viewport_top) / scale_factor;
@@ -2090,13 +2156,12 @@ void VideoDisplay::DrawOverscanMask(float horizontal_percent, float vertical_per
 			.GetPoints(points);
 	}
 
-	OpenGLWrapper gl;
-	gl.SetFillColour(wxColor(30, 70, 200), .5f);
-	gl.SetLineColour(*wxBLACK, 0, 1);
+	target.SetFillColour({30, 70, 200}, .5f);
+	target.SetLineColour({0, 0, 0}, 0, 1);
 
 	std::vector<int> vstart(1, 0);
 	std::vector<int> vcount(1, count);
-	gl.DrawMultiPolygon(points, vstart, vcount, viewport_pos, viewport_size, true);
+	target.DrawMultiPolygon(points, vstart, vcount, viewport_pos, viewport_size, true);
 }
 
 
@@ -2559,18 +2624,17 @@ void VideoDisplay::SetZoomFromBoxText(wxCommandEvent &) {
 		SetZoom(value / 100.);
 }
 
-std::unique_ptr<OpenGLText> VideoDisplay::CreateTextRenderer() {
-	if (!text_texture_deleter)
-		text_texture_deleter = std::make_shared<OpenGLTextTextureDeleter>();
-	return std::make_unique<OpenGLText>(text_texture_deleter);
+VisualGuideHit VideoDisplay::HitTestGuides(Vector2D point, VisualGuideSnapshotView const& view, VisualGuideViewport const& viewport,
+	double tolerance) const {
+	if (view.generation != guide_generation || view.guides.size() != guide_labels.size())
+		return HitTestVisualGuides(point, view, viewport, tolerance);
+	return HitTestVisualGuides(point, view, viewport, guide_labels, tolerance);
 }
 
 void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
 	ResetToolPresentation();
 	CancelReleaseToolFeedback();
 	// Set the tool first to prevent repeated initialization from VideoDisplay::Render
-	// Legacy text atlases retire into text_texture_deleter; the old tool and its
-	// subscriptions still die immediately without touching the current GL context.
 	auto const old_tool = reinterpret_cast<std::uintptr_t>(tool.get());
 	TraceVideoGlLifecycle("set_tool_before", this, glContext.get(), old_tool, reinterpret_cast<std::uintptr_t>(new_tool.get()));
 	tool = std::move(new_tool);
@@ -2750,11 +2814,7 @@ Vector2D VideoDisplay::GetMousePosition() const {
 void VideoDisplay::Unload() {
 	CancelReleaseToolFeedback();
 	ResetRenderers();
-	bool const context_active = glContext && glContext->IsOK() && SetCurrent(*glContext);
-#ifdef _WIN32
-	dxgi_presenter.reset();
-	dxgi_presentation_attempted = false;
-#endif
+	bool const context_active = glContext && glContext->IsOK() && ActivateGL();
 	DestroySceneCache();
 	visualGuideText.reset();
 	tool.reset();

@@ -88,7 +88,7 @@ public:
 	/// Draw one transient or persistent guide using the same geometry and label
 	/// rules as a controller snapshot. The measure tool uses this only for its
 	/// in-progress creation preview; persistent guides are drawn from a view.
-	void DrawGuide(
+	VisualGuideLabelGeometry DrawGuide(
 		VideoOverlayDrawContext& context,
 		VisualGuideViewport const& viewport,
 		VisualGuide const& guide,
@@ -100,5 +100,6 @@ public:
 		VideoOverlayDrawContext& context,
 		VisualGuideViewport const& viewport,
 		VisualGuideSnapshotView const& snapshot,
-		VisualGuideOverlayStyle const& style) const;
+		VisualGuideOverlayStyle const& style,
+		std::vector<VisualGuideLabelGeometry> *labels = nullptr) const;
 };

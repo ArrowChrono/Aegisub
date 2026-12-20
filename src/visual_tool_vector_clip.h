@@ -69,8 +69,6 @@ private:
 	bool InitializeDrag(Feature *feature) override;
 
 	void DoRefresh() override;
-	void Draw() override;
-	bool SupportsOverlayContext() const override { return true; }
 	void DrawOverlay(VideoOverlayDrawContext &context) override;
 
 public:

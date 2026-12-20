@@ -3,6 +3,7 @@
 #ifdef WITH_LIBPLACEBO
 
 #include "../../src/video_renderer_placebo_source_frame.h"
+#include "../../src/ffms_native_format_info.h"
 
 #include <gtest/gtest.h>
 
@@ -132,6 +133,25 @@ TEST(video_renderer_placebo_source_frame, native_bgr24_uses_bgr_byte_order_and_u
 	EXPECT_EQ(0, plane.component_size[3]);
 }
 
+TEST(video_renderer_placebo_source_frame, ffms_nv12_negative_stride_has_contiguous_chroma) {
+	unsigned char y[16] = {};
+	unsigned char uv[8] = { 16, 240, 240, 16, 240, 16, 16, 240 };
+	SourceFrame source;
+	source.output_mode = SourceFrameOutputMode::Native;
+	source.native_format = { .format_namespace = SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, .format_id = 1 };
+	ASSERT_TRUE(TryGetFFMSNativeSourceFrameFormatInfo(1, { .nv12 = 1 }, source.format_info));
+	source.width = source.height = 4;
+	source.plane_count = 2;
+	source.planes[0] = { .data = y + 12, .stride = -4, .width = 4, .height = 4 };
+	source.planes[1] = { .data = uv + 4, .stride = -4, .width = 2, .height = 2 };
+	struct pl_plane_data plane = {};
+	ASSERT_TRUE(BuildPlaceboNativePlaneData(source, 1, plane));
+	EXPECT_EQ(uv, plane.pixels);
+	EXPECT_EQ(4u, plane.row_stride);
+	EXPECT_EQ(0, plane.component_pad[0]);
+	EXPECT_EQ(0, plane.component_pad[1]);
+}
+
 TEST(video_renderer_placebo_source_frame, native_p010_repr_and_plane_data_preserve_bit_shift) {
 	unsigned char y[8] = { };
 	unsigned char uv[8] = { };
@@ -139,12 +159,7 @@ TEST(video_renderer_placebo_source_frame, native_p010_repr_and_plane_data_preser
 	SourceFrame source;
 	source.output_mode = SourceFrameOutputMode::Native;
 	source.native_format = { SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, 2 };
-	source.format_info = MakeSemiplanar420SourceFrameFormatInfo(
-		10,
-		2,
-		4,
-		{ { 6, 0, 0, 0 } },
-		{ { 6, 22, 0, 0 } });
+	ASSERT_TRUE(TryGetFFMSNativeSourceFrameFormatInfo(2, { .p010le = 2 }, source.format_info));
 	source.width = 2;
 	source.height = 2;
 	source.plane_count = source.format_info.plane_count;
@@ -170,7 +185,7 @@ TEST(video_renderer_placebo_source_frame, native_p010_repr_and_plane_data_preser
 	EXPECT_EQ(10, plane.component_size[0]);
 	EXPECT_EQ(10, plane.component_size[1]);
 	EXPECT_EQ(6, plane.component_pad[0]);
-	EXPECT_EQ(22, plane.component_pad[1]);
+	EXPECT_EQ(6, plane.component_pad[1]);
 	EXPECT_EQ(PL_CHANNEL_CB, plane.component_map[0]);
 	EXPECT_EQ(PL_CHANNEL_CR, plane.component_map[1]);
 }
@@ -243,9 +258,9 @@ TEST(video_renderer_placebo_source_frame, native_negative_stride_plane_rebases_t
 	EXPECT_EQ(static_cast<void const*>(rgba), plane.pixels);
 	EXPECT_EQ(8u, plane.row_stride);
 	EXPECT_EQ(4u, plane.pixel_stride);
-	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[0]);
+	EXPECT_EQ(PL_CHANNEL_B, plane.component_map[0]);
 	EXPECT_EQ(PL_CHANNEL_G, plane.component_map[1]);
-	EXPECT_EQ(PL_CHANNEL_B, plane.component_map[2]);
+	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[2]);
 	EXPECT_EQ(PL_CHANNEL_A, plane.component_map[3]);
 }
 
@@ -359,10 +374,12 @@ TEST(video_renderer_placebo_source_frame, native_rgb_plane_uses_rgb_channel_mapp
 
 	struct pl_plane_data plane = {};
 	ASSERT_TRUE(BuildPlaceboNativePlaneData(source, 0, plane));
-	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[0]);
+	EXPECT_EQ(PL_CHANNEL_B, plane.component_map[0]);
 	EXPECT_EQ(PL_CHANNEL_G, plane.component_map[1]);
-	EXPECT_EQ(PL_CHANNEL_B, plane.component_map[2]);
+	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[2]);
 	EXPECT_EQ(PL_CHANNEL_A, plane.component_map[3]);
+	for (int pad : plane.component_pad)
+		EXPECT_EQ(0, pad);
 }
 
 TEST(video_renderer_placebo_source_frame, ffms_metadata_tokens_map_to_placebo_color_space) {

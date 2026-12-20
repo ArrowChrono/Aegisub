@@ -77,8 +77,6 @@ class VisualToolDrag final : public VisualTool<VisualToolDragDraggableFeature> {
 	bool SupportsGeometryLinking() const override { return true; }
 	bool InitializeDrag(Feature *feature) override;
 	void UpdateDrag(Feature *feature) override;
-	void Draw() override;
-	bool SupportsOverlayContext() const override { return true; }
 	void DrawOverlay(VideoOverlayDrawContext &context) override;
 	void OnDoubleClick() override;
 

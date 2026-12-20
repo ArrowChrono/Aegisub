@@ -27,6 +27,6 @@ class VisualToolRenderSnapshot {
 	std::shared_ptr<const VisualToolRenderContext> const context;
 	virtual void Draw(VideoOverlayDrawContext& target) const = 0;
 	[[nodiscard]] virtual std::optional<VisualToolFeatureKey> HitTest(Vector2D const&) const { return {}; }
-	virtual void DrawLiveFeedback(Vector2D const&) const {}
+	virtual void DrawLiveFeedback(VideoOverlayDrawContext&, Vector2D const&) const {}
 	[[nodiscard]] virtual bool HasMouseDrivenFeedback() const { return false; }
 };

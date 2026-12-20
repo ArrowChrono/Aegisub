@@ -413,6 +413,20 @@ if(WITH_LIBPLACEBO)
         )
         target_compile_definitions(placebo-legacy-state-smoke PRIVATE CMAKE_BUILD)
         target_link_libraries(placebo-legacy-state-smoke PRIVATE aegisub_features libaegisub OpenGL::GL)
+
+        add_executable(placebo-d3d11-smoke EXCLUDE_FROM_ALL
+            tests/smoke/placebo_d3d11_smoke.cpp
+            src/vector2d.cpp
+            src/numeric_utils.cpp
+            src/visual_feature_overlay.cpp
+            src/visual_tool_drag_snapshot.cpp
+            libaegisub/common/native_library.cpp
+            src/video_renderer_placebo_d3d11.cpp
+            src/video_renderer_placebo_runtime.cpp
+        )
+        target_compile_features(placebo-d3d11-smoke PRIVATE cxx_std_20)
+        target_compile_definitions(placebo-d3d11-smoke PRIVATE CMAKE_BUILD NOMINMAX)
+        target_link_libraries(placebo-d3d11-smoke PRIVATE aegisub_features libaegisub d3d11 dxgi d2d1 dwrite)
     endif()
 
 endif()

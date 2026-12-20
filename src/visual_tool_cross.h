@@ -24,25 +24,19 @@
 
 #include <memory>
 
-class OpenGLText;
 class VideoOverlayDrawContext;
 
 /// @class VisualToolCross
 /// @brief A crosshair which shows the current mouse position and on double-click
 ///        shifts the selected lines to the clicked point
 class VisualToolCross final : public VisualTool<VisualDraggableFeature> {
-	std::unique_ptr<OpenGLText> gl_text;
 	const agi::OptionValue *coordinate_font_size_opt;
 
 	void OnDoubleClick() override;
-	void Draw() override;
 	/// The tool draws its own full-canvas crosshair, so the OS pointer would
 	/// only sit on top of it.
 	wxStockCursor GetIdleCursor() const override { return wxCURSOR_BLANK; }
-	bool SupportsOverlayContext() const override { return true; }
 	void DrawOverlay(VideoOverlayDrawContext &context) override;
-	void DrawWithContext(VideoOverlayDrawContext &context);
 public:
 	VisualToolCross(VideoDisplay *parent, agi::Context *context);
-	~VisualToolCross();
 };

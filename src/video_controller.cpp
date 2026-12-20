@@ -121,6 +121,7 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	StopPlayback(true, false);
 	ResetVisualSubtitleInteraction();
 	provider = new_provider;
+	SetUseFallbackRenderer(false);
 	presented_frame_n = -1;
 	ClearLatePreviewFrameAcceptance();
 	ClearInspectionStepState();
@@ -1147,6 +1148,11 @@ void VideoController::RequestPendingInspectionStepTarget() {
 	}
 
 	RequestInspectionStepTarget(target, true, play_audio, delta);
+}
+
+void VideoController::RefreshCurrentFrame() {
+	if (provider)
+		RequestFrame();
 }
 
 void VideoController::InvalidateRenderPacketCache() {

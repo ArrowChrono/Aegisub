@@ -32,6 +32,13 @@ enum class VisualGuideDragAction {
 	MoveSecondEndpoint,
 };
 
+/// Before the next paint, only endpoints and line bodies have current geometry.
+[[nodiscard]] VisualGuideHit HitTestVisualGuides(
+	Vector2D point,
+	VisualGuideSnapshotView const& snapshot,
+	VisualGuideViewport const& viewport,
+	double tolerance) noexcept;
+
 /// Hit-test using canvas logical pixels. Selected measurement endpoints have
 /// priority, followed by other endpoints, then guide bodies, and finally the
 /// info boxes (in reverse draw order). The draw context is needed only to

@@ -306,7 +306,7 @@ VisualGuideLabelGeometry ComputeMeasurementLabelGeometryImpl(
 	return {origin, box_size};
 }
 
-void DrawMeasurementLabel(
+VisualGuideLabelGeometry DrawMeasurementLabel(
 	VideoOverlayDrawContext& context,
 	VisualGuide const& guide,
 	VisualGuideViewport const& viewport,
@@ -341,6 +341,7 @@ void DrawMeasurementLabel(
 		auto const extent = context.MeasureText(std::string(line), text_style);
 		cursor_y += extent.GetHeight();
 	}
+	return geometry;
 }
 
 VisualGuideLabelGeometry ComputeMeasurementLabelGeometry(
@@ -411,27 +412,30 @@ void VisualGuideOverlay::Draw(
 	VideoOverlayDrawContext& context,
 	VisualGuideViewport const& viewport,
 	VisualGuideSnapshotView const& snapshot,
-	VisualGuideOverlayStyle const& style) const {
+	VisualGuideOverlayStyle const& style,
+	std::vector<VisualGuideLabelGeometry> *labels) const {
+	if (labels) labels->clear();
 	if (!IsFiniteCanvas(viewport))
 		return;
 
 	for (auto const& guide : snapshot.guides) {
 		bool const selected = snapshot.selected_id && *snapshot.selected_id == guide.id;
-		DrawGuide(context, viewport, guide, selected, style);
+		auto const geometry = DrawGuide(context, viewport, guide, selected, style);
+		if (labels) labels->push_back(geometry);
 	}
 }
 
-void VisualGuideOverlay::DrawGuide(
+VisualGuideLabelGeometry VisualGuideOverlay::DrawGuide(
 	VideoOverlayDrawContext& context,
 	VisualGuideViewport const& viewport,
 	VisualGuide const& guide,
 	bool selected,
 	VisualGuideOverlayStyle const& style) const {
 	if (!IsVisualGuideViewportMappable(viewport) || !IsValidVisualGuide(guide))
-		return;
+		return {};
 
 	Vector2D const first = VisualGuideToCanvas(guide.first, viewport);
 	Vector2D const second = VisualGuideToCanvas(guide.second, viewport);
 	DrawGuideLine(context, first, second, selected, style);
-	DrawMeasurementLabel(context, guide, viewport, first, second, selected, style);
+	return DrawMeasurementLabel(context, guide, viewport, first, second, selected, style);
 }

@@ -11,9 +11,20 @@ int main() {
 	}
 
 	auto const& api = placebo::runtime::GetApi();
-	if (!api.log_create || !api.opengl_create || !api.renderer_create || !api.opengl_wrap || !api.upload_plane) {
+#ifdef _WIN32
+	bool const supported = api.HasD3D11() || api.HasOpenGL();
+#else
+	bool const supported = api.HasOpenGL();
+#endif
+	if (!api.log_create || !supported || !api.renderer_create || !api.upload_plane
+		|| !api.plane_data_align || !api.frame_set_chroma_location) {
 		std::cerr << "libplacebo runtime loaded but required symbols are missing." << std::endl;
 		return 2;
+	}
+
+	if (placebo::runtime::GetLoadedLibrary().empty() || placebo::runtime::GetLoadedVersion().empty()) {
+		std::cerr << "Missing libplacebo runtime path or version.\n";
+		return 3;
 	}
 
 	std::cout

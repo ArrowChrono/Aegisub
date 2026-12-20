@@ -44,18 +44,16 @@ void ClampGuideEndpoints(VisualGuide& guide, VisualGuideViewport const& viewport
 	guide.second = ClampVisualGuidePointToScript(guide.second, viewport);
 }
 
-template <typename LabelGeometry>
-VisualGuideHit HitTestVisualGuidesImpl(
+bool CanHitTest(Vector2D point, VisualGuideViewport const& viewport, double tolerance) noexcept {
+	return std::isfinite(point.X()) && std::isfinite(point.Y())
+		&& std::isfinite(tolerance) && tolerance >= 0.0 && IsVisualGuideViewportMappable(viewport);
+}
+
+VisualGuideHit HitTestGeometry(
 	Vector2D point,
 	VisualGuideSnapshotView const& snapshot,
 	VisualGuideViewport const& viewport,
-	LabelGeometry&& label_geometry,
 	double tolerance) noexcept {
-	if (!std::isfinite(point.X()) || !std::isfinite(point.Y())
-		|| !std::isfinite(tolerance) || tolerance < 0.0
-		|| !IsVisualGuideViewportMappable(viewport))
-		return {};
-
 	double const tolerance_squared = tolerance * tolerance;
 	auto const endpoint_hit = [&](VisualGuide const& guide) -> VisualGuideHit {
 		if (!IsValidVisualGuide(guide))
@@ -99,6 +97,19 @@ VisualGuideHit HitTestVisualGuidesImpl(
 			return { guide->id, VisualGuideHitPart::Line };
 	}
 
+	return {};
+}
+
+template <typename LabelGeometry>
+VisualGuideHit HitTestVisualGuidesImpl(
+	Vector2D point,
+	VisualGuideSnapshotView const& snapshot,
+	VisualGuideViewport const& viewport,
+	LabelGeometry&& label_geometry,
+	double tolerance) noexcept {
+	if (!CanHitTest(point, viewport, tolerance)) return {};
+	if (auto hit = HitTestGeometry(point, snapshot, viewport, tolerance)) return hit;
+
 	// Info boxes last, so they never shadow endpoint or line-body drags. A user
 	// can still select the box by aiming at its interior padding.
 	for (auto index = snapshot.guides.size(); index > 0; --index) {
@@ -113,6 +124,15 @@ VisualGuideHit HitTestVisualGuidesImpl(
 
 	return {};
 }
+}
+
+VisualGuideHit HitTestVisualGuides(
+	Vector2D point,
+	VisualGuideSnapshotView const& snapshot,
+	VisualGuideViewport const& viewport,
+	double tolerance) noexcept {
+	if (!CanHitTest(point, viewport, tolerance)) return {};
+	return HitTestGeometry(point, snapshot, viewport, tolerance);
 }
 
 VisualGuideHit HitTestVisualGuides(

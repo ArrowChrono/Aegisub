@@ -25,7 +25,6 @@
 #include "perf_trace.h"
 #include "selection_controller.h"
 #include "utils.h"
-#include "video_overlay_draw_context_opengl.h"
 
 #include <libaegisub/make_unique.h>
 
@@ -105,11 +104,6 @@ bool VisualToolVectorClip::SetSubMode(int new_mode) {
 		return false;
 	SetMode(new_mode);
 	return true;
-}
-
-void VisualToolVectorClip::Draw() {
-	OpenGLVideoOverlayDrawContext context(gl);
-	DrawOverlay(context);
 }
 
 void VisualToolVectorClip::DrawOverlay(VideoOverlayDrawContext &context) {

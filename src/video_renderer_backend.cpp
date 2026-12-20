@@ -37,35 +37,14 @@ bool MatchesAny(std::string_view value, std::initializer_list<std::string_view> 
 }
 }
 
-VideoRendererBackend ParseVideoRendererBackend(std::string_view value) {
-	if (MatchesAny(value, { "libplacebo", "placebo", "placebo-gl", "libplacebo-gl" }))
-		return VideoRendererBackend::PlaceboOpenGL;
-
-	if (MatchesAny(value, { "modern", "modern-gl", "opengl", "modern-opengl" }))
-		return VideoRendererBackend::OpenGL;
-
-	return VideoRendererBackend::OpenGL;
+bool IsLibplaceboOption(std::string_view value) {
+	return MatchesAny(value, {"libplacebo", "placebo", "placebo-gl", "libplacebo-gl",
+		"libplacebo-d3d11", "placebo-d3d11", "libplacebo-dx11", "d3d11"});
 }
 
-std::string_view VideoRendererBackendOptionValue(VideoRendererBackend backend) {
-	switch (backend) {
-	case VideoRendererBackend::PlaceboOpenGL:
-		return "libplacebo";
-	case VideoRendererBackend::OpenGL:
-	default:
-		return "opengl";
-	}
-}
-
-VideoRendererBackendDecision ResolveVideoRendererBackend(std::string_view value, bool placebo_available) {
-	VideoRendererBackendDecision decision;
-	decision.requested = ParseVideoRendererBackend(value);
-	decision.actual = decision.requested;
-
-	if (decision.requested == VideoRendererBackend::PlaceboOpenGL && !placebo_available) {
-		decision.actual = VideoRendererBackend::OpenGL;
-		decision.fell_back = true;
-	}
-
-	return decision;
+VideoRendererBackendDecision ResolveVideoRendererBackend(std::string_view value, bool placebo_available, bool use_d3d11, std::string_view override_backend) {
+	if (!IsLibplaceboOption(value)) return {};
+	auto const requested = use_d3d11 && !EqualsCaseInsensitive(override_backend, "opengl")
+		? VideoRendererBackend::PlaceboD3D11 : VideoRendererBackend::PlaceboOpenGL;
+	return {.requested = requested, .actual = placebo_available ? requested : VideoRendererBackend::OpenGL, .fell_back = !placebo_available};
 }

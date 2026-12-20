@@ -23,6 +23,13 @@
 #include <libplacebo/renderer.h>
 #include <libplacebo/utils/upload.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <libplacebo/d3d11.h>
+#endif
+
 #include <cstdint>
 #include <string>
 
@@ -41,6 +48,11 @@ struct Api {
 	decltype(&pl_renderer_destroy) renderer_destroy = nullptr;
 	decltype(&pl_renderer_flush_cache) renderer_flush_cache = nullptr;
 	decltype(&pl_opengl_wrap) opengl_wrap = nullptr;
+#ifdef _WIN32
+	decltype(&pl_d3d11_create) d3d11_create = nullptr;
+	decltype(&pl_d3d11_destroy) d3d11_destroy = nullptr;
+	decltype(&pl_d3d11_wrap) d3d11_wrap = nullptr;
+#endif
 	decltype(&pl_plane_data_from_mask) plane_data_from_mask = nullptr;
 	decltype(&pl_plane_data_align) plane_data_align = nullptr;
 	decltype(&pl_upload_plane) upload_plane = nullptr;
@@ -55,6 +67,11 @@ struct Api {
 	using UnmapAVFrame = void (*)(pl_gpu gpu, struct pl_frame *frame);
 	MapAVFrame map_avframe = nullptr;
 	UnmapAVFrame unmap_avframe = nullptr;
+
+	[[nodiscard]] bool HasOpenGL() const noexcept { return opengl_create && opengl_destroy && opengl_wrap; }
+#ifdef _WIN32
+	[[nodiscard]] bool HasD3D11() const noexcept { return d3d11_create && d3d11_destroy && d3d11_wrap; }
+#endif
 
 	// Optional helper used when HDR sources are tone-mapped to the SDR preview target.
 	using ColorSpaceIsHDR = bool (*)(const struct pl_color_space *csp);

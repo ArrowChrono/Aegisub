@@ -492,11 +492,6 @@ if(GTEST_FOUND)
         target_link_libraries(gtest-run PRIVATE Usp10 dwrite Version ole32)
 
     endif()
-    if(WITH_LIBPLACEBO)
-        target_sources(gtest-run PRIVATE
-            tests/tests/video_renderer_placebo_runtime.cpp
-        )
-    endif()
     if(WITH_SKIA_AUDIO_DISPLAY)
         target_sources(gtest-run PRIVATE
             tests/tests/skia_gl_contract.cpp

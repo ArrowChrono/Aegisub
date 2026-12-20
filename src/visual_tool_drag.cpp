@@ -293,50 +293,6 @@ void VisualToolDrag::OnSelectedSetChanged() {
 	selection = new_sel_set;
 }
 
-void VisualToolDrag::Draw() {
-	DrawAllFeatures();
-
-	// Load colors from options
-	wxColour line_color = to_wx(line_color_primary_opt->GetColor());
-
-	// Draw connecting lines
-	for (auto& feature : features) {
-		if (feature.type == DRAG_START) continue;
-
-		Feature *p2 = &feature;
-		Feature *p1 = feature.parent;
-
-		// Move end marker has an arrow; origin doesn't
-		bool has_arrow = p2->type == DRAG_END;
-		int arrow_len = has_arrow ? 10 : 0;
-
-		// Don't show the connecting line if the features are very close
-		Vector2D direction = p2->pos - p1->pos;
-		if (direction.SquareLen() < (20 + arrow_len) * (20 + arrow_len)) continue;
-
-		direction = direction.Unit();
-		// Get the start and end points of the line
-		Vector2D start = p1->pos + direction * 10;
-		Vector2D end = p2->pos - direction * (10 + arrow_len);
-
-		if (has_arrow) {
-			gl.SetLineColour(line_color, 0.8f, 2);
-
-			// Arrow line
-			gl.DrawLine(start, end);
-
-			// Arrow head
-			Vector2D t_half_base_w = Vector2D(-direction.Y(), direction.X()) * 4;
-			gl.DrawTriangle(end + direction * arrow_len, end + t_half_base_w, end - t_half_base_w);
-		}
-		// Draw dashed line
-		else {
-			gl.SetLineColour(line_color, 0.5f, 2);
-			gl.DrawDashedLine(start, end, 6);
-		}
-	}
-}
-
 void VisualToolDrag::DrawOverlay(VideoOverlayDrawContext &context) {
 	DrawAllFeatures(context);
 

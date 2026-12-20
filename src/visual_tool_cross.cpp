@@ -22,13 +22,11 @@
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
-#include "gl_text.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "selection_controller.h"
 #include "video_display.h"
 #include "video_overlay_draw_context.h"
-#include "video_overlay_draw_context_legacy_gl.h"
 #include "visual_ass_edit.h"
 #include "visual_tool_cross_shared.h"
 
@@ -38,13 +36,9 @@
 #include <vector>
 
 VisualToolCross::VisualToolCross(VideoDisplay *parent, agi::Context *context)
-	: VisualTool<VisualDraggableFeature>(parent, context), gl_text(parent->CreateTextRenderer()), coordinate_font_size_opt(OPT_GET("Tool/Visual/Coordinate Font Size")) {
+	: VisualTool<VisualDraggableFeature>(parent, context), coordinate_font_size_opt(OPT_GET("Tool/Visual/Coordinate Font Size")) {
 	connections.push_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [=](agi::OptionValue const&) { parent->Render(); }));
 }
-
-// Out of line because the OpenGLText member is only forward declared in the
-// header. The cursor is the display's to manage; see GetIdleCursor.
-VisualToolCross::~VisualToolCross() = default;
 
 void VisualToolCross::OnDoubleClick() {
 	using namespace aegisub::visual_edit;
@@ -68,16 +62,7 @@ void VisualToolCross::OnDoubleClick() {
 	Commit(_("positioning"));
 }
 
-void VisualToolCross::Draw() {
-	LegacyVideoOverlayDrawContext context(gl, *gl_text);
-	DrawWithContext(context);
-}
-
 void VisualToolCross::DrawOverlay(VideoOverlayDrawContext &context) {
-	DrawWithContext(context);
-}
-
-void VisualToolCross::DrawWithContext(VideoOverlayDrawContext &context) {
 	if (!mouse_pos) return;
 	auto const font_size = static_cast<int>(std::clamp<std::int64_t>(coordinate_font_size_opt->GetInt(), 6, 72));
 	aegisub::visual_cross::DrawOverlay(context, mouse_pos,

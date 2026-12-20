@@ -3,14 +3,12 @@
 #include "async_video_provider.h"
 #include "dialog_motion_track.h"
 #include "dialog_manager.h"
-#include "gl_text.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "options.h"
 #include "project.h"
 #include "video_controller.h"
 #include "video_display.h"
-#include "video_overlay_draw_context_legacy_gl.h"
 
 #include <wx/event.h>
 
@@ -20,9 +18,7 @@ static_assert(roi::RoiMinSide == DialogMotionTrack::kMinRoiSide);
 static_assert(roi::RoiMaxSide == DialogMotionTrack::kMaxRoiSide);
 
 VisualToolMotionTrack::VisualToolMotionTrack(VideoDisplay *parent, agi::Context *context)
-	: VisualToolBase(parent, context), context(context), gl_text(parent->CreateTextRenderer()) {}
-
-VisualToolMotionTrack::~VisualToolMotionTrack() = default;
+	: VisualToolBase(parent, context), context(context) {}
 
 roi::OverlaySnapshot VisualToolMotionTrack::CaptureOverlay() const {
 	roi::OverlaySnapshot snapshot;
@@ -94,15 +90,6 @@ void VisualToolMotionTrack::OnMouseCaptureLost(wxMouseCaptureLostEvent& event) {
 	VisualToolBase::OnMouseCaptureLost(event);
 }
 
-void VisualToolMotionTrack::DrawWith(VideoOverlayDrawContext& draw) {
+void VisualToolMotionTrack::DrawOverlay(VideoOverlayDrawContext& draw) {
 	roi::DrawOverlay(draw, CaptureOverlay(), {.primary = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor(), .secondary = OPT_GET("Colour/Visual Tools/Lines Secondary")->GetColor()});
-}
-
-void VisualToolMotionTrack::Draw() {
-	LegacyVideoOverlayDrawContext draw(gl, *gl_text);
-	DrawWith(draw);
-}
-
-void VisualToolMotionTrack::DrawOverlay(VideoOverlayDrawContext& context_draw) {
-	DrawWith(context_draw);
 }

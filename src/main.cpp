@@ -68,6 +68,7 @@
 #include "video_controller.h"
 #include "utils.h"
 #include "video_display.h"
+#include "video_renderer_backend.h"
 #include "visual_guide_overlay.h"
 #include <libaegisub/dispatch.h>
 #include <libaegisub/cajun/writer.h>
@@ -279,6 +280,9 @@ bool AegisubApp::OnInit() {
 		OPT_SET("App/First Start")->SetBool(false);
 		OPT_SET("App/Auto/Save")->SetBool(false);
 	}
+	auto renderer_option = OPT_SET("Video/Renderer/Backend");
+	if (IsLibplaceboOption(renderer_option->GetString()) && renderer_option->GetString() != "libplacebo")
+		renderer_option->SetString("libplacebo");
 	record_gui_test_phase("runtime.initialized");
 	perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.total", duration_ms(runtime_initialize_started));
 	phase_started = std::chrono::steady_clock::now();

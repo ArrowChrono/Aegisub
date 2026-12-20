@@ -21,7 +21,7 @@
 #include <memory>
 
 struct SubtitleOverlay;
-struct pl_dovi_metadata;
+namespace placebo_renderer { class PreparedFrame; }
 struct pl_log_t;
 struct pl_opengl_t;
 struct pl_frame;
@@ -32,49 +32,28 @@ namespace placebo { namespace runtime { struct Api; } }
 
 class PlaceboRendererGL final : public IVideoRenderer {
 	struct Functions;
-	struct UploadedPlaneState {
-		pl_tex_t const* texture = nullptr;
-		int components = 0;
-		std::array<int, 4> component_mapping = { { -1, -1, -1, -1 } };
-		bool flipped = false;
-		float shift_x = 0.0f;
-		float shift_y = 0.0f;
-		size_t estimated_bytes = 0;
-	};
+	std::unique_ptr<placebo_renderer::PreparedFrame> prepared;
 
 	placebo::runtime::Api const* api = nullptr;
 	std::unique_ptr<Functions> functions;
 	pl_log_t const* log = nullptr;
 	pl_opengl_t const* opengl = nullptr;
 	pl_renderer_t* renderer = nullptr;
-	std::array<UploadedPlaneState, 4> image_planes = { };
 	std::array<pl_tex_t const*, 4> image_avframe_textures = { };
 	std::unique_ptr<pl_frame> mapped_avframe;
 	pl_tex_t const* target_texture = nullptr;
 	unsigned int target_gl_texture = 0;
 	unsigned int target_render_framebuffer = 0;
-	int image_width = 0;
-	int image_height = 0;
-	int image_plane_count = 0;
-	SourceFrameOutputMode image_output_mode = SourceFrameOutputMode::Bgra8;
-	SourceFrameFormatInfo image_format_info;
-	SourceFrameColorMetadata image_color;
-	SourceFrameDolbyVisionMetadata image_dolby_vision;
-	SourceFrameChromaLocation image_chroma_location = SourceFrameChromaLocation::Unknown;
-	SourceFrameGeometry image_geometry;
-	std::unique_ptr<pl_dovi_metadata> image_placebo_dovi_metadata;
 	size_t image_avframe_texture_estimated_bytes = 0;
 	int target_width = 0;
 	int target_height = 0;
 	unsigned int target_framebuffer = 0;
 	size_t target_texture_estimated_bytes = 0;
-	bool has_frame = false;
 
 	void EnsureInitialized();
 	void DestroyResources() noexcept;
 	void DestroyImageResources() noexcept;
 	void DestroyMappedAVFrame() noexcept;
-	void DestroyPlaneResources() noexcept;
 	void DestroyAVFrameTextures() noexcept;
 	void DestroyTargetResources() noexcept;
 	void RecreateTargetTexture(int canvas_width, int canvas_height);

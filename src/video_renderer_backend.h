@@ -18,7 +18,8 @@
 
 enum class VideoRendererBackend {
 	OpenGL,
-	PlaceboOpenGL
+	PlaceboOpenGL,
+	PlaceboD3D11
 };
 
 struct VideoRendererBackendDecision {
@@ -27,6 +28,5 @@ struct VideoRendererBackendDecision {
 	bool fell_back = false;
 };
 
-VideoRendererBackend ParseVideoRendererBackend(std::string_view value);
-std::string_view VideoRendererBackendOptionValue(VideoRendererBackend backend);
-VideoRendererBackendDecision ResolveVideoRendererBackend(std::string_view value, bool placebo_available);
+bool IsLibplaceboOption(std::string_view value);
+VideoRendererBackendDecision ResolveVideoRendererBackend(std::string_view value, bool placebo_available, bool use_d3d11, std::string_view override_backend = {});

@@ -189,6 +189,16 @@ TEST(visual_guide_interaction, rendered_labels_preserve_hit_order_and_exact_rect
 	EXPECT_EQ(VisualGuideHitPart::SecondEndpoint, hit.part);
 }
 
+TEST(visual_guide_interaction, pending_paint_uses_current_endpoints_and_body_without_labels) {
+	VisualGuideSnapshot snapshot;
+	snapshot.guides.push_back(MakeGuide("guide", {.x = 100.0, .y = 50.0}, {.x = 200.0, .y = 50.0}));
+	auto hit = [&](Vector2D point) { return HitTestVisualGuides(point, View(snapshot), MakeViewport(), 8.0); };
+	EXPECT_EQ(VisualGuideHitPart::FirstEndpoint, hit({300, 150}).part);
+	EXPECT_EQ(VisualGuideHitPart::Line, hit({400, 150}).part);
+	EXPECT_EQ(VisualGuideHitPart::SecondEndpoint, hit({500, 150}).part);
+	EXPECT_FALSE(hit({665, 265}));
+}
+
 TEST(visual_guide_interaction, rendered_labels_require_matching_snapshot_and_valid_input) {
 	VisualGuideSnapshot snapshot;
 	std::vector<VisualGuideLabelGeometry> labels;
@@ -196,11 +206,11 @@ TEST(visual_guide_interaction, rendered_labels_require_matching_snapshot_and_val
 
 	snapshot.guides.push_back(MakeGuide("guide", {.x = 100.0, .y = 50.0}, {.x = 200.0, .y = 50.0}));
 	EXPECT_THROW(
-		HitTestVisualGuides({300, 150}, View(snapshot), MakeViewport(), labels, 8.0),
+		static_cast<void>(HitTestVisualGuides({300, 150}, View(snapshot), MakeViewport(), labels, 8.0)),
 		std::invalid_argument);
 	labels = {{.origin = {650, 250}, .size = {80, 60}}, {.origin = {660, 260}, .size = {60, 40}}};
 	EXPECT_THROW(
-		HitTestVisualGuides({300, 150}, View(snapshot), MakeViewport(), labels, 8.0),
+		static_cast<void>(HitTestVisualGuides({300, 150}, View(snapshot), MakeViewport(), labels, 8.0)),
 		std::invalid_argument);
 	labels.resize(1);
 	auto viewport = MakeViewport();

@@ -1429,6 +1429,16 @@ if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
         src/video_renderer_placebo_gl.cpp
         PROPERTIES SKIP_PRECOMPILE_HEADERS ON
     )
+    if(WIN32)
+        target_link_libraries(Aegisub PRIVATE d2d1 dwrite)
+        target_sources(Aegisub PRIVATE
+            src/video_renderer_placebo_d3d11.cpp
+        )
+        set_source_files_properties(
+            src/video_renderer_placebo_d3d11.cpp
+            PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+        )
+    endif()
 endif()
 set_source_files_properties(libaegisub/common/native_library.cpp PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON

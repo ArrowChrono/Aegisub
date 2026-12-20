@@ -686,24 +686,6 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 }
 
 template<class FeatureType>
-void VisualTool<FeatureType>::DrawAllFeatures() {
-	wxColour grid_color = to_wx(line_color_secondary_opt->GetColor());
-	gl.SetLineColour(grid_color, 1.0f, 1);
-	wxColour base_fill = to_wx(highlight_color_primary_opt->GetColor());
-	wxColour active_fill = to_wx(highlight_color_secondary_opt->GetColor());
-	wxColour alt_fill = to_wx(line_color_primary_opt->GetColor());
-	for (auto& feature : features) {
-		wxColour fill = base_fill;
-		if (&feature == active_feature)
-			fill = active_fill;
-		else if (sel_features.count(&feature))
-			fill = alt_fill;
-		gl.SetFillColour(fill, 0.3f);
-		feature.Draw(gl);
-	}
-}
-
-template<class FeatureType>
 void VisualTool<FeatureType>::DrawAllFeatures(VideoOverlayDrawContext &context) {
 	wxColour const grid_color = to_wx(line_color_secondary_opt->GetColor());
 	context.SetLineColour(from_wx(grid_color), 1.0f, 1);

@@ -287,46 +287,30 @@ inline bool BuildPlaceboNativePlaneData(SourceFrame const& frame, int plane_inde
 	data.row_stride = row_stride;
 	data.pixels = pixels;
 
-	if (PlaceboSourceFrameIsNativeBgr24(frame)) {
-		// BGR24 shifts locate the color bytes within a pixel. libplacebo
-		// describes them in memory order with zero padding between them.
-		std::fill_n(data.component_size, 3, 8);
-		data.component_map[0] = PL_CHANNEL_B;
-		data.component_map[1] = PL_CHANNEL_G;
-		data.component_map[2] = PL_CHANNEL_R;
-		return true;
-	}
+	auto const count = plane_info.components_per_sample;
+	if (count > 4)
+		return false;
 
-	for (int i = 0; i < plane_info.components_per_sample; ++i) {
+	// SourceFrame offsets are absolute and indexed by logical channel. libplacebo
+	// walks memory in order and skips only the gap after the preceding component.
+	std::array<int, 4> order = { 0, 1, 2, 3 };
+	auto const& offsets = plane_info.component_shift;
+	std::sort(order.begin(), order.begin() + count, [&](int a, int b) { return offsets[a] < offsets[b]; });
+	constexpr int rgb[] = { PL_CHANNEL_R, PL_CHANNEL_G, PL_CHANNEL_B, PL_CHANNEL_A };
+	constexpr int yuv[] = { PL_CHANNEL_Y, PL_CHANNEL_CB, PL_CHANNEL_CR, PL_CHANNEL_NONE };
+	int64_t end = 0;
+	for (int i = 0; i < count; ++i) {
+		int const channel = order[i];
+		int const offset = offsets[channel];
+		if (offset < end)
+			return false;
+		data.component_pad[i] = static_cast<int>(offset - end);
 		data.component_size[i] = plane_info.bits_per_component;
-		data.component_pad[i] = plane_info.component_shift[static_cast<size_t>(i)];
-	}
-
-	if (frame.format_info.color_family == SourceFrameColorFamily::Rgb) {
-		static constexpr int rgb_channels[4] = {
-			PL_CHANNEL_R,
-			PL_CHANNEL_G,
-			PL_CHANNEL_B,
-			PL_CHANNEL_A
-		};
-		for (int i = 0; i < plane_info.components_per_sample; ++i)
-			data.component_map[i] = rgb_channels[i];
-	}
-	else if (plane_index == 0) {
-		data.component_map[0] = PL_CHANNEL_Y;
-	}
-	else if (plane_info.components_per_sample == 2) {
-		data.component_map[0] = PL_CHANNEL_CB;
-		data.component_map[1] = PL_CHANNEL_CR;
-	}
-	else if (plane_index == 1) {
-		data.component_map[0] = PL_CHANNEL_CB;
-	}
-	else if (plane_index == 2) {
-		data.component_map[0] = PL_CHANNEL_CR;
-	}
-	else {
-		data.component_map[0] = PL_CHANNEL_NONE;
+		end = static_cast<int64_t>(offset) + plane_info.bits_per_component;
+		if (end > static_cast<int64_t>(plane_info.bytes_per_sample) * 8)
+			return false;
+		data.component_map[i] = frame.format_info.color_family == SourceFrameColorFamily::Rgb
+			? rgb[channel] : yuv[std::min(plane_index + channel, 3)];
 	}
 
 	return true;

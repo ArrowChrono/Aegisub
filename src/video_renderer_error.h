@@ -19,6 +19,8 @@
 #include <string>
 
 DEFINE_EXCEPTION(VideoOutException, agi::Exception);
+DEFINE_EXCEPTION(VideoOutD3D11Exception, VideoOutException);
+DEFINE_EXCEPTION(VideoOutDeviceLost, VideoOutException);
 
 class VideoOutRenderException final : public VideoOutException {
 public:

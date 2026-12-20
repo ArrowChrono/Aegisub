@@ -26,6 +26,8 @@
 #include <GL/glext.h>
 #endif
 
+#include "placebo_yuv_smoke.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -753,6 +755,20 @@ bool ValidateLegacyClientArraysDuringPlaybackLikeSequence() {
 
 	return true;
 }
+
+bool ValidateYuvUpload() {
+	HiddenGLWindow window(32, 32);
+	window.MakeCurrent();
+	PlaceboRendererGL renderer;
+	return placebo_smoke::ValidateYuvUpload(renderer, [&](int size) {
+		renderer.Render({.width = size, .height = size}, size, size);
+		auto rgba = window.ReadBackRgbaTopLeft();
+		std::vector<unsigned char> rgb;
+		for (size_t i = 0; i < rgba.size(); i += 4)
+			rgb.insert(rgb.end(), rgba.data() + i, rgba.data() + i + 3);
+		return rgb;
+	});
+}
 }
 
 int main() try {
@@ -761,7 +777,7 @@ int main() try {
 	_set_se_translator(SehTranslator);
 	agi::log::log = new agi::log::LogSink;
 
-	bool const passed = ValidateLegacyClientArraysDuringPlaybackLikeSequence() && ValidateNativeBgr24Upload();
+	bool const passed = ValidateLegacyClientArraysDuringPlaybackLikeSequence() && ValidateNativeBgr24Upload() && ValidateYuvUpload();
 	delete agi::log::log;
 	agi::log::log = nullptr;
 	return passed ? 0 : 3;

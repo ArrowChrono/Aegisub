@@ -85,6 +85,9 @@ class VideoController final {
 	/// The video provider owned by the threaded frame source, or nullptr if no
 	/// video is open
 	AsyncVideoProvider *provider = nullptr;
+	// Both attached and detached displays negotiate with this same provider.
+	bool use_fallback_renderer = false;
+	bool device_rebuild_attempted = false;
 
 	/// Last seen script color matrix
 	std::string color_matrix;
@@ -233,6 +236,18 @@ public:
 	void NotifyFramePresented(int frame_number);
 	/// Drop cached render packets after external video render pipeline changes
 	void InvalidateRenderPacketCache();
+	/// Re-fetch the current frame without seeking or restarting playback.
+	void RefreshCurrentFrame();
+	[[nodiscard]] bool UseFallbackRenderer() const noexcept { return use_fallback_renderer; }
+	void SetUseFallbackRenderer(bool enabled) noexcept {
+		use_fallback_renderer = enabled;
+		if (!enabled) device_rebuild_attempted = false;
+	}
+	[[nodiscard]] bool BeginDeviceRebuild() noexcept {
+		if (device_rebuild_attempted || use_fallback_renderer) return false;
+		device_rebuild_attempted = true;
+		return true;
+	}
 	/// Begin coalescing subtitle-provider updates produced by a legacy visual tool.
 	std::uint64_t BeginVisualSubtitleInteraction();
 	/// Submit the final state; return its interaction id, or zero if none was submitted.

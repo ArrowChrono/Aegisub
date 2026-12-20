@@ -139,38 +139,6 @@ VisualToolClip::VisualToolClip(VideoDisplay *parent, agi::Context *context)
 	feats[i]->vert = feats[1];
 }
 
-void VisualToolClip::Draw() {
-	if (!active_line) return;
-
-	DrawAllFeatures();
-
-	// Load colors from options
-	wxColour line_color = to_wx(line_color_primary_opt->GetColor());
-	float shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble());
-
-	// Draw rectangle
-	gl.SetLineColour(line_color, 1.0f, 2);
-	gl.SetFillColour(line_color, 0.0f);
-	gl.DrawRectangle(cur_1, cur_2);
-
-	// Draw outside area
-	gl.SetLineColour(line_color, 0.0f);
-	gl.SetFillColour(*wxBLACK, shaded_alpha);
-	if (inverse) {
-		gl.DrawRectangle(cur_1, cur_2);
-	}
-	else {
-		Vector2D v_min = video_pos;
-		Vector2D v_max = video_pos + video_res;
-		Vector2D c_min = cur_1.Min(cur_2);
-		Vector2D c_max = cur_1.Max(cur_2);
-		gl.DrawRectangle(v_min,                  Vector2D(v_max, c_min));
-		gl.DrawRectangle(Vector2D(v_min, c_max), v_max);
-		gl.DrawRectangle(Vector2D(v_min, c_min), Vector2D(c_min, c_max));
-		gl.DrawRectangle(Vector2D(c_max, c_min), Vector2D(v_max, c_max));
-	}
-}
-
 void VisualToolClip::DrawOverlay(VideoOverlayDrawContext &context) {
 	if (!active_line) return;
 

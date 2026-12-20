@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 #include <wx/cursor.h>
-#include <wx/glcanvas.h>
+#include "video/window_host.h"
 #include <wx/image.h>
 
 
@@ -71,6 +71,9 @@ class OpenGLPresenterD3D11;
 class VideoController;
 class VideoOverlayDrawContext;
 struct VisualGuideViewport;
+struct VisualGuideHit;
+struct VisualGuideSnapshotView;
+struct VisualGuideLabelGeometry;
 class VisualToolBase;
 class UiDeadlineTimer;
 enum class VisualScaleAxis;
@@ -95,7 +98,7 @@ struct RenderedViewportCapture {
 	std::string error;
 };
 
-class VideoDisplay final : public wxGLCanvas {
+class VideoDisplay final : public VideoWindowHost {
 	friend class GuiTestWxBoundary;
 	/// Signals the display is connected to
 	std::vector<agi::signal::Connection> connections;
@@ -180,13 +183,15 @@ class VideoDisplay final : public wxGLCanvas {
 	bool geometry_linking = false;
 	/// Text cache shared by persistent visual-guide labels on the legacy path.
 	std::unique_ptr<OpenGLText> visualGuideText;
+	std::vector<VisualGuideLabelGeometry> guide_labels;
+	std::uint64_t guide_generation = 0;
 	/// Only this display releases text textures, with its own GL context current.
 	std::shared_ptr<OpenGLTextTextureDeleter> text_texture_deleter;
 	/// The toolbar used by individual typesetting tools
 	wxToolBar* toolBar;
 
 	/// The OpenGL context for this display
-	std::unique_ptr<wxGLContext> glContext;
+	std::unique_ptr<VideoGLContext> glContext;
 	int maximum_clip_planes = 0;
 #ifdef _WIN32
 	std::unique_ptr<OpenGLPresenterD3D11> dxgi_presenter;
@@ -257,7 +262,8 @@ class VideoDisplay final : public wxGLCanvas {
 	void RenderBackendScene(int canvas_width, int canvas_height);
 	bool RenderSceneToCache(wxSize const& client_size, int canvas_width, int canvas_height);
 	void DrawSceneCache(wxSize const& client_size, int canvas_width, int canvas_height);
-	void DrawLegacyOverlayPass(wxSize const& client_size);
+	void RenderGLScene(wxSize const& client_size, int canvas_width, int canvas_height, bool skip_warmup);
+	void DrawToolOverlay(VideoOverlayDrawContext& target);
 	void DrawOverlayPass(wxSize const& client_size);
 	void DrawVisualGuides(VideoOverlayDrawContext &draw_context);
 	void ResetDisplayedSubtitleScene() noexcept;
@@ -267,20 +273,23 @@ class VideoDisplay final : public wxGLCanvas {
 	/// @brief Draw an overscan mask
 	/// @param horizontal_percent The percent of the video reserved horizontally
 	/// @param vertical_percent The percent of the video reserved vertically
-	void DrawOverscanMask(float horizontal_percent, float vertical_percent) const;
+	void DrawOverscanMask(VideoOverlayDrawContext& target, float horizontal_percent, float vertical_percent) const;
 
 	/// Upload the image for the current frame to the video card
 	void UploadFrameData(VideoRenderPacket const&, double);
 
 	/// @brief Initialize the gl context and set the active context to this one
 	/// @return Could the context be set?
+	bool ActivateGL();
 	bool InitContext();
+	bool NativeWindowRequested() const;
 	void ResetRenderers();
+	void FallBackToOpenGL(std::string const& reason);
 	bool ApplyRendererSourceModePreference();
 	void OnRendererBackendChanged(agi::OptionValue const&);
 	void ApplyVideoProvider(AsyncVideoProvider *provider);
 	void OnVideoProviderChanged(AsyncVideoProvider *provider);
-	wxImage CaptureCurrentRenderersImage();
+	wxImage CaptureGLImage(IVideoRenderer& renderer, IVideoRenderer *overlay, int width, int height);
 	wxImage CapturePacketImage(VideoRenderPacket const& packet);
 
 	/// @brief Set the size of the display based on the current zoom and video resolution
@@ -414,8 +423,8 @@ public:
 		if (!IsVisualToolInteracting())
 			geometry_linking = !geometry_linking;
 	}
-	/// Bind legacy text resource lifetime to this display's GL context.
-	std::unique_ptr<OpenGLText> CreateTextRenderer();
+	VisualGuideHit HitTestGuides(Vector2D point, VisualGuideSnapshotView const& view, VisualGuideViewport const& viewport,
+		double tolerance) const;
 	bool IsVisualToolInteracting() const noexcept;
 
 	bool ToolIsType(std::type_info const& type) const;

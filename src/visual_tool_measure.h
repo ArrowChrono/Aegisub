@@ -9,7 +9,6 @@
 #include <optional>
 #include <string>
 
-class OpenGLText;
 class VideoOverlayDrawContext;
 class wxCommandEvent;
 class wxKeyEvent;
@@ -40,7 +39,6 @@ class VisualToolMeasure final : public VisualToolBase {
 	};
 
 	std::shared_ptr<VisualGuideController> controller;
-	std::unique_ptr<OpenGLText> text;
 	wxToolBar *toolbar = nullptr;
 	SubMode submode = SubMode::Segment;
 	Interaction interaction = Interaction::None;
@@ -154,7 +152,6 @@ class VisualToolMeasure final : public VisualToolBase {
 	/// which both skipped the preview refresh and made the option subscription
 	/// a no-op, because the cache already matched.
 	void RefreshAfterSolverOptionChange();
-	void DrawWithContext(VideoOverlayDrawContext& context);
 	void DrawHandles(VideoOverlayDrawContext& context, VisualGuide const& guide);
 	void DrawPerspective(VideoOverlayDrawContext& context);
 	/// Re-solves the current target and caches the reachable shape plus, when the
@@ -184,8 +181,6 @@ public:
 
 	void OnMouseEvent(wxMouseEvent& event) override;
 	bool OnKeyDown(wxKeyEvent& event) override;
-	void Draw() override;
-	bool SupportsOverlayContext() const override { return true; }
 	void DrawOverlay(VideoOverlayDrawContext& context) override;
 	void SetToolbar(wxToolBar *toolbar) override;
 	bool SetSubMode(int mode) override;

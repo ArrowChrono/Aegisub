@@ -6,7 +6,6 @@
 #include "ass_file.h"
 #include "compat.h"
 #include "format.h"
-#include "gl_text.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "libresrc/libresrc.h"
@@ -16,7 +15,6 @@
 #include "video_controller.h"
 #include "video_display.h"
 #include "video_overlay_draw_context.h"
-#include "video_overlay_draw_context_legacy_gl.h"
 #include "visual_guide_interaction.h"
 #include "visual_guide_overlay.h"
 
@@ -95,7 +93,7 @@ using aegisub::visual_measure::LocalizedQuadEditError;
 }
 
 VisualToolMeasure::VisualToolMeasure(VideoDisplay *parent, agi::Context *context)
-	: VisualToolBase(parent, context), controller(context->GetUI().visualGuideController), text(parent->CreateTextRenderer()), fit_text_to_target(OPT_GET(kPerspectiveFitTextOption)->GetBool()), best_fit(OPT_GET(kPerspectiveBestFitOption)->GetBool()), fax_frz_only(OPT_GET(kPerspectiveFaxFrzOnlyOption)->GetBool()), perspective_decimal_places(perspective::ClampPerspectiveDecimalPlaces(
+	: VisualToolBase(parent, context), controller(context->GetUI().visualGuideController), fit_text_to_target(OPT_GET(kPerspectiveFitTextOption)->GetBool()), best_fit(OPT_GET(kPerspectiveBestFitOption)->GetBool()), fax_frz_only(OPT_GET(kPerspectiveFaxFrzOnlyOption)->GetBool()), perspective_decimal_places(perspective::ClampPerspectiveDecimalPlaces(
 																																																																															   OPT_GET(kPerspectiveDecimalPlacesOption)->GetInt())),
 	  perspective_shape_tolerance(OPT_GET(kPerspectiveShapeToleranceOption)->GetDouble()),
 	  invalid_line_color_opt(OPT_GET("Colour/Visual Tools/Perspective Invalid Line")), invalid_handle_color_opt(OPT_GET("Colour/Visual Tools/Perspective Invalid Handle")) {
@@ -191,12 +189,7 @@ void VisualToolMeasure::BeginInteraction(wxMouseEvent&) {
 		return;
 
 	auto const viewport = parent->GetVisualGuideViewport();
-	auto const style = MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt);
-	// Hit-testing needs to measure the info-box text so selection matches the
-	// rendered rectangle; reuse the same legacy context the draw pass uses.
-	LegacyVideoOverlayDrawContext hit_context(gl, *text);
-	if (auto hit = HitTestVisualGuides(
-		mouse_pos, controller->CaptureView(), viewport, style, hit_context, kHitTolerance)) {
+	if (auto hit = parent->HitTestGuides(mouse_pos, controller->CaptureView(), viewport, kHitTolerance)) {
 		std::optional<VisualGuide> guide;
 		{
 			auto const snapshot = controller->CaptureView();
@@ -1070,7 +1063,7 @@ void VisualToolMeasure::DrawPerspective(VideoOverlayDrawContext& context) {
 	aegisub::visual_measure::DrawPerspective(context, parent->GetVisualGuideViewport(), canvas_size, overlay, style);
 }
 
-void VisualToolMeasure::DrawWithContext(VideoOverlayDrawContext& context) {
+void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 	if (submode == SubMode::PerspectiveQuad) {
 		if (perspective_solve_state == PerspectiveSolveState::Pending) {
 			UpdatePerspectivePreview();
@@ -1099,15 +1092,6 @@ void VisualToolMeasure::DrawWithContext(VideoOverlayDrawContext& context) {
 		return;
 	if (auto const* guide = FindGuide(view, *view.selected_id))
 		DrawHandles(context, *guide);
-}
-
-void VisualToolMeasure::Draw() {
-	LegacyVideoOverlayDrawContext context(gl, *text);
-	DrawWithContext(context);
-}
-
-void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
-	DrawWithContext(context);
 }
 
 void VisualToolMeasure::OnSubTool(wxCommandEvent& event) {
