@@ -104,6 +104,7 @@ class AudioDisplay: public wxWindow {
 
 	/// The interaction object for the last-dragged audio marker
 	std::unique_ptr<AudioMarkerInteractionObject> audio_marker;
+	bool placing_marker = false;
 
 
 	/// Current object on display being dragged, if any

@@ -53,6 +53,7 @@
 #include <libaegisub/ass/time.h>
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <array>
@@ -1953,16 +1954,23 @@ void AudioDisplay::OnMouseEvent(wxMouseEvent& event)
 		return;
 	}
 
-	const int old_scroll_pos = scroll_left;
 	if (event.LeftDown() || event.RightDown())
 	{
-		const int timepos = TimeFromRelativeX(mouse_x);
-		std::vector<AudioMarker*> markers = event.LeftDown()
-			? timing->OnLeftClick(timepos, event.CmdDown(), event.AltDown(), drag_sensitivity, snap_sensitivity)
-			: timing->OnRightClick(timepos, event.CmdDown(), drag_sensitivity, snap_sensitivity);
+		// Hit testing and the ensuing drag must stay on the visible spectrum.
+		if (staged_left != scroll_left || scroll_target != scroll_left) {
+			ScrollPixelToLeft(scroll_left);
+		}
 
-		// Clicking should never result in the audio display scrolling
-		ScrollPixelToLeft(old_scroll_pos);
+		const int timepos = TimeFromRelativeX(mouse_x);
+		std::vector<AudioMarker*> markers;
+		{
+			// Timing publishes the selection synchronously, before audio_marker exists.
+			const bool previous = std::exchange(placing_marker, true);
+			auto restore = agi::make_scope_exit([this, previous] { placing_marker = previous; });
+			markers = event.LeftDown()
+				? timing->OnLeftClick(timepos, event.CmdDown(), event.AltDown(), drag_sensitivity, snap_sensitivity)
+				: timing->OnRightClick(timepos, event.CmdDown(), drag_sensitivity, snap_sensitivity);
+		}
 
 		if (markers.size())
 		{
@@ -2209,7 +2217,7 @@ void AudioDisplay::OnSelectionChanged()
 			}
 		}
 	}
-	else if (OPT_GET("Audio/Auto/Scroll")->GetBool() && sel.end() != 0)
+	else if (!placing_marker && OPT_GET("Audio/Auto/Scroll")->GetBool() && sel.end() != 0)
 	{
 		ScrollTimeRangeInView(sel);
 		UpdateTrackCursorFromCurrentMouse();

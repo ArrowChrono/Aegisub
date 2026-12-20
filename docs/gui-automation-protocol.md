@@ -116,6 +116,13 @@ The second snapshot must follow a matching event. A reversal may return to
 the starting column. wx records paints directly, while Skia requires
 `swapped=true` on both frames. Initial bitmap fills alone cannot pass the check.
 
+For wx, run `audio-spectrum-marker-scroll` with `AEGISUB_PERF_TRACE=audio`,
+`--audio-view spectrum --width 1250 --scroll-interval-ms 150 --duration-seconds 1`,
+the default project and at least one minute of audio. The driver sets the start,
+drags the timeline left in three steps and sets the end. It checks the last
+paint before the right click and every paint after it, including transient
+viewport changes.
+
 The driver sends background wheel messages without `--allow-global-input`.
 wx can redirect them based on the system pointer position. If the viewport
 stays still, check `uia.scroll.initial_pointer_target` and `uia.scroll.events`.

@@ -251,7 +251,7 @@ sealed record DriverOptions(
     {
         Console.WriteLine("Aegisub background UIA driver");
         Console.WriteLine("  --exe PATH                         Aegisub.exe");
-        Console.WriteLine("  --scenario NAME                    audio-waveform-scroll, audio-scrollbar-drag, video-crosshair-sweep, video-playback-audio-scroll, video-playback-audio-scrollbar-drag, audio-spectrum-scroll, audio-spectrum-scrollbar-drag, audio-cursor-marker, audio-spectrum-cursor-marker, audio-playback-cursor, audio-spectrum-playback-cursor, audio-playback-marker-drag, audio-spectrum-playback-marker-drag, audio-middle-seek-cursor, audio-spectrum-middle-seek-cursor, audio-spectrum-playback-middle-seek, audio-cursor-state-matrix, audio-waveform-focus-colour, audio-spectrum-focus-colour, audio-waveform-dpi-transition, audio-spectrum-dpi-transition, audio-startup-fallback, audio-waveform-runtime-fallback, audio-spectrum-runtime-fallback, audio-waveform-runtime-reject, audio-spectrum-runtime-reject, audio-waveform-playback-scroll, audio-spectrum-playback-scroll, all");
+        Console.WriteLine("  --scenario NAME                    audio-waveform-scroll, audio-scrollbar-drag, video-crosshair-sweep, video-playback-audio-scroll, video-playback-audio-scrollbar-drag, audio-spectrum-scroll, audio-spectrum-marker-scroll, audio-spectrum-scrollbar-drag, audio-cursor-marker, audio-spectrum-cursor-marker, audio-playback-cursor, audio-spectrum-playback-cursor, audio-playback-marker-drag, audio-spectrum-playback-marker-drag, audio-middle-seek-cursor, audio-spectrum-middle-seek-cursor, audio-spectrum-playback-middle-seek, audio-cursor-state-matrix, audio-waveform-focus-colour, audio-spectrum-focus-colour, audio-waveform-dpi-transition, audio-spectrum-dpi-transition, audio-startup-fallback, audio-waveform-runtime-fallback, audio-spectrum-runtime-fallback, audio-waveform-runtime-reject, audio-spectrum-runtime-reject, audio-waveform-playback-scroll, audio-spectrum-playback-scroll, all");
         Console.WriteLine("  --duration-seconds N               active scenario duration (default 30)");
         Console.WriteLine("  --warmup-seconds N                 warmup before input (default 5)");
         Console.WriteLine("  --scroll-delta N                   wheel delta magnitude for scroll scenarios (default 120)");
@@ -490,6 +490,7 @@ sealed class AegisubSession : IDisposable
         var scenarios = options.Scenario.Equals("all", StringComparison.OrdinalIgnoreCase)
             ? new[] { "audio-waveform-scroll", "audio-scrollbar-drag", "audio-spectrum-scroll", "audio-cursor-marker", "audio-playback-cursor" }
             : new[] { options.Scenario };
+        long? markerClickNs = null;
         var cursorStateMatrixRan = false;
         var playbackMarkerDragRan = false;
         var middleSeekCursorRan = false;
@@ -522,6 +523,13 @@ sealed class AegisubSession : IDisposable
                 case "audio-spectrum-scroll":
                     await EnableSpectrumAsync();
                     await RunScrollAsync(true);
+                    break;
+                case "audio-spectrum-marker-scroll":
+                    if (options.KeepOpen || options.AudioSpectrum != true || GetClassName(audioCanvas) != "wxWindow"
+                        || !IsAudioTraceEnabled(Environment.GetEnvironmentVariable("AEGISUB_PERF_TRACE")))
+                        throw new InvalidOperationException("Marker scroll requires wx, --audio-view spectrum, audio tracing and automatic shutdown");
+                    scrollTrace = ("spectrum", false);
+                    markerClickNs = await RunMarkerScrollAsync();
                     break;
                 case "audio-spectrum-scrollbar-drag":
                     await EnableSpectrumAsync();
@@ -618,7 +626,7 @@ sealed class AegisubSession : IDisposable
             {
                 var profile = automationProfileDirectory
                     ?? throw new InvalidOperationException("Scroll profile directory was not initialized");
-                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scroll.Kind, options.ScrollDelta, scroll.Skia);
+                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scroll.Kind, options.ScrollDelta, scroll.Skia, markerClickNs);
             }
             if (cursorStateMatrixRan)
                 ValidateCursorStateMatrixTrace();
@@ -688,6 +696,39 @@ sealed class AegisubSession : IDisposable
         Console.WriteLine($"uia.scroll.spectrum={spectrum} delta={options.ScrollDelta} interval_ms={options.ScrollIntervalMilliseconds}");
         if (scrollTrace is not null)
             Console.WriteLine($"uia.scroll.messages_sent={sent}");
+    }
+
+    private async Task<long> RunMarkerScrollAsync()
+    {
+        var y = audioCanvasRect.Height / 2;
+        var start = audioCanvasRect.Width * 17 / 100;
+        var end = audioCanvasRect.Width * 68 / 100;
+        if (3L * options.ScrollDelta <= start || 3L * options.ScrollDelta >= end - audioCanvasRect.Width / 20)
+            throw new ArgumentException("Choose --scroll-delta so three steps move the start offscreen without reaching the left edge during the drag");
+        SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonDown, start, y, 1);
+        SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonUp, start, y, 0);
+        // Drag the timeline because wx redirects wheel messages based on the real pointer.
+        const int timelineY = 5;
+        var x = end;
+        using (var cadence = new PeriodicTimer(TimeSpan.FromMilliseconds(options.ScrollIntervalMilliseconds)))
+        {
+            SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonDown, x, timelineY, 1);
+            for (var step = 0; step < 3; ++step)
+            {
+                await cadence.WaitForNextTickAsync();
+                x -= options.ScrollDelta;
+                SendMouseToWindow(audioCanvas, WindowMessage.MouseMove, x, timelineY, 1);
+            }
+            SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonUp, x, timelineY, 0);
+            await cadence.WaitForNextTickAsync();
+        }
+        var clickNs = (long)(Stopwatch.GetTimestamp() * (1e9 / Stopwatch.Frequency));
+        SendMouseToWindow(audioCanvas, WindowMessage.RightButtonDown, end, y, 2);
+        SendMouseToWindow(audioCanvas, WindowMessage.RightButtonUp, end, y, 0);
+        // Record the entire observation interval, including any delayed presentation.
+        if (process is null || process.WaitForExit(TimeSpan.FromSeconds(options.DurationSeconds)))
+            throw new InvalidOperationException("Aegisub exited during marker observation");
+        return clickNs;
     }
 
     private async Task RunScrollbarDragAsync()
@@ -2250,7 +2291,7 @@ sealed class AegisubSession : IDisposable
             or "log" or "logs" or "ops" or "op" or "playback");
     }
 
-    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta, bool skia)
+    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta, bool skia, long? markerClickNs)
     {
         var traces = Directory.Exists(sessionRoot)
             ? Directory.EnumerateFiles(sessionRoot, "trace.ndjson", SearchOption.AllDirectories).ToArray()
@@ -2259,6 +2300,7 @@ sealed class AegisubSession : IDisposable
             throw new InvalidDataException($"Audio scroll expected exactly one perf trace, found {traces.Length}");
 
         var renderer = skia ? "skia" : "wx";
+        var markerPaints = 0;
         var scrolls = 0;
         var matches = 0;
         var snapshots = 0;
@@ -2286,8 +2328,16 @@ sealed class AegisubSession : IDisposable
                 && (!skia || payload.GetProperty("swapped").GetBoolean()))
             {
                 ++snapshots;
-                // Ignore startup movement and allow a direction reversal to return to the original column.
                 var column = payload.GetProperty("viewport_first_column").GetInt64();
+                if (markerClickNs is long click && root.GetProperty("t_monotonic_ns").GetInt64() >= click)
+                {
+                    if (markerPaints == 0 && previousColumn != 3L * delta)
+                        throw new InvalidDataException($"Expected three completed scroll steps before marking, got column {previousColumn}");
+                    if (column != previousColumn)
+                        throw new InvalidDataException($"Marker paint moved the viewport from {previousColumn} to {column}");
+                    ++markerPaints;
+                }
+                // Ignore startup movement and allow a direction reversal to return to the original column.
                 if (matches > 0 && previousColumn is long previous)
                 {
                     ++comparisons;
@@ -2302,6 +2352,8 @@ sealed class AegisubSession : IDisposable
         var view = $"{(skia ? "Skia" : "wx")} {kind}";
         if (snapshots == 0)
             throw new InvalidDataException($"Audio scroll trace has no presented {view} snapshots");
+        if (markerClickNs.HasValue && markerPaints == 0)
+            throw new InvalidDataException("No wx spectrum paints after the marker click");
         if (scrolls == 0)
             throw new InvalidDataException($"Audio scroll trace has no audio_display.scroll events for the requested delta={delta}");
         if (matches == 0)
@@ -3448,6 +3500,8 @@ sealed class AegisubSession : IDisposable
         MouseMove = 0x0200,
         LeftButtonDown = 0x0201,
         LeftButtonUp = 0x0202,
+        RightButtonDown = 0x0204,
+        RightButtonUp = 0x0205,
         MouseWheel = 0x020A
     }
     private enum SystemMetric { VirtualScreenLeft = 76, VirtualScreenTop = 77, VirtualScreenWidth = 78, VirtualScreenHeight = 79 }
