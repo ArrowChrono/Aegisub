@@ -1479,9 +1479,10 @@ void AudioDisplay::PaintTrackCursor(wxDC &dc) {
 	font.SetWeight(wxFONTWEIGHT_BOLD);
 	fc.Set(font);
 
-	wxSize label_size(dc.GetTextExtent(track_cursor_label));
-	wxPoint label_pos(track_cursor_pos - scroll_left - label_size.x/2, audio_top + 2);
-	label_pos.x = mid(2, label_pos.x, GetClientSize().GetWidth() - label_size.x - 2);
+	auto const extent = dc.GetTextExtent(track_cursor_label);
+	auto const bounds = AudioDisplayInvalidationPlanner::TrackCursorLabelRect(
+		track_cursor_pos - scroll_left, GetClientSize().x, audio_top, extent.x, extent.y);
+	wxPoint const label_pos(bounds.x + 2, bounds.y + 2);
 
 	int old_bg_mode = dc.GetBackgroundMode();
 	dc.SetBackgroundMode(wxTRANSPARENT);
@@ -1498,15 +1499,11 @@ void AudioDisplay::PaintTrackCursor(wxDC &dc) {
 	dc.DrawText(track_cursor_label, label_pos.x, label_pos.y);
 	dc.SetBackgroundMode(old_bg_mode);
 
-	label_pos.x -= 2;
-	label_pos.y -= 2;
-	label_size.IncBy(4, 4);
-	// If the rendered text changes size we have to draw it an extra time to make sure the entire thing was drawn
-	bool need_extra_redraw = track_cursor_label_rect.GetSize() != label_size;
-	track_cursor_label_rect.SetPosition(label_pos);
-	track_cursor_label_rect.SetSize(label_size);
-	if (need_extra_redraw)
-		RefreshRect(track_cursor_label_rect, false);
+	wxRect const actual(bounds.x, bounds.y, bounds.width, bounds.height);
+	if (track_cursor_label_rect != actual) {
+		track_cursor_label_rect = actual;
+		RefreshRect(actual, false);
+	}
 }
 
 TimeRange AudioDisplay::VisibleTimeRange() const
@@ -1686,18 +1683,27 @@ void AudioDisplay::SetTrackCursor(int new_pos, bool show_time)
 	int old_pos = track_cursor_pos;
 	track_cursor_pos = new_pos;
 
-	RefreshRect(wxRect(old_pos - scroll_left - 1, audio_top, 2, audio_height - 1), false);
-	RefreshRect(wxRect(new_pos - scroll_left - 1, audio_top, 2, audio_height - 1), false);
-
-	// Make sure the old label gets cleared away
-	RefreshRect(track_cursor_label_rect, false);
+	for (int pos : {old_pos, new_pos}) {
+		auto const line = AudioDisplayInvalidationPlanner::TrackCursorLineRect(pos, scroll_left, audio_top, audio_height);
+		if (!line.IsEmpty()) {
+			RefreshRect(wxRect(line.x, line.y, line.width, line.height), false);
+		}
+	}
+	if (!track_cursor_label_rect.IsEmpty()) {
+		RefreshRect(track_cursor_label_rect, false);
+	}
 
 	if (show_time)
 	{
 		agi::Time new_label_time = TimeFromAbsoluteX(track_cursor_pos);
 		track_cursor_label = to_wx(new_label_time.GetAssFormatted());
-		track_cursor_label_rect.x += new_pos - old_pos;
-		RefreshRect(track_cursor_label_rect, false);
+		// Reuse the last size as a prediction only. Paint checks the actual DC.
+		if (!track_cursor_label_rect.IsEmpty()) {
+			auto const bounds = AudioDisplayInvalidationPlanner::TrackCursorLabelRect(
+				new_pos - scroll_left, GetClientSize().x, audio_top, track_cursor_label_rect.width - 4, track_cursor_label_rect.height - 4);
+			track_cursor_label_rect = wxRect(bounds.x, bounds.y, bounds.width, bounds.height);
+			RefreshRect(track_cursor_label_rect, false);
+		}
 	}
 	else
 	{

@@ -67,6 +67,14 @@ public:
 		return { pos - scroll_left - 1, audio_top, 3, audio_height };
 	}
 
+	static constexpr Rect TrackCursorLabelRect(int x, int client_width, int audio_top, int text_width, int text_height) {
+		// Include the outline and a pixel of clearance on each side. In a
+		// viewport narrower than the label, keep the left edge anchored.
+		int const width = text_width + 4;
+		int const left = std::max(0, std::min(x - (width / 2), client_width - width));
+		return {.x = left, .y = audio_top, .width = width, .height = text_height + 4};
+	}
+
 	static constexpr Rect PlanTrackCursorDirtyRect(
 		int old_pos,
 		int new_pos,

@@ -3457,6 +3457,26 @@ TEST(lagi_audio_display, track_cursor_overlay_refresh_policy_handles_same_pixel_
 	EXPECT_TRUE(AudioDisplayInvalidationPlanner::ShouldRefreshTrackCursor(120, 121));
 }
 
+TEST(lagi_audio_display, cursor_damage_covers_last_audio_row_and_excludes_hidden_line) {
+	using Planner = AudioDisplayInvalidationPlanner;
+	auto const line = Planner::TrackCursorLineRect(130, 100, 24, 180);
+	EXPECT_EQ(204, line.y + line.height);
+	EXPECT_TRUE(Planner::TrackCursorLineRect(-1, 100, 24, 180).IsEmpty());
+}
+
+TEST(lagi_audio_display, cursor_label_damage_follows_clamped_text_in_both_directions) {
+	using Planner = AudioDisplayInvalidationPlanner;
+	// The text is 61 pixels wide, with two pixels of padding on each side.
+	for (int x : {0, 1, 30, 32}) {
+		EXPECT_EQ((Planner::Rect{0, 24, 65, 20}), Planner::TrackCursorLabelRect(x, 200, 24, 61, 16));
+	}
+	for (int x : {199, 190, 167}) {
+		EXPECT_EQ((Planner::Rect{135, 24, 65, 20}), Planner::TrackCursorLabelRect(x, 200, 24, 61, 16));
+	}
+	EXPECT_EQ((Planner::Rect{68, 24, 65, 20}), Planner::TrackCursorLabelRect(100, 200, 24, 61, 16));
+	EXPECT_EQ((Planner::Rect{0, 24, 65, 20}), Planner::TrackCursorLabelRect(12, 20, 24, 61, 16));
+}
+
 TEST(lagi_audio_display, invalidation_planner_unions_track_cursor_and_label_rects) {
 	using Planner = AudioDisplayInvalidationPlanner;
 
