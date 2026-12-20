@@ -1306,14 +1306,18 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 					prefetch_first = std::min(prefetch_first, audio_update.GetLeft());
 					prefetch_last = std::max(prefetch_last, audio_update.GetRight() + 1);
 				}
-				TimeRange updtime(
-					std::max(0, TimeFromRelativeX(updrect.x - foot_size)),
-					std::max(0, TimeFromRelativeX(updrect.x + updrect.width + foot_size)));
-
 				PaintAudio(dc, updrect);
-				PaintMarkers(dc, updtime);
-				PaintLabels(dc, updtime);
 			}
+		}
+
+		// The paint DC clips to the entire update region. Drawing overlays per
+		// rectangle can blend the same glyph twice or reorder overlapping feet.
+		if (has_prefetch_range) {
+			TimeRange const updtime(
+				std::max(0, TimeFromRelativeX(prefetch_first - foot_size)),
+				std::max(0, TimeFromRelativeX(prefetch_last + foot_size)));
+			PaintMarkers(dc, updtime);
+			PaintLabels(dc, updtime);
 		}
 
 		if (track_cursor_pos >= 0)
