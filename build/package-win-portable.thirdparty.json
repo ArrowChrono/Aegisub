@@ -14,7 +14,7 @@
     {
       "sourceType": "archive",
       "name": "libplacebo",
-      "url": "https://github.com/MIRIMIRIM/build-libplacebo/releases/download/v7.387.0-20261216/libplacebo-v7.387.0-windows-x64-clangcl-binary.zip",
+      "url": "https://github.com/MIRIMIRIM/build-libplacebo/releases/download/v7.387.0-20261220/libplacebo-v7.387.0-windows-x64-clangcl-binary.zip",
       "path": [
         {
           "source": "include/libplacebo/*",
