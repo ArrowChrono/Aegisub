@@ -3475,6 +3475,7 @@ TEST(lagi_audio_display, cursor_label_damage_follows_clamped_text_in_both_direct
 	}
 	EXPECT_EQ((Planner::Rect{68, 24, 65, 20}), Planner::TrackCursorLabelRect(100, 200, 24, 61, 16));
 	EXPECT_EQ((Planner::Rect{0, 24, 65, 20}), Planner::TrackCursorLabelRect(12, 20, 24, 61, 16));
+	EXPECT_EQ((Planner::Rect{-10, 24, 65, 20}), Planner::TrackCursorLabelRect(54, 55, 24, 61, 16));
 }
 
 TEST(lagi_audio_display, invalidation_planner_unions_track_cursor_and_label_rects) {

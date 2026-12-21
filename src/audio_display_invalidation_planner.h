@@ -68,10 +68,11 @@ public:
 	}
 
 	static constexpr Rect TrackCursorLabelRect(int x, int client_width, int audio_top, int text_width, int text_height) {
-		// Include the outline and a pixel of clearance on each side. In a
-		// viewport narrower than the label, keep the left edge anchored.
+		// Preserve the order of the original mid() checks when the padded
+		// label is wider than the viewport and the two limits cross.
 		int const width = text_width + 4;
-		int const left = std::max(0, std::min(x - (width / 2), client_width - width));
+		int const centered = x - (width / 2);
+		int const left = centered < 0 ? 0 : std::min(centered, client_width - width);
 		return {.x = left, .y = audio_top, .width = width, .height = text_height + 4};
 	}
 
