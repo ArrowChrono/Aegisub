@@ -224,7 +224,8 @@ public:
 		rollback.release();
 	}
 
-	void Render(pl_renderer renderer, pl_tex texture, bool flipped, RenderViewport const& viewport, int width, int height) const {
+	void Render(pl_renderer renderer, pl_tex texture, bool flipped, RenderViewport const& viewport, int width, int height,
+		pl_clear_mode border = PL_CLEAR_COLOR) const {
 		pl_frame target = {};
 		target.num_planes = 1;
 		auto& plane = target.planes[0];
@@ -243,6 +244,7 @@ public:
 			: image.color.transfer == PL_COLOR_TRC_PQ || image.color.transfer == PL_COLOR_TRC_HLG;
 		target.color = hdr ? BuildPlaceboSDRRenderTargetColorSpace() : image.color;
 		pl_render_params params = {};
+		params.border = border;
 		if (!api.render_image(renderer, &image, &target, &params))
 			throw VideoOutRenderException("libplacebo failed to render the video frame.");
 	}

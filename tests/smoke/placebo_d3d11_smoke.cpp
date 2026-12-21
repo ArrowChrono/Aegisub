@@ -227,16 +227,44 @@ bool ValidateBgra8PlaybackAndResize() {
 	HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 128, 80, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 	if (!hwnd) throw std::runtime_error("Create subrect window");
 	auto close = agi::make_scope_exit([&] { DestroyWindow(hwnd); });
-	if (!renderer.DrawWindow(hwnd, {.x = 16, .y = 16, .width = 64, .height = 32}, 128, 80, 96, [](VideoOverlayDrawContext&) {}, pixels)) return false;
-	std::cout << "viewport subrect\n";
-	if (!PixelMatchesRgb(pixels, 128, 5, 5, RgbColor{.r = 0, .g = 0, .b = 0}, 3) || !PixelMatchesRgb(pixels, 128, 122, 74, RgbColor{.r = 0, .g = 0, .b = 0}, 3)) {
-		std::cerr << "pixels outside viewport are not black.\n";
+	auto check_bars = [&](int w, int h) {
+		std::cout << "viewport subrect " << w << 'x' << h << '\n';
+		pixels.resize(static_cast<size_t>(w) * h * 3);
+		// Inverting premultiplied black produces white only if the bar is opaque.
+		auto invert = [](VideoOverlayDrawContext& ctx) {
+			ctx.SetInvert();
+			ctx.SetLineColour({255, 255, 255}, 1, 1);
+			ctx.DrawLine({8.5F, 0.F}, {8.5F, 16.F});
+			ctx.ClearInvert();
+		};
+		RenderViewport const viewport{.x = 16, .y = 16, .width = 64, .height = 32};
+		return renderer.DrawWindow(hwnd, viewport, w, h, 96, invert, pixels)
+			&& ValidatePixel(pixels, w, 5, 5, {}, "top bar")
+			&& ValidatePixel(pixels, w, w - 6, h - 6, {}, "bottom bar")
+			&& ValidatePixel(pixels, w, 8, 8, {.r = 255, .g = 255, .b = 255}, "inverted bar")
+			&& ValidatePixel(pixels, w, 32, h - 40, resized_colors[0], "subrect top left", 4)
+			&& ValidatePixel(pixels, w, 72, h - 24, resized_colors[3], "subrect bottom right", 4);
+	};
+	if (!check_bars(128, 80)
+		|| !renderer.DrawWindow(hwnd, {.width = 128, .height = 80}, 128, 80, 96, [](VideoOverlayDrawContext&) {}, pixels)
+		|| !ValidateQuadrantCorners(pixels, 128, 80, resized_colors, "full window")) {
 		return false;
 	}
-	// crop spans x 16..79, tex y 32..63; sample at (32, 40) maps to source (32, 20).
-	if (!PixelMatchesRgb(pixels, 128, 32, 40, resized_colors[0], 4) || !PixelMatchesRgb(pixels, 128, 72, 56, resized_colors[3], 4)) {
-		std::cerr << "pixels inside viewport do not match scaled source.\n";
+	if (SetWindowPos(hwnd, nullptr, 0, 0, 160, 96, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) == FALSE) {
+		throw std::runtime_error("Resize subrect window");
+	}
+	if (!check_bars(160, 96)) {
 		return false;
+	}
+
+	// libplacebo may log a failed clear even when the native clear left valid pixels.
+	for (auto const& entry : agi::log::log->GetMessages()) {
+		if (entry.severity <= agi::log::Warning || entry.message.starts_with("Using ")) {
+			std::cerr << entry.section << ": " << entry.message << '\n';
+		}
+		if (entry.severity <= agi::log::Assert) {
+			return false;
+		}
 	}
 
 	// Reset tears the device resources down and reinitializes on demand.

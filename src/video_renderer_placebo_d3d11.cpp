@@ -220,9 +220,13 @@ void PlaceboRendererD3D11::Render(RenderViewport const& viewport, int canvas_wid
 
 	bool const full_canvas_crop = viewport.x == 0 && viewport.y == 0 && viewport.width == canvas_width && viewport.height == canvas_height;
 	auto draw_video = [&] {
-		if (!full_canvas_crop)
+		auto border = PL_CLEAR_COLOR;
+		if (!full_canvas_crop) {
+			// The wrapped RTV/SRV may lack blit_dst, so only the native pass clears the bars.
 			ClearTargetTexture();
-		prepared->Render(renderer, target_texture, false, viewport, canvas_width, canvas_height);
+			border = PL_CLEAR_SKIP;
+		}
+		prepared->Render(renderer, target_texture, false, viewport, canvas_width, canvas_height, border);
 	};
 	scene->Render(viewport, canvas_height, draw_video);
 }
