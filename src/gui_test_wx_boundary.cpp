@@ -27,7 +27,7 @@
 #include "frame_main.h"
 #include "grid_column.h"
 #include "grid_column_painter.h"
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 #include "subtitle_grid_renderer_slot.h"
 #endif
 #include "include/aegisub/context.h"
@@ -1021,11 +1021,11 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		auto painter = MakeWxDcGridColumnPainter(dc);
 		json::Object result;
 		result["backend"] = "wx";
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (grid.CanUseSkiaRenderer()) {
+#ifdef AEGISUB_WITH_GRID_RASTER
+		if (grid.CanUseRasterRenderer()) {
 			painter = grid.renderer_slot->CreateMeasurementPainter(grid.font);
 			if (!painter) throw std::runtime_error("cannot measure reference layout");
-			result["backend"] = "skia";
+			result["backend"] = grid.renderer_slot->BackendName();
 		}
 #endif
 		painter->SetFont(grid.font);
@@ -1129,7 +1129,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		grid.Update();
 		json::Object result;
 		result["initial"] = GridLayout(context);
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 		if (measurement) {
 			// Inject the factory failure at the slot boundary, then take the normal META path.
 			auto const generation = grid.renderer_slot->Generation();
@@ -1140,7 +1140,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			result["measured"] = GridLayout(context);
 		}
 #else
-		if (measurement) throw std::runtime_error("requires Skia grid");
+		if (measurement) throw std::runtime_error("requires a raster grid");
 #endif
 		OPT_SET("Colour/Subtitle Grid/Standard")->SetColor(agi::Color(20, 20, 20, 128));
 		grid.Update();
@@ -1221,12 +1221,11 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					reply["events"] = LuaMacroFault(context, artifacts);
 				else if (kind == "grid-fallback" || kind == "grid-measurement")
 					reply["fallback"] = GridFallback(context, artifacts, kind == "grid-measurement");
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-				else if (kind == "grid-raster") {
+#ifdef AEGISUB_WITH_GRID_RASTER
+				else if (kind == "grid-paint") {
 					auto& grid = *context.GetUI().subsGrid;
-					if (!grid.CanUseSkiaRenderer()) throw std::runtime_error("raster policy probe requires Skia");
+					if (!grid.CanUseRasterRenderer()) throw std::runtime_error("paint probe requires a raster grid");
 					grid.Update();
-					grid.renderer_slot->InvalidateRasterPolicy();
 					grid.RefreshRect(wxRect(1, 1, 10, 10), false);
 					grid.Update();
 					grid.Refresh(false);

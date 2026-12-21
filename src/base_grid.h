@@ -49,7 +49,7 @@ struct AssFileCommitDetails;
 class GridColumn;
 class WidthHelper;
 class wxScrollBar;
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 namespace aegisub::grid { class SubtitleGridRendererSlot; }
 #endif
 
@@ -104,11 +104,11 @@ class BaseGrid final : public wxWindow {
 	std::unique_ptr<WidthHelper> width_helper;
 	bool frame_widths_dirty = false;
 	wxSize measured_grid_size = wxDefaultSize;
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 	std::unique_ptr<aegisub::grid::SubtitleGridRendererSlot> renderer_slot;
 	std::uint64_t width_renderer_generation = 0;
-	bool measured_with_skia = false;
-	bool CanUseSkiaRenderer() const noexcept;
+	bool measured_with_raster = false;
+	bool CanUseRasterRenderer() const noexcept;
 #endif
 
 	std::vector<aegisub::presentation::SubtitleGridRowSnapshot> row_snapshot;
@@ -175,6 +175,7 @@ class BaseGrid final : public wxWindow {
 	void RefreshAfterScroll(int old_y_pos);
 	void RefreshSubtitleGridRow(int row_index);
 	/// Returns true if the layout needs a full repaint.
+	bool MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata);
 	bool SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata = nullptr);
 	bool UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff const& metadata, WidthHelper& helper);
 	aegisub::presentation::SubtitleGridWindow ProjectRowsForWidths(std::vector<std::string> ids) const;
@@ -221,7 +222,6 @@ public:
 	void RestoreScrollPosition(int source_row);
 	void NextVisibleLine(int direction);
 	void NotifySystemFontsChanged();
-	void NotifyTextRasterPolicyChanged();
 
 	DECLARE_EVENT_TABLE()
 };

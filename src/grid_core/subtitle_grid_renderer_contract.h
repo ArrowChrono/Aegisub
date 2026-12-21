@@ -6,8 +6,11 @@ namespace aegisub::grid {
 
 enum class SubtitleGridRendererBackend {
 	Wx,
-	Skia
+	Skia,
+	Native
 };
+
+SubtitleGridRendererBackend ResolveSubtitleGridRenderer(std::string_view override_name, bool legacy_skia) noexcept;
 
 enum class SubtitleGridRendererFailureAction {
 	None,
@@ -27,7 +30,7 @@ SubtitleGridParagraphDirection ResolveSubtitleGridParagraphDirection(
 /// The current CPU raster bridge is one-to-one. Ports whose logical client
 /// coordinates differ from device pixels must use wx until a scaled backing
 /// surface and presentation bridge are implemented.
-bool SupportsSkiaGridContentScale(
+bool SupportsGridRasterContentScale(
 	double content_scale,
 	bool logical_coordinates_are_device_pixels) noexcept;
 
@@ -38,7 +41,7 @@ class SubtitleGridRendererState final {
 	bool failed_ = false;
 
 public:
-	explicit SubtitleGridRendererState(bool skia_requested) noexcept;
+	explicit SubtitleGridRendererState(SubtitleGridRendererBackend requested) noexcept;
 
 	SubtitleGridRendererBackend Requested() const noexcept { return requested_; }
 	SubtitleGridRendererBackend Active() const noexcept { return active_; }

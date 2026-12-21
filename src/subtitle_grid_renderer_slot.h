@@ -1,8 +1,8 @@
 #pragma once
 
 #include "grid_core/subtitle_grid_renderer_contract.h"
+#include "grid_text_backend.h"
 
-#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -11,22 +11,16 @@ class wxDC;
 class wxFont;
 class wxRegion;
 class wxSize;
-class wxWindow;
 
 namespace aegisub::grid {
 
-class SkiaGridRenderer;
+class GridRasterRenderer;
 
 /// Owns runtime selection and permanent per-window failure suppression.
 class SubtitleGridRendererSlot final {
 	SubtitleGridRendererState state_;
-	std::unique_ptr<SkiaGridRenderer> skia_;
+	std::unique_ptr<GridRasterRenderer> renderer_;
 	unsigned long long generation_ = 1;
-	bool raster_policy_refresh_pending_ = false;
-	bool raster_policy_refresh_queued_ = false;
-	bool monitor_initialized_ = false;
-	std::uintptr_t monitor_token_ = 0;
-
 public:
 	SubtitleGridRendererSlot();
 	~SubtitleGridRendererSlot();
@@ -34,13 +28,14 @@ public:
 	SubtitleGridRendererSlot(SubtitleGridRendererSlot const&) = delete;
 	SubtitleGridRendererSlot& operator=(SubtitleGridRendererSlot const&) = delete;
 
-	bool UsesSkia() const noexcept;
+	bool UsesRaster() const noexcept;
+	bool NeedsFullPaint(wxSize const& size) const noexcept;
+	char const *BackendName() const noexcept { return SubtitleGridRendererBackendName(state_.Active()); }
 	bool SupportsContentScale(double content_scale) const noexcept;
 	unsigned long long Generation() const noexcept { return generation_; }
 
-	enum class PaintResult { Presented, Deferred, Failed };
+	enum class PaintResult { Presented, Failed };
 	[[nodiscard]] PaintResult Paint(
-		wxWindow& window,
 		wxDC& target,
 		wxSize const& size,
 		wxRegion const& update_region,
@@ -51,7 +46,6 @@ public:
 	std::unique_ptr<GridColumnPainter> CreateMeasurementPainter(wxFont const& font);
 	void FallbackToWx(std::string_view error);
 	void InvalidateSystemFonts() noexcept;
-	void InvalidateRasterPolicy() noexcept;
 };
 
 } // namespace aegisub::grid

@@ -4,19 +4,10 @@
 #include "options.h"
 #include "perf_trace.h"
 #include "perf_trace_log.h"
-#include "skia_grid_renderer.h"
+#include "grid_raster_renderer.h"
 #include "skia_runtime/skia_runtime_feature.h"
 
 #include <libaegisub/log.h>
-
-#include <wx/font.h>
-#include <wx/region.h>
-#include <wx/weakref.h>
-#include <wx/window.h>
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 #include <cstdlib>
 #include <exception>
@@ -25,56 +16,38 @@
 namespace aegisub::grid {
 namespace {
 
-bool RuntimeRequested() noexcept {
-	return aegisub::skia::ResolveRuntimeFeatureEnabled(
-		std::getenv("AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"),
-		OPT_GET("Subtitle/Grid/Skia/Enabled")->GetBool());
-}
-
-bool ClearTypeRequested() noexcept {
-#ifdef _WIN32
-	return OPT_GET("Subtitle/Grid/Skia/ClearType")->GetBool();
-#else
-	return false;
-#endif
-}
-
-bool CoversCompleteTarget(wxRegion const& region, wxSize const& size) {
-	if (size.GetWidth() <= 0 || size.GetHeight() <= 0)
-		return false;
-	// wxMSW's rectangle Contains uses RectInRegion, which accepts any overlap.
-	wxRegion uncovered(0, 0, size.GetWidth(), size.GetHeight());
-	uncovered.Subtract(region);
-	return uncovered.IsEmpty();
-}
-
-std::uintptr_t CurrentMonitorToken(wxWindow& window) noexcept {
-#ifdef _WIN32
-	auto const hwnd = reinterpret_cast<HWND>(window.GetHandle());
-	return reinterpret_cast<std::uintptr_t>(
-		hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : nullptr);
-#else
-	(void)window;
-	return 0;
-#endif
+SubtitleGridRendererBackend RuntimeRequested() noexcept {
+	auto const *name = std::getenv("AEGISUB_SUBTITLE_GRID_BACKEND");
+	return ResolveSubtitleGridRenderer(name ? name : "", aegisub::skia::ResolveRuntimeFeatureEnabled(
+		std::getenv("AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"), OPT_GET("Subtitle/Grid/Skia/Enabled")->GetBool()));
 }
 
 } // namespace
 
 SubtitleGridRendererSlot::SubtitleGridRendererSlot()
 : state_(RuntimeRequested()) {
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
 	if (state_.Requested() == SubtitleGridRendererBackend::Skia)
-		skia_ = std::make_unique<SkiaGridRenderer>();
-	LOG_I("subtitle/grid/renderer")
-		<< "compiled=1 requested=" << SubtitleGridRendererBackendName(state_.Requested())
-		<< " active=" << SubtitleGridRendererBackendName(state_.Active())
-		<< " presentation=skia-cpu-raster";
+		renderer_ = std::make_unique<GridRasterRenderer>(state_.Requested());
+#endif
+#ifdef _WIN32
+	if (state_.Requested() == SubtitleGridRendererBackend::Native)
+		renderer_ = std::make_unique<GridRasterRenderer>(state_.Requested());
+#endif
+	if (!renderer_ && state_.Requested() != SubtitleGridRendererBackend::Wx)
+		FallbackToWx("requested grid renderer is not built");
+	LOG_I("subtitle/grid/renderer") << "requested=" << SubtitleGridRendererBackendName(state_.Requested())
+		<< " active=" << BackendName();
 }
 
 SubtitleGridRendererSlot::~SubtitleGridRendererSlot() = default;
 
-bool SubtitleGridRendererSlot::UsesSkia() const noexcept {
-	return state_.Active() == SubtitleGridRendererBackend::Skia && skia_ != nullptr;
+bool SubtitleGridRendererSlot::UsesRaster() const noexcept {
+	return renderer_ != nullptr;
+}
+
+bool SubtitleGridRendererSlot::NeedsFullPaint(wxSize const& size) const noexcept {
+	return renderer_ && renderer_->NeedsFullPaint(size);
 }
 
 bool SubtitleGridRendererSlot::SupportsContentScale(double content_scale) const noexcept {
@@ -83,61 +56,27 @@ bool SubtitleGridRendererSlot::SupportsContentScale(double content_scale) const 
 #else
 	constexpr bool LogicalCoordinatesAreDevicePixels = false;
 #endif
-	return SupportsSkiaGridContentScale(
+	return SupportsGridRasterContentScale(
 		content_scale, LogicalCoordinatesAreDevicePixels);
 }
 
 SubtitleGridRendererSlot::PaintResult SubtitleGridRendererSlot::Paint(
-	wxWindow& window,
 	wxDC& target,
 	wxSize const& size,
 	wxRegion const& update_region,
 	wxFont const& font,
 	std::function<void(GridColumnPainter&)> const& paint,
 	double plan_ms) {
-	if (!UsesSkia())
+	if (!UsesRaster())
 		return PaintResult::Failed;
-
-	auto const current_monitor = CurrentMonitorToken(window);
-	if (!monitor_initialized_) {
-		monitor_initialized_ = true;
-		monitor_token_ = current_monitor;
-	}
-	else if (current_monitor != monitor_token_) {
-		if (state_.Presented())
-			raster_policy_refresh_pending_ = true;
-		else
-			monitor_token_ = current_monitor;
-	}
-
-	if (raster_policy_refresh_pending_) {
-		if (!CoversCompleteTarget(update_region, size)) {
-			if (!raster_policy_refresh_queued_) {
-				raster_policy_refresh_queued_ = true;
-				wxWeakRef<wxWindow> weak_window(&window);
-				window.CallAfter([weak_window] {
-					if (weak_window)
-						weak_window->Refresh(false);
-				});
-			}
-			// Keep the retained frame under one raster policy until the queued
-			// complete repaint can adopt the new display/session parameters.
-			return PaintResult::Deferred;
-		}
-		monitor_token_ = current_monitor;
-		skia_->InvalidateRasterPolicy();
-		raster_policy_refresh_pending_ = false;
-		raster_policy_refresh_queued_ = false;
-	}
 
 	std::string error;
 	bool presented = false;
 	try {
-		presented = skia_->Paint(
+		presented = renderer_->Paint(
 			target,
 			size,
 			update_region,
-			{monitor_token_, true, true, ClearTypeRequested()},
 			font,
 			paint,
 			plan_ms,
@@ -147,15 +86,15 @@ SubtitleGridRendererSlot::PaintResult SubtitleGridRendererSlot::Paint(
 		error = exception.what();
 	}
 	catch (...) {
-		error = "unknown subtitle grid Skia failure";
+		error = "unknown subtitle grid raster failure";
 	}
 	if (presented) {
 		state_.MarkPresented();
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
-			auto const trace = skia_->Stats().last_frame;
+			auto const trace = renderer_->Stats().last_frame;
 			auto const& before = trace.text_before;
-			auto const *antialias = trace.text_cache.clear_type_active ? "cleartype" : "grayscale";
-			perf_trace::FrameLog("subtitle/grid/skia_frame").stream()
+			perf_trace::FrameLog(state_.Active() == SubtitleGridRendererBackend::Native
+				? "subtitle/grid/native_frame" : "subtitle/grid/skia_frame").stream()
 				<< "plan_ms=" << trace.plan_ms
 				<< " before_hits=" << before.layout_hits
 				<< " before_misses=" << before.layout_misses
@@ -174,14 +113,13 @@ SubtitleGridRendererSlot::PaintResult SubtitleGridRendererSlot::Paint(
 				<< " layout_misses=" << trace.text_cache.layout_misses
 				<< " layout_evictions=" << trace.text_cache.layout_evictions
 				<< " layout_entries=" << trace.text_cache.layout_entries
-				<< " layout_bytes=" << trace.text_cache.layout_bytes
-				<< " text_antialias=" << (trace.text_cache.raster_policy_known ? antialias : "unknown");
+				<< " layout_bytes=" << trace.text_cache.layout_bytes;
 		}
 		return PaintResult::Presented;
 	}
 
 	if (error.empty())
-		error = "subtitle grid Skia frame was not presented";
+		error = "subtitle grid raster frame was not presented";
 	FallbackToWx(error);
 	return PaintResult::Failed;
 }
@@ -190,33 +128,30 @@ void SubtitleGridRendererSlot::FallbackToWx(std::string_view error) {
 	if (state_.MarkFailed(error) != SubtitleGridRendererFailureAction::QueueWxFullRefresh)
 		return;
 	++generation_;
-	LOG_W("subtitle/grid/renderer") << "Skia renderer failed; switching this grid to wx: " << error;
+	renderer_.reset();
+	LOG_W("subtitle/grid/renderer") << SubtitleGridRendererBackendName(state_.Requested())
+		<< " renderer failed; switching this grid to wx: " << error;
 }
 
 std::unique_ptr<GridColumnPainter> SubtitleGridRendererSlot::CreateMeasurementPainter(
 	wxFont const& font) {
-	if (!UsesSkia())
+	if (!UsesRaster())
 		return {};
 	std::string error;
 	try {
-		if (auto painter = skia_->CreateMeasurementPainter(font, error))
+		if (auto painter = renderer_->CreateMeasurementPainter(font, error))
 			return painter;
 	}
 	catch (std::exception const& exception) {
 		error = exception.what();
 	}
-	FallbackToWx(error.empty() ? "Skia text measurement backend is unavailable" : error);
+	FallbackToWx(error.empty() ? "Grid text measurement backend is unavailable" : error);
 	return {};
 }
 
 void SubtitleGridRendererSlot::InvalidateSystemFonts() noexcept {
-	if (skia_)
-		skia_->InvalidateSystemFonts();
-}
-
-void SubtitleGridRendererSlot::InvalidateRasterPolicy() noexcept {
-	if (skia_)
-		raster_policy_refresh_pending_ = true;
+	if (renderer_)
+		renderer_->InvalidateSystemFonts();
 }
 
 } // namespace aegisub::grid

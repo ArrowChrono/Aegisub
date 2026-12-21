@@ -54,7 +54,7 @@
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_grid_folding.h"
 #include "video_controller.h"
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 #include "subtitle_grid_renderer_slot.h"
 #endif
 
@@ -135,7 +135,7 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 , columns(GetGridColumns())
 , columns_visible(OPT_GET("Subtitle/Grid/Column")->GetListBool())
 {
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 	renderer_slot = std::make_unique<aegisub::grid::SubtitleGridRendererSlot>();
 	width_renderer_generation = renderer_slot->Generation();
 #endif
@@ -189,11 +189,6 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 
 		OPT_SUB("Subtitle/Grid/Font Face", &BaseGrid::UpdateStyle, this),
 		OPT_SUB("Subtitle/Grid/Font Size", &BaseGrid::UpdateStyle, this),
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		OPT_SUB("Subtitle/Grid/Skia/ClearType", [this](agi::OptionValue const&) {
-			NotifyTextRasterPolicyChanged();
-		}),
-#endif
 		OPT_SUB("Colour/Subtitle Grid/Active Border", &BaseGrid::UpdateStyle, this),
 		OPT_SUB("Colour/Subtitle Grid/Background/Background", &BaseGrid::UpdateStyle, this),
 		OPT_SUB("Colour/Subtitle Grid/Background/Comment", &BaseGrid::UpdateStyle, this),
@@ -251,10 +246,10 @@ void BaseGrid::RetireSubtitleRowBorrows() noexcept {
 	reveal_active_after_commit = false;
 }
 
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-bool BaseGrid::CanUseSkiaRenderer() const noexcept {
+#ifdef AEGISUB_WITH_GRID_RASTER
+bool BaseGrid::CanUseRasterRenderer() const noexcept {
 	return renderer_slot
-		&& renderer_slot->UsesSkia()
+		&& renderer_slot->UsesRaster()
 		&& renderer_slot->SupportsContentScale(GetContentScaleFactor());
 }
 #endif
@@ -644,7 +639,15 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		auto const rect = region.GetRect();
 		updates.push_back({.x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height});
 	}
-	auto const plan = aegisub::grid::CalculateGridPaintPlan(layout, fold_column_width, widths, updates);
+	auto plan = aegisub::grid::CalculateGridPaintPlan(layout, fold_column_width, widths, updates);
+#ifdef AEGISUB_WITH_GRID_RASTER
+	// Initialize the whole backing store even for a strip exposure. Submission
+	// and diagnostics still use the original window damage.
+	if (plan.any && CanUseRasterRenderer() && renderer_slot->NeedsFullPaint(wxSize(w, h))) {
+		plan = aegisub::grid::CalculateGridPaintPlan(layout, fold_column_width, widths,
+			{{.x = 0, .y = 0, .width = w, .height = h}});
+	}
+#endif
 	if (!plan.any) {
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 			auto const update_box = GetUpdateRegion().GetBox();
@@ -828,8 +831,8 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			<< " wx_measures=" << wx_measures << " pixels=" << pixels << " rects=" << rects << details;
 	};
 
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (CanUseSkiaRenderer()) {
+#ifdef AEGISUB_WITH_GRID_RASTER
+	if (CanUseRasterRenderer()) {
 		using PaintResult = aegisub::grid::SubtitleGridRendererSlot::PaintResult;
 		PaintResult result;
 		{
@@ -838,15 +841,12 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			// a second full-window buffer after the dirty-region blits.
 			wxPaintDC dc(this);
 			result = renderer_slot->Paint(
-				*this, dc, wxSize(w, h), GetUpdateRegion(), font, paint_grid,
+				dc, wxSize(w, h), GetUpdateRegion(), font, paint_grid,
 				DurationMs(grid_paint_started));
 		}
 		switch (result) {
 			case PaintResult::Presented:
-				log_host_frame("skia", true);
-				break;
-			case PaintResult::Deferred:
-				log_host_frame("deferred", false);
+				log_host_frame(renderer_slot->BackendName(), true);
 				break;
 			case PaintResult::Failed:
 				log_host_frame("failed", false);
@@ -873,29 +873,16 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 
 void BaseGrid::OnDPIChanged(wxDPIChangedEvent &event) {
 	event.Skip();
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (renderer_slot)
-		renderer_slot->InvalidateRasterPolicy();
-#endif
 	UpdateStyle();
 	Refresh(false);
 }
 
 void BaseGrid::NotifySystemFontsChanged() {
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#ifdef AEGISUB_WITH_GRID_RASTER
 	if (!renderer_slot)
 		return;
 	renderer_slot->InvalidateSystemFonts();
 	UpdateStyle();
-	Refresh(false);
-#endif
-}
-
-void BaseGrid::NotifyTextRasterPolicyChanged() {
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (!renderer_slot)
-		return;
-	renderer_slot->InvalidateRasterPolicy();
 	Refresh(false);
 #endif
 }
@@ -910,8 +897,8 @@ void BaseGrid::OnSize(wxSizeEvent &) {
 		return;
 	UpdateTextRefreshRects();
 #ifdef _WIN32
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (CanUseSkiaRenderer()) {
+#ifdef AEGISUB_WITH_GRID_RASTER
+	if (CanUseRasterRenderer()) {
 		Refresh(false);
 		return;
 	}
@@ -1489,31 +1476,42 @@ void BaseGrid::UpdateTextRefreshRects() {
 }
 
 bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
+#ifdef AEGISUB_WITH_GRID_RASTER
+	try {
+		return MeasureColumnWidths(metadata);
+	}
+	catch (aegisub::grid::GridMeasurementError const& error) {
+		// Unwind the borrowed painter before releasing its backend. Discard any
+		// partial width scan and retry once with wx metrics for the entire grid.
+		renderer_slot->FallbackToWx(error.what());
+		return MeasureColumnWidths(nullptr);
+	}
+#else
+	return MeasureColumnWidths(metadata);
+#endif
+}
+
+bool BaseGrid::MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
 	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
 	PaintTrace details(DetailedGridTrace());
 	std::unique_ptr<wxClientDC> dc;
 	std::unique_ptr<GridColumnPainter> painter;
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (CanUseSkiaRenderer()) {
+#ifdef AEGISUB_WITH_GRID_RASTER
+	if (CanUseRasterRenderer()) {
 		painter = renderer_slot->CreateMeasurementPainter(font);
-		if (painter && (!width_helper || !measured_with_skia)) {
-			try {
-				int width = 0, height = 0;
-				painter->MeasureText(L"Ag", width, height);
-				if (height <= 0) throw std::runtime_error("invalid Skia grid line height");
-				lineHeight = height + 4;
-			}
-			catch (std::exception const& error) {
-				painter.reset();
-				renderer_slot->FallbackToWx(error.what());
-			}
+		if (painter && (!width_helper || !measured_with_raster)) {
+			int width = 0, height = 0;
+			painter->MeasureText(L"Ag", width, height);
+			if (height <= 0) throw aegisub::grid::GridMeasurementError("invalid grid raster line height");
+			lineHeight = height + 4;
 		}
 	}
 	// Creating a measurement painter can itself trigger the wx fallback.
-	if (renderer_slot && (width_renderer_generation != renderer_slot->Generation() || measured_with_skia != (painter != nullptr))) {
+	if (renderer_slot && (width_renderer_generation != renderer_slot->Generation() || measured_with_raster != (painter != nullptr))) {
 		width_helper.reset();
+		if (width_renderer_generation != renderer_slot->Generation()) Refresh(false);
 		width_renderer_generation = renderer_slot->Generation();
-		measured_with_skia = painter != nullptr;
+		measured_with_raster = painter != nullptr;
 	}
 #endif
 	if (!painter) {
@@ -1641,9 +1639,9 @@ void BaseGrid::TraceColumnWidths(char const *path, char const *reason, int proje
 	}
 	if (auto const *details = PaintTrace::Current()) {
 		char const *backend = "wx";
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (measured_with_skia) {
-			backend = "skia";
+#ifdef AEGISUB_WITH_GRID_RASTER
+		if (measured_with_raster) {
+			backend = renderer_slot->BackendName();
 		}
 #endif
 		output << " backend=" << backend << *details;

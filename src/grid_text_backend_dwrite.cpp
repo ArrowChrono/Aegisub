@@ -1,15 +1,11 @@
 #ifdef _WIN32
 
-#include "skia_grid_text_backend.h"
+#include "grid_text_backend.h"
 
 #include "font_file_lister_dwrite.h"
-#include "grid_core/windows_text_raster_policy.h"
 #include "grid_paint_trace.h"
 #include "perf_trace.h"
 #include "skia_runtime/dwrite_runtime.h"
-
-#include <include/core/SkRegion.h>
-#include <include/core/SkSurface.h>
 
 #include <libaegisub/color.h>
 #include <libaegisub/log.h>
@@ -42,139 +38,27 @@ class AccumulateDuration final {
 	std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
 	double& total_;
 
-public:
-	explicit AccumulateDuration(double& total) noexcept : total_(total) { }
+	public:
+	explicit AccumulateDuration(double& total) noexcept : total_(total) {}
 	~AccumulateDuration() {
 		total_ += std::chrono::duration<double, std::milli>(
-			std::chrono::steady_clock::now() - started_).count();
+					  std::chrono::steady_clock::now() - started_)
+					  .count();
 	}
 };
 
-template<class T>
+template <class T>
 struct ComRelease {
 	void operator()(T *value) const noexcept {
 		if (value) value->Release();
 	}
 };
 
-template<class T>
+template <class T>
 using ComPtr = std::unique_ptr<T, ComRelease<T>>;
 
 std::wstring ToWide(wxString const& text) {
 	return std::wstring(text.wc_str(), text.length());
-}
-
-RemoteSessionSignals ReadRemoteSessionSignals() noexcept {
-	RemoteSessionSignals signals;
-	signals.sm_remote_session = GetSystemMetrics(SM_REMOTESESSION) != 0;
-
-	DWORD process_session = 0;
-	if (ProcessIdToSessionId(GetCurrentProcessId(), &process_session))
-		signals.process_session_id = process_session;
-
-	DWORD glass_session = 0;
-	DWORD size = sizeof(glass_session);
-	auto const result = RegGetValueW(
-		HKEY_LOCAL_MACHINE,
-		L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server",
-		L"GlassSessionId",
-		RRF_RT_REG_DWORD,
-		nullptr,
-		&glass_session,
-		&size);
-	if (result == ERROR_SUCCESS)
-		signals.glass_session_id = glass_session;
-	return signals;
-}
-
-char const *RemoteStateName(RemoteSessionState state) noexcept {
-	switch (state) {
-		case RemoteSessionState::Local: return "local";
-		case RemoteSessionState::Remote: return "remote";
-		case RemoteSessionState::Unknown: return "unknown";
-	}
-	return "unknown";
-}
-
-TextPixelGeometry ToPixelGeometry(DWRITE_PIXEL_GEOMETRY geometry) noexcept {
-	switch (geometry) {
-		case DWRITE_PIXEL_GEOMETRY_RGB: return TextPixelGeometry::Rgb;
-		case DWRITE_PIXEL_GEOMETRY_BGR: return TextPixelGeometry::Bgr;
-		case DWRITE_PIXEL_GEOMETRY_FLAT: return TextPixelGeometry::FlatOrUnknown;
-	}
-	return TextPixelGeometry::FlatOrUnknown;
-}
-
-struct RasterPolicySnapshot {
-	RemoteSessionState remote = RemoteSessionState::Unknown;
-	TextPixelGeometry geometry = TextPixelGeometry::FlatOrUnknown;
-	WindowsTextAntialiasPolicy policy = WindowsTextAntialiasPolicy::Grayscale;
-	ComPtr<IDWriteRenderingParams> rendering_params;
-};
-
-bool SystemClearTypeEnabled() noexcept {
-	BOOL smoothing_enabled = FALSE;
-	UINT smoothing_type = 0;
-	return SystemParametersInfoW(
-		SPI_GETFONTSMOOTHING, 0, &smoothing_enabled, 0)
-		&& smoothing_enabled
-		&& SystemParametersInfoW(
-			SPI_GETFONTSMOOTHINGTYPE, 0, &smoothing_type, 0)
-		&& smoothing_type == FE_FONTSMOOTHINGCLEARTYPE;
-}
-
-RasterPolicySnapshot ReadRasterPolicy(
-	IDWriteFactory *factory,
-	SkiaGridTextRenderTarget const& target) noexcept {
-	RasterPolicySnapshot snapshot;
-	snapshot.remote = ClassifyRemoteSession(ReadRemoteSessionSignals());
-	if (!factory)
-		return snapshot;
-
-	IDWriteRenderingParams *raw_source = nullptr;
-	bool monitor_params_valid = false;
-	if (target.monitor_token) {
-		auto const monitor = reinterpret_cast<HMONITOR>(target.monitor_token);
-		monitor_params_valid = SUCCEEDED(
-			factory->CreateMonitorRenderingParams(monitor, &raw_source))
-			&& raw_source;
-	}
-	if (!raw_source
-		&& (FAILED(factory->CreateRenderingParams(&raw_source)) || !raw_source))
-		return snapshot;
-	ComPtr<IDWriteRenderingParams> source(raw_source);
-
-	snapshot.geometry = ToPixelGeometry(source->GetPixelGeometry());
-	auto const clear_type_enabled = monitor_params_valid
-		&& SystemClearTypeEnabled()
-		&& source->GetClearTypeLevel() > 0.f;
-	snapshot.policy = SelectWindowsTextAntialiasPolicy({
-		snapshot.remote,
-		snapshot.geometry,
-		target.opaque_target,
-		target.one_to_one_present,
-		clear_type_enabled,
-		target.clear_type_requested,
-	});
-
-	auto const geometry = snapshot.policy == WindowsTextAntialiasPolicy::ClearType
-		? source->GetPixelGeometry() : DWRITE_PIXEL_GEOMETRY_FLAT;
-	auto const clear_type_level = snapshot.policy == WindowsTextAntialiasPolicy::ClearType
-		? source->GetClearTypeLevel() : 0.f;
-	auto const rendering_mode = snapshot.policy == WindowsTextAntialiasPolicy::ClearType
-		? DWRITE_RENDERING_MODE_NATURAL
-		: DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
-	IDWriteRenderingParams *raw_params = nullptr;
-	if (SUCCEEDED(factory->CreateCustomRenderingParams(
-		source->GetGamma(),
-		source->GetEnhancedContrast(),
-		clear_type_level,
-		geometry,
-		rendering_mode,
-		&raw_params)) && raw_params) {
-		snapshot.rendering_params.reset(raw_params);
-	}
-	return snapshot;
 }
 
 struct RasterContext {
@@ -211,7 +95,7 @@ bool RasterGlyphRun(
 class DWriteRasterRenderer final : public IDWriteTextRenderer {
 	ULONG references_ = 1;
 
-public:
+	public:
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override {
 		if (!object) return E_POINTER;
 		if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteTextRenderer))
@@ -236,7 +120,7 @@ public:
 	}
 	HRESULT STDMETHODCALLTYPE GetCurrentTransform(void *, DWRITE_MATRIX *transform) override {
 		if (!transform) return E_POINTER;
-		*transform = {1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+		*transform = {.m11 = 1.f, .m22 = 1.f};
 		return S_OK;
 	}
 	HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void *, FLOAT *pixels_per_dip) override {
@@ -257,7 +141,8 @@ public:
 			return E_INVALIDARG;
 		auto& context = *static_cast<RasterContext *>(drawing_context);
 		return RasterGlyphRun(context, baseline_x, baseline_y, measuring_mode, *glyph_run)
-			? S_OK : E_FAIL;
+				   ? S_OK
+				   : E_FAIL;
 	}
 	HRESULT STDMETHODCALLTYPE DrawUnderline(
 		void *, FLOAT, FLOAT, DWRITE_UNDERLINE const *, IUnknown *) override { return S_OK; }
@@ -267,28 +152,22 @@ public:
 		void *, FLOAT, FLOAT, IDWriteInlineObject *, BOOL, BOOL, IUnknown *) override { return S_OK; }
 };
 
-class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
+class WindowsDWriteGridTextBackend final : public GridTextBackend {
 	struct LayoutEntry {
 		ComPtr<IDWriteTextLayout> layout;
-		DWRITE_TEXT_METRICS metrics {};
+		DWRITE_TEXT_METRICS metrics{};
 		std::size_t bytes = 0;
 		std::list<std::wstring>::iterator lru;
 	};
 
 	std::shared_ptr<aegisub::font::DWriteRuntime const> runtime_;
-	DWriteBridge bridge_ {DWriteBridgeMode::SystemOnly};
+	DWriteBridge bridge_{DWriteBridgeMode::SystemOnly};
 	ComPtr<IDWriteTextFormat> format_;
 	std::string requested_family_;
 	int requested_weight_ = 0;
 	bool requested_italic_ = false;
 	float requested_size_ = 0.f;
-	std::wstring font_family_;
-	int font_weight_ = 0;
-	bool italic_ = false;
-	float font_size_ = 0.f;
-	RasterPolicySnapshot raster_policy_;
-	SkiaGridTextRenderTarget render_target_;
-	bool raster_policy_dirty_ = true;
+	ComPtr<IDWriteRenderingParams> rendering_params_;
 	std::unordered_map<std::wstring, LayoutEntry> layouts_;
 	std::list<std::wstring> lru_;
 	std::size_t layout_bytes_ = 0;
@@ -298,45 +177,6 @@ class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
 		layouts_.clear();
 		lru_.clear();
 		layout_bytes_ = 0;
-	}
-
-	bool UpdateRasterPolicy(
-		SkiaGridTextRenderTarget const& target, std::string& error) {
-		if (!target.platform_raster_target) {
-			error = "DirectWrite grid bitmap target is unavailable";
-			return false;
-		}
-		auto const conditions_changed = target.monitor_token != render_target_.monitor_token
-			|| target.opaque_target != render_target_.opaque_target
-			|| target.one_to_one_present != render_target_.one_to_one_present
-			|| target.clear_type_requested != render_target_.clear_type_requested;
-		render_target_ = target;
-		if (!raster_policy_dirty_ && !conditions_changed
-			&& raster_policy_.rendering_params)
-			return true;
-
-		auto updated = ReadRasterPolicy(
-			runtime_ ? runtime_->factory() : nullptr, target);
-		if (!updated.rendering_params) {
-			error = "DirectWrite grid rendering parameters are unavailable";
-			return false;
-		}
-		auto const changed = updated.remote != raster_policy_.remote
-			|| updated.geometry != raster_policy_.geometry
-			|| updated.policy != raster_policy_.policy
-			|| conditions_changed;
-		raster_policy_ = std::move(updated);
-		raster_policy_dirty_ = false;
-		if (changed) {
-			LOG_I("subtitle/grid/dwrite")
-				<< "raster policy changed remote=" << RemoteStateName(raster_policy_.remote)
-				<< " requested=" << (target.clear_type_requested ? "cleartype" : "grayscale")
-				<< " antialias=" << (raster_policy_.policy == WindowsTextAntialiasPolicy::ClearType
-					? "cleartype" : "grayscale")
-				<< " rendering_mode=" << (raster_policy_.policy == WindowsTextAntialiasPolicy::ClearType
-					? "natural" : "natural-symmetric");
-		}
-		return true;
 	}
 
 	LayoutEntry *GetLayout(std::wstring_view text, std::string& error) {
@@ -372,7 +212,7 @@ class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
 			return nullptr;
 		}
 		ComPtr<IDWriteTextLayout> layout(raw_layout);
-		DWRITE_TEXT_METRICS metrics {};
+		DWRITE_TEXT_METRICS metrics{};
 		if (FAILED(layout->GetMetrics(&metrics))) {
 			error = "DirectWrite text metrics failed";
 			return nullptr;
@@ -382,15 +222,14 @@ class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
 		// storage. Native IDWriteTextLayout internals are intentionally still
 		// represented by the bounded estimate below rather than guessed exactly.
 		auto const key_storage_bytes = key.size() * sizeof(wchar_t);
-		auto const entry_bytes = sizeof(LayoutEntry) + 2u * sizeof(std::wstring)
-			+ 2u * key_storage_bytes + 256u;
+		auto const entry_bytes = sizeof(LayoutEntry) + 2u * sizeof(std::wstring) + 2u * key_storage_bytes + 256u;
 		if (entry_bytes > LayoutByteLimit) {
 			error = "DirectWrite subtitle grid layout exceeds the cache budget";
 			return nullptr;
 		}
 		lru_.push_front(key);
-		auto inserted = layouts_.emplace(std::move(key), LayoutEntry{
-			std::move(layout), metrics, entry_bytes, lru_.begin()});
+		LayoutEntry entry{.layout = std::move(layout), .metrics = metrics, .bytes = entry_bytes, .lru = lru_.begin()};
+		auto inserted = layouts_.emplace(std::move(key), std::move(entry));
 		layout_bytes_ += entry_bytes;
 		while (layouts_.size() > LayoutEntryLimit || layout_bytes_ > LayoutByteLimit) {
 			auto const victim = lru_.back();
@@ -405,23 +244,18 @@ class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
 		return &inserted.first->second;
 	}
 
-public:
+	public:
 	WindowsDWriteGridTextBackend()
-	: runtime_(aegisub::font::DWriteRuntime::Acquire(
-		aegisub::font::DWriteRuntimeMode::SystemOnly)) {
+		: runtime_(aegisub::font::DWriteRuntime::Acquire(
+			  aegisub::font::DWriteRuntimeMode::SystemOnly)) {
 		if (runtime_ && runtime_->available()) {
 			LOG_I("subtitle/grid/dwrite")
 				<< "provider=" << runtime_->description();
 		}
 	}
 
-	bool Available() const noexcept {
+	[[nodiscard]] bool Available() const noexcept {
 		return runtime_ && runtime_->available() && bridge_.available();
-	}
-
-	bool SetRenderTarget(
-		SkiaGridTextRenderTarget const& target, std::string& error) override {
-		return UpdateRasterPolicy(target, error);
 	}
 
 	bool SetFont(wxFont const& font, std::string& error) override {
@@ -436,8 +270,7 @@ public:
 		if (pixel_size <= 0)
 			pixel_size = std::max(1, static_cast<int>(std::lround(font.GetFractionalPointSize() * 96.0 / 72.0)));
 		auto const size = static_cast<float>(pixel_size);
-		if (format_ && family_utf8 == requested_family_ && weight == requested_weight_
-			&& italic == requested_italic_ && size == requested_size_)
+		if (format_ && family_utf8 == requested_family_ && weight == requested_weight_ && italic == requested_italic_ && size == requested_size_)
 			return true;
 
 		auto const request_family = family_utf8;
@@ -480,9 +313,7 @@ public:
 			return false;
 		}
 		ComPtr<IDWriteTextFormat> format(raw_format);
-		if (FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP))
-			|| FAILED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING))
-			|| FAILED(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR))) {
+		if (FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) || FAILED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)) || FAILED(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR))) {
 			error = "DirectWrite text format configuration failed";
 			return false;
 		}
@@ -492,10 +323,6 @@ public:
 		requested_weight_ = request_weight;
 		requested_italic_ = request_italic;
 		requested_size_ = size;
-		font_family_ = std::move(family);
-		font_weight_ = weight;
-		italic_ = italic;
-		font_size_ = size;
 		ClearLayouts();
 		return true;
 	}
@@ -511,14 +338,12 @@ public:
 	}
 
 	bool Draw(
-		SkSurface& surface,
-		SkRegion const& clip,
+		GridTextTarget& target,
 		std::wstring_view text,
 		int x,
 		int top,
 		agi::Color const& color,
 		std::string& error) override {
-		(void)clip;
 		if (text.empty()) return true;
 		auto *entry = GetLayout(text, error);
 		if (!entry) return false;
@@ -526,20 +351,20 @@ public:
 			error = "DirectWrite grid text requires an opaque foreground color";
 			return false;
 		}
-		auto *target = static_cast<IDWriteBitmapRenderTarget *>(
-			render_target_.platform_raster_target);
-		auto const dc = target ? target->GetMemoryDC() : nullptr;
-		if (!target || !dc) {
-			error = "DirectWrite grid raster DC is unavailable";
-			return false;
+		if (!rendering_params_) {
+			IDWriteRenderingParams *params = nullptr;
+			if (FAILED(runtime_->factory()->CreateRenderingParams(&params)) || !params) {
+				error = "DirectWrite grid rendering parameters are unavailable";
+				return false;
+			}
+			rendering_params_.reset(params);
 		}
 		AccumulateDuration raster_timing(stats_.raster_ms);
-		surface.notifyContentWillChange(SkSurface::kRetain_ContentChangeMode);
-		RasterContext context {
-			target,
-			raster_policy_.rendering_params.get(),
-			RGB(color.r, color.g, color.b),
-			{}};
+		RasterContext context{
+			.target = &target,
+			.rendering_params = rendering_params_.get(),
+			.color = RGB(color.r, color.g, color.b),
+			.error = {}};
 		DWriteRasterRenderer renderer;
 		auto const result = entry->layout->Draw(
 			&context, &renderer, static_cast<float>(x), static_cast<float>(top));
@@ -556,33 +381,21 @@ public:
 		requested_weight_ = 0;
 		requested_italic_ = false;
 		requested_size_ = 0.f;
-		font_family_.clear();
-		font_weight_ = 0;
-		italic_ = false;
-		font_size_ = 0.f;
+		rendering_params_.reset();
 		ClearLayouts();
 	}
 
-	void InvalidateRasterPolicy() noexcept override {
-		raster_policy_dirty_ = true;
-	}
-
-	char const *Name() const noexcept override { return "system-directwrite"; }
-
-	GridTextBackendStats Stats() const noexcept override {
+	[[nodiscard]] GridTextBackendStats Stats() const noexcept override {
 		auto result = stats_;
 		result.layout_entries = layouts_.size();
 		result.layout_bytes = layout_bytes_;
-		result.raster_policy_known = raster_policy_.rendering_params != nullptr;
-		result.clear_type_active = result.raster_policy_known
-			&& raster_policy_.policy == WindowsTextAntialiasPolicy::ClearType;
 		return result;
 	}
 };
 
 } // namespace
 
-std::unique_ptr<SkiaGridTextBackend> CreateSkiaGridTextBackend(std::string& error) {
+std::unique_ptr<GridTextBackend> CreateGridTextBackend(std::string& error) {
 	auto backend = std::make_unique<WindowsDWriteGridTextBackend>();
 	if (!backend->Available()) {
 		error = "the Windows subtitle grid requires system DirectWrite";

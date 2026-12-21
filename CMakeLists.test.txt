@@ -270,7 +270,6 @@ if(GTEST_FOUND)
         src/grid_core/grid_layout.cpp
         src/grid_core/grid_layout.h
         src/grid_core/subtitle_grid_renderer_contract.cpp
-        src/grid_core/windows_text_raster_policy.cpp
         src/video_controller_timer.cpp
         src/video_session_core_ops.cpp
         src/video_session_ops.cpp

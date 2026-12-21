@@ -771,6 +771,88 @@ The last three wx pairs at 2,000 rows used A/E, E/A and A/E with 360 keys per la
 
 The RelWithDebInfo suite passed 3,113 tests with 37 configuration skips. The focused checks included the STC smoke test and a fixed-seed 1,600-step comparison against independent full scans. The Python suite passed 19 tests. The seven changed translation units had nine changed-line readability findings and no new modernize or performance diagnostics. These results cover Windows only.
 
+## Windows native Grid trial on 2026-12-21
+
+wx remains the default. Set `AEGISUB_SUBTITLE_GRID_BACKEND` to `native`, `skia` or `wx` before launching Aegisub. Clearing it restores the existing `AEGISUB_ENABLE_SKIA_SUBTITLE_GRID` override and Skia preference. An unknown or unavailable request uses wx. Windows builds include the native renderer even with `WITH_SKIA_SUBTITLE_GRID=OFF`. On other systems wx remains available and enabling the Skia option retains SkShaper. The Windows renderers share system DirectWrite layouts, default rendering parameters and a single persistent bitmap per grid. Old ClearType preferences have no effect. Lua Drawing and Audio Display still select Skia independently.
+
+Use the [probe procedure](#reproduction-and-evidence) with `-Backend native`. Add `-TextCase Mixed -Scenario Down -Steps 6 -VerifyGridSurface` for combining marks, right-to-left text, fallback and truncation. Verification saves the initial frame and each local/full pair, plus a difference bitmap on mismatch. Run the summarizer with `--samples` to inspect actual backends, dirty rectangles, width passes and cache counters. A comparison requires the requested backend in both windows. `renderer_pixels`, `renderer_rectangles` and `renderer_to_host_ms` cover both raster paths. Historical Skia keys remain available.
+
+### Protocol and baseline
+
+The unmodified x64 RelWithDebInfo build at `8c7610e65` (executable SHA-256 prefix `A16FB4E9`) used the same Windows host, 120 DPI, Tahoma 8 pt, a 1500 × 1000 window, a 1478 × 708 grid, 1457 drawable pixels and 20 px rows. Inputs used 2000 rows, override mode 1 and detailed paint timing. Three pairs of original Skia Ass Type runs gave median absolute paired P50/P95 differences of 0.074/0.042 ms for host time, 0.305/0.288 ms to grid completion and 0.873/1.513 ms to both controls. These are edit-case noise estimates. Noise in other workloads is unknown.
+
+Compare three rounds in original Skia, system-parameter Skia, native, wx order, reversed in round two. Report nearest ranks over original samples. Flag a slowdown if the median of the three paired percentile differences exceeds both 5% of the median control percentile and the same-version estimate for that metric. This screening rule cannot establish equivalence. Input times end at paint completion and exclude desktop composition.
+
+Original Skia Short Down changed 102 pixels on the first of 42 full references. Of those, 96 were outside the 41 px dirty band and matched the previous image until the full repaint. All changes were at x 392 or 399 along glyph edges in “with”, across 34 rows, with a maximum channel change of 20. Neither pass missed or evicted a layout. The other 41 comparisons and all 19 wx Pixels comparisons matched. The earlier G6 failure involved different text and 81 pixels. A common cause remains unproven. Local evidence is under `build-dir/perf/baseline-original-Short-Down/`, including `drift.json`, `diff.png`, the BMPs, the input and the trace.
+
+The separate Mixed fixture also exposed a 206-pixel change in original Skia on the first Down step, 198 outside the band. Three fresh original processes without input then gave 18 identical full-to-full pairs. Their initial images differed from the failing launch’s initial image by the same 206 pixels and agreed with its full reference outside the selection. See `fixture-original-Mixed-Down/` and `full-controls/`. The initial images already varied between processes, so the observations alone do not attribute the change to dirty-region painting.
+
+### Build and recovery checks
+
+The x64 RelWithDebInfo builds used the release-x64 preset and the same existing x64-windows-release packages with manifest installation disabled. The coexistence build (`F86AEA95`) and the Grid-off build (`FF441236`) linked, imported and loaded Skia. Audio Display and Lua Drawing were still enabled in both. With all three consumers off (`BA288EB3`), the link dependencies, dumpbin imports and loaded modules contained DirectWrite and no Skia. This checks binary dependencies with a shared package tree. It does not test provisioning a fresh package tree. See `build-dir/perf/dependencies.json` and `imports-*.txt`. The two Grid-off builds and the packaged Grid-off executable each presented 19 native Pixels pairs with zero differences. The ZIP includes a process-local native launcher. Direct launch retains the wx default.
+
+The native and Skia smoke targets passed, including first and second blit failures, invalid dimensions, translucent text failure, clipping, mirrored coordinates, layout eviction and eight create/resize/destroy cycles. Before and after those cycles the native process had 17 GDI objects, 164 handles and 7,991,296 private bytes. The Skia process had 17, 168 and 8,151,040 respectively. These samples cover the tested interval only. The final `test-aegisub` ran `gtest-run` with 3379 passes and 20 skips for platform, feature and optional xy-VSFilter cases. The initial run skipped 14 additional cases before the existing FFMS2 and LsmasNative DLLs were staged. See `latest.log` and `media-dependencies.json`. Four old configurations containing the retired ClearType key and both values of the legacy preference, with and without opposing environment overrides, produced the expected wx or Skia backend and 12 exact Click pairs.
+
+### Surface and interaction evidence
+
+All 156 native comparisons on the coexistence build confirmed the requested backend on both sides. 155 were pixel-exact. This covers Short Pixels and Down, Ass VideoPixels, Click, Type, MultiEdit, Metadata, TimeDrag with undo/redo, folded MultiEdit, modes 0 and 2 in Ass Pixels and the Mixed Down fixture. The private-desktop fallback driver passed 22 checks, including measurement failure injected at the slot boundary and a real translucent-foreground paint failure. Both paths recovered the wx geometry and images. The partial-paint timing driver passed six checks. Evidence is in `build-dir/artifacts/driver-{fallback,raster}/`.
+
+**One native Mixed Down comparison failed.** On step `001-down` the full reference changed 69 pixels across 34 rows, 64 outside the update at (0,40) sized 1457 × 41. Those 64 pixels still matched the preceding full frame before the new reference. The maximum channel change was 78. Neither pass missed or evicted a layout. The native initial capture, first pair and second partial capture differed from system-parameter Skia at 69 pixels each. From the second reference onward the two renderers matched. See `px-native-Mixed-Down/drift.json`, the difference BMP and `summary.json`. No tolerance was applied.
+
+Of the 150 matched files per renderer (including initial frames) across Short Down, Short Pixels, Mixed Down and Ass Type, 146 were identical between system-parameter Skia and native. Switching from the original parameters to system defaults changed every image. All three renderers put the Short and Mixed vertical rules at 0, 39, 112, 185, 218 and 270 px. Row height, column widths and vertical ink extents in the sampled rows agreed. Horizontal ink edges could move one pixel with the parameter change. In each initial Mixed image the precomposed and decomposed accent controls matched, as did the 512-unit truncation and literal ellipsis rows. Mixed text included Chinese, kana, Korean, Arabic, Hebrew and emoji. This checks visible fallback, not the identity of each font. Mirrored DC tests cover RTL coordinates and glyph orientation, without exercising a fully localized RTL desktop. See `geometry.json` and `px-*-Mixed-Down/scripts.png`.
+
+Two further fresh processes per system-parameter renderer gave 24 exact Mixed Down pairs. The four new initial images matched the Skia reference. The discrepancy remains unexplained and fails the strict pixel gate. The first native folding-column run timed out opening Edit before Redo, after 190 successful checks. The failure inventory had no menu popup. Serial native and wx controls then passed all 202 checks each, including Redo and normal exit, with 40 host frames each on the requested renderer. These runs do not establish the cause of the timeout. See `repeat*-*-Mixed-Down/` and `build-dir/artifacts/{driver-fold,fold-serial-*}/`.
+
+### Single-DPI timing results
+
+**Keep native opt-in.** The trial did not establish pixel or latency equivalence. Cross-monitor DPI transitions and native Linux/macOS execution remain unverified. The build guards keep the Windows renderer out of other platforms. The Skia Grid option and its tests remain in place.
+
+The 72 isolated processes covered 4320 input windows. No missing, extra, coalesced, failed, deferred or fallback frames, missing renderer events, merged updates or row mismatches were recorded. The four controls shared each fixture, DPI and geometry. Original means the saved grayscale build. System Skia and native use the same executable and DirectWrite settings. Host covers Grid planning through paint DC release. Grid and Both start at dispatch and end at Grid completion or completion of both Grid and the editor. Forced paints have no editor input. Entries are pooled P50/P95 in ms. Each backend and fixture has nine initial paints, 60 per forced pattern, 96 stationary and 84 scrolling navigation inputs, and 180 edits.
+
+| Case | Interval | Original | System Skia | Native | wx |
+|---|---|---:|---:|---:|---:|
+| Short first | Host | 6.71/7.08 | 5.10/5.62 | 4.87/5.43 | 13.94/16.36 |
+| Short full | Host | 3.18/4.02 | 2.06/3.07 | 2.30/3.23 | 8.80/13.15 |
+| Short full | Grid | 3.28/4.10 | 2.14/3.21 | 2.43/3.31 | 8.87/13.30 |
+| Short contiguous | Host | 0.67/0.89 | 0.56/0.79 | 0.55/0.80 | 1.59/2.06 |
+| Short contiguous | Grid | 0.74/0.99 | 0.64/0.90 | 0.64/0.91 | 1.70/2.16 |
+| Short sparse | Host | 0.79/1.05 | 0.65/0.84 | 0.66/0.92 | 2.16/3.11 |
+| Short sparse | Grid | 0.88/1.13 | 0.73/0.94 | 0.74/1.12 | 2.24/3.20 |
+| Short stationary | Host | 0.46/0.63 | 0.40/0.68 | 0.36/0.49 | 1.24/1.63 |
+| Short stationary | Grid | 1.22/1.73 | 1.23/1.81 | 1.12/1.64 | 2.02/2.93 |
+| Short stationary | Both | 2.30/3.22 | 2.35/3.38 | 2.18/3.38 | 3.15/4.76 |
+| Short scrolling | Host | 0.67/0.97 | 0.69/0.96 | 0.57/0.83 | 1.62/2.27 |
+| Short scrolling | Grid | 1.72/2.62 | 1.84/2.56 | 1.68/2.36 | 2.58/3.56 |
+| Short scrolling | Both | 2.62/3.90 | 2.92/4.31 | 2.68/3.71 | 3.44/4.84 |
+| Short edit | Host | 0.53/0.67 | 0.48/0.68 | 0.45/0.70 | 0.79/1.15 |
+| Short edit | Grid | 1.72/2.76 | 1.69/2.51 | 1.66/2.64 | 2.02/2.97 |
+| Short edit | Both | 2.72/4.11 | 2.67/3.96 | 2.68/3.95 | 2.99/4.35 |
+| Ass first | Host | 32.11/38.47 | 32.83/40.79 | 28.18/33.67 | 104.81/129.64 |
+| Ass full | Host | 9.12/12.74 | 6.17/8.70 | 5.85/7.70 | 105.53/131.05 |
+| Ass full | Grid | 9.18/12.84 | 6.22/8.77 | 5.93/7.79 | 105.61/131.11 |
+| Ass contiguous | Host | 1.14/1.61 | 0.85/1.22 | 0.84/1.20 | 10.10/13.89 |
+| Ass contiguous | Grid | 1.25/2.01 | 0.95/1.39 | 0.93/1.32 | 10.18/14.00 |
+| Ass sparse | Host | 1.68/1.90 | 1.03/1.44 | 1.12/1.48 | 12.35/16.38 |
+| Ass sparse | Grid | 1.78/1.99 | 1.10/1.53 | 1.20/1.60 | 12.43/16.45 |
+| Ass stationary | Host | 0.78/1.12 | 0.65/0.89 | 0.66/0.86 | 6.87/9.05 |
+| Ass stationary | Grid | 2.30/3.39 | 2.03/3.03 | 2.12/2.74 | 8.53/10.90 |
+| Ass stationary | Both | 6.85/10.14 | 6.58/8.77 | 6.88/8.81 | 18.42/24.13 |
+| Ass scrolling | Host | 1.91/2.73 | 1.68/2.33 | 1.66/2.31 | 12.40/16.19 |
+| Ass scrolling | Grid | 3.59/5.35 | 3.32/4.60 | 3.32/5.61 | 14.17/18.75 |
+| Ass scrolling | Both | 7.71/11.13 | 7.28/10.25 | 7.49/11.22 | 25.94/31.98 |
+| Ass edit | Host | 1.40/1.88 | 1.31/1.80 | 1.28/1.77 | 3.79/5.02 |
+| Ass edit | Grid | 3.07/4.52 | 3.03/4.13 | 2.96/4.48 | 5.56/7.41 |
+| Ass edit | Both | 7.72/11.12 | 7.41/10.25 | 7.42/10.86 | 13.83/21.71 |
+
+Four comparisons crossed the paired screening threshold against system Skia. None crossed it against original Skia. Individual phase percentiles describe different samples and cannot be added to explain the tail.
+
+- Short full host P50 was slower by 0.274, 0.350 and 0.068 ms. Native median text raster time was 0.911 ms versus 0.803 ms, while background and rules individually took less time. Short contiguous host P95 changed by +0.056, +0.175 and −0.207 ms, reversing direction in the last round.
+- Ass sparse host P50 changed by −0.056, +0.268 and +0.180 ms. Median text raster was 0.720 versus 0.615 ms. There is no consistent evidence that the native fills caused either redraw slowdown.
+- Ass scrolling input-to-Grid P95 rose by 0.411, 0.656 and 1.095 ms. Pooled dispatch-to-paint-start P95 was 3.207 versus 2.725 ms. The slowest native input spent 6.772 of 8.464 ms before Grid painting started. Host P95 was 2.313 versus 2.334 ms, and presentation P95 was 0.075 versus 0.074 ms. The input tail deserves further investigation before a default change.
+- Ass editing host P95 was 1.647, 1.916 and 1.540 ms on native versus 1.695, 1.817 and 1.625 ms on system Skia. The earlier G6 host regression did not recur consistently. Native input-to-Grid and both-control pooled P95 still exceeded system Skia by 0.35 and 0.61 ms. The slowest native edit spent 1.855 of 2.516 ms in layout creation.
+
+Local evidence under `build-dir/perf/` includes `protocol.txt`, `sequence.log`, `versions.json`, each `t{round}-{variant}-{case}-{scenario}/summary.json` with the sample windows, `metrics.csv`, `deltas.csv`, `breakdown.csv` and `issues.json`. The summaries use the repository probe and parser. First-paint timings include the initial viewport before the fixed-size resize.
+
 ## G6 subtitle grid text rendering on 2026-12-13
 
 **Defer the text and CPS caches. Keep wx as the default and the existing hybrid renderer as an option.** During navigation the potential saving from either calculation was too small to separate from the cost of measurement and normal variation. On dense text the native Windows prototype retained much of the hybrid renderer’s advantage over wx. A mixed-script pixel discrepancy, variable interaction latency and limited gains over the hybrid path leave the case for a third renderer unproven.
@@ -796,9 +878,9 @@ The `detail-*` pilot used `2E8B6C14`. Its 2,160 inputs supported the decision to
 
 ### Where the time goes
 
-Set `AEGISUB_TRACE_GRID_PAINT=1` before launching the process. The grid reads this setting once and checks the `log` category on each pass. The [collector](../src/grid_paint_trace.h) records totals and calls separately for each paint and width pass. With `--samples`, `pre_input_frames` keeps first paints and labels the `Bands` warm-up, while `width_passes` keeps the independent column measurements. The [summarizer](../tools/summarize-grid-probe.py) uses snapshots taken immediately before and after painting. This includes the first frame and excludes layout work between frames. For legacy counters it leaves the first delta and reset intervals unknown. A Skia host without a unique matching renderer event has no renderer metrics and increments `missing_renderer`. Older logs cannot distinguish a deferral from a presentation on that evidence alone.
+Set `AEGISUB_TRACE_GRID_PAINT=1` before launching the process. The grid reads this setting once and checks the `log` category on each pass. The [collector](../src/grid_paint_trace.h) records totals and calls separately for each paint and width pass. With `--samples`, `pre_input_frames` keeps first paints and labels the `Bands` warm-up, while `width_passes` keeps the independent column measurements. The [summarizer](../tools/summarize-grid-probe.py) uses snapshots taken immediately before and after painting. This includes the first frame and excludes layout work between frames. For legacy counters it leaves the first delta and reset intervals unknown. A Skia or native host without a unique matching renderer event has no renderer metrics and increments `missing_renderer`. Older logs cannot distinguish a deferral from a presentation on that evidence alone.
 
-Only `subtitle/grid/host_frame` records with `backend=wx` or `backend=skia` count as presented frames in input windows and full repaint references. `backend=failed` and `backend=deferred` appear separately in `failed_attempts` and `deferred_attempts`. The sample lists keep each attempt’s `host_ms`. Group totals count attempts, and `failed_attempt_ms` and `deferred_attempt_ms` report their duration distributions. A window with only attempts that failed or deferred has a missing grid frame and no grid latency.
+Only `subtitle/grid/host_frame` records with `backend=wx`, `backend=skia` or `backend=native` count as presented frames in input windows and full repaint references. `backend=failed` and `backend=deferred` appear separately in `failed_attempts` and `deferred_attempts`. The sample lists keep each attempt’s `host_ms`. Group totals count attempts, and `failed_attempt_ms` and `deferred_attempt_ms` report their duration distributions. A window with only attempts that failed or deferred has a missing grid frame and no grid latency.
 
 `host_ms` includes planning, painting, presentation and release of the paint DC. The wx submission interval includes destruction of the painter and buffered DC. The DirectWrite service interval includes key creation, lookup and LRU promotion, miss handling including insertions and evictions, and drawing the layouts. wx service includes centered extents and DrawText. We sum those disjoint stages **within each frame** before ranking. The remaining host time after all measured leaves is `unattributed_ms`. It includes projection, setup, tracing and unmeasured work. The enclosing `paint_ms`, old `geometry_raster_ms` residual and log-to-host gap are diagnostic only.
 

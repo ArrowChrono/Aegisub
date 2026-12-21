@@ -1,6 +1,6 @@
 #if !defined(_WIN32)
 
-#include "skia_grid_text_backend.h"
+#include "grid_text_backend.h"
 
 #include "grid_core/subtitle_grid_renderer_contract.h"
 #include "skia_runtime/platform_font_runtime.h"
@@ -9,8 +9,6 @@
 #include <include/core/SkColor.h>
 #include <include/core/SkFont.h>
 #include <include/core/SkPaint.h>
-#include <include/core/SkRegion.h>
-#include <include/core/SkSurface.h>
 #include <include/core/SkTextBlob.h>
 #include <modules/skshaper/include/SkShaper.h>
 
@@ -90,7 +88,7 @@ public:
 	SkScalar height() noexcept { return blob_builder_.endPoint().y(); }
 };
 
-class NativeSkShaperGridTextBackend final : public SkiaGridTextBackend {
+class NativeSkShaperGridTextBackend final : public GridTextBackend {
 	struct Entry {
 		sk_sp<SkTextBlob> blob;
 		int width = 0;
@@ -201,11 +199,6 @@ public:
 
 	bool Available() const noexcept { return shaper_ != nullptr; }
 
-	bool SetRenderTarget(
-		SkiaGridTextRenderTarget const&, std::string&) override {
-		return true;
-	}
-
 	bool SetFont(wxFont const& font, std::string& error) override {
 		auto family = font.GetFaceName().utf8_string();
 		auto const weight = std::clamp(font.GetNumericWeight(), 1, 1000);
@@ -250,8 +243,7 @@ public:
 	}
 
 	bool Draw(
-		SkSurface& surface,
-		SkRegion const&,
+		GridTextTarget& target,
 		std::wstring_view text,
 		int x,
 		int top,
@@ -267,7 +259,7 @@ public:
 		// SkTextBlobBuilderRunHandler stores the shaped baseline in each glyph
 		// position, so the draw origin is the requested top-left without another
 		// font-metric baseline offset.
-		surface.getCanvas()->drawTextBlob(
+		target.drawTextBlob(
 			entry->blob, static_cast<float>(x), static_cast<float>(top), paint);
 		return true;
 	}
@@ -282,9 +274,7 @@ public:
 		ClearLayouts();
 	}
 
-	void InvalidateRasterPolicy() noexcept override { }
-
-	char const *Name() const noexcept override {
+	char const *Name() const noexcept {
 #if defined(__APPLE__)
 		return "coretext-skshaper";
 #else
@@ -302,7 +292,7 @@ public:
 
 } // namespace
 
-std::unique_ptr<SkiaGridTextBackend> CreateSkiaGridTextBackend(std::string& error) {
+std::unique_ptr<GridTextBackend> CreateGridTextBackend(std::string& error) {
 	auto backend = std::make_unique<NativeSkShaperGridTextBackend>();
 	if (!backend->Available()) {
 		error = "the native platform SkShaper backend is unavailable";

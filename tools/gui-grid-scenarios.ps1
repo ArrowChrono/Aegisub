@@ -44,6 +44,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             $to = [TimeSpan]::FromMilliseconds($end).ToString('h\:mm\:ss\.ff')
             $index = if ($RepeatGridText) { 0 } else { $row }
             $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $index {\b1}bold{\b0}\N" * 64 } else { "字幕行 $index 中文测试 with Latin and مرحبا" }
+            if ($TextCase -eq 'Mixed') {
+                $text = switch ($index % 7) {
+                    0 { 'Ångström é かたかな 한글 字幕' }
+                    1 { "Ångström é かたかな 한글 字幕" }
+                    2 { 'مرحبا 123 שלום Latin 字幕' }
+                    3 { 'שלום 42 字幕 with Arabic مرحبا' }
+                    # Zero-width padding keeps the truncation boundary on screen.
+                    4 { ("`u{200b}" * 500) + 'ABCDEFGHIJKLhidden tail' }
+                    5 { 'ABCDEFGHIJKL...' }
+                    6 { '字幕 with Latin, 😀, العربية und Å' }
+                }
+            }
             $fields = ',0,0,0,'
             if ($Scenario -eq 'Metadata') {
                 $actor = if ($row -lt 2) { 'WWWWWWWW' } elseif ($MetadataActors -eq 'Distinct') { 'id{0:D5}' -f $row } else { 'ii' }
@@ -78,7 +90,7 @@ function Test-GridSurface($label) {
     $session.WaitForPaint($grid, $editor, 50)
     $end = [ResizeProbeDesktop]::ClockNs()
     if ($session.CaptureGrid($after) -le 16) { throw "Blank full repaint at $label." }
-    $different = [ResizeProbeDesktop]::CompareSurfaces($before, $after)
+    $different = [ResizeProbeDesktop]::CompareSurfaces($before, $after, (Join-Path $outputPath "$label-diff.bmp"))
     $previousSurface.path = $after
     return [ordered]@{ label = $label; different_pixels = $different; changed_pixels = $changed; unique_colors = $colors; full_start_ns = $start; full_end_ns = $end }
 }
@@ -295,6 +307,7 @@ function Invoke-GridScenario {
     if ($lineHeight - 1 -gt $height / ($page + 1)) {
         throw 'Ambiguous line height from scrollbar. Use a taller -BaseHeight.'
     }
+    $result.loaded_modules = @($session.Process.Modules | ForEach-Object ModuleName | Sort-Object)
     $result.scenario = $Scenario
     $result.backend_requested = $Backend
     $result.trace_categories = $env:AEGISUB_PERF_TRACE

@@ -6,7 +6,8 @@ Run one Aegisub probe on an inactive Windows desktop, using an empty artifact di
 .DESCRIPTION
 Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
 60 inputs by default. RepeatGridText keeps the dialogue text identical across
-rows while preserving distinct line numbers and timestamps. Bands uses six
+rows while preserving distinct line numbers and timestamps. Mixed exercises
+bidirectional scripts, fallback, combining accents and truncation. Bands uses six
 fixed blocks of ten invalidations. Pixels
 and VideoPixels compare each grid surface against a forced full repaint.
 MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
@@ -26,7 +27,7 @@ param(
     [Parameter(Mandatory)] [string] $Artifacts,
     [ValidateSet('Empty', 'Video', 'Waveform', 'Spectrum')] [string] $Mode = 'Empty',
     [ValidateSet('Width', 'Height', 'Both')] [string] $Axis = 'Width',
-    [ValidateSet('Short', 'Long', 'Ass')] [string] $TextCase = 'Short',
+    [ValidateSet('Short', 'Long', 'Ass', 'Mixed')] [string] $TextCase = 'Short',
     [ValidateRange(800, 2400)] [int] $BaseWidth = 1280,
     [ValidateRange(1, 10000)] [int] $RowCount = 100,
     [switch] $ScrollGridPage,
@@ -49,7 +50,7 @@ param(
     [switch] $VerifyVideoRepaint,
     [switch] $AssertNoRedundantVideoRender,
     [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
-    [ValidateSet('wx', 'skia')] [string] $Backend = 'wx',
+    [ValidateSet('wx', 'skia', 'native')] [string] $Backend = 'wx',
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
     [switch] $RepeatGridText,
@@ -61,11 +62,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $gridProbe = $Scenario -ne 'Resize'
+if ($TextCase -eq 'Mixed' -and !$gridProbe) { throw 'Mixed requires a grid scenario.' }
 if ($RepeatGridText -and !$gridProbe) { throw 'RepeatGridText requires a grid scenario.' }
 if ($gridProbe) {
     . (Join-Path $PSScriptRoot 'gui-grid-scenarios.ps1')
     if ($WithoutTrace -or $PlainTextEditor -or $Mode -ne 'Empty' -or $DetachedVideo -or $ScrollGridPage -or $TextCase -eq 'Long') {
-        throw 'Grid scenarios select their own media and require traced STC with Short or Ass text.'
+        throw 'Grid scenarios select their own media and require traced STC with Short, Ass or Mixed text.'
     }
     if ($AssertContainerPaintPolicy -or $AssertEditorPaintPolicy -or $VerifyLayoutTransition -or $VerifyVideoRepaint -or
         $AssertNoRedundantVideoRender -or $DisableSystemCompositing -or $CaptureSurface) {
@@ -580,7 +582,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
         if (InvalidateRect(new IntPtr(GridWindow()), IntPtr.Zero, 0) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Grid invalidation failed");
     }
-    public static int CompareSurfaces(string firstPath, string secondPath) {
+    public static int CompareSurfaces(string firstPath, string secondPath, string diffPath = null) {
         // These are the fixed 32-bit BMP files emitted by CaptureOnDesktop.
         var first = File.ReadAllBytes(firstPath);
         var second = File.ReadAllBytes(secondPath);
@@ -588,8 +590,12 @@ public sealed class ResizeProbeDesktop : IDisposable {
         for (int i = 0; i < 54; ++i)
             if (first[i] != second[i]) throw new InvalidOperationException("Surface formats changed");
         int different = 0;
-        for (int i = 54; i < first.Length; i += 4)
-            if (first[i] != second[i] || first[i + 1] != second[i + 1] || first[i + 2] != second[i + 2]) ++different;
+        for (int i = 54; i < first.Length; i += 4) {
+            bool changed = first[i] != second[i] || first[i + 1] != second[i + 1] || first[i + 2] != second[i + 2];
+            if (changed) ++different;
+            if (diffPath != null) first[i] = first[i + 1] = first[i + 2] = changed ? (byte)255 : (byte)0;
+        }
+        if (different > 0 && diffPath != null) File.WriteAllBytes(diffPath, first);
         return different;
     }
     public void Resize(int width, int height) {
@@ -732,7 +738,7 @@ if ($Mode -eq 'Video') {
     [ResizeProbeDesktop]::WriteAudio($mediaPath)
     $arguments.AddRange([string[]]@('--open', $mediaPath))
 }
-$environmentNames = @('AEGISUB_PERF_TRACE', 'AEGISUB_ENABLE_VIDEO_SCENE_CACHE', 'AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY', 'wx_msw_window_no_composited')
+$environmentNames = @('AEGISUB_SUBTITLE_GRID_BACKEND', 'AEGISUB_ENABLE_SKIA_SUBTITLE_GRID', 'AEGISUB_PERF_TRACE', 'AEGISUB_ENABLE_VIDEO_SCENE_CACHE', 'AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY', 'wx_msw_window_no_composited')
 $savedEnvironment = @{}
 foreach ($name in $environmentNames) { $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name) }
 $session = $null
@@ -753,6 +759,10 @@ $stepResults = [Collections.Generic.List[object]]::new()
 try {
     $env:AEGISUB_PERF_TRACE = if ($WithoutTrace) { '' } elseif ($gridProbe) { 'video,log' } else { 'video,audio,log' }
     $env:AEGISUB_ENABLE_VIDEO_SCENE_CACHE = if ($DisableSceneCache) { '0' } else { '1' }
+    if ($gridProbe) {
+        $env:AEGISUB_SUBTITLE_GRID_BACKEND = $Backend
+        $env:AEGISUB_ENABLE_SKIA_SUBTITLE_GRID = $null
+    }
     $env:AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY = '0'
     $env:wx_msw_window_no_composited = if ($DisableCompositingAtCreation) { '1' } else { '0' }
     $session = [ResizeProbeDesktop]::new($executablePath, $arguments.ToArray(), $repo)

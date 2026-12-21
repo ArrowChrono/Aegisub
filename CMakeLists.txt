@@ -1404,17 +1404,20 @@ if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID)
         src/skia_runtime/platform_font_runtime.cpp
     )
 endif()
-if(WITH_SKIA_SUBTITLE_GRID)
+if(WIN32 OR WITH_SKIA_SUBTITLE_GRID)
     target_sources(Aegisub PRIVATE
         src/grid_core/subtitle_grid_renderer_contract.cpp
-        src/grid_core/windows_text_raster_policy.cpp
-        src/skia_grid_renderer.cpp
-        src/skia_grid_text_backend_skshaper.cpp
+        src/grid_raster_renderer.cpp
         src/subtitle_grid_renderer_slot.cpp
     )
+    target_compile_definitions(Aegisub PRIVATE AEGISUB_WITH_GRID_RASTER=1)
     if(WIN32)
-        target_sources(Aegisub PRIVATE src/skia_grid_text_backend_dwrite.cpp)
+        target_sources(Aegisub PRIVATE src/grid_text_backend_dwrite.cpp)
+    else()
+        target_sources(Aegisub PRIVATE src/skia_grid_text_backend_skshaper.cpp)
     endif()
+endif()
+if(WITH_SKIA_SUBTITLE_GRID)
     target_compile_definitions(Aegisub PRIVATE
         AEGISUB_WITH_SKIA_SUBTITLE_GRID=1
     )

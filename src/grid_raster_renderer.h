@@ -1,6 +1,7 @@
 #pragma once
 
-#include "skia_grid_text_backend.h"
+#include "grid_text_backend.h"
+#include "grid_core/subtitle_grid_renderer_contract.h"
 
 #include <functional>
 #include <memory>
@@ -14,7 +15,7 @@ class wxSize;
 
 namespace aegisub::grid {
 
-struct SkiaGridFrameTrace {
+struct GridRasterFrameTrace {
 	bool valid = false;
 	double plan_ms = 0.0;
 	double paint_ms = 0.0;
@@ -31,39 +32,31 @@ struct SkiaGridFrameTrace {
 	GridTextBackendStats text_cache;
 };
 
-struct SkiaGridRendererStats {
+struct GridRasterRendererStats {
 	unsigned long long frame_attempts = 0;
 	unsigned long long frames_presented = 0;
 	unsigned long long surface_allocations = 0;
 	unsigned long long copied_bytes = 0;
 	unsigned long long fallback_count = 0;
-	SkiaGridFrameTrace last_frame;
-};
-
-struct SkiaGridPresentationContext {
-	std::uintptr_t monitor_token = 0;
-	bool opaque_target = true;
-	bool one_to_one_present = true;
-	bool clear_type_requested = false;
+	GridRasterFrameTrace last_frame;
 };
 
 /// Persistent CPU-raster renderer and wx presentation bridge.
-class SkiaGridRenderer final {
+class GridRasterRenderer final {
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 
-public:
-	SkiaGridRenderer();
-	~SkiaGridRenderer();
+	public:
+	explicit GridRasterRenderer(SubtitleGridRendererBackend backend);
+	~GridRasterRenderer();
 
-	SkiaGridRenderer(SkiaGridRenderer const&) = delete;
-	SkiaGridRenderer& operator=(SkiaGridRenderer const&) = delete;
+	GridRasterRenderer(GridRasterRenderer const&) = delete;
+	GridRasterRenderer& operator=(GridRasterRenderer const&) = delete;
 
 	bool Paint(
 		wxDC& target,
 		wxSize const& size,
 		wxRegion const& update_region,
-		SkiaGridPresentationContext const& presentation,
 		wxFont const& font,
 		std::function<void(GridColumnPainter&)> const& paint,
 		double plan_ms,
@@ -73,8 +66,12 @@ public:
 		wxFont const& font,
 		std::string& error);
 	void InvalidateSystemFonts() noexcept;
-	void InvalidateRasterPolicy() noexcept;
-	SkiaGridRendererStats Stats() const noexcept;
+	/// The host must project the whole viewport before painting a fresh surface.
+	bool NeedsFullPaint(wxSize const& size) const noexcept;
+#ifdef AEGISUB_GRID_RASTER_SMOKE
+	void FailBlitForTest(unsigned index) noexcept;
+#endif
+	GridRasterRendererStats Stats() const noexcept;
 };
 
 } // namespace aegisub::grid

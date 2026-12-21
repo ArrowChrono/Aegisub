@@ -55,7 +55,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             else if (args[2] == "widths") ReplacementWidths();
             else if (args[2] == "timecodes") TimecodeChanges();
             else if (args[2] == "fallback") GridFallback();
-            else if (args[2] == "raster") RasterPolicy();
+            else if (args[2] == "raster") GridPaintTiming();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "errors") QueryErrors();
             else if (args[2] == "zero") ZeroWidth();
@@ -180,10 +180,10 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
         return reply.Clone();
     }
-    void RasterPolicy()
+    void GridPaintTiming()
     {
         Start("raster");
-        Probe("grid-raster");
+        Probe("grid-paint");
         Native.Post(main, 0x10, 0, 0);
         Require(app!.WaitForExit(10000) && isolation.ExitCode(app) == 0, "Trace flushed at normal exit");
         var trace = Directory.GetFiles(Path.GetDirectoryName(fixture)!, "trace.ndjson", SearchOption.AllDirectories).Single();
@@ -209,11 +209,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 frames.Add(fields);
             }
         }
-        Require(presentedPixels.Count > 0 && !presentedPixels.Contains(100), "Skia did not present the partial raster update");
-        var deferred = frames.FindIndex(f => f["backend"] == "deferred");
-        Require(deferred >= 0 && frames[deferred]["pixels"] == "100" && deferred + 1 < frames.Count
-            && frames[deferred + 1]["backend"] == "skia" && int.Parse(frames[deferred + 1]["pixels"]) > 100,
-            "Partial policy transition defers and the full repaint presents");
+        Require(presentedPixels.Contains(100) && frames.Any(f => f["backend"] == "skia" && f["pixels"] == "100"),
+            "The partial grid update reaches both renderer and host");
     }
     void GridFallback()
     {
@@ -234,6 +231,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(direct[1] != direct[2], "The actor edit changes the observed pixels");
         Require(Observe("skia").SequenceEqual(direct), "First wx geometry and pixels match a direct wx start before and after the edit");
         Require(Observe("skia", true).SequenceEqual(direct), "Failed measurement and duplicate failure match direct wx");
+        Require(Observe("native").SequenceEqual(direct), "Native draw failure matches direct wx");
+        Require(Observe("native", true).SequenceEqual(direct), "Native measurement failure matches direct wx");
     }
     void TimecodeChanges()
     {
@@ -362,7 +361,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllText(fixture, header + "\n" + string.Join('\n', events) + "\n", new UTF8Encoding(true));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
-        if (args[2] == "fallback") start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = name == "fallback-skia" ? "1" : "0";
+        if (args[2] == "fallback") start.Environment["AEGISUB_SUBTITLE_GRID_BACKEND"] = name["fallback-".Length..];
         if (args[2] == "raster")
         {
             start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = "1";

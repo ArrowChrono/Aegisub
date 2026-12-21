@@ -605,63 +605,43 @@ if(WIN32)
     endif()
 endif()
 
-if(WITH_SKIA_SUBTITLE_GRID)
-    add_executable(skia-grid-raster-smoke EXCLUDE_FROM_ALL
+function(aegisub_grid_raster_smoke backend)
+    set(target ${backend}-grid-raster-smoke)
+    add_executable(${target} EXCLUDE_FROM_ALL
         tests/smoke/skia_grid_raster_smoke.cpp
         tests/smoke/perf_trace_audio_stub.cpp
-        src/skia_grid_renderer.cpp
-        src/skia_grid_text_backend_skshaper.cpp
+        src/grid_raster_renderer.cpp
         src/grid_core/subtitle_grid_renderer_contract.cpp
     )
     if(WIN32)
-        target_sources(skia-grid-raster-smoke PRIVATE
-            src/grid_core/windows_text_raster_policy.cpp
-            src/skia_grid_text_backend_dwrite.cpp
-        )
+        target_sources(${target} PRIVATE src/grid_text_backend_dwrite.cpp)
     else()
-        target_sources(skia-grid-raster-smoke PRIVATE
-            src/skia_runtime/platform_font_runtime.cpp
-        )
+        target_sources(${target} PRIVATE src/skia_grid_text_backend_skshaper.cpp src/skia_runtime/platform_font_runtime.cpp)
+        target_link_libraries(${target} PRIVATE unofficial::skia::modules::skshaper)
     endif()
-    target_compile_features(skia-grid-raster-smoke PRIVATE cxx_std_20)
-    target_compile_definitions(skia-grid-raster-smoke PRIVATE
-        CMAKE_BUILD
-        AEGISUB_WITH_SKIA_SUBTITLE_GRID=1
-        NOMINMAX
-        WIN32_LEAN_AND_MEAN
-    )
-    target_include_directories(skia-grid-raster-smoke PRIVATE
-        src
-        "${PROJECT_SOURCE_DIR}/libaegisub/include"
-    )
-    target_link_libraries(skia-grid-raster-smoke PRIVATE
-        aegisub_core
-        libaegisub
-        luajit
-        unofficial::skia::skia
-        ${wxWidgets_LIBRARIES}
-    )
-    if(NOT WIN32)
-        target_link_libraries(skia-grid-raster-smoke PRIVATE
-            unofficial::skia::modules::skshaper
-        )
+    if(backend STREQUAL "skia")
+        target_compile_definitions(${target} PRIVATE AEGISUB_WITH_SKIA_SUBTITLE_GRID=1)
+        target_link_libraries(${target} PRIVATE unofficial::skia::skia)
     endif()
-    add_custom_target(test-skia-grid-raster
-        COMMAND skia-grid-raster-smoke
-        DEPENDS skia-grid-raster-smoke
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_definitions(${target} PRIVATE CMAKE_BUILD AEGISUB_GRID_RASTER_SMOKE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_include_directories(${target} PRIVATE src "${PROJECT_SOURCE_DIR}/libaegisub/include")
+    target_link_libraries(${target} PRIVATE aegisub_core libaegisub luajit ${wxWidgets_LIBRARIES})
+    add_custom_target(test-${backend}-grid-raster
+        COMMAND ${target}
+        DEPENDS ${target}
         WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
     )
     if(BUILD_TESTING)
-        add_test(
-            NAME skia_grid_raster_smoke
-            COMMAND "$<TARGET_FILE:skia-grid-raster-smoke>"
-            WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
-        )
-        set_tests_properties(skia_grid_raster_smoke PROPERTIES
-            LABELS "smoke;grid;skia;cpu-raster"
-            TIMEOUT 120
-        )
+        add_test(NAME ${backend}_grid_raster_smoke COMMAND "$<TARGET_FILE:${target}>" WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+        set_tests_properties(${backend}_grid_raster_smoke PROPERTIES LABELS "smoke;grid;${backend};cpu-raster" TIMEOUT 120)
     endif()
+endfunction()
+if(WITH_SKIA_SUBTITLE_GRID)
+    aegisub_grid_raster_smoke(skia)
+endif()
+if(WIN32)
+    aegisub_grid_raster_smoke(native)
 endif()
 
 if(BUILD_TESTING)
@@ -712,7 +692,7 @@ endif()
 if(NOT TARGET test-aegisub-all)
     add_custom_target(test-aegisub-all)
 endif()
-foreach(_aegisub_test_dep IN ITEMS test-core-smoke test-provider-manager-registry test-fontcollector-api test-skia-grid-raster)
+foreach(_aegisub_test_dep IN ITEMS test-core-smoke test-provider-manager-registry test-fontcollector-api test-skia-grid-raster test-native-grid-raster)
     if(TARGET ${_aegisub_test_dep})
         add_dependencies(test-aegisub-all ${_aegisub_test_dep})
     endif()

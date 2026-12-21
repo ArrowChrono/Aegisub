@@ -17,9 +17,10 @@ import sys
 
 
 HOST = 'subtitle/grid/host_frame'
-PRESENTED = ('wx', 'skia')
+PRESENTED = ('wx', 'skia', 'native')
 UNPRESENTED = ('failed', 'deferred')
 SKIA = 'subtitle/grid/skia_frame'
+RENDERERS = {SKIA: 'skia', 'subtitle/grid/native_frame': 'native'}
 STC = 'subtitle/editbox/stc_paint_timing'
 SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
         'char': 'subs_edit_box.change', 'type-burst': 'subs_edit_box.change', 'rapid': 'grid_select.key.total'}
@@ -29,7 +30,7 @@ STYLE = 'grid_select.editbox.stc.style.'
 EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
                   'wait_other_ms', 'wait_before_grid_ms', 'wait_after_grid_ms', 'dirty_pixels', 'wrap_lines',
                   'lookup_calls', 'merged_updates', 'first_paint_queue_wait_ms')
-SKIA_TIMINGS = ('plan_ms', 'paint_ms', 'text_layout_ms', 'text_raster_ms', 'geometry_raster_ms',
+RENDERER_TIMINGS = ('plan_ms', 'paint_ms', 'text_layout_ms', 'text_raster_ms', 'geometry_raster_ms',
                 'copy_ms', 'present_ms')
 PAINT_STAGES = ('format', 'cps', 'numeric', 'label', 'utf8', 'wide', 'truncate', 'wx_string', 'wx_measure',
                 'wx_draw', 'wx_buffer', 'wx_submit', 'layout_lookup', 'background', 'rules', 'clip')
@@ -108,43 +109,45 @@ def read_trace(directory):
     # renderer breaks that chain. New traces bracket the paint itself so a
     # width pass between frames cannot contribute queries, even on first use.
     previous = None
-    pending_skia = []
+    pending = []
     for e in events:
-        if e['name'] == SKIA:
-            skia = fields(e)
-            current = {k: int(skia[k]) for k in CACHE_COUNTERS if k in skia}
-            before = {k: int(skia[key]) for k in CACHE_COUNTERS
-                      if (key := k.replace('layout_', 'before_')) in skia} or previous
+        if e['name'] in RENDERERS:
+            backend = RENDERERS[e['name']]
+            renderer = fields(e)
+            current = {k: int(renderer[k]) for k in CACHE_COUNTERS if k in renderer}
+            before = {k: int(renderer[key]) for k in CACHE_COUNTERS
+                      if (key := k.replace('layout_', 'before_')) in renderer} or (previous[1] if previous and previous[0] == backend else None)
             deltas = {}
             if before:
                 keys = current.keys() & before.keys()
                 if all(current[k] >= before[k] for k in keys):
                     deltas = {k: current[k] - before[k] for k in keys}
             # A lost host event does not erase the renderer's snapshot.
-            previous = current
-            pending_skia.append((e['t_monotonic_ns'], skia, deltas))
+            previous = backend, current
+            pending.append((e['t_monotonic_ns'], renderer, deltas, backend))
         elif e['name'] == HOST:
             frame = e['frame']
             start, end = grid_start_ns(e), event_time_ns(e)
-            nested = [record for record in pending_skia if start <= record[0] <= end]
-            pending_skia.clear()
-            if frame['backend'] == 'skia' and len(nested) == 1:
-                skia_end, skia, deltas = nested[0]
-                frame['skia_to_host_ms'] = (end - skia_end) / 1e6
-                frame.update(skia_pixels=int(skia['dirty_pixels']), skia_rectangles=int(skia['dirty_rectangles']))
+            nested = [record for record in pending if start <= record[0] <= end]
+            pending.clear()
+            if len(nested) == 1 and nested[0][3] == frame['backend']:
+                renderer_end, renderer, deltas, backend = nested[0]
+                frame.update(renderer_to_host_ms=(end - renderer_end) / 1e6,
+                             renderer_pixels=int(renderer['dirty_pixels']), renderer_rectangles=int(renderer['dirty_rectangles']))
+                if backend == 'skia':  # Existing reports consume these keys.
+                    frame.update(skia_to_host_ms=frame['renderer_to_host_ms'], skia_pixels=frame['renderer_pixels'],
+                                 skia_rectangles=frame['renderer_rectangles'])
                 frame.update(deltas)
                 frame['layout_queries'] = (frame['layout_hits'] + frame['layout_misses']
                                            if 'layout_hits' in frame and 'layout_misses' in frame else None)
-                frame.update({k: int(skia[k]) for k in CACHE_GAUGES if k in skia})
-                frame.update({k: float(skia[k]) for k in SKIA_TIMINGS if k in skia})
-                if 'text_antialias' in skia:
-                    frame['text_antialias'] = skia['text_antialias']
+                frame.update({k: int(renderer[k]) for k in CACHE_GAUGES if k in renderer})
+                frame.update({k: float(renderer[k]) for k in RENDERER_TIMINGS if k in renderer})
             else:
                 previous = None
                 if frame['backend'] == 'wx':
                     frame['layout_queries'] = frame.get('wx_measures')
             # Never subtract inclusive paint_ms or the old geometry residual.
-            if any(k in frame for k in PAINT_TIMINGS) and (frame['backend'] == 'wx' or 'skia_pixels' in frame):
+            if any(k in frame for k in PAINT_TIMINGS) and (frame['backend'] == 'wx' or 'renderer_pixels' in frame):
                 leaves = (*PAINT_TIMINGS, 'text_layout_ms', 'text_raster_ms', 'copy_ms', 'present_ms')
                 frame['unattributed_ms'] = frame['host_ms'] - sum(frame[k] for k in leaves if k in frame)
     return events
@@ -353,7 +356,8 @@ def pair(step, events, reference, requested, timed=False):
     if 'surface' in step:
         full = [e['frame'] for e in reference if e['name'] == HOST and e['frame']['backend'] in PRESENTED]
         sample['reference'] = full
-        sample['reference_backend_match'] = bool(grids and full and grids[-1]['frame']['backend'] == full[-1]['backend'])
+        sample['reference_backend_match'] = bool(grids and full and not sample['fallback_frames'] and
+                                                 all(f['backend'] == requested for f in full))
     if action.startswith('video-'):
         sample['delivered'] = [e['payload']['frame'] for e in events if e['name'] == 'video_frame_delivered']
     return sample
@@ -366,7 +370,7 @@ def summarize_group(rows):
     summary = {'windows': len(rows), 'inputs': sum(s['inputs'] for s in rows),
                'actual_backends': dict(Counter(f['backend'] for s in rows for f in s['frames'])),
                'fallback_frames': sum(s['fallback_frames'] for s in rows),
-               'missing_renderer': sum(f['backend'] == 'skia' and 'skia_pixels' not in f
+               'missing_renderer': sum(f['backend'] in RENDERERS.values() and 'renderer_pixels' not in f
                                        for s in rows for f in s['frames']),
                'column_widths': sum(s['column_widths'] for s in rows),
                'wrong_row': sum(s.get('row_match') is False for s in rows)}
@@ -395,9 +399,10 @@ def summarize_group(rows):
         summary['first_paint_technology'] = dict(Counter(s['editor']['technology'] for s in rows
                                                        if 'technology' in s.get('editor', {})))
         keys.extend(sorted({k for s in rows for k in s['metrics'] if k.startswith('paint_') or k in EDITOR_METRICS}))
-    for name in ('message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
+    for name in ('renderer_pixels', 'renderer_rectangles', 'renderer_to_host_ms',
+                 'message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
                  'text_bytes', 'style_write_calls', 'spelling_indicator_calls', 'skia_to_host_ms', 'unattributed_ms',
-                 *SKIA_TIMINGS, *PAINT_TIMINGS, *PAINT_COUNTS, *CACHE_COUNTERS, *CACHE_GAUGES):
+                 *RENDERER_TIMINGS, *PAINT_TIMINGS, *PAINT_COUNTS, *CACHE_COUNTERS, *CACHE_GAUGES):
         if any(name in s['metrics'] for s in rows):
             keys.append(name)
     summary['metrics'] = {name: distribution(s['metrics'].get(name) for s in rows) for name in keys}

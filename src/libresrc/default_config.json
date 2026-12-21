@@ -500,7 +500,6 @@
 			"Highlight Subtitles in Frame" : true,
 			"Show Folding Column" : true,
 			"Skia" : {
-				"ClearType" : false,
 				"Enabled" : false
 			}
 		},

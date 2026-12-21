@@ -216,7 +216,7 @@ class GridFrames(unittest.TestCase):
 
     def test_paint_deltas_exclude_width_queries_and_keep_first_cold_frame(self):
         host = (probe.HOST, 'backend=skia total_ms=2 format_ms=0.25 format_calls=3 layout_lookup_ms=0.1 layout_lookup_calls=5')
-        common = 'dirty_pixels=40 dirty_rectangles=2 layout_entries=6 layout_bytes=2400 text_antialias=grayscale '
+        common = 'dirty_pixels=40 dirty_rectangles=2 layout_entries=6 layout_bytes=2400 '
         events = self.read_frames([
             (probe.SKIA, common + 'before_hits=1 before_misses=2 before_evictions=0 '
              'layout_hits=2 layout_misses=6 layout_evictions=1 text_layout_ms=0.5 text_raster_ms=0.4 '
@@ -227,8 +227,7 @@ class GridFrames(unittest.TestCase):
         self.assertEqual([(1, 4, 1, 5), (5, 0, 0, 5)],
                          [(f.get('layout_hits'), f.get('layout_misses'), f.get('layout_evictions'),
                            f.get('layout_queries')) for f in frames])
-        self.assertEqual((6, 2400, 'grayscale'), tuple(frames[0][k] for k in
-                         ('layout_entries', 'layout_bytes', 'text_antialias')))
+        self.assertEqual((6, 2400), (frames[0]['layout_entries'], frames[0]['layout_bytes']))
         self.assertAlmostEqual(0.55, frames[0]['unattributed_ms'])
         samples = [probe.pair(dict(start_ns=0, action='full'), [e], [], 'skia') for e in events]
         metrics = probe.summarize_group(samples)['metrics']
@@ -244,6 +243,29 @@ class GridFrames(unittest.TestCase):
                                    (probe.SKIA, common + 'layout_hits=10'), host])
         self.assertEqual(2, events[-1]['frame'].get('layout_queries'))
 
+    def test_native_frame_requires_matching_renderer_and_requested_reference(self):
+        record = 'dirty_pixels=36 dirty_rectangles=2 before_hits=2 layout_hits=6'
+        host = (probe.HOST, 'backend=native total_ms=1.5')
+        native, mismatched, wx = self.read_frames([
+            ('subtitle/grid/native_frame', record), host, (probe.SKIA, record), host,
+            (probe.HOST, 'backend=wx total_ms=1')])
+        step = dict(start_ns=8 * MS, action='full', surface={})
+        sample = probe.pair(step, [native], [native], 'native')
+        self.assertEqual(1, sample['grid_frames'])
+        self.assertTrue(sample['reference_backend_match'])
+        self.assertEqual(36, sample['metrics']['renderer_pixels'])
+        self.assertEqual(4, sample['metrics']['layout_hits'])
+        self.assertNotIn('renderer_pixels', mismatched['frame'])
+        self.assertFalse(probe.pair(step, [wx], [wx], 'native')['reference_backend_match'])
+        self.assertFalse(probe.pair(step, [wx, native], [native], 'native')['reference_backend_match'])
+
+    def test_legacy_counters_do_not_cross_renderer_changes(self):
+        common = 'dirty_pixels=40 dirty_rectangles=1 layout_misses=2 layout_hits='
+        _, native = self.read_frames([(probe.SKIA, common + '1'), (probe.HOST, 'backend=skia total_ms=2'),
+                                      ('subtitle/grid/native_frame', common + '3'),
+                                      (probe.HOST, 'backend=native total_ms=2')])
+        self.assertIsNone(native['frame'].get('layout_queries'))
+
     def test_failed_attempt_is_not_the_presented_frame(self):
         failed, wx = self.read_frames([(probe.HOST, 'backend=failed total_ms=1.5'),
                                        (probe.HOST, 'backend=wx total_ms=0.5 wx_measures=4')])
@@ -253,7 +275,7 @@ class GridFrames(unittest.TestCase):
         self.assertEqual((1, 1), (sample['grid_frames'], sample['fallback_frames']))
         self.assertEqual(3, sample['metrics']['input_to_grid_ms'])
         self.assertEqual(0.5, sample['metrics']['host_ms'])
-        self.assertTrue(sample['reference_backend_match'])
+        self.assertFalse(sample['reference_backend_match'])
         missing = probe.pair(step, [failed], [failed], 'skia')
         self.assertFalse(missing['reference_backend_match'])
         self.assertNotIn('input_to_grid_ms', missing['metrics'])
