@@ -30,6 +30,13 @@
 #include "subs_edit_ctrl_stc.h"
 
 #include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ass_style.h"
+#include "ass_language_options.h"
+#include "ass_diagnostics.h"
+#include "project.h"
+#include "video_controller.h"
+#include "subs_controller.h"
 #include "command/command.h"
 #include "compat.h"
 #include "options.h"
@@ -46,6 +53,7 @@
 #include "utils.h"
 
 #include <libaegisub/ass/dialogue_parser.h>
+#include <libaegisub/ass/text.h>
 #include <libaegisub/calltip_provider.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/log.h>
@@ -60,6 +68,8 @@
 #include <string_view>
 #include <utility>
 
+#include <wx/button.h>
+#include <wx/choice.h>
 #include <wx/clipbrd.h>
 #include <wx/dataobj.h>
 #include <wx/dnd.h>
@@ -67,9 +77,16 @@
 #include <wx/log.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/filedlg.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
 #include <wx/settings.h>
+#include <wx/sizer.h>
+#include <wx/textctrl.h>
+#include <wx/textdlg.h>
 #include <wx/utils.h>
 #include <wx/wupdlock.h>
+#include <wx/weakref.h>
 
 #ifdef __WXMSW__
 #include <windows.h>
@@ -94,14 +111,10 @@ namespace {
 	// per-range indicator value (INDICFLAG_VALUEFORE); the value must carry
 	// wxSTC_INDICVALUEBIT or a pure-black swatch would vanish.
 	constexpr int COLOR_SWATCH_BOX_INDICATOR = 10;
+	constexpr int ASS_DIAGNOSTIC_INDICATOR = 11;
+	constexpr int ASS_RELATED_INDICATOR = 12;
+	constexpr int ASS_SCOPE_INDICATOR = 13;
 	constexpr int CHAR_MARKER_DWELL_MS = 500;
-
-	bool IsTemplateLine(agi::Context *context) {
-		auto *diag = context ? context->GetCore().selectionController->GetActiveLine() : nullptr;
-		return diag
-			&& diag->Comment
-			&& agi::util::strings::istarts_with(diag->Effect.get(), "template");
-	}
 
 #ifdef __WXMSW__
 	std::int64_t PaintTimingNowNs() noexcept {
@@ -213,20 +226,10 @@ namespace {
 		return (color.b << 16) | (color.g << 8) | color.r;
 	}
 
-	/// Sibling of subtitle_edit_ops.cpp's is_escaped_open_brace: same ParseTags
-	/// rule (a '{' after an odd number of backslashes is plain text), different
-	/// container. This one reads the live control a byte at a time because brace
-	/// highlighting runs on every UPDATEUI and must not copy the whole buffer;
-	/// the ops one takes the string_view the swatch pass already holds. Keep the
-	/// odd/even test in step if either changes.
+	// UPDATEUI must not copy the entire Scintilla buffer for a brace check.
 	bool IsEscapedOpenBrace(wxStyledTextCtrl const& ctrl, int position) {
-		if (ctrl.GetCharAt(position) != '{')
-			return false;
-
-		int slash_count = 0;
-		for (int pos = position - 1; pos >= 0 && ctrl.GetCharAt(pos) == '\\'; --pos)
-			++slash_count;
-		return (slash_count & 1) != 0;
+		return ctrl.GetCharAt(position) == '{' && agi::ass::EscapedOpening(position,
+			[&ctrl](size_t i) { return ctrl.GetCharAt(static_cast<int>(i)); });
 	}
 
 	int FindMatchingCurlyBrace(wxStyledTextCtrl const& ctrl, int brace_position) {
@@ -354,6 +357,8 @@ public:
 SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, long style, agi::Context *context)
 : wxStyledTextCtrl(parent, -1, wxDefaultPosition, wsize, style)
 , context(context)
+, actions(*this, context, [this] { return composing; }, [this] { return code_mode; },
+	[this] { CancelCompletion(); RefreshLanguageTime(); }, [this] { UpdateLanguageHints(); })
 {
 	aegisub::stc::ConfigureWindowsSelectionRendering(this);
 	ApplyScintillaTuning();
@@ -437,6 +442,16 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_MENU, bind(&SubsStyledTextEditCtrl::SelectAll, this), EDIT_MENU_SELECT_ALL);
 
 	if (context) {
+		auto core = context->GetCore();
+		actions.BindLanguageDocument(*core.ass, *core.selectionController, [this] {
+			auto now = this->context->GetCore();
+			LanguageViewState state{.document = now.subsController->GetDocumentGeneration(), .revision = now.subsController->GetDocumentRevision()};
+			if (now.project->VideoProvider() && now.project->Timecodes().IsLoaded())
+				state.video_ms = now.project->Timecodes().TimeAtFrame(now.videoController->GetFrameN());
+			return state;
+		});
+		actions.BindPlayback(core.videoController->AddSeekListener([this](int) { RefreshLanguageTime(); }),
+			core.project->AddTimecodesListener([this] { RefreshLanguageTime(); }));
 		Bind(wxEVT_MENU, bind(&cmd::call, "edit/line/split/preserve", context), EDIT_MENU_SPLIT_PRESERVE);
 		Bind(wxEVT_MENU, bind(&cmd::call, "edit/line/split/estimate", context), EDIT_MENU_SPLIT_ESTIMATE);
 		Bind(wxEVT_MENU, bind(&cmd::call, "edit/line/split/video", context), EDIT_MENU_SPLIT_VIDEO);
@@ -445,8 +460,15 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_CONTEXT_MENU, &SubsStyledTextEditCtrl::OnContextMenu, this);
 	Bind(wxEVT_IDLE, std::bind(&SubsStyledTextEditCtrl::UpdateCallTip, this));
 	Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent& event) {
+		if (completion_current && (!AutoCompActive() || !completion_current())) CancelCompletion();
 		UpdateBraceHighlight();
 		event.Skip();
+	});
+	Bind(wxEVT_STC_USERLISTSELECTION, [this](wxStyledTextEvent& event) {
+		if (event.GetListType() == completion_list && completion_current && AutoCompActive()
+			&& event.GetText() == AutoCompGetCurrentText())
+			AcceptCompletion(AutoCompGetCurrent());
+		else event.Skip();
 	});
 	Bind(wxEVT_STC_DOUBLECLICK, &SubsStyledTextEditCtrl::OnDoubleClick, this);
 	Bind(wxEVT_STC_INDICATOR_RELEASE, &SubsStyledTextEditCtrl::OnIndicatorRelease, this);
@@ -486,7 +508,14 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 		UpdateStyle();
 	});
 	OPT_SUB("Subtitle/Highlight/Color Swatches", &SubsStyledTextEditCtrl::UpdateStyle, this);
-	OPT_SUB("App/Call Tips", &SubsStyledTextEditCtrl::UpdateCallTip, this);
+	language_options.emplace_back(OPT_SUB("App/Call Tips", [this](agi::OptionValue const&) {
+		cursor_pos = -1;
+		UpdateCallTip();
+	}));
+	for (auto key : {"App/ASS Language Hints", "App/ASS Language Targets/libass", "App/ASS Language Targets/VSFilter", "App/ASS Language Targets/VSFilterMod"})
+		language_options.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) {
+		actions.OptionsChanged();
+		}));
 
 	SubscribeCharacterMarkerOptions();
 	SetMouseDwellTime(CHAR_MARKER_DWELL_MS);
@@ -495,8 +524,7 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	ApplyCharacterMarkerSettings();
 }
 
-SubsStyledTextEditCtrl::~SubsStyledTextEditCtrl() {
-}
+SubsStyledTextEditCtrl::~SubsStyledTextEditCtrl() = default;
 
 void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	if (code_mode == enabled)
@@ -515,6 +543,7 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	marker_indicators_active = false;
 	ApplyCharacterMarkerSettings();
 	ClearColorSwatchIndicators();
+	UpdateLanguageHints();
 	BraceHighlight(wxSTC_INVALID_POSITION, wxSTC_INVALID_POSITION);
 	SetLexer(code_mode ? wxSTC_LEX_LUA : wxSTC_LEX_CONTAINER);
 	SetKeyWords(0, to_wx(code_mode ? "and break do else elseif end false for function goto if in local nil not or repeat return then true until while" : ""));
@@ -539,6 +568,21 @@ void SubsStyledTextEditCtrl::TracePaintRequest(bool from_change) {
 }
 
 WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) {
+	if (message == WM_IME_STARTCOMPOSITION) {
+		composing = true;
+		actions.InvalidateLanguageActions();
+		CallTipCancel();
+		marker_calltip_active = false;
+		cursor_pos = -1;
+		actions.NotifyDiagnostics();
+	}
+	if (message == WM_IME_ENDCOMPOSITION) {
+		auto result = wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
+		composing = false;
+		StyleCurrentText(false);
+		actions.NotifyDiagnostics();
+		return result;
+	}
 	if (message == WM_SIZE) {
 		perf_trace::VideoUiDurationScope trace("subs_edit_stc.resize");
 		return wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
@@ -624,6 +668,8 @@ BEGIN_EVENT_TABLE(SubsStyledTextEditCtrl,wxStyledTextCtrl)
 END_EVENT_TABLE()
 
 void SubsStyledTextEditCtrl::OnLoseFocus(wxFocusEvent &event) {
+	CancelCompletion();
+	RefreshLanguageTime();
 	repeat_tag_name_bounds = {-1, 0};
 	CallTipCancel();
 	if (marker_calltip_active) {
@@ -637,6 +683,10 @@ void SubsStyledTextEditCtrl::OnLoseFocus(wxFocusEvent &event) {
 }
 
 void SubsStyledTextEditCtrl::OnChar(wxKeyEvent &event) {
+	if (composing) {
+		event.Skip();
+		return;
+	}
 	if (code_mode) {
 		event.Skip(event.GetKeyCode() != WXK_RETURN);
 		return;
@@ -662,9 +712,38 @@ void SubsStyledTextEditCtrl::OnChar(wxKeyEvent &event) {
 	ApplyAutoCloseEdit(this, edit);
 }
 
+bool SubsStyledTextEditCtrl::TryBefore(wxEvent& event) {
+	// The host binds its shortcut dispatcher after construction. Give matching
+	// completions priority, leaving Ctrl+Space alone everywhere else.
+	if (!code_mode && !composing && event.GetEventType() == wxEVT_CHAR_HOOK) {
+		auto& key = static_cast<wxKeyEvent&>(event);
+		if (completion_current && AutoCompActive()) {
+			auto code = key.GetKeyCode();
+			if (!key.HasModifiers()) {
+				if (code == WXK_RETURN || code == WXK_NUMPAD_ENTER) {
+					AcceptCompletion(AutoCompGetCurrent());
+					return true;
+				}
+				if (code == WXK_ESCAPE) {
+					CancelCompletion();
+					return true;
+				}
+				if (code == WXK_UP || code == WXK_DOWN || code == WXK_PAGEUP || code == WXK_PAGEDOWN) {
+					key.DoAllowNextEvent();
+					return true;
+				}
+			}
+			CancelCompletion();
+		}
+		if (key.CmdDown() && !key.AltDown() && !key.ShiftDown() && key.GetKeyCode() == WXK_SPACE && CompleteParameter()) return true;
+	}
+	return wxStyledTextCtrl::TryBefore(event);
+}
+
 void SubsStyledTextEditCtrl::OnKeyDown(wxKeyEvent &event) {
 	repeat_tag_name_bounds = {-1, 0};
 	event.Skip();
+	if (composing) return;
 	if (code_mode) {
 		if (event.GetKeyCode() == WXK_TAB && !event.CmdDown() && !event.AltDown()) {
 			if (event.ShiftDown())
@@ -783,7 +862,7 @@ bool SubsStyledTextEditCtrl::MoveBlockUnderCaret(aegisub::subtitle_edit_ops::Blo
 	// offsets from tokens a keystroke older would cut the wrong bytes.
 	wxCharBuffer const buffer = GetTextRaw();
 	std::string const text(buffer.data(), buffer.length());
-	auto const tokens = agi::ass::TokenizeDialogueBody(text, IsTemplateLine(context));
+	auto const tokens = agi::ass::ProjectDialogue(text, agi::ass::DialogueView::Raw, actions.IsTemplateLine());
 
 	int const anchor = GetAnchor();
 	int const caret = GetCurrentPos();
@@ -1133,6 +1212,11 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	IndicatorSetUnder(BRACE_HIGHLIGHT_INDICATOR, true);
 	BraceHighlightIndicator(true, BRACE_HIGHLIGHT_INDICATOR);
 
+	ConfigureCharacterMarkerIndicator(this, ASS_DIAGNOSTIC_INDICATOR, wxSTC_INDIC_SQUIGGLE,
+		to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()), 80, 220);
+	ConfigureCharacterMarkerIndicator(this, ASS_SCOPE_INDICATOR, wxSTC_INDIC_STRAIGHTBOX, to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 50, 180);
+	ConfigureCharacterMarkerIndicator(this, ASS_RELATED_INDICATOR, wxSTC_INDIC_ROUNDBOX,
+									  to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 40, 180);
 	IndicatorSetStyle(BRACE_BAD_INDICATOR, wxSTC_INDIC_SQUIGGLE);
 	IndicatorSetForeground(BRACE_BAD_INDICATOR, to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()));
 	IndicatorSetUnder(BRACE_BAD_INDICATOR, true);
@@ -1170,7 +1254,7 @@ aegisub::subtitle_edit_ops::DialogueAnalysis SubsStyledTextEditCtrl::AnalyzeText
 	if (!std::in_range<int>(text.size())) throw std::length_error("Subtitle exceeds the editor byte range");
 	if (code_mode) return {.text = std::move(text)};
 	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.parse", static_cast<int>(text.size()));
-	return aegisub::subtitle_edit_ops::AnalyzeDialogue(std::move(text), IsTemplateLine(context));
+	return aegisub::subtitle_edit_ops::AnalyzeDialogue(std::move(text), actions.IsTemplateLine());
 }
 
 void SubsStyledTextEditCtrl::PrepareStyles(aegisub::subtitle_edit_ops::DialogueAnalysis& line) const {
@@ -1188,7 +1272,7 @@ size_t SubsStyledTextEditCtrl::MaxLineLength(std::string const& text, int ignore
 	if (code_mode) return agi::MaxLineLength(text, ignore_mask);
 	// A user edit reaches the character counter before STYLENEEDED. Keep its
 	// owned bytes as the version key, without writing styles during MODIFIED.
-	if (text != analysis.text || analysis.template_line != IsTemplateLine(context)) {
+	if (text != analysis.text || analysis.template_line != actions.IsTemplateLine()) {
 		analysis = AnalyzeText(text);
 		styles_applied = false;
 		repeat_tag_name_bounds = {-1, 0};
@@ -1196,16 +1280,20 @@ size_t SubsStyledTextEditCtrl::MaxLineLength(std::string const& text, int ignore
 	return analysis.MaxLineLength(ignore_mask);
 }
 
-void SubsStyledTextEditCtrl::RefreshTemplateMode() {
-	if (!code_mode && analysis.template_line != IsTemplateLine(context))
+void SubsStyledTextEditCtrl::RefreshEventMode(std::string const& effect, bool has_extradata) {
+	bool const changed = actions.SyncEvent(effect, has_extradata);
+	if (code_mode) return;
+	if (analysis.template_line != actions.IsTemplateLine())
 		StyleCurrentText(true);
+	else if (changed && !actions.Models().empty())
+		UpdateLanguageHints();
 }
 
 void SubsStyledTextEditCtrl::StyleCurrentText(bool force) {
 	if (code_mode) return;
 	auto const buffer = GetTextRaw();
 	std::string_view const text(buffer.data(), buffer.length());
-	if (text != analysis.text || analysis.template_line != IsTemplateLine(context)) {
+	if (text != analysis.text || analysis.template_line != actions.IsTemplateLine()) {
 		if (text != analysis.text) repeat_tag_name_bounds = {-1, 0};
 		analysis = AnalyzeText(std::string(text));
 		styles_applied = false;
@@ -1248,8 +1336,11 @@ void SubsStyledTextEditCtrl::ApplyStyles() {
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.swatches", text_bytes);
 		UpdateColorSwatches();
 	}
+	UpdateLanguageHints();
 	cursor_pos = -1;
-	UpdateCallTip();
+	// The existing idle handler can show the final hint once a burst of edits
+	// finishes. Creating a native popup during every splice blocks input.
+	if (actions.Models().empty()) UpdateCallTip();
 }
 
 void SubsStyledTextEditCtrl::UpdateBraceHighlight() {
@@ -1288,19 +1379,387 @@ void SubsStyledTextEditCtrl::UpdateBraceHighlight() {
 		BraceHighlight(brace, match);
 }
 
+void SubsStyledTextEditCtrl::CancelCompletion() {
+	if (!completion_current) return;
+	completion_current = {};
+	completions.clear();
+	if (AutoCompActive()) AutoCompCancel();
+	cursor_pos = -1;
+}
+
+bool SubsStyledTextEditCtrl::CompleteParameter() {
+	using namespace aegisub::ass;
+	if (!actions.Bound() || composing || GetReadOnly() || GetAnchor() != GetCurrentPos() || GetSelections() != 1
+		|| !OPT_GET("App/ASS Language Hints")->GetBool()) return false;
+	CancelCompletion();
+	StyleCurrentText(false);
+	if (actions.Models().empty()) return false;
+	auto current = actions.LanguageActionGuard(true);
+	if (!current()) return false;
+	auto choices = actions.CompletionChoices();
+	if (choices.empty()) return false;
+	wxString labels;
+	auto targets = TargetNames(actions.Models());
+	for (auto const& choice : choices) {
+		wxString kind;
+		switch (choice.kind) {
+			case Completion::Kind::Tag: kind = _("Tag"); break;
+			case Completion::Kind::Snippet: kind = _("Snippet"); break;
+			case Completion::Kind::Parameter: kind = _("Parameter"); break;
+			case Completion::Kind::Style: kind = _("Style"); break;
+		}
+		if (!labels.empty()) labels += wxS("\n");
+		labels += to_wx(choice.text) + wxS("    ") + kind + wxS(" — ") + targets;
+	}
+	if (!current()) return false;
+	RefreshLanguageTime();
+	marker_calltip_active = false;
+	CallTipCancel();
+	completions = std::move(choices);
+	completion_current = std::move(current);
+	completion_list = completion_list == std::numeric_limits<int>::max() ? 1 : completion_list + 1;
+	// Scintilla user lists notify the host without inserting the display string.
+	AutoCompSetSeparator('\n');
+	AutoCompSetTypeSeparator('\r');
+	AutoCompSetOrder(wxSTC_ORDER_CUSTOM);
+	UserListShow(completion_list, labels);
+	if (AutoCompActive()) return true;
+	CancelCompletion();
+	return false;
+}
+
+void SubsStyledTextEditCtrl::AcceptCompletion(int index) {
+	if (!completion_current || !AutoCompActive() || index < 0 || static_cast<size_t>(index) >= completions.size()) {
+		CancelCompletion();
+		return;
+	}
+	auto current = completion_current;
+	auto choice = std::move(completions[index]);
+	CancelCompletion();
+	if (!current() || GetSelections() != 1 || !actions.Accepts(choice)) return;
+	// Every choice extends the exact prefix before the caret. A single insertion
+	// avoids publishing a partially deleted line to history and auto-save.
+	auto prefix = actions.Models().front().tree->Slice(choice.replace);
+	if (!choice.text.starts_with(prefix) || choice.replace.End() != static_cast<size_t>(GetCurrentPos()) || !current()) return;
+	applying_completion = true;
+	BeginUndoAction();
+	auto finish = agi::make_scope_exit([this] {
+		EndUndoAction();
+		applying_completion = false;
+	});
+	AddTextRaw(choice.text.c_str() + prefix.size(), static_cast<int>(choice.text.size() - prefix.size()));
+	GotoPos(static_cast<int>(choice.caret));
+	StyleCurrentText(false);
+}
+
+wxString FormatLanguageWrites(aegisub::ass::LanguageHover const& hover) {
+	using namespace aegisub::ass;
+	wxString tip;
+	auto source = [&](size_t node) {
+		auto span = hover.tree->Tags().at(node).span;
+		return wxString::Format(wxS("%s [%zu, %zu)"), to_wx(std::string(hover.tree->Slice(span))), span.start, span.End());
+	};
+	if (hover.position) {
+		auto const& point = *hover.position;
+		tip += wxString::Format(_("\nPosition (%.12g, %.12g) from %s"), point.x, point.y, source(point.source));
+	}
+	if (hover.origin) {
+		auto const& point = *hover.origin;
+		tip += wxString::Format(_("\nOrigin (%.12g, %.12g) from %s"), point.x, point.y, source(point.source));
+	}
+	if (hover.rectangle) {
+		auto const& [x1, y1, x2, y2] = hover.rectangle->coordinates;
+		tip += wxString::Format(hover.rectangle->inverse ? _("\nInverse rectangle (%.12g, %.12g, %.12g, %.12g)") : _("\nRectangle (%.12g, %.12g, %.12g, %.12g)"), x1, y1, x2, y2);
+	}
+	if (hover.vector_clip)
+		tip += wxString::Format(hover.vector_clip->inverse ? _("\nInverse vector clip, scale %d") : _("\nVector clip, scale %d"), hover.vector_clip->scale);
+	if (hover.definition->name == "r") {
+		tip += wxString::Format(_("\nReset from %s"), source(hover.node));
+		auto has_reason = [&](std::string_view reason) {
+			return std::ranges::any_of(hover.writes, [&](auto const& write) { return write.reason == reason; });
+		};
+		if (has_reason("missing_reset_fallback")) {
+			tip += _("\nStyle not found. Using the event style.");
+		}
+		else if (has_reason("incomplete_style_table")) {
+			tip += _("\nThe style list is incomplete. The reset cannot be resolved.");
+		}
+		else if (has_reason("unknown_reset")) {
+			tip += _("\nThe style name is ambiguous. The reset cannot be resolved.");
+		}
+		int column = 0;
+		for (auto const& write : hover.writes) {
+			if (!write.value || (hover.overridden & write.field)) continue;
+			if (column++ % 4 == 0) tip += wxS("\n");
+			tip += wxString::Format(wxS("  %s = %s"), FieldLabel(write.field, false), FieldValue(write.field, *write.value));
+		}
+		return tip;
+	}
+	for (auto const& write : hover.writes) {
+		auto label = FieldLabel(write.field);
+		if (write.value)
+			tip += wxS("\n") + wxString::Format(_("Writes %s = %s"), label, FieldValue(write.field, *write.value));
+		else if (write.reason == "encoding_fallback")
+			tip += wxS("\n") + _("Negative encoding values depend on the VSFilter build.");
+		else if (write.reason == "unsupported_transform")
+			tip += wxS("\n") + wxString::Format(_("Interpolation for %s is unsupported."), label);
+		else if (write.reason == "missing_style")
+			tip += wxS("\n") + wxString::Format(_("%s needs a resolved style."), label);
+		else if (write.reason == "missing_time")
+			tip += wxS("\n") + wxString::Format(_("%s needs a video time."), label);
+		else if (write.state != ValueState::Known)
+			tip += wxS("\n") + wxString::Format(_("%s could not be evaluated."), label);
+		else continue;
+		if (write.style_source) tip += wxString::Format(_(" from %s"), source(*write.style_source));
+		else if (write.reason == "style_fallback") tip += _(" from the event style");
+		if (write.before.source)
+			tip += wxString::Format(_(" (previous source %s)"), source(*write.before.source));
+		else if (write.before.reason == "event_style")
+			tip += _(" (event style)");
+		if (write.before.number) tip += wxString::Format(_(" previous value %s"), FieldValue(write.field, *write.before.number));
+		if (hover.overridden & write.field) tip += _(" (overridden before use)");
+	}
+	return tip;
+}
+
+static wxString FormatSignature(aegisub::ass::LanguageParameter const& hover, size_t caret) {
+	using namespace aegisub::ass;
+	auto const& def = *hover.definition;
+	wxString name = wxS("\\") + to_wx(std::string(def.name));
+	auto generic = name + wxS(" ") + to_wx(std::string(def.parameters));
+	if (!def.editor || (def.shape != Shape::Function && def.shape != Shape::Transform)
+		|| (def.name == "pos" && hover.parameter_count > 2) || (def.name == "org" && hover.parameter_count > 2))
+		return generic;
+
+	auto const& tag = hover.tree->Tags()[hover.node];
+	// A partially typed overload can guide input even while its diagnostic remains active.
+	auto signature = hover.parameter_count
+		? agi::GetTagCalltip(def.name, tag.name.start, hover.parameter_count, hover.active_parameter)
+		: agi::GetSourceCalltip(hover.tree->Source(), tag.name.start, tag.name.length, caret);
+	if (!signature.text) return generic;
+
+	// The static calltip strings are a compatibility API. Localize their labels only for hover.
+	auto label = [&](std::string_view key) -> wxString {
+		if (def.writes == field::Fade && key == "Start Time") return _("Fade-in duration (ms)");
+		if (def.writes == field::Fade && key == "End Time") return _("Fade-out duration (ms)");
+		if (key == "Start Alpha") return _("Start Alpha");
+		if (key == "Middle Alpha") return _("Middle Alpha");
+		if (key == "End Alpha") return _("End Alpha");
+		if (key == "Start In") return _("Start In");
+		if (key == "End In") return _("End In");
+		if (key == "Start Out") return _("Start Out");
+		if (key == "End Out") return _("End Out");
+		if (key == "Acceleration") return _("Acceleration");
+		return wxGetTranslation(to_wx(std::string(key)));
+	};
+	auto labels = signature.ParameterLabels();
+	if (labels.empty()) return generic;
+	wxString result = name + wxS("(");
+	wxString active;
+	for (auto key : labels) {
+		if (key.data() != labels.front().data()) result += wxS(",");
+		auto parameter = label(key);
+		if (key.data() == signature.text + signature.highlight_start) active = parameter;
+		result += parameter;
+	}
+	result += wxS(")");
+	if (!active.empty()) result += wxS(" [") + active + wxS("]");
+	return result;
+}
+
+static wxString FormatHints(std::vector<aegisub::ass::Evaluation> const& models, size_t pos, std::vector<aegisub::ass::TextSpan> *scope,
+	std::vector<aegisub::ass::Diagnostic> const& diagnostics, bool signature = false, bool dwell = false) {
+	using namespace aegisub::ass;
+	struct Group {
+		wxString names;
+		std::vector<Diagnostic const *> matches;
+		std::optional<LanguageHover> info;
+		wxString prototype;
+	};
+	std::vector<Group> groups;
+	for (auto const& model : models) {
+		std::vector<Diagnostic const *> matches;
+		for (auto const& d : diagnostics) {
+			if (std::ranges::find(d.targets, model.target) == d.targets.end()) continue;
+			auto marker = d.Marker();
+			if (pos == d.issue.span.start || (pos >= marker.start && pos < marker.End()))
+				matches.push_back(&d);
+		}
+		// An opening delimiter and its insertion point share the same explanation.
+		if (std::ranges::any_of(matches, [](auto d) { return !d->issue.span.length && d->Marker().length; }))
+			std::erase_if(matches, [](auto d) { return d->issue.span.length != 0; });
+		auto info = scope && model.target != Target::Unspecified
+			? HoverAt(model, pos, dwell ? HoverPosition::SourceByte : HoverPosition::Caret) : std::nullopt;
+		wxString prototype;
+		auto describe = [&](LanguageParameter const& parameter) {
+			prototype = FormatSignature(parameter, pos);
+			if (!parameter.unit.empty()) prototype += wxS("  ") + to_wx(std::string(parameter.unit));
+			if (parameter.consumed != parameter.tree->Tags()[parameter.node].span)
+				prototype += wxString::Format(_("  Consumed bytes [%zu, %zu)"), parameter.consumed.start, parameter.consumed.End());
+		};
+		if (info) describe(*info);
+		else if (signature && model.target != Target::Unspecified) {
+			if (auto parameter = ParameterAt(model, pos)) describe(*parameter);
+		}
+		if (prototype.empty() && matches.empty()) continue;
+		auto group = std::ranges::find_if(groups, [&](Group const& item) {
+			return item.prototype == prototype && item.matches == matches && item.info.has_value() == info.has_value()
+				&& (!info || item.info->SameResult(*info));
+		});
+		if (group == groups.end()) groups.push_back({.names = TargetName(model.target), .matches = std::move(matches), .info = std::move(info), .prototype = std::move(prototype)});
+		else group->names += wxS(" / ") + TargetName(model.target);
+	}
+	wxString tip;
+	for (auto const& [names, matches, info, prototype] : groups) {
+		wxString diagnostic;
+		for (auto d : matches) {
+			if (!diagnostic.empty()) diagnostic += wxS("\n");
+			diagnostic += Explain(d->issue);
+		}
+		if (!tip.empty()) tip += wxS("\n");
+		tip += names + wxS("  ") + diagnostic;
+		if (!prototype.empty() && !diagnostic.empty()) tip += wxS("\n");
+		tip += prototype;
+		if (!info) continue;
+		if (info->impact.relative_ms) tip += wxString::Format(_("  Event time %d ms"), *info->impact.relative_ms);
+		else if (!info->impact.time_dependent) tip += _("  Static");
+		if (info->impact.state == ValueState::MissingContext)
+			tip += wxS("\n") + _("Some affected values need more context or a video time.");
+		else if (info->impact.state != ValueState::Known)
+			tip += wxS("\n") + _("Some affected values could not be evaluated.");
+		tip += FormatLanguageWrites(*info);
+		std::optional<TextSpan> previous;
+		int fields = 0;
+		for (auto const& range : info->impact.ranges) {
+			if (previous != range.text) {
+				previous = range.text;
+				fields = 0;
+				scope->push_back(range.text);
+				tip += wxString::Format(_("\nAffected bytes [%zu, %zu)"), range.text.start, range.text.End());
+			}
+			if (++fields % 10 == 0) tip += wxS("\n");
+			tip += wxS(" ") + FieldLabel(range.field, false);
+		}
+	}
+	return tip;
+}
+
+wxString FormatLanguageHints(std::vector<aegisub::ass::Evaluation> const& models, size_t pos, std::vector<aegisub::ass::TextSpan> *scope) {
+	return FormatHints(models, pos, scope, CollectDiagnostics(models));
+}
+
+bool SubsStyledTextEditCtrl::HoverLanguage(int pos) {
+	using namespace aegisub::ass;
+	if (composing || actions.Models().empty()) return false;
+	auto tree = actions.Models().front().tree;
+	auto buffer = GetTextRaw();
+	if (std::string_view(buffer.data(), buffer.length()) != tree->Source()) return false;
+	auto live = actions.HoverModels();
+	auto const& models = live.empty() ? actions.Models() : live;
+	std::vector<TextSpan> scope;
+	auto tip = FormatHints(models, pos, &scope, actions.Diagnostics(), false, true);
+	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
+	IndicatorClearRange(0, GetTextLength());
+	if (tip.empty()) return false;
+	for (auto span : scope) IndicatorFillRange(static_cast<int>(span.start), static_cast<int>(span.length));
+	language_hover_active = true;
+	CallTipShow(pos, tip);
+	return true;
+}
+
+void SubsStyledTextEditCtrl::RefreshLanguageTime() {
+	// A playback tick changes the hover sample, but static menu actions remain valid.
+	if (!language_hover_active) return;
+	language_hover_active = false;
+	CallTipCancel();
+	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
+	IndicatorClearRange(0, GetTextLength());
+	cursor_pos = -1;
+}
+
+void SubsStyledTextEditCtrl::SyncCommit(int type, std::function<bool()> const& synchronize) {
+	// Changing the lexer, event metadata and text can each request a restyle.
+	// Publish once, after the host has installed all three inputs.
+	constexpr int inputs = AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_META
+		| AssFile::COMMIT_DIAG_TIME | AssFile::COMMIT_EXTRADATA | AssFile::COMMIT_DIAG_ADDREM;
+	if ((type & inputs) && OPT_GET("App/ASS Language Hints")->GetBool()) hints_pending = true;
+	if (syncing_commit) {
+		synchronize();
+		return;
+	}
+	{
+		syncing_commit = true;
+		auto reset = agi::make_scope_exit([this] { syncing_commit = false; });
+		if (!synchronize()) return;
+	}
+	if (hints_pending) UpdateLanguageHints();
+}
+
+void SubsStyledTextEditCtrl::UpdateLanguageHints() {
+	using namespace aegisub::ass;
+	if (syncing_commit) {
+		hints_pending = true;
+		return;
+	}
+	hints_pending = false;
+	auto notify = agi::make_scope_exit([this] { actions.NotifyDiagnostics(); });
+	if ((!actions.Models().empty() || analysis.template_line) && !marker_calltip_active && CallTipActive()) CallTipCancel();
+	if (!actions.Models().empty()) {
+		CancelCompletion();
+		language_hover_active = false;
+		for (int indicator : {ASS_DIAGNOSTIC_INDICATOR, ASS_RELATED_INDICATOR, ASS_SCOPE_INDICATOR}) {
+			SetIndicatorCurrent(indicator);
+			IndicatorClearRange(0, GetTextLength());
+		}
+	}
+	bool const enabled = !code_mode && !analysis.template_line && OPT_GET("App/ASS Language Hints")->GetBool();
+	actions.Analyze(analysis.text, enabled);
+	if (!enabled) return;
+	cursor_pos = -1;
+	auto mark = [this](TextSpan span, int indicator) {
+		SetIndicatorCurrent(indicator);
+		IndicatorFillRange(static_cast<int>(span.start), static_cast<int>(span.length));
+	};
+	for (auto const& d : actions.Diagnostics()) {
+		if (auto marker = d.Marker(); marker.length) mark(marker, ASS_DIAGNOSTIC_INDICATOR);
+		if (d.issue.span.length && d.issue.related) mark(*d.issue.related, ASS_RELATED_INDICATOR);
+	}
+	for (auto const& model : actions.Models()) {
+		if (std::ranges::any_of(model.issues, [](Issue const& issue) { return issue.code == "occupied_position"; })) {
+			for (auto const& run : model.runs) mark(run.text, ASS_RELATED_INDICATOR);
+		}
+	}
+}
+
 void SubsStyledTextEditCtrl::UpdateCallTip() {
-	if (code_mode)
+	if (code_mode || composing || analysis.template_line)
 		return;
 	// Marker tooltips own the calltip while active; do not overwrite them.
-	if (marker_calltip_active)
+	if (context_menu_active || marker_calltip_active || language_hover_active || AutoCompActive())
 		return;
 
-	if (!OPT_GET("App/Call Tips")->GetBool()) return;
-
+	bool const tips = OPT_GET("App/Call Tips")->GetBool();
+	if (!tips && actions.Models().empty()) {
+		if (CallTipActive()) CallTipCancel();
+		return;
+	}
 	int pos = GetCurrentPos();
 	if (pos == cursor_pos) return;
 	cursor_pos = pos;
 
+	if (!actions.Models().empty() && pos >= 0) {
+		auto const caret = static_cast<size_t>(pos);
+		auto message = FormatHints(actions.Models(), caret, nullptr, actions.Diagnostics(), tips);
+		if (!message.empty()) {
+			CallTipShow(pos, message);
+			calltip_text.clear();
+			return;
+		}
+	}
+	if (!tips) {
+		CallTipCancel();
+		return;
+	}
 	agi::Calltip new_calltip = agi::GetCalltip(analysis.tokens, analysis.text, pos);
 
 	if (!new_calltip.text) {
@@ -1317,13 +1776,17 @@ void SubsStyledTextEditCtrl::UpdateCallTip() {
 	CallTipSetHighlight(new_calltip.highlight_start, new_calltip.highlight_end);
 }
 
-void SubsStyledTextEditCtrl::SetTextTo(std::string const& text) {
+void SubsStyledTextEditCtrl::SetTextTo(std::string const& text, std::string const& effect, bool has_extradata) {
+	bool const rebound = actions.SyncBuffer();
 	wxCharBuffer const buffer = GetTextRaw();
 	std::string const current_text(buffer.data(), buffer.length());
-	bool const template_line = IsTemplateLine(context);
-	if (text == current_text && text == analysis.text && styles_applied && (code_mode || template_line == analysis.template_line)
-		&& GetEndStyled() == GetTextLength())
+	bool const template_line = actions.IsTemplateLine();
+	if (text == current_text && text == analysis.text && styles_applied && (code_mode || template_line == analysis.template_line) && GetEndStyled() == GetTextLength()) {
+		RefreshEventMode(effect, has_extradata);
+		if (rebound) UpdateLanguageHints();
 		return;
+	}
+	actions.SyncEvent(effect, has_extradata);
 
 	repeat_tag_name_bounds = {-1, 0};
 	auto prepared = AnalyzeText(text);
@@ -1471,6 +1934,15 @@ void SubsStyledTextEditCtrl::PasteText(std::string data) {
 }
 
 void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent&) {
+	CancelCompletion();
+	RefreshLanguageTime();
+	marker_calltip_active = false;
+	CallTipCancel();
+	context_menu_active = true;
+	auto finish = agi::make_scope_exit([this] {
+		context_menu_active = false;
+		cursor_pos = -1;
+	});
 	repeat_tag_name_bounds = {-1, 0};
 	wxMenu menu;
 
@@ -1488,7 +1960,16 @@ void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent&) {
 		menu.Append(EDIT_MENU_SPLIT_ESTIMATE, _("Split at cursor (estimate times)"));
 		cmd::Command *split_video = cmd::get("edit/line/split/video");
 		menu.Append(EDIT_MENU_SPLIT_VIDEO, split_video->StrMenu(context))->Enable(split_video->Validate(context));
+		if (!actions.Models().empty() && GetSelectionStart() == GetSelectionEnd() && actions.LanguageActionGuard(true)()) {
+			auto item = menu.Append(wxID_ANY, _("Complete ASS tag or parameter (Ctrl+Space)"));
+			auto current = actions.LanguageActionGuard(true);
+			menu.Bind(wxEVT_MENU, [this, current](wxCommandEvent&) {
+				if (current()) CompleteParameter();
+			}, item->GetId());
+		}
+		actions.AppendLanguageActions(menu);
 	}
+	else if (context && code_mode) actions.AddNavigationActions(menu);
 
 	PopupMenu(&menu);
 }
@@ -1748,7 +2229,7 @@ wxString SubsStyledTextEditCtrl::BuildCharacterMarkerTooltip(aegisub::CharacterM
 }
 
 void SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart(wxStyledTextEvent& event) {
-	if (code_mode) {
+	if (code_mode || composing || context_menu_active || AutoCompActive()) {
 		event.Skip();
 		return;
 	}
@@ -1760,6 +2241,7 @@ void SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart(wxStyledTextEvent& even
 
 	auto const* span = aegisub::FindCharacterMarkerAtByte(analysis.markers, static_cast<std::size_t>(pos));
 	if (!span) {
+		if (HoverLanguage(pos)) return;
 		event.Skip();
 		return;
 	}
@@ -1777,9 +2259,14 @@ void SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart(wxStyledTextEvent& even
 }
 
 void SubsStyledTextEditCtrl::OnCharacterMarkerDwellEnd(wxStyledTextEvent& event) {
-	if (marker_calltip_active) {
+	if (!actions.Models().empty()) {
+		SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
+		IndicatorClearRange(0, GetTextLength());
+	}
+	if (marker_calltip_active || language_hover_active) {
 		CallTipCancel();
 		marker_calltip_active = false;
+		language_hover_active = false;
 		// Invalidate syntax calltip cache so the next idle pass can restore it.
 		calltip_position = static_cast<size_t>(-1);
 		calltip_text.clear();

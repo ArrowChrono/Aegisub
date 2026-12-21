@@ -1,5 +1,6 @@
 #include "perspective_apply_plan.h"
 
+#include "ass/workspace.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_info.h"
@@ -444,6 +445,37 @@ PerspectiveCaptureResult CapturePerspectiveSource(
 	};
 	result.apply_blocker = state.apply_blocker;
 	return result;
+}
+
+std::optional<double> CompareLanguageProjection(
+	PerspectiveSourceSnapshot const& source, aegisub::ass::EventSnapshot const& event) {
+	auto const& fingerprint = source.fingerprint;
+	auto const& line = fingerprint.line;
+	auto const& context = fingerprint.context;
+	if (!source.current_quad || !event.tree || !ValidContext(context) || !std::in_range<int>(context.capture_time_ms) ||
+		event.id != line.id || event.style != line.style || event.tree->Source() != line.text || event.start != line.start_ms ||
+		event.context.duration_ms != line.end_ms - line.start_ms || event.context.effect != line.effect) return {};
+	auto state = ReadLanguageTransform(event, static_cast<int>(context.capture_time_ms));
+	if (!state) return {};
+	auto input = source.forward_input;
+	if (event.context.target == aegisub::ass::Target::VSFilterMod && input.layout_resolution) {
+		// Mod uses the video surface even with LayoutRes. Text bounds already
+		// include spacing and glyph metrics from the captured layout.
+		if (!input.video_storage_resolution) return {};
+		if (input.bounds.kind != BoundsKind::Drawing && !SameResolution(*input.layout_resolution, *input.video_storage_resolution)) return {};
+		input.layout_resolution.reset();
+	}
+	input.state = *state;
+	auto projected = ForwardQuad(input);
+	if (!projected) return {};
+	double maximum = 0;
+	for (size_t i = 0; i < projected.quad.size(); ++i) {
+		auto delta = projected.quad[i] - (*source.current_quad)[i];
+		auto error = std::hypot(delta.x * context.output_mapping.scale_x, delta.y * context.output_mapping.scale_y);
+		if (!std::isfinite(error)) return {};
+		maximum = std::max(maximum, error);
+	}
+	return maximum;
 }
 
 bool MatchesPerspectiveSource(

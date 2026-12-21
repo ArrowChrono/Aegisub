@@ -1,6 +1,7 @@
 #include "geometry_tags.h"
 
-#include "../ass_tag_scanner.h"
+#include "ass/geometry_source.h"
+#include "ass/command_scan.h"
 
 #include <libaegisub/ass/drawing.h>
 
@@ -9,20 +10,22 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 namespace aegisub::motion_track {
 namespace {
 
 namespace drawing = agi::ass::drawing;
-using ass_tag_scanner::RawTag;
+using ass::GeometryAttachment;
 using drawing::PathData;
 using drawing::PathVerb;
 using drawing::Point;
 
-constexpr int output_scale = 6;
-constexpr double output_factor = 32.0;
-constexpr double output_quantization_error = 0.00035; // sqrt(2) / (2 * 64 * 32)
+// Keep the authored clip grid. Even equivalent rescalings can change
+// renderer antialiasing. New paths converted from rectangles start at 1.
+constexpr double max_fixed_coordinate = std::numeric_limits<std::int32_t>::max() / 64.0;
+constexpr double grid_error = 0.01105; // sqrt(2) / (2 * 64), rounded up
 constexpr size_t max_curve_points = 65536;
 
 struct HomogeneousPoint {
@@ -56,9 +59,21 @@ std::string Number(double value) {
 	return result;
 }
 
+char const *AttachmentError(ass::AttachmentIssue issue) {
+	switch (issue) {
+		case ass::AttachmentIssue::None: return nullptr;
+		case ass::AttachmentIssue::EscapedBlock: return "Renderers disagree on escaped geometry blocks.";
+		case ass::AttachmentIssue::Malformed: return "Malformed origin or clip.";
+		case ass::AttachmentIssue::DepthLimit: return "Geometry animation nesting is too deep.";
+	}
+	throw std::logic_error("invalid attachment issue");
+}
+
 class GeometryTransformer {
 	std::array<double, 9> matrix;
-	double tolerance;
+	double curve_budget;
+	double tolerance = 0;
+	double output_factor = 1;
 	GeometryTagResult& result;
 	bool affine;
 	bool identity;
@@ -77,15 +92,23 @@ class GeometryTransformer {
 				.w = matrix[6] * p.x + matrix[7] * p.y + matrix[8]};
 	}
 
-	bool Project(HomogeneousPoint p, Point& out) {
+	bool Project(HomogeneousPoint p, Point& out, bool drawing_coordinate = true) {
 		if (!std::isfinite(p.w) || std::abs(p.w) < 1e-12)
 			return Fail("Clip or origin reaches the projective horizon.");
 		out = {.x = p.x / p.w, .y = p.y / p.w};
 		// Drawing coordinates are converted to signed fixed-point integers by
 		// renderers. Reject unrepresentable output instead of saturating it.
-		constexpr double max_coordinate = std::numeric_limits<std::int32_t>::max() / (64.0 * output_factor);
+		double const max_coordinate = max_fixed_coordinate / output_factor;
 		if (!std::isfinite(out.x) || !std::isfinite(out.y) || std::abs(out.x) > max_coordinate || std::abs(out.y) > max_coordinate)
 			return Fail("Transformed clip or origin exceeds the ASS coordinate range.");
+		if (drawing_coordinate && tolerance <= 0) {
+			double const grid = 64 * output_factor;
+			double const dx = out.x - std::round(out.x * grid) / grid;
+			double const dy = out.y - std::round(out.y * grid) / grid;
+			if (std::hypot(dx, dy) > curve_budget) {
+				return Fail("Clip coordinates exceed the error budget at the original drawing scale.");
+			}
+		}
 		return true;
 	}
 
@@ -104,6 +127,9 @@ class GeometryTransformer {
 		bool const same_sign = std::ranges::all_of(curve, [&](auto const& p) {
 			return p.w * curve[0].w > 0;
 		});
+		if (tolerance <= 0) {
+			return Fail("Clip drawing scale cannot meet the projective curve tolerance.");
+		}
 		if (same_sign) {
 			std::array<Point, 4> projected{};
 			for (size_t i = 0; i < curve.size(); ++i)
@@ -171,19 +197,17 @@ class GeometryTransformer {
 		return true;
 	}
 
-	[[nodiscard]] std::string SerializeClip(PathData path) const {
+	[[nodiscard]] std::string SerializeClip(PathData path, int level) const {
 		path = drawing::TransformPath(std::move(path),
 									  {.m11 = output_factor, .m12 = 0, .m21 = 0, .m22 = output_factor, .dx = 0, .dy = 0});
-		return std::to_string(output_scale) + "," + drawing::SerializeAssFilled(path);
+		return std::to_string(level) + "," + drawing::SerializeAssFilled(path);
 	}
 
-	bool Clip(std::vector<std::string_view> const& args, bool animated, std::string& replacement) {
-		if (args.size() == 4) {
-			std::array<Point, 4> corners{{{.x = static_cast<double>(ass_tag_scanner::ArgToInt(args[0])), .y = static_cast<double>(ass_tag_scanner::ArgToInt(args[1]))},
-										  {.x = static_cast<double>(ass_tag_scanner::ArgToInt(args[2])), .y = static_cast<double>(ass_tag_scanner::ArgToInt(args[1]))},
-										  {.x = static_cast<double>(ass_tag_scanner::ArgToInt(args[2])), .y = static_cast<double>(ass_tag_scanner::ArgToInt(args[3]))},
-										  {.x = static_cast<double>(ass_tag_scanner::ArgToInt(args[0])), .y = static_cast<double>(ass_tag_scanner::ArgToInt(args[3]))}}};
-			if (!animated && (corners[2].x <= corners[0].x || corners[2].y <= corners[0].y)) {
+	bool Clip(GeometryAttachment const& args, std::string& replacement) {
+		if (args.rectangle) {
+			auto const& [x1, y1, x2, y2] = args.coordinates;
+			std::array<Point, 4> corners{{{.x = x1, .y = y1}, {.x = x2, .y = y1}, {.x = x2, .y = y2}, {.x = x1, .y = y2}}};
+			if (!args.animated && (corners[2].x <= corners[0].x || corners[2].y <= corners[0].y)) {
 				replacement = "0,0,0,0";
 				return true;
 			}
@@ -202,18 +226,14 @@ class GeometryTransformer {
 				replacement = Number(a.x) + "," + Number(a.y) + "," + Number(b.x) + "," + Number(b.y);
 				return true;
 			}
-			if (animated)
+			if (args.animated) {
 				return Fail("Animated rectangular clip cannot be represented after this transform; vector clips do not animate in ASS.");
+			}
 			converted_rectangle = true;
-			replacement = SerializeClip(std::move(transformed));
+			replacement = SerializeClip(std::move(transformed), args.scale);
 			return true;
 		}
-		if (args.size() != 1 && args.size() != 2)
-			return Fail("Unsupported clip argument count.");
-		int const scale = args.size() == 2 ? std::max(1, ass_tag_scanner::ArgToInt(args[0])) : 1;
-		if (scale > 31)
-			return Fail("Unsupported vector clip scale.");
-		auto const shape = args.back();
+		auto const shape = args.shape;
 		auto const lexemes = drawing::LexDrawing(shape);
 		if (std::ranges::any_of(lexemes, [](auto const& lexeme) {
 				return lexeme.type == drawing::LexemeType::Error;
@@ -222,103 +242,66 @@ class GeometryTransformer {
 		size_t offset = 0;
 		for (auto const& lexeme : lexemes) {
 			if (lexeme.type != drawing::LexemeType::Normal && lexeme.type != drawing::LexemeType::Command) {
-				double const coordinate = ass_tag_scanner::ArgToDouble(shape.substr(offset, lexeme.length));
+				double const coordinate = ass::ArgToDouble(shape.substr(offset, lexeme.length));
 				if (std::abs(coordinate) > std::numeric_limits<std::int32_t>::max() / 64.0)
 					return Fail("Vector clip input exceeds the ASS coordinate range.");
 			}
 			offset += lexeme.length;
 		}
 		auto path = drawing::ParseAss(shape, drawing::AssDrawingCompatMode::Libass);
-		if (path.empty()) {
-			replacement = args.size() == 2 ? std::string(args[0]) + "," + std::string(shape) : std::string(shape);
-			return true;
-		}
-		double const factor = std::ldexp(1.0, 1 - scale);
+		if (path.empty()) return true;
+		double const factor = 1 / output_factor;
 		path = drawing::TransformPath(std::move(path), {.m11 = factor, .m12 = 0, .m21 = 0, .m22 = factor, .dx = 0, .dy = 0});
 		PathData transformed;
 		if (!TransformPath(path, transformed))
 			return false;
-		replacement = SerializeClip(std::move(transformed));
+		replacement = SerializeClip(std::move(transformed), args.scale);
 		return true;
-	}
-
-	std::string TransformBody(std::string_view body, int depth) {
-		std::string output;
-		size_t consumed = 0;
-		ass_tag_scanner::ScanRawTags(body, [&](RawTag const& tag) {
-			if (!result.success || !tag.has_paren)
-				return;
-			std::string replacement;
-			bool replace = false;
-			if (ass_tag_scanner::NameHasPrefix(tag.name, "t")) {
-				if (depth >= 32) {
-					Fail("Override transform nesting exceeds the supported depth.");
-					return;
-				}
-				replacement = TransformBody(tag.args, depth + 1);
-				replace = replacement != tag.args;
-			}
-			else {
-				auto const args = ass_tag_scanner::SplitLibassArgs(tag.args);
-				bool const origin = ass_tag_scanner::NameHasPrefix(tag.name, "org") && args.size() == 2;
-				bool const clip = (ass_tag_scanner::NameHasPrefix(tag.name, "clip") || ass_tag_scanner::NameHasPrefix(tag.name, "iclip")) && !args.empty();
-				if (!origin && !clip)
-					return;
-				result.has_geometry = true;
-				if (clip)
-					++clip_count;
-				if (clip && depth > 0 && args.size() == 4)
-					result.has_animated_clip = true;
-				if (identity)
-					return;
-				if (origin) {
-					Point p{.x = ass_tag_scanner::ArgToDouble(args[0]), .y = ass_tag_scanner::ArgToDouble(args[1])}, mapped;
-					if (!Project(Transform(p), mapped))
-						return;
-					replacement = Number(mapped.x) + "," + Number(mapped.y);
-				}
-				else if (!Clip(args, depth > 0, replacement))
-					return;
-				replace = true;
-			}
-			if (replace) {
-				auto const begin = static_cast<size_t>(tag.args.data() - body.data());
-				output.append(body.substr(consumed, begin - consumed));
-				output += replacement;
-				consumed = begin + tag.args.size();
-			}
-		});
-		output.append(body.substr(consumed));
-		return output;
 	}
 
 	public:
 	GeometryTransformer(TrackTransform const& transform, double curve_tolerance, GeometryTagResult& result)
-		: matrix(transform.matrix), tolerance(curve_tolerance - output_quantization_error), result(result) {
+		: matrix(transform.matrix), curve_budget(curve_tolerance), result(result) {
 		affine = matrix[6] == 0 && matrix[7] == 0 && matrix[8] != 0;
 		identity = affine && matrix[0] == matrix[8] && matrix[4] == matrix[8] && matrix[1] == 0 && matrix[2] == 0 && matrix[3] == 0 && matrix[5] == 0;
 	}
 
 	void Run(std::string_view text) {
-		if (!std::ranges::all_of(matrix, [](double value) { return std::isfinite(value); }) || !std::isfinite(tolerance) || tolerance <= 0) {
+		if (!std::ranges::all_of(matrix, [](double value) { return std::isfinite(value); }) || !std::isfinite(curve_budget) || curve_budget <= 0) {
 			Fail("Geometry transform or curve tolerance is invalid.");
 			return;
 		}
 		std::string output;
 		size_t consumed = 0;
-		while (true) {
-			size_t const open = text.find('{', consumed);
-			if (open == std::string_view::npos)
-				break;
-			size_t const close = text.find('}', open + 1);
-			if (close == std::string_view::npos)
-				break;
-			output.append(text.substr(consumed, open + 1 - consumed));
-			output += TransformBody(text.substr(open + 1, close - open - 1), 0);
-			if (!result.success)
+		ass::ScanAttachments(text, [&](GeometryAttachment const& args) {
+			if (!result.success) return;
+			if (auto const *error = AttachmentError(args.issue)) {
+				Fail(error);
 				return;
-			consumed = close;
-		}
+			}
+			result.has_geometry = true;
+			if (!args.origin) ++clip_count;
+			if (args.animated && args.rectangle) {
+				result.has_animated_clip = true;
+			}
+			if (identity) return;
+			output_factor = std::ldexp(1., args.scale - 1);
+			tolerance = curve_budget - grid_error / output_factor;
+			std::string replacement;
+			if (args.origin) {
+				Point mapped;
+				if (!Project(Transform({.x = args.coordinates[0], .y = args.coordinates[1]}), mapped, false)) return;
+				replacement = Number(mapped.x) + "," + Number(mapped.y);
+			}
+			else if (!Clip(args, replacement) || replacement.empty()) {
+				return;
+			}
+			auto const begin = static_cast<size_t>(args.arguments.data() - text.data());
+			output.append(text.substr(consumed, begin - consumed));
+			output += replacement;
+			consumed = begin + args.arguments.size();
+		});
+		if (!result.success) return;
 		output.append(text.substr(consumed));
 		// Rectangular clips and vector clips occupy separate renderer slots;
 		// vector clips are first-wins. Converting one of multiple clip tags
@@ -333,6 +316,14 @@ class GeometryTransformer {
 
 } // namespace
 
+GeometryUsage InspectGeometryTags(std::string_view text) {
+	auto const scan = ass::ScanAttachments(text);
+	using namespace ass::field;
+	constexpr auto full_geometry = Origin | Clip | ShearX | ShearY | RotateX | RotateY;
+	return {.requires_geometry = scan.depth_limit || (scan.fields & full_geometry) != 0,
+		.has_clip = scan.depth_limit || (scan.fields & Clip) != 0};
+}
+
 GeometryTagResult TransformGeometryTags(std::string_view text,
 										TrackTransform const& script_transform, double curve_tolerance) {
 	GeometryTagResult result;
@@ -341,120 +332,63 @@ GeometryTagResult TransformGeometryTags(std::string_view text,
 	return result;
 }
 
-namespace {
-constexpr double max_affine_coordinate = (std::numeric_limits<std::int32_t>::max() / 64) / output_factor;
-
-bool StrictCoordinate(std::string_view text, double& number) {
-	if (!text.empty() && text.front() == '+')
-		text.remove_prefix(1);
-	auto const parsed = std::from_chars(text.data(), text.data() + text.size(), number);
-	return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && std::isfinite(number) && std::abs(number) <= std::numeric_limits<std::int32_t>::max();
-}
-}
-
 PreparedAffineGeometry::PreparedAffineGeometry(std::string_view text) : source(text) {
-	size_t consumed = 0;
-	while (true) {
-		auto const open = source.find('{', consumed);
-		if (open == std::string::npos)
-			break;
-		auto const close = source.find('}', open + 1);
-		if (close == std::string::npos)
-			break;
-		std::string_view body(source.data() + open + 1, close - open - 1);
-		auto scan = [&](auto&& self, std::string_view contents, int depth) -> void {
-			ass_tag_scanner::ScanRawTags(contents, [&](ass_tag_scanner::RawTag const& raw) {
-				if (ass_tag_scanner::NameHasPrefix(raw.name, "t") && raw.has_paren) {
-					if (depth < 32)
-						self(self, raw.args, depth + 1);
-					else {
-						clip_present = true;
-						error = "Geometry animation nesting is too deep.";
-					}
-					return;
+	ass::ScanAttachments(source, [&](GeometryAttachment const& args) {
+		origin_present |= args.origin;
+		clip_present |= !args.origin;
+		if (auto const *failure = AttachmentError(args.issue)) {
+			error = failure;
+			return;
+		}
+		if (args.animated) {
+			error = "Animated clips or origins cannot be linked. Disable geometry linking to edit this line.";
+			return;
+		}
+		Tag tag{.begin = static_cast<size_t>(args.arguments.data() - source.data()), .length = args.arguments.size(), .origin = args.origin, .rectangle = args.rectangle, .scale = args.scale};
+		if (args.origin || args.rectangle) {
+			for (size_t i = 0; i < (args.origin ? 2U : 4U); ++i) tag.coordinates.push_back({.begin = 0, .length = 0, .value = args.coordinates[i]});
+		}
+		else {
+			double const factor = std::ldexp(1.0, 1 - args.scale);
+			tag.shape = args.shape;
+			auto const lexemes = drawing::LexDrawing(tag.shape);
+			if (std::ranges::any_of(lexemes, [](auto const& lexeme) { return lexeme.type == drawing::LexemeType::Error; }))
+				error = "Malformed vector clip drawing.";
+			size_t offset = 0;
+			for (auto lexeme : lexemes) {
+				size_t const end = offset + lexeme.length;
+				if (lexeme.type == drawing::LexemeType::Normal || lexeme.type == drawing::LexemeType::Command || lexeme.type == drawing::LexemeType::Error) {
+					offset = end;
+					continue;
 				}
-				bool const origin = ass_tag_scanner::NameHasPrefix(raw.name, "org");
-				bool const clip = ass_tag_scanner::NameHasPrefix(raw.name, "clip") || ass_tag_scanner::NameHasPrefix(raw.name, "iclip");
-				origin_present |= origin;
-				clip_present |= clip;
-				if (!origin && !clip)
-					return;
-				if (depth > 0) {
-					error = "Animated clips or origins cannot be linked. Disable geometry linking to edit this line.";
-					return;
-				}
-				Tag tag{.begin = static_cast<size_t>(raw.args.data() - source.data()), .length = raw.args.size(), .origin = origin};
-				auto const args = ass_tag_scanner::SplitLibassArgs(raw.args);
-				if (!raw.has_paren || (origin && args.size() != 2)) {
-					error = "Malformed origin or clip.";
-					return;
-				}
-				tag.rectangle = clip && args.size() == 4;
-				if (origin || tag.rectangle) {
-					for (auto arg : args) {
-						double value = 0;
-						if (!StrictCoordinate(arg, value))
-							error = "Malformed origin or rectangular clip coordinates.";
-						tag.coordinates.push_back({.begin = 0, .length = 0, .value = tag.rectangle ? std::trunc(value) : value});
+				while (offset < end) {
+					char const ch = tag.shape[offset];
+					if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+						++offset;
+						continue;
 					}
-				}
-				else {
-					if (args.size() != 1 && args.size() != 2) {
-						error = "Unsupported clip argument count.";
-						return;
-					}
-					double factor = 1.0;
-					if (args.size() == 2) {
-						double scale = 0;
-						if (!StrictCoordinate(args[0], scale) || scale < 1 || scale > 31 || scale != std::round(scale)) {
-							error = "Unsupported vector clip scale.";
-							return;
-						}
-						factor = std::ldexp(1.0, 1 - static_cast<int>(scale));
-					}
-					tag.shape = args.back();
-					auto const lexemes = drawing::LexDrawing(tag.shape);
-					if (std::ranges::any_of(lexemes, [](auto const& lexeme) { return lexeme.type == drawing::LexemeType::Error; }))
+					double value = 0;
+					auto const *begin = tag.shape.data() + offset;
+					auto const *number_begin = begin + (ch == '+');
+					auto const parsed = std::from_chars(number_begin, tag.shape.data() + end, value);
+					if (parsed.ec != std::errc{} || parsed.ptr == number_begin || !std::isfinite(value) || std::abs(value) > std::numeric_limits<std::int32_t>::max() / 64.0) {
 						error = "Malformed vector clip drawing.";
-					size_t offset = 0;
-					for (auto lexeme : lexemes) {
-						size_t const end = offset + lexeme.length;
-						if (lexeme.type == drawing::LexemeType::Normal || lexeme.type == drawing::LexemeType::Command || lexeme.type == drawing::LexemeType::Error) {
-							offset = end;
-							continue;
-						}
-						while (offset < end) {
-							char const ch = tag.shape[offset];
-							if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-								++offset;
-								continue;
-							}
-							double value = 0;
-							auto const *begin = tag.shape.data() + offset;
-							auto const *number_begin = begin + (ch == '+');
-							auto const parsed = std::from_chars(number_begin, tag.shape.data() + end, value);
-							if (parsed.ec != std::errc{} || parsed.ptr == number_begin || !std::isfinite(value) || std::abs(value) > std::numeric_limits<std::int32_t>::max() / 64.0) {
-								error = "Malformed vector clip drawing.";
-								offset = end;
-								break;
-							}
-							double const fixed = std::trunc(value * 64);
-							if (fixed != std::nearbyint(value * 64))
-								error = "Vector clip coordinates cannot be represented consistently by libass and VSFilter.";
-							auto const length = static_cast<size_t>(parsed.ptr - begin);
-							tag.coordinates.push_back({.begin = offset, .length = length, .value = fixed / 64 * factor});
-							offset += length;
-						}
+						offset = end;
+						break;
 					}
-					if (tag.coordinates.size() % 2)
-						error = "Incomplete vector clip coordinate pair.";
+					double const fixed = std::trunc(value * 64);
+					if (fixed != std::nearbyint(value * 64))
+						error = "Vector clip coordinates cannot be represented consistently by libass and VSFilter.";
+					auto const length = static_cast<size_t>(parsed.ptr - begin);
+					tag.coordinates.push_back({.begin = offset, .length = length, .value = fixed / 64 * factor});
+					offset += length;
 				}
-				tags.push_back(std::move(tag));
-			});
-		};
-		scan(scan, body, 0);
-		consumed = close + 1;
-	}
+			}
+			if (tag.coordinates.size() % 2)
+				error = "Incomplete vector clip coordinate pair.";
+		}
+		tags.push_back(std::move(tag));
+	});
 }
 
 bool PreparedAffineGeometry::HasOrigin() const {
@@ -485,7 +419,7 @@ GeometryTagResult PreparedAffineGeometry::Transform(TrackTransform const& transf
 	auto project = [&](double x, double y, double& nx, double& ny) {
 		nx = m[0] * x + m[1] * y + m[2];
 		ny = m[3] * x + m[4] * y + m[5];
-		return std::isfinite(nx) && std::isfinite(ny) && std::abs(nx) <= max_affine_coordinate && std::abs(ny) <= max_affine_coordinate;
+		return std::isfinite(nx) && std::isfinite(ny) && std::abs(nx) <= max_fixed_coordinate && std::abs(ny) <= max_fixed_coordinate;
 	};
 	size_t consumed = 0;
 	bool converted_rectangle = false;
@@ -517,13 +451,13 @@ GeometryTagResult PreparedAffineGeometry::Transform(TrackTransform const& transf
 				replacement = Number(std::round(points[0])) + "," + Number(std::round(points[1])) + "," + Number(std::round(points[2])) + "," + Number(std::round(points[3]));
 			else {
 				converted_rectangle = true;
-				replacement = std::to_string(output_scale) + ",m";
+				replacement = "1,m";
 				bool first = true;
 				for (auto pair : std::array<std::array<double, 2>, 4>{{{tag.coordinates[0].value, tag.coordinates[1].value}, {tag.coordinates[2].value, tag.coordinates[1].value}, {tag.coordinates[2].value, tag.coordinates[3].value}, {tag.coordinates[0].value, tag.coordinates[3].value}}}) {
 					double x, y;
 					if (!project(pair[0], pair[1], x, y))
 						return fail("Transformed clip or origin exceeds the ASS coordinate range.");
-					replacement += " " + std::to_string(std::llround(x * output_factor)) + " " + std::to_string(std::llround(y * output_factor));
+					replacement += " " + Number(std::round(x * 32) / 32) + " " + Number(std::round(y * 32) / 32);
 					if (first) {
 						replacement += " l";
 						first = false;
@@ -534,12 +468,17 @@ GeometryTagResult PreparedAffineGeometry::Transform(TrackTransform const& transf
 		else if (points.empty())
 			replacement = source.substr(tag.begin, tag.length);
 		else {
-			replacement = std::to_string(output_scale) + ",";
+			replacement = std::to_string(tag.scale) + ",";
 			size_t shape_consumed = 0;
 			for (size_t i = 0; i < tag.coordinates.size(); ++i) {
 				auto const& coordinate = tag.coordinates[i];
 				replacement.append(tag.shape, shape_consumed, coordinate.begin - shape_consumed);
-				replacement += std::to_string(std::llround(points[i] * output_factor));
+				double const scaled = std::ldexp(points[i], tag.scale - 1);
+				if (std::abs(scaled) > max_fixed_coordinate) {
+					return fail("Transformed clip exceeds the ASS coordinate range at its drawing scale.");
+				}
+				auto const raw = std::string_view(tag.shape).substr(coordinate.begin, coordinate.length);
+				drawing::AppendCoordinate(replacement, raw, Number(std::round(scaled * 32) / 32), i != 0 && coordinate.begin == shape_consumed);
 				shape_consumed = coordinate.begin + coordinate.length;
 			}
 			replacement.append(tag.shape, shape_consumed);

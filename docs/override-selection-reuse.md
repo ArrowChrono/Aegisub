@@ -22,14 +22,14 @@ loops with different lifecycle policies.
 | Value | Unit / purpose |
 | --- | --- |
 | raw selection/caret | UTF-8 bytes in the complete ASS dialogue text |
-| `NormalizePos` result / `SelectionPos::plain` | UTF-8 bytes in plain text before the raw position, with brace blocks removed |
+| `NormalizePos` result / `SelectionPos::plain` | UTF-8 bytes outside raw brace blocks before the position, including drawing payloads |
 | `DenormalizePos` argument | Plain-text UTF-8 byte offset, not a character ordinal |
-| `CharacterPos` result | Visible Unicode codepoint count, ignoring blocks |
-| `RemapPosForLine` argument | That codepoint count projected into another row |
+| `CharacterPos` result | ICU grapheme count in editor text, excluding blocks and drawing payloads |
+| `RemapPosForLine` argument | That grapheme count projected into another row |
 | Gac native text positions | UTF-16 units, converted by the Gac adapter |
 
 The active row keeps its exact raw endpoints even inside an override block.
-Other rows are addressed by the same visible codepoint count, then mapped to
+Other rows are addressed by the same editor grapheme count, then mapped to
 their own plain/raw byte positions. Copying active byte offsets across rows is
 incorrect for differing prefixes or Unicode lengths. Gac's UTF-16 conversion
 and wx text-control/STC adaptation stay outside these core primitives.

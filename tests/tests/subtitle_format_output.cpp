@@ -103,6 +103,62 @@ class StlWriter final : public Ebu3264SubtitleFormat {
 	[[nodiscard]] std::optional<EbuExportSettings> GetExportSettings() const override { return settings; }
 };
 
+TEST_F(SubtitleOutput, StlDecodesEachEscapeBeforeSplittingWordsAndRows) {
+	StlWriter writer;
+	auto path = dir / "escapes.stl";
+	auto& row = Add(0, 1000, R"(A\hB C\hD\NE \NF)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + 128, data.size());
+	std::string expected = "A B C D\x8a" "E \x8a" "F\x8f";
+	EXPECT_EQ(expected, data.substr(1040, expected.size()));
+	EXPECT_EQ(R"(A\hB C\hD\NE \NF)", row.Text.get());
+}
+
+TEST_F(SubtitleOutput, StlComposedRowsStartAtEachSourcesScriptWrapMode) {
+	StlWriter writer;
+	auto path = dir / "overlap.stl";
+	file.SetScriptInfo("WrapStyle", "0");
+	Add(0, 2000, R"(A\nB)");
+	Add(1000, 3000, R"({\q2}C\nD)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + 3 * 128, data.size());
+	EXPECT_EQ("C\x8a" "D\x8a" "A B\x8f", data.substr(1040 + 128, 8));
+}
+
+TEST_F(SubtitleOutput, StlSoftBreakUsesScriptAndInlineWrapModeAtTheEscape) {
+	StlWriter writer;
+	auto path = dir / "wrap.stl";
+	Add(0, 1000, R"(A\nB{\q2}C\nD{\q1}E\nF{\q}G\nH)");
+	for (int wrap : {1, 2}) {
+		SCOPED_TRACE(wrap);
+		file.SetScriptInfo("WrapStyle", std::to_string(wrap));
+		writer.WriteFile(&file, path, {}, {}, {});
+		char separator = wrap == 2 ? '\x8a' : ' ';
+		std::string expected = std::string("A") + separator + "BC\x8a" "DE FG" + separator + "H\x8f";
+		EXPECT_EQ(expected, Read(path).substr(1040, expected.size()));
+	}
+}
+
+TEST_F(SubtitleOutput, StlSoftBreakUsesPaddedAndParenthesizedWrapCommands) {
+	StlWriter writer;
+	auto path = dir / "wrap-commands.stl";
+	file.SetScriptInfo("WrapStyle", "0");
+	Add(0, 1000, R"({\ q2}A\nB{\q2(0)}C\nD{\q(,2)}E\nF)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("A\x8a" "BC DE\x8a" "F\x8f", Read(path).substr(1040, 10));
+}
+
+TEST_F(SubtitleOutput, StlIgnoresWrapInsideTransformAfterNestedClip) {
+	StlWriter writer;
+	auto path = dir / "wrap-transform.stl";
+	file.SetScriptInfo("WrapStyle", "0");
+	Add(0, 1000, R"({\t(0,100,\clip(0,0,10,10)\q2)}A\nB{\q2}C\nD)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("A BC\x8a" "D\x8f", Read(path).substr(1040, 7));
+}
+
 TEST_F(SubtitleOutput, StlCountsOnlyEncodableSubtitles) {
 	StlWriter writer;
 	auto path = dir / "out.stl";
@@ -210,6 +266,30 @@ TEST_F(SubtitleOutput, StlAlignmentRows) {
 	}
 }
 
+TEST_F(SubtitleOutput, StlUsesOneAlignmentSlotPerSourceEvent) {
+	StlWriter writer;
+	writer.settings.translate_alignments = true;
+	writer.settings.display_standard = EbuExportSettings::DSC_Open;
+	auto path = dir / "alignment.stl";
+	Add(0, 2000, R"({\an7}A{\a3}B)");
+	Add(1000, 3000, R"({\a3\an7}C)");
+	Add(3000, 4000, R"({\alpha&H00&\an(,9)\an1}D)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + (4 * 128), data.size());
+	// Each TTI record stores the vertical row and justification at offsets 13 and 14.
+	auto check = [&](size_t record, int row, int justification) {
+		SCOPED_TRACE(record);
+		auto const offset = 1024 + (record * 128);
+		EXPECT_EQ(row, data[offset + 13]);
+		EXPECT_EQ(justification, data[offset + 14]);
+	};
+	check(0, 0, 1);
+	check(1, 0, 1); // The earlier source follows C in the composed cue and supplies its own slot.
+	check(2, 99, 3);
+	check(3, 0, 3);
+}
+
 TEST_F(SubtitleOutput, StlCentersMultilineCaptionsWithinTheDisplay) {
 	StlWriter writer;
 	auto path = dir / "multiline.stl";
@@ -315,6 +395,109 @@ TEST_F(SubtitleOutput, UnsharedTailKeepsItsStyle) {
 	SubtitleFormat::RecombineOverlaps(file);
 	ASSERT_EQ(3u, file.Events.size());
 	EXPECT_EQ("Second", file.Events.back().Style.get());
+}
+
+TEST_F(SubtitleOutput, DrawingProjectionOmitsOnlyTheRenderedDrawing) {
+	file.LoadDefault(false);
+	Add(0, 1000, R"(A{\p0(1)}m 1 2 l 3 4{\p2(0)}B)");
+	EXPECT_NE(std::string::npos, Srt().find("00:00:00,000 --> 00:00:01,000\nAB"));
+	StlWriter writer;
+	auto path = dir / "drawing.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("AB\x8f", Read(path).substr(1040, 3));
+}
+
+TEST_F(SubtitleOutput, EmphasisKeepsTheFirstNonemptySlotBeforeTrailingText) {
+	file.LoadDefault(false);
+	Add(0, 1000, R"({\b(,1)\i0(,1)note\s(,1)\u0(,1)note}A{\r}B)");
+	EXPECT_NE(std::string::npos, Srt().find("<b><i><s><u>A</u></s></i></b>B"));
+	StlWriter writer;
+	auto path = dir / "slots.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("\x82\x80" "A\x83\x81" "B\x8f", Read(path).substr(1040, 7));
+}
+
+TEST_F(SubtitleOutput, ParenthesizedEmphasisUsesTheRenderedArgument) {
+	file.LoadDefault(false);
+	Add(0, 1000, R"({\b0(1)\i0(1)\s0(1)\u0(1)}A{\r}B)");
+	EXPECT_NE(std::string::npos, Srt().find("<b><i><s><u>A</u></s></i></b>B"));
+	StlWriter writer;
+	auto path = dir / "parentheses.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("\x82\x80" "A\x83\x81" "B\x8f", Read(path).substr(1040, 7));
+}
+
+TEST_F(SubtitleOutput, StaticFormattingFollowsNamedAndBareResets) {
+	file.LoadDefault(false);
+	auto style = std::make_unique<AssStyle>();
+	style->name = "Alt";
+	style->italic = true;
+	style->underline = true;
+	file.Styles.push_back(*style.release());
+	auto& line = Add(0, 1000, R"(A{\ rAlt}B{\i0}C{\r}D)");
+	EXPECT_NE(std::string::npos, Srt().find("A<i><u>B</u></i><u>C</u>D"));
+	StlWriter writer;
+	auto path = dir / "emphasis.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("A\x82\x80" "B\x81" "C\x83" "D\x8f", Read(path).substr(1040, 9));
+	EXPECT_EQ(R"(A{\ rAlt}B{\i0}C{\r}D)", line.Text.get());
+}
+
+TEST_F(SubtitleOutput, TranStationUsesVisibleItalicsBeforeStrippingCommands) {
+	auto sink = std::make_shared<FpsChoice>();
+	sink->choice = 3;
+	auto path = dir / "formatted.transtation.txt";
+	Add(0, 1000, R"(A{\i1}B{\i0}C)");
+	Add(1000, 2000, R"(literal\i1)");
+	Add(2000, 3000, R"({\i1\p1}m 0 0{\p0\i0}D)");
+	Add(4000, 5000, R"(E{\i1}\N\h{\i0}F)");
+	SubtitleFormat::GetWriter(path)->WriteFile(&file, path, {}, "UTF-8", sink);
+	auto text = Read(path);
+	std::erase(text, '\r');
+	EXPECT_NE(std::string::npos, text.find("SUB[0 I 00:00:00:00>00:00:00:23]\nABC"));
+	EXPECT_NE(std::string::npos, text.find("SUB[0 N 00:00:01:00>00:00:01:23]\nliteral\\i1"));
+	EXPECT_NE(std::string::npos, text.find("SUB[0 N 00:00:02:00>00:00:03:00]\nD"));
+	EXPECT_NE(std::string::npos, text.find("SUB[0 N 00:00:04:00>00:00:05:00]\nE\n F"));
+}
+
+TEST_F(SubtitleOutput, ComposedFormattingResetsToTheSourceEventStyle) {
+	file.LoadDefault(false);
+	auto style = std::make_unique<AssStyle>();
+	style->name = "Alt";
+	style->italic = true;
+	file.Styles.push_back(*style.release());
+	Add(0, 2000, "A");
+	Add(1000, 3000, R"({\i0}B{\r}C)").Style = "Alt";
+	EXPECT_NE(std::string::npos, Srt().find("B<i>C</i>\nA"));
+	StlWriter writer;
+	auto path = dir / "composed.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ("B\x80" "C\x8a" "A\x8f", Read(path).substr(1040 + 128, 6));
+	auto sink = std::make_shared<FpsChoice>();
+	sink->choice = 3;
+	path = dir / "composed.transtation.txt";
+	SubtitleFormat::GetWriter(path)->WriteFile(&file, path, {}, "UTF-8", sink);
+	auto text = Read(path);
+	std::erase(text, '\r');
+	EXPECT_NE(std::string::npos, text.find("SUB[0 I 00:00:01:00>00:00:01:23]\nBC\nA"));
+}
+
+TEST_F(SubtitleOutput, ComposedCuesKeepDistinctSourcesAcrossTouchingIntervals) {
+	Add(0, 3000, "A");
+	Add(0, 1001, "B").Style = "Alt";
+	Add(1001, 3000, "B");
+	Add(1500, 2000, "C");
+	auto cues = SubtitleFormat::FormattedCues(file);
+	ASSERT_EQ(4U, cues.size());
+	auto it = cues.begin();
+	EXPECT_EQ(1001, it->end);
+	EXPECT_EQ("Alt", it->sources.front()->Style.get());
+	++it;
+	EXPECT_EQ(1001, it->start);
+	EXPECT_EQ("Default", it->sources.front()->Style.get());
+	++it;
+	EXPECT_EQ(R"(C\NB\NA)", it->Text());
+	EXPECT_EQ(R"(B\NA)", cues.back().Text());
 }
 
 TEST_F(SubtitleOutput, OverlapHonorsSourceStyles) {

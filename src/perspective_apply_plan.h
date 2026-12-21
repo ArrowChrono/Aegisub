@@ -86,6 +86,11 @@ struct PerspectiveSourceSnapshot {
 	AssApplyBlocker apply_blocker = AssApplyBlocker::None;
 };
 
+// Maximum corner distance in output pixels using the captured bounds and
+// projection. A single-frame comparison grants no permission to rewrite.
+[[nodiscard]] std::optional<double> CompareLanguageProjection(
+	PerspectiveSourceSnapshot const& source, aegisub::ass::EventSnapshot const& event);
+
 // The renderer-facing \frz lock for vertical CJK faces, or nullopt when the
 // line's rotation is free. Exposed so a live preview can build the same
 // SolverInput that Apply will build; a preview that disagreed with Apply about

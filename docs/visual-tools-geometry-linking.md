@@ -2,6 +2,18 @@
 
 ## User contract
 
+Perspective preview and motion geometry sample the same pose channels.
+The preview uses the active style for axis resets and the event style for
+nonpositive font sizes after interpolation. A recovered size such as
+`\fs25(+2)` can supply a measurement without authorizing a pose edit.
+Text measurement decodes escapes within each source block before combining
+text on the same line. Removing a comment cannot turn a preceding backslash
+and a following `N` into a line break. The preview follows the editor’s source
+blocks. Libass treats a backslash before an opening brace as an escape even
+after another backslash. VSFilter still opens a block. Perspective leaves
+these disputed blocks read-only. A match between measured runs alone cannot
+make the source writable.
+
 The **Geometry Linking** toolbar toggle and `video/tool/geometry_linking`
 command enable an optional shared state. It starts **off** for a video display,
 and survives switches between Drag, Scale, Rotate Z, and Rotate XY. No existing
@@ -37,6 +49,28 @@ Linking follows the static ASS geometry pose; it does not re-solve automatic
 wrapping or collision-avoidance layout. Integer implicit-anchor coverage below
 is not a claim that arbitrary unpositioned complex layouts are supported.
 
+During gesture capture, the visual reader feeds the same override blocks
+used for preview to the [geometry source reader](../src/ass/geometry_source.h).
+It checks the original arguments, records repeated channels and tracks
+changes between nonempty text or drawing runs. Comments and empty blocks
+do not start a run. Linking uses these facts to decide whether the requested
+operation can preserve the attached geometry. For example, `fr` and `frz`
+both write Z rotation, so a pair of these tags is a duplicate. A combined scale reset, even `fscjunk`,
+prevents a linked scale or rotation edit. An axis with an incomplete number
+such as `frzbad` fails the source check.
+
+The same scan records shear for both preview and selection validation.
+The shear handle accepts each axis once in the first source block. Even
+a preceding comment counts as a block. Resets must precede both axes.
+The handle reads a numeric prefix and requires a finite float. Linking
+still requires a complete number. Nested shear and transforms deeper than
+32 levels prevent a static shear edit.
+
+When only an origin is attached, endpoint edits still report a pose conflict
+before the general endpoint restriction. Only linked clips require the
+font direction check. A whole-trajectory translation can preserve the
+attachment even when the pose varies across runs.
+
 The static affine model accounts for Z rotation, nonuniform scale, origin
 relative to position, static shear, and PlayRes/LayoutRes pixel aspect. For
 example, with square pixels, `pos(300,200)`, `org(260,180)`, `frz90`, and
@@ -50,8 +84,13 @@ clips stay empty. Other mappings use vector clips, including some
 axis-aligned rotations such as 90 or 180 degrees; conversion alongside other
 clip tags is rejected if it would change renderer precedence. Vector clips
 preserve polarity, drawing-scale geometry, contours, cubic and spline commands.
-Output vector coordinates are normalized to scale 6 with integer coordinates;
-the maximum component rounding error is `1/64` of a script pixel. Empty static
+Existing vector masks retain their drawing level. A rectangle converted to a
+path starts at level 1. Coordinates are rounded to multiples of `1/32` in
+that level’s drawing units, with at most `1/64` script pixel error per axis.
+This keeps both standard readers on the same fixed-point coordinates.
+Changing the level alone can alter rasterized edges in libass. Translation and
+resampling preserve signed coordinate boundaries. For example, translating
+`m0-5` by (10,10) yields `m10+5`. Empty static
 clips remain empty. Color, alpha, font size/spacing, border, shadow, blur,
 drawing scale/body, and baseline offset are not opportunistically scaled.
 
@@ -68,7 +107,7 @@ including clips appearing only inside `t`, moving lines during a static
 scale/rotation edit, different visible runs without a single static pose,
 ambiguous duplicate pose tags/style resets, mixed pos/move source tags,
 Banner/Scroll effects, and vertical `@` text-font poses during nontranslation
-edits are rejected. Pure drawing runs do not acquire text-font restrictions. A trailing drawing-mode reset without a
+edits are rejected. For a linked clip, check the evaluated text direction for libass and xy-VSFilter independently. Vertical text or unresolved direction on either target prevents scaling and rotation. Whole-line translation remains available when its own geometry checks pass. Pure drawing runs do not acquire text-font restrictions. A trailing drawing-mode reset without a
 subsequent visible run is not a mixed-run transform. Implicit positions with
 integer default anchors can be linked without materializing a pos tag during
 Scale. A fractional default center, unknown default style, or style reset/
@@ -76,6 +115,13 @@ ambiguous alignment that prevents proving the default anchor is rejected when
 attached geometry needs linking; set an explicit pos first or turn linking off.
 The existing tools' default-position getter and their ordinary off-mode writes
 are unchanged.
+
+Linked placement requires two complete coordinates for `\pos` or four for
+`\move`, with either zero or two signed integer times. Empty fields and
+numeric suffixes can produce a preview but cannot authorize a linked edit.
+A transform with more than four nonempty arguments leaves placement slots
+available to later commands. Perspective still checks the original transform
+for movement before allowing a rewrite.
 
 Malformed geometry, unsupported drawing coordinates/scales, non-positive scales,
 singular shear, out-of-range results, and incompatible selected-feature edits
@@ -87,7 +133,9 @@ events, freeze animation, or partially rewrite the selected set.
 
 ## Interaction, failure and undo
 
-Each gesture snapshots source text and pose. Drawing coordinates are prepared
+Each gesture snapshots source text, pose and effective movement. The affine
+clip check uses the captured movement flag. The separate source checks still
+reject malformed or competing placement tags. Drawing coordinates are prepared
 once per gesture, and each event recalculates from that source rather than the
 previous preview. All main and attached edits are planned before mutation.
 On a rejected update **all selected lines retain their last valid preview**.
@@ -95,6 +143,15 @@ An immediate status message is followed by a complete warning after release or
 cancellation; keyboard/normalization warnings are deferred until their mutation
 method returns. The warning provides the reason and does not run inside a
 captured drag's mutation loop.
+
+In the wx drag and hold handlers, a successful update can already change the
+active document. VisualToolBase captures linked sources at gesture start,
+plans queued overrides per update and commits changed rows with the current
+commit ID. The grid receives the changed rows through commit notifications.
+Render pacing controls when the view redraws. Losing capture or receiving an
+external commit ends the interaction without rolling back earlier commits.
+The controller's planned projections alone do not establish a deferred commit
+contract for the desktop tool.
 
 One Undo restores the complete main/attached change for every edited selected
 line, and Redo restores that edit. No-motion clicks preserve the original ASS
@@ -173,7 +230,7 @@ It generates 48 events, selects two genuinely
 different visible lines, and checks unrelated tags/styles/text and the other
 46 dialogue events. Main-tag assertions use a 0.001 numeric tolerance for the existing three-decimal
 serialization, while clip-coordinate assertions use a 0.016 script-pixel
-component tolerance for normalized scale-6 integer output. These geometric
+component tolerance after converting the emitted level back to script units. These geometric
 oracles are distinct from rendered-pixel evidence. Scale cases include rotated text,
 nonuniform scale and distinct per-line old scales; drawing cases retain
 multiple contours, cubic and spline commands with scaled clip/iclip input.

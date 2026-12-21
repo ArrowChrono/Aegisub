@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,6 +34,14 @@ enum class JoinMode {
 	WithLineBreaks,
 	KeepFirst
 };
+
+struct KaraokeSplit {
+	AssDialogue *original;
+	std::vector<std::unique_ptr<AssDialogue>> parts;
+};
+
+/// Prepare the complete selection before the host changes any intrusive list nodes.
+[[nodiscard]] std::vector<KaraokeSplit> PrepareKaraokeSplits(std::vector<AssDialogue *> const& selection);
 
 struct RecombineResult {
 	std::vector<AssDialogue *> lines_to_remove;
@@ -175,23 +184,6 @@ TagDoubleClickPlan PlanTagDoubleClick(
 /// {start, length} in bytes. Returns {0, 0} when pos is not on an escape.
 std::pair<int, int> GetBoundsOfEscapeAtPosition(std::vector<agi::ass::DialogueToken> const& tokens, int pos);
 
-/// Override tag names whose single parameter is a colour or alpha value,
-/// without the leading backslash. Their agreement with the override proto
-/// table in ass_override.cpp is enforced by the classification assertions in
-/// tests/tests/color_span.cpp rather than by shared code.
-inline constexpr std::string_view ColorTagNames[] = {
-	"c",
-	"1c",
-	"2c",
-	"3c",
-	"4c",
-	"alpha",
-	"1a",
-	"2a",
-	"3a",
-	"4a",
-};
-
 /// One colour- or alpha-valued override parameter in a dialogue body.
 struct ColorSpan {
 	int byte_start = 0;    ///< Byte offset of the parameter run
@@ -296,11 +288,6 @@ struct ParsedLine {
 		AssStyle const& event_style,
 		ResetStyleResolver const& resolve_reset);
 
-	static AssStyle const *reset_target(
-		AssOverrideTag const& tag,
-		AssStyle const& event_style,
-		ResetStyleResolver const& resolve_reset);
-
 	AssStyle const *base_style_at(
 		int blockn,
 		AssStyle const& event_style,
@@ -309,6 +296,8 @@ struct ParsedLine {
 	struct ResetAwareLookup {
 		AssOverrideTag const *tag = nullptr;
 		AssStyle const *base = nullptr;
+		// Ordinary tags are borrowed. A padded command needs its own read-only projection.
+		std::unique_ptr<AssOverrideTag> recovered;
 	};
 
 	ResetAwareLookup find_tag_with_reset(
@@ -318,17 +307,12 @@ struct ParsedLine {
 		ResetStyleResolver const& resolve_reset,
 		std::string const& alt = "") const;
 
-	template <typename T>
-	T get_value_with_reset(
+	[[nodiscard]] bool get_value_with_reset(
 		int blockn,
-		T AssStyle::*field,
+		bool AssStyle::*field,
 		std::string const& tag_name,
 		AssStyle const& event_style,
-		ResetStyleResolver const& resolve_reset,
-		std::string const& alt = "") const {
-		auto lk = find_tag_with_reset(blockn, tag_name, event_style, resolve_reset, alt);
-		return lk.tag ? lk.tag->Params[0].template Get<T>(lk.base->*field) : lk.base->*field;
-	}
+		ResetStyleResolver const& resolve_reset) const;
 
 	int block_at_pos(int pos) const;
 

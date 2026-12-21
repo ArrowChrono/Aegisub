@@ -1,5 +1,6 @@
 #include "subtitle_grid_display.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/ass/time.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/vfr.h>
@@ -96,7 +97,7 @@ std::string FormatSubtitleGridText(
 
 	size_t start = 0;
 	while (true) {
-		auto pos = text.find('{', start);
+		auto [pos, close] = agi::ass::NextBraceBlock(text, start, agi::ass::BraceMode::Raw);
 		if (pos == std::string::npos)
 			break;
 
@@ -104,7 +105,7 @@ std::string FormatSubtitleGridText(
 		if (mode == SubtitleGridOverrideMode::Replace)
 			result += replacement;
 
-		start = text.find('}', pos);
+		start = close;
 		if (start == std::string::npos)
 			break;
 		++start;

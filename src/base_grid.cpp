@@ -427,9 +427,9 @@ void BaseGrid::UpdateStyle() {
 	row_colors.SelectedComment.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Selected Comment")->GetColor()));
 	row_colors.LeftCol.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Left Column")->GetColor()));
 
-	if (!row_borrows_ready) return;
-	SetColumnWidths();
-	Refresh(false);
+	// Font metrics are independent of rows. Column projection must wait for rebind.
+	SetColumnWidths(nullptr, !row_borrows_ready);
+	if (row_borrows_ready) Refresh(false);
 }
 
 void BaseGrid::UpdateMaps(bool remeasure_columns, bool preserve_anchor) {
@@ -1475,23 +1475,23 @@ void BaseGrid::UpdateTextRefreshRects() {
 	}
 }
 
-bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
+bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata, bool metrics_only) {
 #ifdef AEGISUB_WITH_GRID_RASTER
 	try {
-		return MeasureColumnWidths(metadata);
+		return MeasureColumnWidths(metadata, metrics_only);
 	}
 	catch (aegisub::grid::GridMeasurementError const& error) {
 		// Unwind the borrowed painter before releasing its backend. Discard any
 		// partial width scan and retry once with wx metrics for the entire grid.
 		renderer_slot->FallbackToWx(error.what());
-		return MeasureColumnWidths(nullptr);
+		return MeasureColumnWidths(nullptr, metrics_only);
 	}
 #else
-	return MeasureColumnWidths(metadata);
+	return MeasureColumnWidths(metadata, metrics_only);
 #endif
 }
 
-bool BaseGrid::MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
+bool BaseGrid::MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata, bool metrics_only) {
 	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
 	PaintTrace details(DetailedGridTrace());
 	std::unique_ptr<wxClientDC> dc;
@@ -1521,6 +1521,7 @@ bool BaseGrid::MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const
 		if (!width_helper)
 			lineHeight = dc->GetCharHeight() + 4;
 	}
+	if (metrics_only) return false;
 	if (!width_helper)
 		AdjustScrollbar();
 

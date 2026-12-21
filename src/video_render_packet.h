@@ -17,11 +17,42 @@
 #include "source_frame.h"
 #include "subtitle_overlay.h"
 #include "video_frame.h"
+#include "video_frame_diff.h"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 
 class VisualToolRenderSnapshot;
+struct VideoSubtitleSampleSource;
+
+// Captured at subtitle submission, including Project-initiated loads. The
+// version is scoped to delivery_version.provider and changes even on undo.
+struct VideoSubtitleInput {
+	std::uint64_t document = 0;
+	std::int64_t revision = 0;
+	std::uint64_t version = 0;
+	std::string renderer;
+
+	bool operator==(VideoSubtitleInput const&) const = default;
+};
+
+struct VideoSubtitleCandidate {
+	int id;
+	std::string original;
+	std::string replacement;
+};
+
+// An isolated storage-space sample. Neither side includes display overlays.
+struct VideoSubtitleSample {
+	std::shared_ptr<const VideoFrame> background, original, candidate;
+	VideoSubtitleInput input;
+	int video_ms = 0;
+	std::optional<FrameDiff> original_observation, candidate_observation;
+	// Direct BGR comparison of both composites. Absent for an unpaired sample.
+	std::optional<bool> matching_pixels;
+};
 
 struct VideoRenderDeliveryVersion {
 	std::uint64_t provider = 0;
@@ -52,8 +83,10 @@ struct VideoRenderPacket {
 	std::shared_ptr<VideoFrame> composited_frame_storage;
 	std::shared_ptr<SubtitleOverlayStorage> subtitle_overlay_storage;
 
-	int frame_number = -1;
+	int frame_number = -1; // zero-based
 	VideoRenderDeliveryVersion delivery_version;
+	VideoSubtitleInput subtitle_input;
+	std::shared_ptr<const VideoSubtitleSampleSource> subtitle_sample_source;
 	VideoRenderDeliveryClass delivery_class = VideoRenderDeliveryClass::EveryFrame;
 	std::uint64_t visual_interaction_id = 0;
 	std::shared_ptr<const VisualToolRenderSnapshot> visual_tool_snapshot;
@@ -61,7 +94,7 @@ struct VideoRenderPacket {
 	SubtitleOverlay subtitle_overlay;
 	bool has_subtitle_overlay = false;
 	bool allow_source_frame_upload_reuse = true;
-	double time = 0.0;
+	double time = 0.0; // EXACT frame start in milliseconds
 
 	bool HasDistinctCompositedFrame() const {
 		return static_cast<bool>(composited_frame_storage)

@@ -30,6 +30,9 @@
 
 #include "ass_dialogue.h"
 
+#include "ass/command_scan.h"
+#include "ass/font_geometry.h"
+#include "ass/tag_definition.h"
 #include "ass_compat.h"
 
 #include <libaegisub/color.h>
@@ -38,7 +41,9 @@
 #include <libaegisub/string_utils.h>
 #include <libaegisub/util.h>
 
-#include <functional>
+#include <algorithm>
+#include <array>
+#include <limits>
 
 AssOverrideParameter::AssOverrideParameter(VariableDataType type, AssParameterClass classification)
 : type(type)
@@ -73,7 +78,8 @@ template<> int AssOverrideParameter::Get<int>() const {
 		return agi::util::mid<int>(0, alpha, 255);
 	}
 	int value = 0;
-	AssCompat::ParseInteger(Get<std::string>(), value);
+	bool karaoke = classification == AssParameterClass::KARAOKE || classification == AssParameterClass::KARAOKE_START;
+	AssCompat::ParseInteger(Get<std::string>(), value, karaoke ? AssCompat::IntegerOverflow::Reject : AssCompat::IntegerOverflow::Wrap);
 	return value;
 }
 
@@ -130,317 +136,174 @@ template<> void AssOverrideParameter::Set<bool>(bool new_value) {
 }
 
 namespace {
-/// The parameter is absent unless the total number of parameters is the
-/// indicated number. Note that only arguments not at the end need to be marked
-/// as optional; this is just to know which parameters to skip when there are
-/// earlier optional arguments
-enum AssParameterOptional {
-	NOT_OPTIONAL = 0xFF,
-	OPTIONAL_1 = 0x01,
-	OPTIONAL_2 = 0x02,
-	OPTIONAL_3 = 0x04,
-	OPTIONAL_4 = 0x08,
-	OPTIONAL_5 = 0x10,
-	OPTIONAL_6 = 0x20,
-	OPTIONAL_7 = 0x40
-};
-
-/// Prototype of a single override parameter
-struct AssOverrideParamProto {
-	/// ASS_ParameterOptional
-	int optional;
-
-	/// Type of this parameter
-	VariableDataType type;
-
-	/// Semantic type of this parameter
-	AssParameterClass classification;
-};
-
-struct AssOverrideTagProto {
-	/// Name of the tag, with slash
-	std::string name;
-
-	/// Parameters to this tag
-	std::vector<AssOverrideParamProto> params;
-
-	typedef std::vector<AssOverrideTagProto>::iterator iterator;
-
-	/// @brief Add a parameter to this tag prototype
-	/// @param type Data type of the parameter
-	/// @param classi Semantic type of the parameter
-	/// @param opt Situations in which this parameter is present
-	void AddParam(VariableDataType type, AssParameterClass classi = AssParameterClass::NORMAL, int opt = NOT_OPTIONAL) {
-		params.push_back(AssOverrideParamProto{opt, type, classi});
+// Keep raw slots in the mutable tag. Only nonempty arguments take part in
+// selecting the fade signature and the two duration anchors.
+void parse_fade(AssOverrideTag& tag, aegisub::ass::TagDefinition const& def, std::vector<std::string> const& values) {
+	using enum AssParameterClass;
+	auto const count = std::ranges::count_if(values, [](auto const& value) { return !value.empty(); });
+	auto const signature = def.EditorParameters(count);
+	if (signature.empty()) {
+		return;
 	}
-
-	/// @brief Convenience function for single-argument tags
-	/// @param name Name of the tag, with slash
-	/// @param type Data type of the parameter
-	/// @param classi Semantic type of the parameter
-	/// @param opt Situations in which this parameter is present
-	void Set(const char *name, VariableDataType type, AssParameterClass classi = AssParameterClass::NORMAL, int opt = NOT_OPTIONAL) {
-		this->name = name;
-		params.push_back(AssOverrideParamProto{opt, type, classi});
-	}
-};
-
-static std::vector<AssOverrideTagProto> proto;
-static void load_protos() {
-	if (!proto.empty()) return;
-
-	proto.resize(56);
-	int i = 0;
-
-	// Longer tag names must appear before shorter tag names
-
-	proto[0].Set("\\alpha", VariableDataType::TEXT, AssParameterClass::ALPHA); // \alpha&H<aa>&
-
-	// FIXME: convert \bord and \shad to \xbord\ybord and \xshad\yshad during anamorphic resampling
-	proto[++i].Set("\\bord", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \bord<depth>
-	proto[++i].Set("\\xbord", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_X); // \xbord<depth>
-	proto[++i].Set("\\ybord", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \ybord<depth>
-	proto[++i].Set("\\shad", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \shad<depth>
-	proto[++i].Set("\\xshad", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_X); // \xshad<depth>
-	proto[++i].Set("\\yshad", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \yshad<depth>
-
-	// \fade(<a1>,<a2>,<a3>,<t1>,<t2>,<t3>,<t4>)
-	i++;
-	proto[i].name = "\\fade";
-	proto[i].AddParam(VariableDataType::INT);
-	proto[i].AddParam(VariableDataType::INT);
-	proto[i].AddParam(VariableDataType::INT);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-
-	// \move(<x1>,<y1>,<x2>,<y2>[,<t1>,<t2>])
-	i++;
-	proto[i].name = "\\move";
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_Y);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_Y);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-
-	// If these are rearranged, keep rect clip and vector clip adjacent in this order
-	// \clip(<x1>,<y1>,<x2>,<y2>)
-	i++;
-	proto[i].name = "\\clip";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_Y);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_Y);
-
-	// \clip([<scale>,]<some drawings>)
-	i++;
-	proto[i].name = "\\clip";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::NORMAL,OPTIONAL_2);
-	proto[i].AddParam(VariableDataType::TEXT, AssParameterClass::DRAWING);
-
-	// \iclip(<x1>,<y1>,<x2>,<y2>)
-	i++;
-	proto[i].name = "\\iclip";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_Y);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::ABSOLUTE_POS_Y);
-
-	// \iclip([<scale>,]<some drawings>)
-	i++;
-	proto[i].name = "\\iclip";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::NORMAL,OPTIONAL_2);
-	proto[i].AddParam(VariableDataType::TEXT, AssParameterClass::DRAWING);
-
-	proto[++i].Set("\\fscx", VariableDataType::FLOAT, AssParameterClass::RELATIVE_SIZE_X); // \fscx<percent>
-	proto[++i].Set("\\fscy", VariableDataType::FLOAT, AssParameterClass::RELATIVE_SIZE_Y); // \fscy<percent>
-	proto[++i].name = "\\fsc"; // \fsc resets font scale in VSFilter/libass
-	// \pos(<x>,<y>)
-	i++;
-	proto[i].name = "\\pos";
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_Y);
-
-	// \org(<x>,<y>)
-	i++;
-	proto[i].name = "\\org";
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_X);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_POS_Y);
-
-	proto[++i].Set("\\pbo", VariableDataType::INT, AssParameterClass::ABSOLUTE_SIZE_Y); // \pbo<y>
-	// \fad(<t1>,<t2>)
-	i++;
-	proto[i].name = "\\fad";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_END);
-
-	proto[++i].Set("\\fsp", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \fsp<pixels> (affected by \fscx)
-	proto[++i].Set("\\frx", VariableDataType::FLOAT); // \frx<degrees>
-	proto[++i].Set("\\fry", VariableDataType::FLOAT); // \fry<degrees>
-	proto[++i].Set("\\frz", VariableDataType::FLOAT); // \frz<degrees>
-	proto[++i].Set("\\fr", VariableDataType::FLOAT); // \fr<degrees>
-	proto[++i].Set("\\fax", VariableDataType::FLOAT); // \fax<factor>
-	proto[++i].Set("\\fay", VariableDataType::FLOAT); // \fay<factor>
-	proto[++i].Set("\\1c", VariableDataType::TEXT, AssParameterClass::COLOR); // \1c&H<bbggrr>&
-	proto[++i].Set("\\2c", VariableDataType::TEXT, AssParameterClass::COLOR); // \2c&H<bbggrr>&
-	proto[++i].Set("\\3c", VariableDataType::TEXT, AssParameterClass::COLOR); // \3c&H<bbggrr>&
-	proto[++i].Set("\\4c", VariableDataType::TEXT, AssParameterClass::COLOR); // \4c&H<bbggrr>&
-	proto[++i].Set("\\1a", VariableDataType::TEXT, AssParameterClass::ALPHA); // \1a&H<aa>&
-	proto[++i].Set("\\2a", VariableDataType::TEXT, AssParameterClass::ALPHA); // \2a&H<aa>&
-	proto[++i].Set("\\3a", VariableDataType::TEXT, AssParameterClass::ALPHA); // \3a&H<aa>&
-	proto[++i].Set("\\4a", VariableDataType::TEXT, AssParameterClass::ALPHA); // \4a&H<aa>&
-	proto[++i].Set("\\fe", VariableDataType::TEXT); // \fe<charset>
-	proto[++i].Set("\\kt", VariableDataType::INT, AssParameterClass::KARAOKE_START); // \kt<start time>
-	proto[++i].Set("\\ko", VariableDataType::INT, AssParameterClass::KARAOKE); // \ko<duration>
-	proto[++i].Set("\\kf", VariableDataType::INT, AssParameterClass::KARAOKE); // \kf<duration>
-	proto[++i].Set("\\be", VariableDataType::INT, AssParameterClass::ABSOLUTE_SIZE_XY); // \be<strength>
-	proto[++i].Set("\\blur", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_XY); // \blur<strength>
-	proto[++i].Set("\\fn", VariableDataType::TEXT); // \fn<name>
-	proto[++i].Set("\\fs", VariableDataType::FLOAT, AssParameterClass::ABSOLUTE_SIZE_Y); // \fs<size>
-	proto[++i].Set("\\an", VariableDataType::INT); // \an<alignment>
-	proto[++i].Set("\\c", VariableDataType::TEXT, AssParameterClass::COLOR); // \c&H<bbggrr>&
-	proto[++i].Set("\\b", VariableDataType::INT); // \b<0/1/weight>
-	proto[++i].Set("\\i", VariableDataType::BOOL); // \i<0/1>
-	proto[++i].Set("\\u", VariableDataType::BOOL); // \u<0/1>
-	proto[++i].Set("\\s", VariableDataType::BOOL); // \s<0/1>
-	proto[++i].Set("\\a", VariableDataType::INT); // \a<alignment>
-	proto[++i].Set("\\k", VariableDataType::INT, AssParameterClass::KARAOKE); // \k<duration>
-	proto[++i].Set("\\K", VariableDataType::INT, AssParameterClass::KARAOKE); // \K<duration>
-	proto[++i].Set("\\q", VariableDataType::INT); // \q<0-3>
-	proto[++i].Set("\\p", VariableDataType::INT); // \p<n>
-	proto[++i].Set("\\r", VariableDataType::TEXT); // \r[<name>]
-
-	// \t([<t1>,<t2>,][<accel>,]<style modifiers>)
-	i++;
-	proto[i].name = "\\t";
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START,OPTIONAL_3 | OPTIONAL_4);
-	proto[i].AddParam(VariableDataType::INT, AssParameterClass::RELATIVE_TIME_START,OPTIONAL_3 | OPTIONAL_4);
-	proto[i].AddParam(VariableDataType::FLOAT, AssParameterClass::NORMAL,OPTIONAL_2 | OPTIONAL_4);
-	proto[i].AddParam(VariableDataType::BLOCK);
-}
-
-std::vector<std::string> tokenize(const std::string &text) {
-	std::vector<std::string> paramList;
-	paramList.reserve(6);
-
-	if (text.empty())
-		return paramList;
-
-	if (text[0] != '(') {
-		// There's just one parameter (because there's no parentheses)
-		// This means text is all our parameters
-		paramList.emplace_back(agi::util::strings::trim_copy(text));
-		return paramList;
-	}
-
-	// Ok, so there are parentheses used here, so there may be more than one parameter
-	// Enter fullscale parsing!
-	size_t i = 0, textlen = text.size();
-	int parDepth = 1;
-	while (i < textlen && parDepth > 0) {
-		// Just skip until next ',' or ')', whichever comes first
-		// (Next ')' is achieved when parDepth == 0)
-		size_t start = ++i;
-		while (i < textlen && parDepth > 0) {
-			char c = text[i];
-			// parDepth 1 is where we start, and the tag-level we're interested in parsing on
-			if (c == ',' && parDepth == 1) break;
-			if (c == '\\' && parDepth == 1) {
-				// A backslash argument in a parenthesized tag is a style-modifier block.
-				// Commas after it belong to that block, as in VSFilter/libass \t parsing.
-				while (i < textlen && parDepth > 0) {
-					c = text[i];
-					if (c == '(')
-						parDepth++;
-					else if (c == ')') {
-						if (--parDepth == 0)
-							break;
-					}
-					i++;
-				}
-				break;
-			}
-			if (c == '(') parDepth++;
-			else if (c == ')') {
-				if (--parDepth == 0) {
-					// We just ate the parenthesis ending this parameter block
-					// Make sure it doesn't get included in the parameter text
-					break;
-				}
-			}
-			i++;
-		}
-		// i now points to the first character not member of this parameter
-		paramList.emplace_back(agi::util::strings::trim_copy(agi::util::strings::subview(text, start, i - start)));
-	}
-
-	if (i+1 < textlen) {
-		// There's some additional garbage after the parentheses
-		// Just add it in for completeness
-		paramList.emplace_back(text.begin() + i + 1, text.end());
-	}
-	return paramList;
-}
-
-void parse_parameters(AssOverrideTag *tag, const std::string &text, AssOverrideTagProto::iterator proto_it) {
-	tag->Clear();
-
-	// Tokenize text, attempting to find all parameters
-	std::vector<std::string> paramList = tokenize(text);
-	if (paramList.empty() && text.empty() && !proto_it->params.empty())
-		paramList.emplace_back();
-	size_t totalPars = paramList.size();
-
-	int parsFlag = totalPars ? 1 << (totalPars - 1) : 0; // Get optional parameters flag
-	// vector (i)clip is the second clip proto_ittype in the list
-	if ((tag->Name == "\\clip" || tag->Name == "\\iclip") && totalPars != 4) {
-		++proto_it;
-	}
-
-	unsigned curPar = 0;
-	for (auto& curproto : proto_it->params) {
-		// Create parameter
-		tag->Params.emplace_back(curproto.type, curproto.classification);
-
-		// Check if it's optional and not present
-		if (!(curproto.optional & parsFlag) || curPar >= totalPars)
+	std::array<size_t, 7> slots{};
+	size_t next = 0;
+	auto& params = tag.Params;
+	for (auto const& value : values) {
+		if (value.empty()) {
+			params.emplace_back(VariableDataType::INT, NORMAL).SetEmpty();
 			continue;
-
-		auto const& value = paramList[curPar++];
-		if (value.empty())
-			tag->Params.back().SetEmpty();
-		else
-			tag->Params.back().Set(value);
+		}
+		slots[next] = params.size();
+		auto const& spec = signature[next++];
+		params.emplace_back(spec.type, spec.classification).Set(value);
+	}
+	if (count == 7) {
+		if (!aegisub::ass::UsesFadeDurations(params[slots[3]].Get(0), params[slots[6]].Get(0))) {
+			return;
+		}
+		params[slots[3]].classification = params[slots[6]].classification = NORMAL;
+		params[slots[5]].classification = RELATIVE_TIME_END;
+	}
+	auto& fade_in = params[slots[count == 7 ? 4 : 0]];
+	if (fade_in.Get(0) == 0) {
+		fade_in.classification = NORMAL;
 	}
 }
 
-}
-
-std::string_view TakeOverrideTag(std::string_view& remaining) {
-	int depth = 0;
-	for (size_t i = 1; i < remaining.size(); ++i) {
-		if (remaining[i] == '(')
-			++depth;
-		else if (remaining[i] == ')' && depth > 0)
-			--depth;
-		else if (remaining[i] == '\\' && depth == 0) {
-			auto tag = remaining.substr(0, i);
-			remaining.remove_prefix(i);
-			return tag;
+// Classify the original interval before any callback rewrites a slot.
+void classify_time_slots(AssOverrideTag& tag, aegisub::ass::TagDefinition const& def) {
+	using enum AssParameterClass;
+	auto& params = tag.Params;
+	if (def.name == "move" && params[4].Get(1) == 0 && params[5].Get(1) == 0) {
+		params[4].classification = params[5].classification = NORMAL;
+	}
+	else if (def.name == "t" && params[1].Get(1) == 0) {
+		params[1].classification = NORMAL;
+		if (params[0].Get(1) == 0) {
+			params[0].classification = NORMAL;
 		}
 	}
-	auto last = remaining;
-	remaining = {};
-	return last;
+}
+
+void parse_parameters(AssOverrideTag& tag, std::string_view command, aegisub::ass::TagDefinition const& def, std::string_view& suffix) {
+	auto values = aegisub::ass::EditorArguments(command, def, &suffix);
+	if (def.writes == aegisub::ass::field::Fade) {
+		parse_fade(tag, def, values);
+		return;
+	}
+	if (command.size() == def.name.size() && !def.editor->empty()) {
+		values.emplace_back();
+	}
+	auto count = values.size();
+	constexpr size_t mask_width = std::numeric_limits<std::uint8_t>::digits;
+	auto mask = count > 0 && count <= mask_width ? 1U << (count - 1) : 0U;
+	size_t index = 0;
+	for (auto const& spec : def.EditorParameters(count)) {
+		auto& param = tag.Params.emplace_back(spec.type, spec.classification);
+		if ((spec.arity_mask & mask) == 0 || index >= count) {
+			continue;
+		}
+		auto const& value = values[index++];
+		if (value.empty()) {
+			param.SetEmpty();
+		}
+		else {
+			param.Set(value);
+		}
+	}
+	if (!tag.Params.empty()) {
+		classify_time_slots(tag, def);
+	}
+}
+
+// Identical digits may occur in the suffix and the list. Bind the actual
+// source slot before splicing edits and preserve incompatible forms intact.
+bool bind_metric_source(AssOverrideTag& tag, std::string_view& raw, std::string& result) {
+	std::string_view argument;
+	if (tag.Name == "\\fs") {
+		argument = aegisub::ass::FontNumberArgument(raw);
+		if (aegisub::ass::IsRelativeFontSize(argument) || !aegisub::ass::ParseTagNumber(argument)) {
+			return false;
+		}
+	}
+	else if (tag.Name == "\\pbo" && raw.find('(') != std::string_view::npos) {
+		argument = agi::ass::NumericListArgument(raw).value_or(std::string_view{});
+		// An empty list falls back to the prefix, including its padding.
+		argument.remove_prefix(aegisub::ass::CommandPadding(argument));
+		argument = argument.substr(0, argument.find_last_not_of(" \t") + 1);
+		if (!aegisub::ass::ParseTagInteger(argument)) {
+			return false;
+		}
+	}
+	else {
+		return true;
+	}
+	auto const offset = static_cast<size_t>(argument.data() - raw.data());
+	result.append(raw.substr(0, offset));
+	raw.remove_prefix(offset);
+	tag.Params.front().Set(std::string(argument));
+	return true;
+}
+
+}
+
+// The parser trims parameters. Splice only the changed values into the original
+// bytes so whitespace, omitted arguments and unrelated tags survive, even in \t.
+std::string RewriteOverrideParameters(AssDialogueBlockOverride& block,
+	std::function<void(AssOverrideTag const&, AssOverrideParameter&)> const& rewrite) {
+	std::string_view body = block.GetRawText();
+	std::string result;
+	for (auto& tag : block.Tags) {
+		auto raw = aegisub::ass::TakeOverrideTag(body);
+		// The general parser counts trailing bytes as an extra parameter.
+		// Ignore whitespace for argument binding only, keeping it in the output.
+		if (raw.ends_with(' ') || raw.ends_with('\t')) {
+			auto trimmed = agi::util::strings::trim_right_copy(raw);
+			if (trimmed.ends_with(')')) {
+				tag.SetText(trimmed);
+			}
+		}
+		result += tag.Name;
+		raw.remove_prefix(tag.Name.size());
+		if (!bind_metric_source(tag, raw, result)) {
+			result.append(raw);
+			continue;
+		}
+		for (auto& param : tag.Params) {
+			if (param.omitted || param.empty) {
+				continue;
+			}
+			auto value = param.Get<std::string>();
+			auto pos = raw.find(value);
+			if (pos == std::string_view::npos) {
+				throw agi::InternalError("Parsed override does not match its source");
+			}
+			result.append(raw.substr(0, pos));
+			if (param.GetType() == VariableDataType::BLOCK) {
+				result += RewriteOverrideParameters(*param.Get<AssDialogueBlockOverride*>(), rewrite);
+			}
+			else {
+				rewrite(tag, param);
+				result += param.Get<std::string>();
+			}
+			raw.remove_prefix(pos + value.size());
+		}
+		result.append(raw);
+	}
+	return result;
 }
 
 void AssDialogueBlockOverride::ParseTags() {
+	ParseTags(0);
+}
+
+int AssDialogueBlockOverride::ParseTags(int drawing_level) {
 	Tags.clear();
 	std::string_view remaining = text;
-	while (!remaining.empty())
-		Tags.emplace_back(std::string(TakeOverrideTag(remaining)));
+	while (!remaining.empty()) {
+		Tags.emplace_back(std::string(aegisub::ass::TakeSourceTag(remaining, drawing_level)));
+	}
+	return drawing_level;
 }
 
 void AssDialogueBlockOverride::AddTag(std::string const& tag) {
@@ -474,17 +337,30 @@ AssOverrideTag::AssOverrideTag(std::string const& text) {
 }
 
 void AssOverrideTag::Clear() {
+	suffix.reset();
 	Params.clear();
-	Params.reserve(6);
 	valid = false;
 }
 
 void AssOverrideTag::SetText(const std::string &text) {
-	load_protos();
-	for (auto cur = proto.begin(); cur != proto.end(); ++cur) {
-		if (agi::util::strings::starts_with(text, cur->name)) {
-			Name = cur->name;
-			parse_parameters(this, std::string(text.substr(Name.size())), cur);
+	Clear();
+	if (text.starts_with('\\')) {
+		auto command = std::string_view(text).substr(1);
+		if (auto const *def = aegisub::ass::RecognizeEditorPrefix(command)) {
+			Params.reserve(6);
+			std::string_view tail;
+			parse_parameters(*this, command, *def, tail);
+			// A fade with no supported signature has no safe mutable slots.
+			// Keep it opaque so serializing a different edit cannot discard its bytes.
+			if (def->writes == aegisub::ass::field::Fade && Params.empty()) {
+				Name = text;
+				return;
+			}
+			if (!tail.empty()) {
+				suffix = std::make_unique<std::string>(tail);
+			}
+			Name.assign(1, '\\');
+			Name.append(def->name);
 			valid = true;
 			return;
 		}
@@ -493,6 +369,20 @@ void AssOverrideTag::SetText(const std::string &text) {
 	// Junk tag
 	Name = text;
 	valid = false;
+}
+
+std::optional<std::string> AssOverrideTag::ResetStyleName() const {
+	if (Name == "\\r") {
+		auto raw = Params.empty() ? std::string{} : Params.front().Get(std::string{});
+		return std::string(aegisub::ass::ReadScalarArgument(raw));
+	}
+	if (!valid && Name.starts_with('\\')) {
+		auto name = aegisub::ass::ResetArgument(std::string_view(Name).substr(1));
+		if (name) {
+			return std::string(aegisub::ass::ReadScalarArgument(*name));
+		}
+	}
+	return {};
 }
 
 AssOverrideTag::operator std::string() const {
@@ -514,5 +404,8 @@ AssOverrideTag::operator std::string() const {
 	}
 
 	if (parentheses) result += ")";
+	if (suffix) {
+		result += *suffix;
+	}
 	return result;
 }

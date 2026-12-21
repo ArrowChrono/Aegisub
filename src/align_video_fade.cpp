@@ -1,7 +1,8 @@
 #include "align_video_fade.h"
 
 #include "ass_compat.h"
-#include "ass_dialogue.h"
+#include "ass/command_scan.h"
+#include "ass/syntax_tree.h"
 
 #include <libaegisub/vfr.h>
 
@@ -11,7 +12,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
-#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -79,137 +80,123 @@ double HardCutLoss(std::span<double const> values, int split, double delta) {
 	return loss / values.size();
 }
 
-bool IsFadeTag(AssOverrideTag const& tag) {
-	return tag.Name == "\\fad" || tag.Name == "\\fade";
-}
-
-bool IsOverallAlphaTag(AssOverrideTag const& tag) {
-	return tag.Name == "\\alpha";
-}
-
-bool TransformContainsOverallAlpha(AssOverrideTag const& tag) {
-	if (tag.Name != "\\t" || tag.Params.size() <= 3 || tag.Params[3].omitted || tag.Params[3].empty)
-		return false;
-
-	auto const* nested = tag.Params[3].Get<AssDialogueBlockOverride*>();
-	for (auto const& nested_tag : nested->Tags) {
-		if (IsOverallAlphaTag(nested_tag) || TransformContainsOverallAlpha(nested_tag))
-			return true;
-	}
-	return false;
-}
-
-void GatherOverallAlphaValues(AssDialogueBlockOverride const& block, std::vector<int>& values) {
-	for (auto const& tag : block.Tags) {
-		if (IsOverallAlphaTag(tag) && !tag.Params.empty() && !tag.Params[0].omitted && !tag.Params[0].empty)
-			values.push_back(tag.Params[0].Get<int>());
-		if (tag.Name == "\\t" && tag.Params.size() > 3 && !tag.Params[3].omitted && !tag.Params[3].empty)
-			GatherOverallAlphaValues(*tag.Params[3].Get<AssDialogueBlockOverride*>(), values);
-	}
-}
-
-bool RemoveOverallAlphaFromTransform(AssOverrideTag& tag) {
-	if (tag.Name != "\\t" || tag.Params.size() <= 3 || tag.Params[3].omitted || tag.Params[3].empty)
-		return true;
-
-	auto* nested = tag.Params[3].Get<AssDialogueBlockOverride*>();
-	for (auto it = nested->Tags.begin(); it != nested->Tags.end();) {
-		if (IsOverallAlphaTag(*it)) {
-			it = nested->Tags.erase(it);
-			continue;
-		}
-		if (it->Name == "\\t" && !RemoveOverallAlphaFromTransform(*it)) {
-			it = nested->Tags.erase(it);
-			continue;
-		}
-		++it;
-	}
-	return !nested->Tags.empty();
-}
-
-AssDialogueBlockOverride* InitialOverride(
-	std::vector<std::unique_ptr<AssDialogueBlock>>& blocks) {
-	if (!blocks.empty() && blocks.front()->GetType() == AssBlockType::OVERRIDE)
-		return static_cast<AssDialogueBlockOverride*>(blocks.front().get());
-
-	auto block = std::make_unique<AssDialogueBlockOverride>();
-	auto* result = block.get();
-	blocks.insert(blocks.begin(), std::move(block));
-	return result;
-}
-
-// The fade representations ApplyAssFade may claim or replace: any \fad/\fade
-// tag anywhere, and the leading overall-alpha \t animation of the initial
-// override block -- but only while no other block carries one (an animation
-// spanning later blocks is mid-line styling, not a line-wide fade).
-// alpha_animation_block is the initial block while that leading animation is
-// claimable, nullptr otherwise.
-struct ClaimableFade {
-	bool has_fade = false; // \fade anywhere
-	bool has_fad = false;  // \fad anywhere
-	AssDialogueBlockOverride *alpha_animation_block = nullptr;
+// A later animated alpha makes the leading animation local styling. Motion
+// splits and the alignment tool must agree on which source ranges they own.
+struct FadeCommand {
+	bool padded = false;
+	bool removed = false;
+	bool kept_child = false;
 };
 
-ClaimableFade DetectClaimableFade(
-	std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks) {
-	ClaimableFade claim;
-	bool alpha_animation_in_initial_block = false;
-	bool alpha_animation_elsewhere = false;
-	AssDialogueBlockOverride *initial = nullptr;
-	if (!blocks.empty() && blocks.front()->GetType() == AssBlockType::OVERRIDE)
-		initial = static_cast<AssDialogueBlockOverride *>(blocks.front().get());
+struct ClaimableFade {
+	std::vector<FadeCommand> commands;
+	bool has_fade = false;
+	bool has_fad = false;
+	bool leading_alpha = false;
+	std::optional<int> middle_alpha;
+};
 
-	for (size_t block_index = 0; block_index < blocks.size(); ++block_index) {
-		if (blocks[block_index]->GetType() != AssBlockType::OVERRIDE)
+ClaimableFade DetectClaimableFade(ass::SyntaxTree const& tree) {
+	ClaimableFade claim;
+	bool later_alpha = false;
+	claim.commands.reserve(tree.Tags().size());
+	for (auto const& tag : tree.Tags()) {
+		// Recognition of a padded command does not grant edits to its children.
+		auto& command = claim.commands.emplace_back();
+		command.padded = tag.name.start != tag.span.start + 1 || (tag.parent && claim.commands[*tag.parent].padded);
+		if (command.padded) {
 			continue;
-		auto const *block = static_cast<AssDialogueBlockOverride const *>(blocks[block_index].get());
-		for (auto const& tag : block->Tags) {
-			claim.has_fade = claim.has_fade || tag.Name == "\\fade";
-			claim.has_fad = claim.has_fad || tag.Name == "\\fad";
-			if (TransformContainsOverallAlpha(tag)) {
-				if (block_index == 0)
-					alpha_animation_in_initial_block = true;
-				else
-					alpha_animation_elsewhere = true;
+		}
+		auto name = tree.Slice(tag.name);
+		if (!tag.parent) {
+			claim.has_fade |= name == "fade";
+			claim.has_fad |= name == "fad";
+			command.removed = name == "fad" || name == "fade";
+		}
+		if (name != "alpha") {
+			continue;
+		}
+		if (tag.block != 0) {
+			later_alpha |= tag.parent.has_value();
+			continue;
+		}
+		claim.leading_alpha |= tag.parent.has_value();
+		auto raw = tree.Slice(tag.argument);
+		raw.remove_prefix(ass::CommandPadding(raw));
+		raw = ass::ReadScalarArgument(raw.substr(0, raw.find_last_not_of(" \t") + 1));
+		if (!raw.empty()) {
+			auto value = ass::ReadOverrideChannel(raw, false);
+			int alpha = 0;
+			if (value) {
+				alpha = static_cast<int>(*value);
 			}
+			else {
+				// Retain the alignment tool's legacy short hexadecimal forms.
+				AssCompat::ParseOverrideAlpha(raw, alpha);
+			}
+			claim.middle_alpha = std::min(claim.middle_alpha.value_or(255), alpha);
 		}
 	}
-	if (alpha_animation_in_initial_block && !alpha_animation_elsewhere)
-		claim.alpha_animation_block = initial;
+	claim.leading_alpha &= !later_alpha;
 	return claim;
 }
 
-// Erases the claimable representations in place: every \fad/\fade tag, and
-// (inside alpha_animation_block only) the overall-alpha values plus the \t
-// animations that carried them. Empty override blocks left behind are
-// dropped.
-void RemoveClaimableFade(
-	std::vector<std::unique_ptr<AssDialogueBlock>>& blocks,
-	AssDialogueBlockOverride *alpha_animation_block) {
-	for (auto& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE)
-			continue;
-		auto *override_block = static_cast<AssDialogueBlockOverride *>(block.get());
-		bool const normalize_alpha_animation = override_block == alpha_animation_block;
-
-		for (auto it = override_block->Tags.begin(); it != override_block->Tags.end();) {
-			if (IsFadeTag(*it) || (normalize_alpha_animation && IsOverallAlphaTag(*it))) {
-				it = override_block->Tags.erase(it);
-				continue;
-			}
-			if (normalize_alpha_animation && it->Name == "\\t" && !RemoveOverallAlphaFromTransform(*it)) {
-				it = override_block->Tags.erase(it);
-				continue;
-			}
-			++it;
+void MarkFadeCommands(ass::SyntaxTree const& tree, ClaimableFade& claim) {
+	// Visit children first. Drop an enclosing transform only when this edit
+	// removed its last command, leaving mixed transforms in their original slots.
+	for (size_t i = tree.Tags().size(); i-- > 0;) {
+		auto const& tag = tree.Tags()[i];
+		auto& mark = claim.commands[i];
+		if (!mark.padded && claim.leading_alpha && tag.block == 0 && tree.Slice(tag.name) == "alpha") {
+			mark.removed = true;
+		}
+		if (mark.kept_child) {
+			mark.removed = false;
+		}
+		if (tag.parent) {
+			auto& parent = claim.commands[*tag.parent];
+			parent.removed |= mark.removed;
+			parent.kept_child |= !mark.removed;
 		}
 	}
+}
 
-	blocks.erase(
-		std::remove_if(blocks.begin(), blocks.end(), [](auto const& block) {
-			return block->GetType() == AssBlockType::OVERRIDE && static_cast<AssDialogueBlockOverride const *>(block.get())->Tags.empty();
-		}),
-		blocks.end());
+std::string RewriteFade(ass::SyntaxTree const& tree, ClaimableFade& claim, std::string_view replacement) {
+	MarkFadeCommands(tree, claim);
+	auto const& tags = tree.Tags();
+	std::string result;
+	if (!replacement.empty() && (tree.Blocks().empty() || tree.Blocks().front().kind != ass::BlockKind::Override)) {
+		result = "{" + std::string(replacement) + "}";
+	}
+	size_t next = 0;
+	for (size_t i = 0; i < tree.Blocks().size(); ++i) {
+		auto const& block = tree.Blocks()[i];
+		if (block.kind != ass::BlockKind::Override) {
+			result += tree.Slice(block.span);
+			continue;
+		}
+		auto start = result.size();
+		result += '{';
+		if (i == 0) {
+			result += replacement;
+		}
+		auto cursor = block.span.start + 1;
+		for (; next < tags.size() && tags[next].block == i; ++next) {
+			auto span = tags[next].span;
+			if (claim.commands[next].removed && span.start >= cursor) {
+				result.append(tree.Source(), cursor, span.start - cursor);
+				cursor = span.End();
+			}
+		}
+		result.append(tree.Source(), cursor, block.span.End() - 1 - cursor);
+		if (result.size() == start + 1 && cursor != block.span.start + 1) {
+			result.pop_back();
+		}
+		else {
+			result += '}';
+		}
+	}
+	return result;
 }
 
 std::string AlphaTag(int alpha) {
@@ -485,72 +472,51 @@ AssFadeUpdate ApplyAssFade(
 	fade_in_ms = std::clamp(fade_in_ms, 0, duration_ms);
 	fade_out_ms = std::clamp(fade_out_ms, 0, duration_ms - fade_in_ms);
 
-	AssDialogue line;
-	line.Text = text;
-	auto blocks = line.ParseTags();
-
-	auto const claim = DetectClaimableFade(blocks);
-	AssFadeEncoding encoding = claim.has_fade
-								   ? AssFadeEncoding::Fade
-							   : claim.has_fad
-								   ? AssFadeEncoding::Fad
-							   : claim.alpha_animation_block
-								   ? AssFadeEncoding::AlphaTransform
-								   : AssFadeEncoding::Fad;
-
-	std::vector<int> alpha_values;
-	if (encoding == AssFadeEncoding::AlphaTransform)
-		GatherOverallAlphaValues(*claim.alpha_animation_block, alpha_values);
-
-	RemoveClaimableFade(blocks, claim.alpha_animation_block);
-
-	auto* initial = InitialOverride(blocks);
-	std::vector<AssOverrideTag> inserted;
+	ass::SyntaxTree tree(text);
+	auto claim = DetectClaimableFade(tree);
+	auto encoding = AssFadeEncoding::Fad;
+	if (claim.has_fade) {
+		encoding = AssFadeEncoding::Fade;
+	}
+	else if (claim.leading_alpha && !claim.has_fad) {
+		encoding = AssFadeEncoding::AlphaTransform;
+	}
+	std::string inserted;
 	if (encoding == AssFadeEncoding::Fade) {
-		inserted.emplace_back(
+		inserted.append(
 			"\\fade(255,0,255,0," + std::to_string(fade_in_ms) + ","
 			+ std::to_string(duration_ms - fade_out_ms) + ","
 			+ std::to_string(duration_ms) + ")");
 	}
 	else if (encoding == AssFadeEncoding::AlphaTransform) {
-		int const middle_alpha = alpha_values.empty()
-			? 0
-			: *std::min_element(alpha_values.begin(), alpha_values.end());
-		inserted.emplace_back(AlphaTag(fade_in_ms > 0 ? 255 : middle_alpha));
-		if (fade_in_ms > 0)
-			inserted.emplace_back(TransformAlphaTag(0, fade_in_ms, middle_alpha));
-		if (fade_out_ms > 0)
-			inserted.emplace_back(TransformAlphaTag(
+		int const middle_alpha = claim.middle_alpha.value_or(0);
+		inserted.append(AlphaTag(fade_in_ms > 0 ? 255 : middle_alpha));
+		if (fade_in_ms > 0) {
+			inserted.append(TransformAlphaTag(0, fade_in_ms, middle_alpha));
+		}
+		if (fade_out_ms > 0) {
+			inserted.append(TransformAlphaTag(
 				duration_ms - fade_out_ms,
 				duration_ms,
 				255));
+		}
 	}
 	else {
-		inserted.emplace_back(
+		inserted.append(
 			"\\fad(" + std::to_string(fade_in_ms) + ","
 			+ std::to_string(fade_out_ms) + ")");
 	}
 
-	initial->Tags.insert(
-		initial->Tags.begin(),
-		std::make_move_iterator(inserted.begin()),
-		std::make_move_iterator(inserted.end()));
-	line.UpdateText(blocks);
-	return { line.Text.get(), encoding };
+	return {.text = RewriteFade(tree, claim, inserted), .encoding = encoding};
 }
 
 std::string StripClaimableFade(std::string const& text) {
-	AssDialogue line;
-	line.Text = text;
-	auto blocks = line.ParseTags();
-
-	auto const claim = DetectClaimableFade(blocks);
-	if (!claim.has_fade && !claim.has_fad && !claim.alpha_animation_block)
+	ass::SyntaxTree tree(text);
+	auto claim = DetectClaimableFade(tree);
+	if (!claim.has_fade && !claim.has_fad && !claim.leading_alpha) {
 		return text;
-
-	RemoveClaimableFade(blocks, claim.alpha_animation_block);
-	line.UpdateText(blocks);
-	return line.Text.get();
+	}
+	return RewriteFade(tree, claim, {});
 }
 
 } // namespace aegisub::align_video_fade

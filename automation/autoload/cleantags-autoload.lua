@@ -40,10 +40,12 @@ function cleantags_subs(subtitles)
 	local linescleaned = 0
 	for i = 1, #subtitles do
 		aegisub.progress.set(i * 100 / #subtitles)
-		if subtitles[i].class == "dialogue" and not subtitles[i].comment and subtitles[i].text ~= "" then
-			ntext = cleantags(subtitles[i].text)
-			local nline = subtitles[i]
-			nline.text = ntext
+		if aegisub.progress.is_cancelled() then aegisub.cancel() end
+		local nline = subtitles[i]
+		if nline.class == "dialogue" and not nline.comment and nline.text ~= "" then
+			local text = cleantags(nline.text)
+			if not text then aegisub.cancel() end
+			nline.text = text
 			subtitles[i] = nline
 			linescleaned = linescleaned + 1
 			aegisub.progress.task(linescleaned .. " lines cleaned")

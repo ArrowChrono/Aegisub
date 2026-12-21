@@ -175,7 +175,7 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolClip::CaptureRenderSna
 }
 
 bool VisualToolClip::InitializeHold() {
-	return true;
+	return CanEditSelectedClips(false);
 }
 
 void VisualToolClip::UpdateHold() {

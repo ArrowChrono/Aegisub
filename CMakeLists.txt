@@ -786,6 +786,7 @@ set(AEGISUB_CORE_SOURCES
     src/motion_track/compact_geometry.cpp
     src/motion_track/debug_bundle.cpp
     src/motion_track/geometry_apply.cpp
+    src/motion_track/geometry_preview.cpp
     src/motion_track/geometry_tags.cpp
     src/motion_track/planar_backend.cpp
     src/motion_track/gray_convert.cpp
@@ -797,6 +798,19 @@ set(AEGISUB_CORE_SOURCES
     src/motion_track/translation_backend.cpp
     src/translation_service.cpp
     # ASS data model
+    src/ass/tag_definition.cpp
+    src/ass/command_scan.cpp
+    src/ass/font_geometry.cpp
+    src/ass/geometry_source.cpp
+    src/ass/syntax_tree.cpp
+    src/ass/rewrite_policy.cpp
+    src/ass/structured_edit.cpp
+    src/ass/document_edit.cpp
+    src/ass/output_optimization.cpp
+    src/ass/output_export.cpp
+    src/ass/binder.cpp
+    src/ass/semantics.cpp
+    src/ass/workspace.cpp
     src/ass_attachment.cpp
     src/ass_dialogue.cpp
     src/ass_entry.cpp
@@ -820,7 +834,6 @@ set(AEGISUB_CORE_SOURCES
     src/ass_style.cpp
     src/ass_style_resolution.cpp
     src/ass_style_storage.cpp
-    src/ass_tag_scanner.cpp
     src/ass_time_projection.cpp
     # Subtitle formats
     src/subtitle_format.cpp
@@ -919,6 +932,7 @@ set(AEGISUB_CORE_SOURCES
     # video_controller still owns playback/UI coordination and AudioController
     # coupling; keep pure video ops below in core.
     # src/video_frame.cpp  ← moved to exe (GetImage only used in GUI export/display)
+    src/video_frame_diff.cpp
     src/async_video_provider.cpp
     src/async_video_provider_host.cpp
     src/async_video_trace.cpp
@@ -957,6 +971,7 @@ set(AEGISUB_CORE_SOURCES
     src/secondary_subtitle_decoder.cpp
     src/subtitle_overlay_blend.cpp
     src/subtitles_provider.cpp
+    src/subtitles_provider_input.cpp
     src/subtitles_provider_libass.cpp
     src/libass_runtime.cpp
     src/video_provider_manager.cpp
@@ -979,6 +994,7 @@ set(AEGISUB_CORE_SOURCES
     src/automation/automation_features.cpp
     src/automation/automation_lua_debug_backend.cpp
     src/automation/automation_lua_runtime.cpp
+    src/automation/lua_ass.cpp
     src/automation/automation_mutation_journal.cpp
     src/automation/automation_runtime_journal.cpp
     src/automation/automation_script_collection.cpp
@@ -1580,7 +1596,7 @@ if(WITH_WXSTC)
         src/lua_workspace_language.cpp
         src/automation/lua_workspace_document.cpp
     )
-    target_sources(Aegisub PRIVATE src/subs_edit_ctrl_stc.cpp)
+    target_sources(Aegisub PRIVATE src/subs_edit_ctrl_stc.cpp src/ass_language_actions.cpp src/ass_diagnostics.cpp src/dialog_ass_problems.cpp src/ass_video_inspector.cpp)
 endif()
 include(${wxWidgets_USE_FILE})
 target_link_libraries(Aegisub LINK_PRIVATE ${wxWidgets_LIBRARIES})

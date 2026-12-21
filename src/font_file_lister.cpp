@@ -17,11 +17,14 @@
 
 #include "font_file_lister.h"
 
+#include "ass/binder.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
 #include "font_collector_unicode.h"
+
+#include <libaegisub/ass/text.h>
 
 #include <algorithm>
 #include <iterator>
@@ -57,14 +60,16 @@ bool ForEachAssTextCodepoint(std::string_view text, int wrap_style, Callback&& c
 		}
 		else if (text[i] == '\\' && i + 1 < size) {
 			char next = text[++i];
-			if (next == 'N' || next == 'n') {
+			auto escape = agi::ass::ClassifyTextEscape(next);
+			if (agi::ass::IsLineBreak(escape, wrap_style)) {
 				++i;
-				if (next == 'n' && wrap_style != 2)
-					value = 0x20;
-				else
-					continue;
+				continue;
 			}
-			else if (next == 'h') {
+			if (escape == agi::ass::TextEscape::SoftBreak) {
+				++i;
+				value = 0x20;
+			}
+			else if (escape == agi::ass::TextEscape::HardSpace) {
 				++i;
 				value = 0xA0;
 			}
@@ -156,26 +161,6 @@ void MergeSortedCodepointsInto(std::vector<uint32_t>& destination, std::vector<u
 	merged.reserve(destination.size() + source.size());
 	std::set_union(begin(destination), end(destination), begin(source), end(source), std::back_inserter(merged));
 	destination.swap(merged);
-}
-
-bool IsFontAffectingTag(std::string_view name) {
-	return name == "\\fn" || name == "\\b" || name == "\\i" ||
-	       name == "\\fe" || name == "\\fs" || name == "\\r";
-}
-
-bool TransformContainsFontTag(AssOverrideTag const& tag) {
-	if (tag.Name != "\\t" || tag.Params.size() <= 3 ||
-	    tag.Params[3].omitted || tag.Params[3].empty)
-		return false;
-
-	auto *nested = tag.Params[3].Get<AssDialogueBlockOverride*>();
-	if (!nested)
-		return false;
-	for (auto const& nested_tag : nested->Tags) {
-		if (IsFontAffectingTag(nested_tag.Name) || TransformContainsFontTag(nested_tag))
-			return true;
-	}
-	return false;
 }
 
 bool IsImplicitVariantFallback(
@@ -316,8 +301,7 @@ bool FontCollector::ForEachLineTextSpan(AssFile const& file, AssDialogue const& 
 	aegisub::ass::AssFontStateEvaluator font_state(event_style);
 
 	bool overriden = false;
-	int active_wrap_style = wrap_style;
-	int active_drawing_level = 0;
+	aegisub::ass::TextControls controls{.script_wrap = wrap_style};
 
 	aegisub::ass::AssFontResetStyleResolver resolve_reset_style =
 		[&](std::string_view style_name) -> std::optional<aegisub::ass::AssFontStyleBaseline> {
@@ -331,60 +315,29 @@ bool FontCollector::ForEachLineTextSpan(AssFile const& file, AssDialogue const& 
 			return aegisub::ass::MakeAssFontStyleBaseline(*reset_style);
 		};
 
-	auto process_transform_controls = [&](auto&& self, std::vector<AssOverrideTag> const& tags) -> void {
-		for (auto const& tag : tags) {
-			if (tag.Name == "\\q") {
-				auto value = tag.Params[0].Get(wrap_style);
-				active_wrap_style = value >= 0 && value <= 3 ? value : wrap_style;
-			}
-			else if (tag.Name == "\\p") {
-				auto value = tag.Params[0].Get(0);
-				active_drawing_level = value > 0 ? value : 0;
-			}
-			else if (tag.Name == "\\t" && tag.Params.size() > 3 &&
-			         !tag.Params[3].omitted && !tag.Params[3].empty) {
-				if (auto *nested = tag.Params[3].Get<AssDialogueBlockOverride*>())
-					self(self, nested->Tags);
-			}
-		}
-	};
-
-	auto process_tags = [&](std::vector<AssOverrideTag> const& tags) {
-		for (auto const& tag : tags) {
-			if (tag.Name == "\\q") {
-				auto value = tag.Params[0].Get(wrap_style);
-				active_wrap_style = value >= 0 && value <= 3 ? value : wrap_style;
-				continue;
-			}
-			if (tag.Name == "\\p") {
-				auto value = tag.Params[0].Get(0);
-				active_drawing_level = value > 0 ? value : 0;
-				continue;
-			}
-
-			font_state.ApplyTag(tag, resolve_reset_style);
-			if (tag.Name == "\\t" && tag.Params.size() > 3 &&
-			    !tag.Params[3].omitted && !tag.Params[3].empty) {
-				if (auto *nested = tag.Params[3].Get<AssDialogueBlockOverride*>())
-					process_transform_controls(process_transform_controls, nested->Tags);
-			}
-			if (tag.Name == "\\r")
+	auto process_tags = [&](AssDialogueBlockOverride const& block) {
+		controls.Consume(block.GetRawText(), true);
+		for (auto const& tag : block.Tags) {
+			bool const changes_font = font_state.ApplyTag(tag, resolve_reset_style);
+			if (tag.ResetStyleName()) {
 				overriden = false;
-			else if (font_state.IsValid() &&
-			         (IsFontAffectingTag(tag.Name) || TransformContainsFontTag(tag)))
+			}
+			else if (font_state.IsValid() && changes_font) {
 				overriden = true;
+			}
 		}
 	};
 
 	for (auto& block : line.ParseTags()) {
 		switch (block->GetType()) {
 		case AssBlockType::OVERRIDE:
-			process_tags(static_cast<AssDialogueBlockOverride&>(*block).Tags);
+			process_tags(static_cast<AssDialogueBlockOverride const&>(*block));
 			break;
 		case AssBlockType::PLAIN:
 		case AssBlockType::DRAWING: {
-			if (active_drawing_level != 0)
+			if (controls.drawing != 0) {
 				break;
+			}
 			auto text = TextBlockView(*block);
 
 			if (text.empty() || !font_state.IsValid())
@@ -393,8 +346,9 @@ bool FontCollector::ForEachLineTextSpan(AssFile const& file, AssDialogue const& 
 			StyleInfo style;
 			style.request = font_state.Request();
 			style.event_style = event_style;
-			if (callback(style, overriden, active_wrap_style, text))
+			if (callback(style, overriden, controls.wrap, text)) {
 				return true;
+			}
 			break;
 		}
 		case AssBlockType::COMMENT:

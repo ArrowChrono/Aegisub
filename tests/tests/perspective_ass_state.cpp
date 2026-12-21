@@ -1,11 +1,13 @@
 #include <main.h>
 
+#include "../../src/ass/workspace.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
 #include "../../src/perspective_ass_state.h"
 
 #include <string>
+#include <tuple>
 
 namespace {
 using namespace perspective;
@@ -66,6 +68,158 @@ SolverCandidate Candidate(EvaluatedTransformState state) {
 }
 }
 
+TEST(perspective_ass_state, language_transform_matches_explicit_geometry_without_granting_apply) {
+	using namespace aegisub::ass;
+	AssFile file;
+	AddStyle(file, "Default", 112, 85, 15, 7);
+	auto line = MakeLine(R"({\move(10,20,110,220,0,2000)\org(-5,40)\clip(1,2,300,400)\fax0.1\frx15\t(0,2000,\fscx150)}A)");
+	auto legacy = Evaluate(file, line);
+	ASSERT_TRUE(legacy);
+	EXPECT_FALSE(legacy.CanApply());
+	for (auto target : LanguageTargets{}.Models()) {
+		auto inspect = [&](std::string const& text) { return InspectEvent(file, line, ParseDialogueText(text), target); };
+		auto event = inspect(line.Text.get());
+		EXPECT_FALSE(ReadLanguageTransform(event, 999));
+		EXPECT_FALSE(ReadLanguageTransform(event, 5000));
+		EXPECT_TRUE(event.At(2000).rectangle_clip.source);
+		auto pose = ReadLanguageTransform(event, 2000);
+		ASSERT_TRUE(pose);
+		EXPECT_EQ(1000, pose->event_time_ms);
+		EXPECT_EQ(7, pose->alignment);
+		EXPECT_DOUBLE_EQ(60, pose->position.x);
+		EXPECT_DOUBLE_EQ(120, pose->position.y);
+		ASSERT_TRUE(pose->origin);
+		EXPECT_DOUBLE_EQ(-5, pose->origin->x);
+		EXPECT_DOUBLE_EQ(40, pose->origin->y);
+		EXPECT_DOUBLE_EQ(131, pose->scale_x);
+		EXPECT_DOUBLE_EQ(85, pose->scale_y);
+		EXPECT_DOUBLE_EQ(15, pose->rotation_z);
+		EXPECT_DOUBLE_EQ(legacy.value.transform.rotation_x, pose->rotation_x);
+		EXPECT_DOUBLE_EQ(legacy.value.transform.shear_x, pose->shear_x);
+		for (auto text : {R"({\pos(10,20)\org(bad,0)}A)", R"({\pos(10,20)\vendor1}A)", R"({\pos(10,20)}A{\fscx150}B)", "A"})
+			EXPECT_FALSE(ReadLanguageTransform(inspect(text), 2000)) << text;
+	}
+}
+
+TEST(perspective_ass_state, zero_family_restores_event_font_and_preserves_visible_runs) {
+	AssFile file;
+	AddStyle(file, "Default")->font = "Courier New";
+	AddStyle(file, "Alt")->font = "Times New Roman";
+	for (auto const *text : {R"({\fnArial\fn0}A)", R"({\fnArial\fn0 }A)", "{\\fnArial\\fn0\t}A", R"(A{\fnArial\fn0}B)"}) {
+		SCOPED_TRACE(text);
+		auto const state = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(state) << DescribeAssStateError(state.error);
+		EXPECT_TRUE(state.CanApply());
+		EXPECT_EQ("Courier New", state.value.text_style.font_name);
+	}
+	auto const reset = Evaluate(file, MakeLine(R"({\rAlt\fnArial\fn0}A)"));
+	ASSERT_TRUE(reset);
+	EXPECT_FALSE(reset.CanApply());
+	EXPECT_EQ("Courier New", reset.value.text_style.font_name);
+	auto const explicit_family = Evaluate(file, MakeLine(R"({\fn0Font}A)"));
+	ASSERT_TRUE(explicit_family);
+	EXPECT_EQ("0Font", explicit_family.value.text_style.font_name);
+}
+
+TEST(perspective_ass_state, recovered_axis_suffix_is_preview_only) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\fscx150junk}A)", R"({\frz30junk}A)", R"({\fax0.1junk}A)", R"({\fsc150}A)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose);
+		EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, pose.apply_blocker);
+		EXPECT_FALSE(pose.CanApply());
+		auto target = pose.value.transform;
+		target.position.x += 10;
+		auto const rewrite = RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+		EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+		EXPECT_TRUE(rewrite.text.empty());
+	}
+	for (auto const *text : {R"({\fscx+150}A)", R"({\fscx180\fsc}A)", R"({\fax1e-1}A)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose.CanApply());
+		auto target = pose.value.transform;
+		target.position.x += 10;
+		EXPECT_TRUE(RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target)));
+	}
+}
+
+TEST(perspective_ass_state, recovered_position_and_origin_are_preview_only) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\pos(50junk,80)}ABC)", R"({\pos(50,,80)}ABC)", R"({\pos(50,80}ABC)",
+			R"({\pos(50,80)\org(20junk,30)}ABC)", R"({\pos(50,80)\org(20,,30)}ABC)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose);
+		EXPECT_DOUBLE_EQ(50, pose.value.transform.position.x);
+		EXPECT_DOUBLE_EQ(80, pose.value.transform.position.y);
+		if (std::string_view(text).find("\\org") != std::string_view::npos) {
+			ASSERT_TRUE(pose.value.transform.origin);
+			EXPECT_DOUBLE_EQ(20, pose.value.transform.origin->x);
+			EXPECT_DOUBLE_EQ(30, pose.value.transform.origin->y);
+		}
+		EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, pose.apply_blocker);
+		EXPECT_FALSE(pose.CanApply());
+		auto target = pose.value.transform;
+		target.position.x += 10;
+		auto const rewrite = RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+		EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+		EXPECT_TRUE(rewrite.text.empty());
+	}
+	auto const exact = Evaluate(file, MakeLine(R"({\pos(+50,80)\org(20,30)}ABC)"));
+	EXPECT_TRUE(exact.CanApply());
+}
+
+TEST(perspective_ass_state, recovered_pose_and_reset_are_preview_only) {
+	AssFile file;
+	AddStyle(file, "Default");
+	AddStyle(file, "Alt", 125, 110, 17);
+	auto const line = MakeLine(R"({\frx10(50)\fscx80(150)\fax0.1(0.5)}ABC)");
+	auto const pose = Evaluate(file, line);
+	ASSERT_TRUE(pose);
+	EXPECT_DOUBLE_EQ(50, pose.value.transform.rotation_x);
+	EXPECT_DOUBLE_EQ(150, pose.value.transform.scale_x);
+	EXPECT_DOUBLE_EQ(0.5, pose.value.transform.shear_x);
+	EXPECT_FALSE(pose.CanApply());
+	auto target = pose.value.transform;
+	target.position.x += 10;
+	auto const rewrite = RewritePerspectiveTags(line.Text.get(), pose.value.transform, pose.value.event_style_transform, Candidate(target));
+	EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+	EXPECT_TRUE(rewrite.text.empty());
+	auto const reset = Evaluate(file, MakeLine(R"({\rMissing(Alt)}ABC)"));
+	ASSERT_TRUE(reset);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedNamedReset, reset.apply_blocker);
+	EXPECT_DOUBLE_EQ(125, reset.value.transform.scale_x);
+	EXPECT_DOUBLE_EQ(17, reset.value.transform.rotation_z);
+}
+
+TEST(perspective_ass_state, transform_forms_sample_geometry_without_authorizing_writes) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const& [prefix, expected] : {std::pair{"", 4.}, {"2,", 1.}, {"0,2000,", 8.}, {"0,2000,2,", 4.}, {"0,", 16.}}) {
+		SCOPED_TRACE(prefix);
+		auto const pose = Evaluate(file, MakeLine(std::string("{\\t(") + prefix + "\\frx16)}A"));
+		ASSERT_TRUE(pose);
+		EXPECT_DOUBLE_EQ(expected, pose.value.transform.rotation_x);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, pose.apply_blocker);
+	}
+}
+
+TEST(perspective_ass_state, animated_pose_reads_the_inner_scalar_argument) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\t(0,2000,\frx10(50))}ABC)", R"({\t(0,2000,\frx50)}ABC)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose);
+		EXPECT_DOUBLE_EQ(25, pose.value.transform.rotation_x);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, pose.apply_blocker);
+	}
+}
+
 TEST(perspective_ass_state, inherits_geometry_across_blocks_and_applies_axis_overrides_in_order) {
 	AssFile file;
 	AddStyle(file, "Default");
@@ -81,6 +235,48 @@ TEST(perspective_ass_state, inherits_geometry_across_blocks_and_applies_axis_ove
 	EXPECT_DOUBLE_EQ(3.0, result.value.transform.outline_y);
 	EXPECT_DOUBLE_EQ(4.0, result.value.transform.shadow_x);
 	EXPECT_DOUBLE_EQ(-2.0, result.value.transform.shadow_y);
+}
+
+TEST(perspective_ass_state, ignored_transform_motion_still_blocks_rewriting) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const *const text = R"({\t(0,1,2,3,\move(10,20,40,50))\pos(300,100)}A)";
+	auto const pose = Evaluate(file, MakeLine(text));
+	ASSERT_TRUE(pose);
+	EXPECT_DOUBLE_EQ(300, pose.value.transform.position.x);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedMove, pose.apply_blocker);
+	auto target = pose.value.transform;
+	target.position.x += 10;
+	auto const rewrite = RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+	EXPECT_EQ(RewriteError::UnsupportedMove, rewrite.error);
+}
+
+TEST(perspective_ass_state, ignores_bad_arity_before_valid_placement_without_granting_move_edits) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const fixed = Evaluate(file, MakeLine(R"({\move(50,80,150,80,100)\pos(250,80)}ABC)"), 1500);
+	ASSERT_TRUE(fixed) << DescribeAssStateError(fixed.error);
+	EXPECT_DOUBLE_EQ(250, fixed.value.transform.position.x);
+	EXPECT_DOUBLE_EQ(80, fixed.value.transform.position.y);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedMove, fixed.apply_blocker);
+	EXPECT_FALSE(fixed.CanApply());
+	auto const moving = Evaluate(file, MakeLine(R"({\pos(1)\move(50,80,150,80,900,100)}ABC)"), 1500);
+	ASSERT_TRUE(moving) << DescribeAssStateError(moving.error);
+	EXPECT_DOUBLE_EQ(100, moving.value.transform.position.x);
+	EXPECT_DOUBLE_EQ(80, moving.value.transform.position.y);
+	EXPECT_FALSE(moving.CanApply());
+}
+
+TEST(perspective_ass_state, rejects_failed_coordinate_and_time_conversions_before_apply) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\move(50,80,150,80,bad,900)}ABC)", R"({\move(50,80,150,80,100,4294967297)}ABC)",
+					  R"({\pos(bad,80)\pos(250,80)}ABC)", R"({\org(1e400,80)}ABC)"}) {
+		SCOPED_TRACE(text);
+		auto const result = Evaluate(file, MakeLine(text), 1500);
+		EXPECT_EQ(AssStateError::InvalidGeometryParameter, result.error);
+		EXPECT_FALSE(result.CanApply());
+	}
 }
 
 TEST(perspective_ass_state, follows_first_alignment_and_renderer_clamps) {
@@ -199,6 +395,107 @@ TEST(perspective_ass_state, evaluates_dynamic_geometry_read_only_and_allows_visu
 	EXPECT_DOUBLE_EQ(120.0, colour_result.value.transform.scale_x);
 }
 
+class perspective_font_switch : public testing::TestWithParam<char const *> {};
+
+TEST_P(perspective_font_switch, font_switches_follow_the_effective_slot_in_the_preview) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const result = Evaluate(file, MakeLine(GetParam()));
+	ASSERT_TRUE(result);
+	auto const& font = result.value.text_style;
+	EXPECT_EQ(700, font.font_weight);
+	EXPECT_TRUE(font.italic);
+	EXPECT_TRUE(font.underline);
+	EXPECT_TRUE(font.strikeout);
+	EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, result.apply_blocker);
+}
+
+INSTANTIATE_TEST_SUITE_P(perspective_ass_state, perspective_font_switch,
+	testing::Values(R"({\b0(1)\i0(1)\u0(1)\s0(1)}A)", R"({\b(,1)\i(,1)\u(,1)\s(,1)}A)",
+		R"({\b0(,1)note\i0(,1)note\u0(,1)note\s0(,1)note}A)"));
+
+TEST(perspective_ass_state, nested_font_arguments_are_not_reparsed) {
+	AssFile file;
+	AddStyle(file, "Default")->bold = false;
+	auto const result = Evaluate(file, MakeLine(R"({\b((1))\i(0(1))\fs(48(25))}A)"));
+	ASSERT_TRUE(result);
+	EXPECT_EQ(400, result.value.text_style.font_weight);
+	EXPECT_FALSE(result.value.text_style.italic);
+	EXPECT_DOUBLE_EQ(48, result.value.text_style.font_size);
+	EXPECT_FALSE(result.CanApply());
+}
+
+TEST(perspective_ass_state, font_arguments_cannot_become_geometry_commands) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const line = MakeLine(R"({\fs(cx150)\b(ord10)}A)");
+	auto const result = Evaluate(file, line);
+	ASSERT_TRUE(result);
+	EXPECT_DOUBLE_EQ(100, result.value.transform.scale_x);
+	EXPECT_DOUBLE_EQ(2, result.value.transform.outline_x);
+	EXPECT_FALSE(result.CanApply());
+	auto target = result.value.transform;
+	target.position.x += 5;
+	auto const rewrite = RewritePerspectiveTags(line.Text.get(), result.value.transform, result.value.event_style_transform, Candidate(target));
+	EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+	EXPECT_TRUE(rewrite.text.empty());
+}
+
+TEST(perspective_ass_state, signed_font_size_uses_the_effective_slot_and_current_height) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const result = Evaluate(file, MakeLine(R"({\fs50\fs25(+2)}A)"));
+	ASSERT_TRUE(result);
+	EXPECT_DOUBLE_EQ(60, result.value.text_style.font_size);
+	EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, result.apply_blocker);
+	auto const skipped = Evaluate(file, MakeLine(R"({\fs( , 50)}A)"));
+	ASSERT_TRUE(skipped);
+	EXPECT_DOUBLE_EQ(50, skipped.value.text_style.font_size);
+	EXPECT_FALSE(skipped.CanApply());
+	auto const mixed = MakeLine(R"({\fs1(0)}A{\r}B)");
+	auto const reset = Evaluate(file, mixed);
+	ASSERT_TRUE(reset);
+	EXPECT_FALSE(reset.CanApply());
+	auto target = reset.value.transform;
+	target.position.x += 5;
+	auto const rewrite = RewritePerspectiveTags(mixed.Text.get(), reset.value.transform, reset.value.event_style_transform, Candidate(target));
+	EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+	EXPECT_TRUE(rewrite.text.empty());
+}
+
+TEST(perspective_ass_state, animated_font_size_interpolates_before_testing_for_fallback) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const timed = Evaluate(file, MakeLine(R"({\fs50\t(0,2000,\fs+2)}A)"));
+	ASSERT_TRUE(timed);
+	EXPECT_DOUBLE_EQ(55, timed.value.text_style.font_size);
+	auto const zero = Evaluate(file, MakeLine(R"({\fs50\t(0,2000,\fs1(0))}A)"));
+	ASSERT_TRUE(zero);
+	EXPECT_DOUBLE_EQ(25, zero.value.text_style.font_size);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, timed.apply_blocker);
+}
+
+TEST(perspective_ass_state, samples_independent_axes_after_style_and_alias_resets) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto *alt = AddStyle(file, "Alt", 125, 130, 17);
+	alt->outline_w = 5;
+	alt->spacing = 3;
+	auto line = MakeLine(R"({\rAlt\frz10\fr\fscx60\fsc\xbord9\fsp1\xshad-4\t(0,2000,\fr37\ybord1\fscy150\fsp5\xshad-2)}A)");
+	auto result = Evaluate(file, line, 2000);
+	ASSERT_TRUE(result);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, result.apply_blocker);
+	auto const& pose = result.value.transform;
+	EXPECT_DOUBLE_EQ(27, pose.rotation_z);
+	EXPECT_DOUBLE_EQ(125, pose.scale_x);
+	EXPECT_DOUBLE_EQ(140, pose.scale_y);
+	EXPECT_DOUBLE_EQ(9, pose.outline_x);
+	EXPECT_DOUBLE_EQ(3, pose.outline_y);
+	EXPECT_DOUBLE_EQ(-3, pose.shadow_x);
+	EXPECT_DOUBLE_EQ(2, pose.shadow_y);
+	EXPECT_DOUBLE_EQ(3, result.value.text_style.spacing);
+}
+
 TEST(perspective_ass_state, carries_capture_time_and_rejects_out_of_event_evaluation) {
 	AssFile file;
 	AddStyle(file, "Default");
@@ -208,6 +505,94 @@ TEST(perspective_ass_state, carries_capture_time_and_rejects_out_of_event_evalua
 	ASSERT_TRUE(result);
 	EXPECT_EQ(2456, result.value.transform.event_time_ms);
 	EXPECT_EQ(AssStateError::InvalidCaptureTime, Evaluate(file, line, 5000).error);
+}
+
+TEST(perspective_ass_state, recovered_cursor_values_do_not_authorize_geometry_edits) {
+	AssFile file;
+	AddStyle(file, "Default");
+	file.SetScriptInfo("WrapStyle", "0");
+	for (auto const *text : {R"({\p0(1)\pbo3(12)\q0(2)}m 0 0 l 100 0 100 20 0 20)",
+	                         R"({\p(,1)\pbo(,12)\q(,2)}m 0 0 l 100 0 100 20 0 20)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose);
+		auto const& state = pose.value;
+		EXPECT_EQ(std::make_tuple(1, 12, 2),
+		          std::tie(state.drawing_scale, state.drawing_baseline_offset, state.text_style.wrap_style));
+		EXPECT_FALSE(pose.CanApply());
+	}
+}
+
+TEST(perspective_ass_state, negative_drawing_level_previews_text_without_allowing_writes) {
+	AssFile file;
+	AddStyle(file, "Default");
+	AddStyle(file, "Alt");
+	auto const pose = Evaluate(file, MakeLine(R"({\p1(-1)}ABC)"));
+	ASSERT_TRUE(pose);
+	EXPECT_FALSE(pose.value.drawing_mode);
+	EXPECT_EQ(0, pose.value.drawing_scale);
+	EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, pose.apply_blocker);
+	auto const reset = Evaluate(file, MakeLine(R"({\p1(-1)\rAlt}ABC)"));
+	ASSERT_TRUE(reset);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedNamedReset, reset.apply_blocker);
+}
+
+TEST(perspective_ass_state, recovered_wrap_keeps_named_reset_diagnostics_in_either_order) {
+	AssFile file;
+	AddStyle(file, "Default");
+	AddStyle(file, "Alt");
+	for (auto const *text : {R"({\rAlt\q(,1)}ABC)", R"({\q0(2)}{\rAlt}ABC)"}) {
+		SCOPED_TRACE(text);
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedNamedReset, pose.apply_blocker);
+		auto target = pose.value.transform;
+		target.position.x += 10;
+		auto const rewrite = RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+		EXPECT_EQ(RewriteError::UnsupportedNamedReset, rewrite.error);
+		EXPECT_TRUE(rewrite.text.empty());
+	}
+}
+
+TEST(perspective_ass_state, recovered_charset_is_preview_only) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\fe1(128)}ABC)", R"({\fe(,128)note}ABC)"}) {
+		auto const pose = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(pose) << text;
+		EXPECT_EQ(128, pose.value.text_style.encoding);
+		EXPECT_FALSE(pose.CanApply());
+	}
+}
+
+void ExpectPreviewOnlyLayout(AssFile& file, char const *text) {
+	SCOPED_TRACE(text);
+	auto const pose = Evaluate(file, MakeLine(text));
+	ASSERT_TRUE(pose);
+	EXPECT_TRUE(pose.recovered_layout);
+	EXPECT_FALSE(pose.CanApply());
+	auto target = pose.value.transform;
+	target.position.x += 10;
+	auto const rewrite = RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+	EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+	EXPECT_TRUE(rewrite.text.empty());
+}
+
+TEST(perspective_ass_state, malformed_charset_cannot_authorize_a_rewrite) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\fe(128}A)", R"({\fe(1e2)}A)", R"({\fe1e2}A)", R"({\fe(1.5)}A)", R"({\fe(128,255)}A)"}) {
+		ExpectPreviewOnlyLayout(file, text);
+	}
+	EXPECT_TRUE(Evaluate(file, MakeLine(R"({\fe128}A)")).CanApply());
+}
+
+TEST(perspective_ass_state, disputed_brace_blocks_are_preview_only) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"(A\{comment}NB)", R"(A\\{comment}NB)"}) {
+		ExpectPreviewOnlyLayout(file, text);
+	}
 }
 
 TEST(perspective_ass_state, drawing_mode_is_part_of_mixed_run_detection) {
@@ -502,6 +887,28 @@ TEST(perspective_ass_state, rewrite_writes_line_wide_bundle_once_and_replays_onl
 		"{\\r}text", source, source, Candidate(run_target));
 	ASSERT_TRUE(bare_reset);
 	EXPECT_EQ("{\\r\\fscx120}text", bare_reset.text);
+}
+
+TEST(perspective_ass_state, recovered_reset_names_keep_the_preview_and_write_boundary) {
+	AssFile file;
+	AddStyle(file, "Default");
+	AddStyle(file, "Alt", 125, 130, 17);
+	struct Case {
+		char const *text;
+		double angle;
+		AssApplyBlocker blocker;
+	};
+	for (auto const& item : {
+			Case{.text = R"({\rAlt ()}A)", .angle = 17, .blocker = AssApplyBlocker::UnsupportedNamedReset},
+			Case{.text = R"({\ rMissing(,Alt)}A)", .angle = 17, .blocker = AssApplyBlocker::UnsupportedNamedReset},
+			Case{.text = R"({\rMissing((Alt))}A)", .angle = 17, .blocker = AssApplyBlocker::UnsupportedNamedReset},
+			Case{.text = R"({\frz30\r ()}A)", .angle = 0, .blocker = AssApplyBlocker::None}}) {
+		SCOPED_TRACE(item.text);
+		auto const result = Evaluate(file, MakeLine(item.text));
+		ASSERT_TRUE(result);
+		EXPECT_DOUBLE_EQ(item.angle, result.value.transform.rotation_z);
+		EXPECT_EQ(item.blocker, result.apply_blocker);
+	}
 }
 
 TEST(perspective_ass_state, spaced_override_spellings_capture_like_libass) {

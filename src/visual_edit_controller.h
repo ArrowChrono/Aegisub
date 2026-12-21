@@ -47,6 +47,7 @@ struct RectClip {
 	Vector2D first;
 	Vector2D second;
 	bool inverse = false;
+	bool editable = true;
 };
 
 struct VectorClip {

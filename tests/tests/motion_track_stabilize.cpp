@@ -72,6 +72,18 @@ void FillPose(TrackSample& s, double cx, double cy, double theta_cw,
 	s.transform.matrix[4] = scale * std::cos(theta_cw);
 }
 
+ApplyPlanInput DoubleZoomInput() {
+	auto input = BaseInput();
+	input.origin_center_x = input.origin_center_y = 100;
+	for (int frame = 0; frame < 20; ++frame) {
+		TrackSample sample;
+		sample.frame = frame;
+		FillPose(sample, 100, 100, 0, 2);
+		input.samples.push_back(sample);
+	}
+	return input;
+}
+
 std::string FirstPartText(MotionTrackApplyPlan const& plan) {
 	EXPECT_FALSE(plan.lines.empty());
 	EXPECT_FALSE(plan.lines[0].parts.empty());
@@ -247,6 +259,66 @@ TEST(motion_track_stabilize, growth_scales_bord_shad_blur) {
 	EXPECT_NE(std::string::npos, text.find(R"(\bord4.00)"));
 	EXPECT_NE(std::string::npos, text.find(R"(\shad4.00)"));
 	EXPECT_NE(std::string::npos, text.find(R"(\blur6.00)"));
+}
+
+TEST(motion_track_stabilize, growth_respects_last_axis_writes_and_visible_runs) {
+	auto input = BaseInput();
+	input.options.scale_border = true;
+	input.options.scale_shadow = true;
+	input.options.scale_blur = true;
+	input.origin_center_x = input.origin_center_y = 100;
+	for (int frame = 0; frame < 20; ++frame) {
+		TrackSample sample;
+		sample.frame = frame;
+		FillPose(sample, 100, 100, 0, 2);
+		input.samples.push_back(sample);
+	}
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)\xbord9\bord3\yshad8\shad4\blur2}A)");
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_EQ(ApplyPlanStatus::Ok, plan.status) << plan.message;
+	auto const text = FirstPartText(plan);
+	EXPECT_NE(std::string::npos, text.find(R"(\bord6.00)")) << text;
+	EXPECT_NE(std::string::npos, text.find(R"(\shad8.00)")) << text;
+	EXPECT_NE(std::string::npos, text.find(R"(\blur4.00)")) << text;
+	auto *reverse = fx.AddLine(0, 2000, R"({\pos(100,100)\bord3\xbord9\shad4\yshad8}A)");
+	auto const axes = BuildApplyPlan(fx.file, {reverse}, input);
+	ASSERT_EQ(ApplyPlanStatus::Ok, axes.status) << axes.message;
+	auto const split = FirstPartText(axes);
+	EXPECT_NE(std::string::npos, split.find(R"(\xbord18.00\ybord6.00)")) << split;
+	EXPECT_NE(std::string::npos, split.find(R"(\xshad8.00\yshad16.00)")) << split;
+	for (auto const *source : {R"({\bord3}A{\bord4}B)", R"({\shad4}A{\xshad1}B)", R"({\blur2}A{\blur1}B)"}) {
+		SCOPED_TRACE(source);
+		auto *other = fx.AddLine(0, 2000, source);
+		auto const rejected = BuildApplyPlan(fx.file, {line, other}, input);
+		EXPECT_EQ(ApplyPlanStatus::InvalidInput, rejected.status);
+		EXPECT_TRUE(rejected.lines.empty());
+		EXPECT_EQ(0u, rejected.event_count);
+		EXPECT_EQ(source, other->Text.get());
+		auto disabled = input;
+		disabled.options.scale_border = disabled.options.scale_shadow = disabled.options.scale_blur = false;
+		auto const retained = BuildApplyPlan(fx.file, {other}, disabled);
+		EXPECT_TRUE(retained.has_mutations()) << retained.message;
+	}
+}
+
+TEST(motion_track_stabilize, compensation_covers_text_before_the_first_override) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"(A{\i1}B)");
+	auto input = BaseInput();
+	input.options.scale_border = true;
+	for (int frame = 0; frame < 20; ++frame) {
+		TrackSample sample;
+		sample.frame = frame;
+		FillPose(sample, 0, 0, 0, 2);
+		input.samples.push_back(sample);
+	}
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_EQ(ApplyPlanStatus::Ok, plan.status) << plan.message;
+	auto const text = FirstPartText(plan);
+	EXPECT_LT(text.find(R"(\bord4.00)"), text.find('A')) << text;
+	EXPECT_LT(text.find(R"(\fscx200.00)"), text.find('A')) << text;
+	EXPECT_TRUE(text.ends_with(R"(A{\i1}B)")) << text;
 }
 
 TEST(motion_track_stabilize, growth_flags_disable_emission) {
@@ -527,4 +599,62 @@ TEST(motion_track_stabilize, exact_mode_identical_poses_split_when_not_adjacent)
 	}
 	EXPECT_EQ(2u, identical); // same pose, two non-adjacent events
 	EXPECT_EQ(1u, bump);
+}
+
+TEST(motion_track_stabilize, similarity_uses_the_effective_scale_and_rejects_target_conflicts) {
+	Fixture fx;
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->scalex = 150;
+	alt->scaley = 125;
+	fx.file.Styles.push_back(*alt);
+	auto input = DoubleZoomInput();
+	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)\fscx180\fscy160\fsc}A)");
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_EQ(ApplyPlanStatus::Ok, plan.status) << plan.message;
+	auto const text = FirstPartText(plan);
+	EXPECT_NE(std::string::npos, text.find(R"(\fscx200.00\fscy200.00)")) << text;
+	EXPECT_EQ(std::string::npos, text.find(R"(\fsc\)"));
+	auto *later = fx.AddLine(0, 2000, R"({\pos(100,100)}A{\fsc}B)");
+	auto const both = BuildApplyPlan(fx.file, {later}, input);
+	ASSERT_TRUE(both.has_mutations()) << both.message;
+	EXPECT_NE(std::string::npos, FirstPartText(both).find(R"(\fscx200.00\fscy200.00}AB)"));
+	auto *named = fx.AddLine(0, 2000, R"({\pos(100,100)\rAlt}A)");
+	auto const valid = BuildApplyPlan(fx.file, {named}, input);
+	ASSERT_EQ(ApplyPlanStatus::Ok, valid.status) << valid.message;
+	EXPECT_NE(std::string::npos, FirstPartText(valid).find(R"(\fscx300.00\fscy250.00)"));
+	auto *padded = fx.AddLine(0, 2000, R"({\pos(100,100)\ rAlt}A)");
+	auto const kept = BuildApplyPlan(fx.file, {padded}, input);
+	ASSERT_TRUE(kept.has_mutations()) << kept.message;
+	EXPECT_NE(std::string::npos, FirstPartText(kept).find(R"(\ rAlt)"));
+	EXPECT_NE(std::string::npos, FirstPartText(kept).find(R"(\fscx300.00\fscy250.00)"));
+	for (auto const *source : {R"({\pos(100,100)\rAlt\fscx}A)", R"({\pos(100,100)\rAlt\fsc}A)",
+			R"({\pos(100,100)\fscx150junk}A)", R"({\pos(100,100)\ rMissing(Alt)}A)"}) {
+		SCOPED_TRACE(source);
+		auto *other = fx.AddLine(0, 2000, source);
+		auto const rejected = BuildApplyPlan(fx.file, {line, other}, input);
+		EXPECT_EQ(ApplyPlanStatus::InvalidInput, rejected.status);
+		EXPECT_TRUE(rejected.lines.empty());
+		EXPECT_EQ(0U, rejected.event_count);
+	}
+}
+
+TEST(motion_track_stabilize, similarity_bounds_both_source_and_composed_pose) {
+	Fixture fx;
+	auto input = DoubleZoomInput();
+	auto *limit = fx.AddLine(0, 2000, R"({\pos(100,100)\fscx500000000}A)");
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		input.options.mode = mode;
+		auto const valid = BuildApplyPlan(fx.file, {limit}, input);
+		ASSERT_TRUE(valid.has_mutations()) << valid.message;
+		EXPECT_NE(std::string::npos, FirstPartText(valid).find(R"(\fscx1000000000)"));
+		for (auto const *source : {R"({\frz1000000001}A)", R"({\fscx500000001}A)", R"({\fscx1000000001}A)"}) {
+			SCOPED_TRACE(source);
+			auto *other = fx.AddLine(0, 2000, source);
+			auto const plan = BuildApplyPlan(fx.file, {limit, other}, input);
+			EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+			EXPECT_TRUE(plan.lines.empty());
+			EXPECT_EQ(0U, plan.event_count);
+		}
+	}
 }

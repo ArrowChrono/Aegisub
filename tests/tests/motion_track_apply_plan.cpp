@@ -3,7 +3,8 @@
 #include "../../src/motion_track/apply_plan.h"
 #include "../../src/motion_track/types.h"
 #include "../../src/perspective_ass_state.h"
-#include "../../src/ass_tag_scanner.h"
+#include "../../src/ass/command_scan.h"
+#include "../../src/ass/tag_definition.h"
 
 #include <ass_dialogue.h>
 #include <ass_file.h>
@@ -606,18 +607,18 @@ std::vector<WrittenPoseTransform> ReadPoseTransforms(std::string const& text) {
 	for (auto const& block : line.ParseTags()) {
 		if (block->GetType() != AssBlockType::OVERRIDE)
 			continue;
-		aegisub::ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
+		aegisub::ass::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
 			if (raw.name != "t" ||
 				(raw.args.find("\\frz") == std::string_view::npos &&
 				 raw.args.find("\\fsc") == std::string_view::npos))
 				return;
-			auto const args = aegisub::ass_tag_scanner::SplitLibassArgs(raw.args);
+			auto const args = aegisub::ass::SplitLibassArgs(raw.args);
 			EXPECT_TRUE(args.size() == 3 || args.size() == 4) << raw.bytes;
 			if (args.size() != 3 && args.size() != 4)
 				return;
-			transforms.push_back({aegisub::ass_tag_scanner::ArgToInt(args[0]),
-								  aegisub::ass_tag_scanner::ArgToInt(args[1]),
-								  args.size() == 4 ? aegisub::ass_tag_scanner::ArgToDouble(args[2]) : 1.0});
+			transforms.push_back({aegisub::ass::ParseTagInteger(args[0]).value(),
+								  aegisub::ass::ParseTagInteger(args[1]).value(),
+								  args.size() == 4 ? aegisub::ass::ArgToDouble(args[2]) : 1.0});
 		});
 	}
 	return transforms;
@@ -1180,6 +1181,52 @@ TEST(motion_track_apply_plan, similarity_pure_translation_omits_transform_tags) 
 	}
 }
 
+TEST(motion_track_apply_plan, source_tracks_resets_visible_only_to_vsfilter) {
+	Fixture fx;
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->UpdateData();
+	fx.file.Styles.push_back(*alt);
+	auto *line = fx.AddLine(0, 1000, R"(A\{\rAlt}B)");
+	auto snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+	ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	alt->angle += 15;
+	alt->UpdateData();
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+}
+
+TEST(motion_track_apply_plan, source_checks_the_effective_parenthesized_reset_style) {
+	Fixture fx;
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->UpdateData();
+	fx.file.Styles.push_back(*alt);
+	for (auto const *text : {R"(A{\rMissing(Alt)}B)", R"(A{\r(,Alt)}B)", R"(A{\r( , Alt )}B)", R"(A{\t(\r((Alt)))}B)",
+		R"({\rMissing((Alt))}A)", R"({\r(,(Alt))}A)"}) {
+		SCOPED_TRACE(text);
+		auto *line = fx.AddLine(0, 1000, text);
+		auto snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+		ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+		alt->angle += 15;
+		alt->UpdateData();
+		EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	}
+}
+
+TEST(motion_track_apply_plan, similarity_rejects_recovered_pose_before_replacing_inline_tags) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\frz10(45)\fscx80(150)}styled)");
+	auto input = BaseInput();
+	input.model = TrackModel::Similarity;
+	input.options.mode = ApplyMode::Exact;
+	auto samples = LinearSamples(0, 19, 20, 0, 0.0, 0.0);
+	input.samples = samples;
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	EXPECT_NE(ApplyPlanStatus::Ok, plan.status);
+	EXPECT_TRUE(plan.lines.empty());
+	EXPECT_EQ(R"({\frz10(45)\fscx80(150)}styled)", line->Text.get());
+}
+
 TEST(motion_track_apply_plan, similarity_preserves_inline_transform_base) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, R"({\frz45\fscx150\fscy80}styled)");
@@ -1249,6 +1296,19 @@ TEST(motion_track_apply_plan, reversed_explicit_move_window_swaps_like_libass) {
 		<< plan.lines[0].parts[0].text;
 }
 
+TEST(motion_track_apply_plan, seed_uses_serialized_event_boundaries_for_whole_line_motion) {
+	Fixture fx;
+	auto *line = fx.AddLine(5, 1005, R"({\move(50,80,250,80)}ABC)");
+	ASSERT_EQ(5, line->Start.GetMillisecond());
+	ASSERT_EQ("0:00:00.01", line->Start.GetAssFormatted());
+	ASSERT_EQ("0:00:01.01", line->End.GetAssFormatted());
+	double x = 0;
+	double y = 0;
+	ASSERT_TRUE(ResolveDialogueOrigin(fx.file, *line, 510, 640, 360, x, y));
+	EXPECT_DOUBLE_EQ(150, x);
+	EXPECT_DOUBLE_EQ(80, y);
+}
+
 TEST(motion_track_apply_plan, explicit_move_window_with_zero_t1_is_honored) {
 	// A window with any positive bound is explicit: only BOTH bounds
 	// non-positive (or a 4-arg move) spans the whole event. The old
@@ -1264,7 +1324,7 @@ TEST(motion_track_apply_plan, explicit_move_window_with_zero_t1_is_honored) {
 }
 
 TEST(motion_track_apply_plan, deeply_nested_transform_does_not_overflow_stack) {
-	// ScanRawPositions recurses into \t regions; 5000 nested \t( must hit
+	// LinePlacement::Consume recurses into \t regions; 5000 nested \t( must hit
 	// the depth cap instead of exhausting the stack. Levels beyond the cap
 	// are invisible, so the \pos falls through to the style fallback and
 	// the resolver still succeeds.
@@ -1382,6 +1442,45 @@ TEST(motion_track_apply_plan, dialogue_copy_keeps_extradata_ids) {
 	EXPECT_EQ(source.ExtradataIds.get(), copy.ExtradataIds.get());
 	EXPECT_EQ(source.Text.get(), copy.Text.get());
 	EXPECT_NE(source.Id, copy.Id);
+}
+
+TEST(motion_track_apply_plan, replace_position_preserves_dialect_commands_and_leads_competing_slots) {
+	for (auto const *other : {R"(\movevc(100,80,140,80))", R"(\moves3(100,80,140,80,100,900))"}) {
+		std::string const source = std::string("{") + other + R"(\pos(1,2)}AB)";
+		EXPECT_EQ(std::string(R"({\pos(220,120))") + other + "}AB", ReplacePositionTag(source, R"(\pos(220,120))"));
+	}
+}
+
+TEST(motion_track_apply_plan, escaped_plain_text_does_not_block_position_edits) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\pos(120,80)}A\{literal}B)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (auto const& part : plan.lines.front().parts)
+		EXPECT_TRUE(part.text.ends_with(R"(A\{literal}B)"));
+}
+
+TEST(motion_track_apply_plan, unsafe_placement_and_time_sources_reject_the_whole_selection) {
+	for (auto const *text : {R"(A\{\pos(120,80)}B)", R"(A\\{\pos(120,80)}B)", R"(A\{\move(100,80,140,80)}B)",
+			R"(A\\{\move(100,80,140,80)}B)", R"(A\{\fad(500,0)}B)", R"(A\\{\fad(500,0)}B)",
+			R"({\pos(+-50,80)}ABC)", R"({\move(+-50,80,200,80)}ABC)", R"({\move(50,80,200,+-80)}ABC)",
+			R"({\pos(50,,80)}ABC)", R"({\move(50,80,200,80,,0,1000)}ABC)", R"({\pos(50junk,80)}ABC)",
+			R"({\pos1(50,80)}ABC)", R"({\move(50,80,200,80,0,2147483648)}ABC)", R"({\pos(50,80}ABC)"}) {
+		SCOPED_TRACE(text);
+		Fixture fx;
+		auto *first = fx.AddLine(0, 1000, "valid");
+		auto *second = fx.AddLine(0, 1000, text);
+		auto input = BaseInput();
+		input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+		auto const plan = BuildApplyPlan(fx.file, {first, second}, input);
+		EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+		EXPECT_TRUE(plan.lines.empty());
+		EXPECT_EQ(0u, plan.event_count);
+		EXPECT_EQ("valid", first->Text.get());
+		EXPECT_EQ(text, second->Text.get());
+	}
 }
 
 TEST(motion_track_apply_plan, replace_position_tag_keeps_other_tags) {
@@ -1597,7 +1696,7 @@ TEST(motion_track_apply_plan, non_finite_position_arguments_convert_to_zero) {
 	EXPECT_DOUBLE_EQ(0.0, y);
 
 	// Same conversion on the \move path, including its integer bounds --
-	// ArgToInt keeps its own parse, so a non-numeric window bound is 0 and
+	// a non-numeric window bound previews as 0 and
 	// both-non-positive falls back to the whole-event window.
 	AssDialogue nan_move;
 	nan_move.Text = R"({\move(nan,10,inf,20,nan,nan)}t)";
@@ -1606,6 +1705,30 @@ TEST(motion_track_apply_plan, non_finite_position_arguments_convert_to_zero) {
 	ASSERT_TRUE(ResolveDialogueOrigin(fx.file, nan_move, 0, 1920, 1080, x, y));
 	EXPECT_DOUBLE_EQ(0.0, x);
 	EXPECT_DOUBLE_EQ(10.0, y);
+}
+
+TEST(motion_track_apply_plan, alignment_prefixes_block_later_placement_except_alpha) {
+	Fixture fx;
+	fx.file.GetStyle("Default")->alignment = 5;
+	fx.file.GetStyle("Default")->Margin = {{0, 0, 0}};
+	AssDialogue line;
+	double x = 0;
+	double y = 0;
+	for (auto text : {R"({\anbad\an7}t)", R"({\abad\an7}t)", R"({\anbad(5)\an7}t)"}) {
+		SCOPED_TRACE(text);
+		line.Text = text;
+		ASSERT_TRUE(ResolveDialogueOrigin(fx.file, line, 0, 1920, 1080, x, y));
+		EXPECT_DOUBLE_EQ(960, x);
+		EXPECT_DOUBLE_EQ(540, y);
+	}
+	line.Text = R"({\an(7}t)";
+	ASSERT_TRUE(ResolveDialogueOrigin(fx.file, line, 0, 1920, 1080, x, y));
+	EXPECT_DOUBLE_EQ(0, x);
+	EXPECT_DOUBLE_EQ(0, y);
+	line.Text = R"({\alpha&H00&\an7}t)";
+	ASSERT_TRUE(ResolveDialogueOrigin(fx.file, line, 0, 1920, 1080, x, y));
+	EXPECT_DOUBLE_EQ(0, x);
+	EXPECT_DOUBLE_EQ(0, y);
 }
 
 TEST(motion_track_apply_plan, alignment_seen_flag_blocks_later_an) {
@@ -1756,6 +1879,22 @@ TEST(motion_track_apply_plan, similarity_inline_fr_absorbed_and_transforms_stay_
 	auto zplan = BuildApplyPlan(fx2.file, {zline}, input);
 	ASSERT_TRUE(zplan.has_mutations());
 	EXPECT_EQ(text, zplan.lines[0].parts.front().text);
+}
+
+TEST(motion_track_apply_plan, recovered_clip_rejects_all_selected_lines) {
+	Fixture fx;
+	auto *first = fx.AddLine(0, 2000, R"({\pos(10,10)}A)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 15, 20, 0.0, 0.0);
+	for (auto const *text : {R"({\pos(10,10)\clip(1,,2,30,40)}B)", R"(B\\{\clip(1,2,30,40)}C)", R"({\pos(10,10)\clip(2junk,m 0 0 l 40 0 40 40)}B)"}) {
+		SCOPED_TRACE(text);
+		auto *second = fx.AddLine(0, 2000, text);
+		auto const plan = BuildApplyPlan(fx.file, {first, second}, input);
+		EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+		EXPECT_TRUE(plan.lines.empty());
+		EXPECT_EQ(R"({\pos(10,10)}A)", first->Text.get());
+		EXPECT_EQ(text, second->Text.get());
+	}
 }
 
 TEST(motion_track_apply_plan, static_absolute_coordinate_tags_follow_translation) {
@@ -2172,14 +2311,14 @@ double WrittenFadeAlpha(PlannedLinePart const& part, int time) {
 	for (auto const& block : line.ParseTags()) {
 		if (block->GetType() != AssBlockType::OVERRIDE)
 			continue;
-		aegisub::ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
+		aegisub::ass::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
 			if (found || raw.name != "fade")
 				return;
-			auto const args = aegisub::ass_tag_scanner::SplitLibassArgs(raw.args);
+			auto const args = aegisub::ass::SplitLibassArgs(raw.args);
 			if (args.size() != 7)
 				return;
 			for (size_t i = 0; i < fade.size(); ++i)
-				fade[i] = aegisub::ass_tag_scanner::ArgToInt(args[i]);
+				fade[i] = aegisub::ass::ParseTagInteger(args[i]).value();
 			found = true;
 		});
 	}
@@ -2312,7 +2451,8 @@ TEST(motion_track_apply_plan, compact_hold_parts_keep_source_implicit_transform_
 TEST(motion_track_apply_plan, unsupported_source_animation_rejects_all_selected_mutations) {
 	for (auto const text : {R"({\t(0,1000,\frz90)}spin)", R"({\t(0,1000,\fscx150)}scale)",
 							R"({\t(0,1000,\t(\alpha&H00&))}nested)", R"({\kf50}karaoke)",
-							R"({\t(0,1000,-1,\alpha&H00&)}invalid)", R"({\fade(0,0,0,1,2,3,1)}invalid)"}) {
+							R"({\move(100,80,300,80,+-200,1000)}move)", R"({\fade(255,0,255,+-200,1000,1500,2000)}fade)",
+							R"({\t(+-200,1000,\alpha&HFF&)}transform)", R"({\t(0,1000,-1,\alpha&H00&)}invalid)", R"({\fade(0,0,0,1,2,3,1)}invalid)"}) {
 		Fixture fx;
 		auto *first = fx.AddLine(0, 1000, "valid");
 		auto *second = fx.AddLine(0, 1000, text);

@@ -35,6 +35,7 @@
 #include "subtitle_format_srt.h"
 
 #include "ass_attachment.h"
+#include "ass_text_emphasis.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_file_app.h"
@@ -436,7 +437,7 @@ void SRTSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filen
 	StripComments(copy);
 	// Close formatting on each source before composing overlapping cues.
 	for (auto& line : copy.Events)
-		line.Text = ConvertTags(line, copy.GetStyle(line.Style));
+		line.Text = ConvertTags(line, copy);
 	RecombineOverlaps(copy);
 	MergeIdentical(copy);
 #ifdef _WIN32
@@ -467,15 +468,7 @@ bool SRTSubtitleFormat::CanSaveText(AssDialogue const& line) const {
 	return true;
 }
 
-std::string SRTSubtitleFormat::ConvertTags(AssDialogue const& diag, AssStyle const *style) const {
-	struct TagState { char tag; bool enabled; };
-	TagState states[] = {
-		{.tag = 'b', .enabled = style && style->bold},
-		{.tag = 'i', .enabled = style && style->italic},
-		{.tag = 's', .enabled = style && style->strikeout},
-		{.tag = 'u', .enabled = style && style->underline}
-	};
-
+std::string SRTSubtitleFormat::ConvertTags(AssDialogue const& diag, AssFile const& file) const {
 	std::string text;
 	std::string active;
 	auto apply = [&](std::string const& wanted) {
@@ -490,23 +483,23 @@ std::string SRTSubtitleFormat::ConvertTags(AssDialogue const& diag, AssStyle con
 			active += wanted[i];
 		}
 	};
-	for (auto const& block : diag.ParseTags()) {
-		if (block->GetType() == AssBlockType::OVERRIDE) {
-			for (auto const& tag : static_cast<AssDialogueBlockOverride&>(*block).Tags) {
-				if (!tag.IsValid() || tag.Name.size() != 2) continue;
-				for (auto& state : states)
-					if (state.tag == tag.Name[1])
-						state.enabled = tag.Params[0].Get(false);
-			}
+	aegisub::ass::VisitStyledText(file, diag, [&](auto const& plain, auto const& emphasis) {
+		std::string wanted;
+		if (emphasis.bold) {
+			wanted += 'b';
 		}
-		else if (block->GetType() == AssBlockType::PLAIN) {
-			std::string wanted;
-			for (auto state : states)
-				if (state.enabled) wanted += state.tag;
-			apply(wanted);
-			text += block->GetText();
+		if (emphasis.italic) {
+			wanted += 'i';
 		}
-	}
+		if (emphasis.strike) {
+			wanted += 's';
+		}
+		if (emphasis.underline) {
+			wanted += 'u';
+		}
+		apply(wanted);
+		text += plain;
+	});
 	apply({});
 	return text;
 }

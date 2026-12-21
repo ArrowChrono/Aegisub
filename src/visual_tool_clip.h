@@ -42,7 +42,7 @@ class VisualToolClip final : public VisualTool<ClipCorner> {
 	void DoRefresh() override;
 	void SetFeaturePositions();
 
-	bool InitializeDrag(ClipCorner *feature) override { return true; }
+	bool InitializeDrag(ClipCorner *feature) override { return CanEditSelectedClips(false); }
 	void UpdateDrag(ClipCorner *feature) override;
 
 	void DrawOverlay(VideoOverlayDrawContext &context) override;

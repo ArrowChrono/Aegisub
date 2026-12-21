@@ -199,6 +199,21 @@ TEST(subtitle_matcher, first_hit_agrees_with_search_order_and_original_ranges) {
 	}
 }
 
+TEST(subtitle_matcher, cursor_inside_hidden_blocks_starts_before_the_next_visible_character) {
+	auto line = make_line(R"(x{\i1}{note}ab{\b1}c)");
+	for (bool regex : {false, true}) {
+		auto settings = base_settings(regex ? "(?<=x)abc" : "abc");
+		settings.use_regex = regex;
+		settings.skip_tags = true;
+		auto match = MakeSubtitleMatcher(settings);
+		for (size_t cursor = 1; cursor <= 12; ++cursor) {
+			SCOPED_TRACE(cursor);
+			expect_range(match(&line, cursor), 12, 20, 4);
+		}
+		EXPECT_FALSE(match(&line, 13));
+	}
+}
+
 TEST(subtitle_matcher, exact_selection_compares_the_entire_searchable_suffix) {
 	for (bool sensitive : {false, true}) {
 		auto s = base_settings(sensitive ? "ABC" : "abc");

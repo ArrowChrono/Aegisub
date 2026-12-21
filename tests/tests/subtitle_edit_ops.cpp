@@ -60,6 +60,15 @@ TEST(subtitle_edit_ops, character_position_ignores_complete_blocks_at_interior_c
 	EXPECT_EQ(1u, CharacterPos("A{x{y}B", 5));
 }
 
+TEST(subtitle_edit_ops, orphan_close_keeps_caret_and_plain_byte_positions_aligned) {
+	using namespace aegisub::subtitle_edit_ops;
+	std::string const text = "A}B{note}C";
+	EXPECT_EQ(3U, CharacterPos(text, 9));
+	EXPECT_EQ(4U, CharacterPos(text, 10));
+	EXPECT_EQ(3, NormalizePos(text, 9));
+	EXPECT_EQ(9, DenormalizePos(text, 3));
+}
+
 TEST(subtitle_edit_ops, character_position_preserves_graphemes_literals_and_clamping) {
 	using aegisub::subtitle_edit_ops::CharacterPos;
 	EXPECT_EQ(1u, CharacterPos("e\xcc\x81{\\b1}Z", 6));
@@ -232,6 +241,26 @@ std::string EscapeAtCaret(std::string marked) {
 
 }
 
+TEST(subtitle_edit_ops, karaoke_split_prepares_all_rows_before_publication) {
+	using aegisub::subtitle_edit_ops::PrepareKaraokeSplits;
+	edit_fixture fixture;
+	auto *first = fixture.AddLine(1000, 1500, R"({\k20}A{\k30}B)");
+	auto *second = fixture.AddLine(2000, 3000, R"({\k20}C{\k214748365}D)");
+	EXPECT_THROW((void)PrepareKaraokeSplits({first, second}), std::overflow_error);
+	EXPECT_EQ(R"({\k20}A{\k30}B)", first->Text.get());
+	EXPECT_EQ(R"({\k20}C{\k214748365}D)", second->Text.get());
+	second->Text = "unsplit";
+	auto rows = PrepareKaraokeSplits({first, second});
+	ASSERT_EQ(1U, rows.size());
+	EXPECT_EQ(first, rows.front().original);
+	auto const& parts = rows.front().parts;
+	ASSERT_EQ(2U, parts.size());
+	EXPECT_EQ("A", parts[0]->Text.get());
+	EXPECT_EQ(1200, static_cast<int>(parts[0]->End));
+	EXPECT_EQ(1200, static_cast<int>(parts[1]->Start));
+	EXPECT_EQ("B", parts[1]->Text.get());
+}
+
 TEST(subtitle_edit_ops, join_selection_into_first_adds_karaoke_tags_and_extends_end) {
 	edit_fixture fixture;
 	auto *first = fixture.AddLine(100, 1100, "Hello");
@@ -310,6 +339,130 @@ TEST(subtitle_edit_ops, estimate_split_time_uses_text_length_ratio) {
 	ASSERT_TRUE(split.has_value());
 	EXPECT_EQ(1600, *split);
 	EXPECT_FALSE(aegisub::subtitle_edit_ops::EstimateSplitTime(1000, 2000, "", "").has_value());
+}
+
+TEST(subtitle_edit_ops, clear_text_preserves_original_override_and_drawing_bytes) {
+	AssDialogue line;
+	line.Text = R"({\fn Test \move(1, 2,3,4)}AB{comment}{\p1}m0 0l2 2{\p0}C)";
+	EXPECT_EQ(R"({\fn Test \move(1, 2,3,4)}{comment}{\p1}m0 0l2 2{\p0})",
+		aegisub::subtitle_edit_ops::BuildTagOnlyText(line));
+}
+
+TEST(subtitle_edit_ops, capture_skips_drawing_bytes_but_keeps_the_active_caret) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue active;
+	active.Text = R"({\p1}m 0 0 l 20 0 20 20{\p0}AB)";
+	AssDialogue other;
+	other.Text = "XY";
+	auto const position = CaptureOverridePosition(active.Text, 29);
+	EXPECT_EQ(29, position.ForLine(active, true).raw);
+	EXPECT_EQ(1U, position.characters);
+	EXPECT_EQ(1, position.ForLine(other, false).raw);
+}
+
+TEST(subtitle_edit_ops, review_selection_end_ignores_unrelated_serialization) {
+	using namespace aegisub::subtitle_edit_ops;
+	for (auto const *tail : {R"({\b  1}D)", R"({\b        1}D)"}) {
+		SCOPED_TRACE(tail);
+		AssDialogue line;
+		line.Text = std::string(R"({\i0}ABC)") + tail;
+		EXPECT_EQ(0, ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", 5, 6, 0, 1));
+		EXPECT_EQ(std::string(R"({\i1}A{\i0}BC)") + tail, line.Text.get());
+	}
+}
+
+TEST(subtitle_edit_ops, review_keep_shadowed_switch_and_primary_color_bytes) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\i1\i0}ABC)";
+	EXPECT_EQ(0, ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", 0, 0, 0, 0));
+	EXPECT_EQ(R"({\i1\i1}ABC)", line.Text.get());
+	line.Text = R"({\b  1}A{\1c&H112233&\i  1\c&H445566&\u1}B)";
+	ParsedLine parsed(&line);
+	int block = -1;
+	EXPECT_EQ(0, parsed.set_tag("\\c", "&HABCDEF&", 1, 9, &block));
+	EXPECT_EQ(R"({\b  1}A{\1c&H112233&\i  1\c&HABCDEF&\u1}B)", line.Text.get());
+	EXPECT_EQ(static_cast<int>(line.Text.get().find("\\u1")), GetTagEndInWrittenBlock(parsed.blocks, block, "\\c", "\\1c"));
+}
+
+TEST(subtitle_edit_ops, padded_override_is_read_but_kept_verbatim_when_toggling) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\i0\ i(1(0))}ABC)";
+	ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", 0, 0, 0, 0);
+	EXPECT_EQ(R"({\i0\ i(1(0))\i0}ABC)", line.Text.get());
+}
+
+TEST(subtitle_edit_ops, padded_override_global_alpha_shadows_the_earlier_channel) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\1a&H10&\ alpha&H80&}ABC)";
+	ParsedLine parsed(&line);
+	AssStyle style;
+	auto lookup = parsed.find_tag_with_reset(0, "\\1a", style, {}, "\\alpha");
+	ASSERT_NE(nullptr, lookup.tag);
+	EXPECT_EQ(128, lookup.tag->Params[0].Get<int>());
+	EXPECT_EQ(8, parsed.set_tag("\\1a", "&H40&", 0, 0));
+	EXPECT_EQ(R"({\1a&H10&\ alpha&H80&\1a&H40&}ABC)", line.Text.get());
+}
+
+TEST(subtitle_edit_ops, active_override_toggle_follows_the_final_reset) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\i1\r}ABC)";
+	auto const shift = ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", 0, 0, 0, 0);
+	EXPECT_EQ(R"({\i1\r\i1}ABC)", line.Text.get());
+	EXPECT_EQ(3, shift);
+}
+
+TEST(subtitle_edit_ops, active_override_switch_reads_the_rendered_slot) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	for (auto const *text : {R"({\i0(1)}ABC)", R"({\i(1(0))}ABC)"}) {
+		SCOPED_TRACE(text);
+		line.Text = text;
+		ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", 0, 0, 0, 0);
+		EXPECT_EQ(R"({\i0}ABC)", line.Text.get());
+	}
+}
+
+TEST(subtitle_edit_ops, active_override_color_keeps_the_shadowed_alias_and_targets_the_written_value) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\1c&H0000FF&\rAlt\c&H00FF00&}ABC)";
+	ParsedLine parsed(&line);
+	int block = -1;
+	EXPECT_EQ(0, parsed.set_tag("\\c", "&HFF0000&", 0, 0, &block));
+	EXPECT_EQ(R"({\1c&H0000FF&\rAlt\c&HFF0000&}ABC)", line.Text.get());
+	EXPECT_EQ(static_cast<int>(line.Text.get().find('}')), GetTagEndInWrittenBlock(parsed.blocks, block, "\\c", "\\1c"));
+}
+
+TEST(subtitle_edit_ops, active_override_alpha_follows_the_last_global_assignment) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\1a&H10&\alpha&H80&}ABC)";
+	ParsedLine parsed(&line);
+	EXPECT_EQ(8, parsed.set_tag("\\1a", "&H40&", 0, 0));
+	EXPECT_EQ(R"({\1a&H10&\alpha&H80&\1a&H40&}ABC)", line.Text.get());
+}
+
+TEST(subtitle_edit_ops, cross_line_style_toggle_targets_text_after_a_drawing) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = R"({\p1}m 0 0 l 20 0 20 20{\p0}AB)";
+	auto const position = CaptureOverridePosition("XY", 1).ForLine(line, false);
+	EXPECT_EQ(29, position.raw);
+	EXPECT_EQ(NormalizePos(line.Text, 29), position.plain);
+	ToggleStyleTag(line, AssStyle{}, {}, &AssStyle::italic, "\\i", position.raw, position.raw, position.plain, position.plain);
+	EXPECT_EQ(R"({\p1}m 0 0 l 20 0 20 20{\p0}A{\i1}B)", line.Text.get());
+}
+
+TEST(subtitle_edit_ops, escape_highlighting_does_not_split_a_caret_grapheme) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = "A\\h\xcc\x81" "B";
+	EXPECT_EQ(3U, CharacterPos(line.Text, 5));
+	EXPECT_EQ(5, RemapPosForLine(&line, 3).raw);
 }
 
 TEST(subtitle_edit_ops, build_tag_only_text_keeps_non_plain_blocks) {

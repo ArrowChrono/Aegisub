@@ -42,6 +42,7 @@
 #include "automation/automation_host.h"
 #include "automation/automation_lua_runtime.h"
 #include "automation/automation_mutation_journal.h"
+#include "automation/lua_ass.h"
 #include "automation/lua_workspace_run.h"
 
 #include <libaegisub/exception.h>
@@ -54,6 +55,7 @@
 #include <algorithm>
 #include <cassert>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 
 namespace {
@@ -189,13 +191,13 @@ namespace Automation4 {
 		return ass_file;
 	}
 
-	void LuaAssFile::CheckAllowModify()
+	void LuaAssFile::CheckAllowModify(lua_State *L)
 	{
 		if (!can_modify)
 			error(L, "Attempt to modify subtitles in read-only feature context.");
 	}
 
-	void LuaAssFile::CheckBounds(int idx)
+	void LuaAssFile::CheckBounds(lua_State *L, int idx)
 	{
 		if (idx <= 0 || idx > (int)lines.size())
 			error(L, "Requested out-of-range line from subtitle file: %d", idx);
@@ -391,7 +393,7 @@ namespace Automation4 {
 			{
 				// read an indexed AssEntry
 				int idx = lua_tointeger(L, 2);
-				CheckBounds(idx);
+				CheckBounds(L, idx);
 				AssEntryToLua(L, idx - 1);
 				return 1;
 			}
@@ -408,16 +410,39 @@ namespace Automation4 {
 				}
 
 				lua_pushvalue(L, 1);
-				if (strcmp(idx, "delete") == 0)
+				if (strcmp(idx, "delete") == 0) {
 					lua_pushcclosure(L, closure_wrapper_v<&LuaAssFile::ObjectDelete, false>, 1);
-				else if (strcmp(idx, "deleterange") == 0)
+				}
+				else if (strcmp(idx, "deleterange") == 0) {
 					lua_pushcclosure(L, closure_wrapper_v<&LuaAssFile::ObjectDeleteRange, false>, 1);
-				else if (strcmp(idx, "insert") == 0)
+				}
+				else if (strcmp(idx, "insert") == 0) {
 					lua_pushcclosure(L, closure_wrapper_v<&LuaAssFile::ObjectInsert, false>, 1);
-				else if (strcmp(idx, "append") == 0)
+				}
+				else if (strcmp(idx, "append") == 0) {
 					lua_pushcclosure(L, closure_wrapper_v<&LuaAssFile::ObjectAppend, false>, 1);
-				else if (strcmp(idx, "script_resolution") == 0)
+				}
+				else if (strcmp(idx, "ass_query") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssQuery>>, 1);
+				}
+				else if (strcmp(idx, "ass_query_batch") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssQueryBatch>>, 1);
+				}
+				else if (strcmp(idx, "ass_impact") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssImpact>>, 1);
+				}
+				else if (strcmp(idx, "ass_references") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssReferences>>, 1);
+				}
+				else if (strcmp(idx, "ass_check") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssCheck>>, 1);
+				}
+				else if (strcmp(idx, "ass_preview") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssPreview>>, 1);
+				}
+				else if (strcmp(idx, "script_resolution") == 0) {
 					lua_pushcclosure(L, closure_wrapper<&LuaAssFile::LuaGetScriptResolution>, 1);
+				}
 				else {
 					// idiot
 					lua_pop(L, 1);
@@ -471,7 +496,7 @@ namespace Automation4 {
 		// instead of implementing everything twice, just call the other modification-functions from here
 		// after modifying the stack to match their expectations
 
-		CheckAllowModify();
+		CheckAllowModify(L);
 
 		int n = check_int(L, 2);
 		if (n < 0) {
@@ -491,7 +516,7 @@ namespace Automation4 {
 			// replace line at index n or delete
 			if (!lua_isnil(L, 3)) {
 				// insert
-				CheckBounds(n);
+				CheckBounds(L, n);
 				auto capture_current_line = [&](size_t idx) {
 					auto const* current = lines[idx] ? lines[idx] : static_cast<AssEntry const*>(&ass->Info[idx]);
 					return CaptureMutationLineSnapshot(*current);
@@ -529,7 +554,7 @@ namespace Automation4 {
 
 	void LuaAssFile::ObjectDelete(lua_State *L)
 	{
-		CheckAllowModify();
+		CheckAllowModify(L);
 
 		// get number of items to delete
 		int itemcount = lua_gettop(L);
@@ -581,7 +606,7 @@ namespace Automation4 {
 
 	void LuaAssFile::ObjectDeleteRange(lua_State *L)
 	{
-		CheckAllowModify();
+		CheckAllowModify(L);
 
 		size_t a = std::max<size_t>(check_uint(L, 1), 1) - 1;
 		size_t b = std::min<size_t>(check_uint(L, 2), lines.size());
@@ -604,7 +629,7 @@ namespace Automation4 {
 
 	void LuaAssFile::ObjectAppend(lua_State *L)
 	{
-		CheckAllowModify();
+		CheckAllowModify(L);
 
 		int n = lua_gettop(L);
 		std::vector<int> appended_indices;
@@ -649,7 +674,7 @@ namespace Automation4 {
 
 	void LuaAssFile::ObjectInsert(lua_State *L)
 	{
-		CheckAllowModify();
+		CheckAllowModify(L);
 
 		size_t before = check_uint(L, 1);
 
@@ -994,12 +1019,73 @@ namespace Automation4 {
 		lua_pop(L, 1); // pop "aegisub" table
 	}
 
+	void LuaAssFile::CaptureLanguageRow(lua_State *L, AssFile& file, int index) {
+		CheckBounds(L, index);
+		auto entry = lines[index - 1];
+		auto row = entry ? check_cast_constptr<AssDialogue>(entry) : nullptr;
+		if (!row) throw std::invalid_argument("expected_dialogue");
+		CaptureLanguageDefinitions(file);
+		file.Events.push_back(*new AssDialogue(static_cast<AssDialogueBase const&>(*row)));
+	}
+
+	void LuaAssFile::CaptureLanguageDefinitions(AssFile& file) const {
+		// Use the script's pending definitions, including replaced styles and headers.
+		if (!script_info_copied) file.Info = ass->Info;
+		for (auto line : lines) {
+			if (!line) continue;
+			if (auto info = check_cast_constptr<AssInfo>(line))
+				file.Info.push_back(*info);
+			else if (auto style = check_cast_constptr<AssStyle>(line))
+				file.Styles.push_back(*new AssStyle(*style));
+		}
+	}
+
+	int LuaAssFile::LuaAssQueryBatch(lua_State *L) {
+		AssFile file;
+		CaptureLanguageDefinitions(file);
+		return AssQueryBatch(L, file, lines);
+	}
+
+	int LuaAssFile::LuaAssQuery(lua_State *L) {
+		AssFile file;
+		CaptureLanguageRow(L, file, LanguageInteger(L, 1));
+		return AssQuery(L, file);
+	}
+
+	int LuaAssFile::LuaAssImpact(lua_State *L) {
+		AssFile file;
+		CaptureLanguageRow(L, file, LanguageInteger(L, 1));
+		return AssImpact(L, file);
+	}
+
+	int LuaAssFile::LuaAssReferences(lua_State *L) {
+		AssFile file;
+		CaptureLanguageDefinitions(file);
+		return AssReferences(L, file, lines);
+	}
+
+	int LuaAssFile::LuaAssCheck(lua_State *L) {
+		if (!can_modify) {
+			return AssCheck(L, nullptr);
+		}
+		AssFile file;
+		CaptureLanguageRow(L, file, LanguageInteger(L, 1));
+		return AssCheck(L, &file);
+	}
+
+	int LuaAssFile::LuaAssPreview(lua_State *L) {
+		CheckAllowModify(L);
+		AssFile file;
+		CaptureLanguageRow(L, file, LanguageInteger(L, 1));
+		return AssPreview(L, file);
+	}
+
 	int LuaAssFile::LuaWorkspaceSourceIdentity(lua_State *L) {
 		auto request = LuaGetWorkspaceRunRequest(L);
 		if (!request)
 			return 0;
 		int index = luaL_checkinteger(L, 1);
-		CheckBounds(index);
+		CheckBounds(L, index);
 		auto *entry = lines[index - 1];
 		auto *line = entry ? check_cast_constptr<AssDialogue>(entry) : nullptr;
 		if (!line)

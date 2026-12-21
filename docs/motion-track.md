@@ -78,8 +78,10 @@ in video pixels at every visible tracked frame, using the serialized ASS values
 and event clock. It does not independently give each channel the full budget.
 
 Text simplification requires a font measurement provider; drawings can use their
-intrinsic bounds. Mixed font/size runs, unavailable measurements, and layouts
-which could wrap during the tracked zoom retain the initial strict pose fit.
+intrinsic bounds. Mixed font/size runs, unavailable measurements, recovered text controls or
+charsets, disputed brace blocks and layouts which could wrap during the
+tracked zoom retain the initial strict pose fit. A homogeneous named reset
+can still be measured when no other layout restriction applies.
 That fallback keeps its separate position and pose tolerances; it is not a new
 combined-pixel guarantee. If a single transform cannot meet the geometry budget,
 multiple `\t` ramps stay in the same event rather than splitting the subtitle
@@ -91,7 +93,12 @@ after Apply. Switching an output option lets you preview or apply again without
 retracking. Each Apply builds from the subtitle lines captured at Analyze and
 replaces the previous output, so motion and event splitting do not accumulate.
 Manual changes to the tracked subtitle lines, their styles, script settings or
-timecodes require Analyze again; undoing an Apply also requires a fresh analysis.
+timecodes require Analyze again. This includes styles referenced by a reset in
+only one standard renderer, and nested resets read by the geometry preview.
+For example, changing Alt invalidates a preview of `\rMissing((Alt))`
+even though both standard renderers use the name `(Alt`. The snapshot
+retains both dependencies. Neither spelling grants permission to rewrite the reset.
+Undoing an Apply also requires a fresh analysis.
 An explicit Analyze after Apply starts from the currently selected subtitle lines.
 
 ## Debug data
@@ -129,6 +136,8 @@ rejects the complete apply plan.
 Vertical font faces retain the renderer's semantic base rotation while the
 remaining transform tags follow the tracked plane.
 
+The [geometry source reader](../src/ass/geometry_source.h) identifies pose channels, origins and clips, including malformed or escaped attachments. Routing only needs the channels. Rewriting also requests the original argument ranges, drawing scale, coordinates, animation scope and any parse failure. Motion Track decides which solver to use and whether it can preserve those attachments.
+
 Static `\org`, rectangular `\clip`/`\iclip`, and vector clips follow the motion.
 Rotated, sheared or perspective rectangles become vector paths. Drawing scales
 are respected. Affine transformations preserve cubic curves; perspective curves
@@ -150,6 +159,9 @@ those options for subtitles without additional absolute or perspective geometry.
 Standard source `\fad`/`\fade` and color/opacity `\t` animations keep their original
 event timeline when output is split into new events. Implicit transform durations
 are made explicit before the split; supported acceleration values are preserved.
+The ASS core resolves paired -1 fade endpoints against the source duration.
+It exchanges reversed move times and keeps transform times in source order.
+Tracking checks which animations it can preserve before shifting those windows.
 Nested or unsupported animations and karaoke must be made static before applying
 tracking. Unsupported forms reject the complete plan with a diagnostic.
 

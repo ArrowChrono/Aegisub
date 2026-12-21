@@ -15,229 +15,108 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "parser.h"
-
 #include "libaegisub/color.h"
-#include "libaegisub/ass/dialogue_parser.h"
-
-#include <boost/spirit/include/qi.hpp>
-#include <boost/phoenix/core.hpp>
-#include <boost/phoenix/operator.hpp>
-#include <boost/phoenix/fusion.hpp>
-#include <boost/fusion/include/adapt_struct.hpp>
-#include <boost/spirit/include/lex_lexertl.hpp>
-
-// We have to use the copy of pheonix within spirit if it exists, as the
-// standalone copy has different header guards
-#ifdef HAVE_BOOST_SPIRIT_HOME_PHOENIX_VERSION_HPP
-#include <boost/spirit/include/phoenix_statement.hpp>
-#else
-#include <boost/phoenix/statement.hpp>
-#endif
-
-BOOST_FUSION_ADAPT_STRUCT(
-	agi::Color,
-	(unsigned char, r)
-	(unsigned char, g)
-	(unsigned char, b)
-	(unsigned char, a)
-)
+#include <boost/spirit/include/qi_numeric.hpp>
+#include <boost/spirit/include/qi_parse.hpp>
+#include <charconv>
+#include <cstddef>
+#include <string_view>
 
 namespace {
-using namespace boost::spirit;
-
-/// Convert a abgr value in an int or unsigned int to an agi::Color
-struct unpack_colors : public boost::static_visitor<agi::Color> {
-	template<typename T> struct result { typedef agi::Color type; };
-
-	template<class T> agi::Color operator()(T arg) const {
-		return boost::apply_visitor(*this, arg);
+using View = std::string_view;
+bool Consume(View& input, char c) {
+	if (!input.starts_with(c)) return false;
+	input.remove_prefix(1);
+	return true;
+}
+void Blanks(View& input) {
+	while (!input.empty() && (input.front() == ' ' || input.front() == '\t')) input.remove_prefix(1);
+}
+bool Integer(View& input, int& value) {
+	auto text = input;
+	if (Consume(text, '+') && text.starts_with('-')) return false;
+	auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+	if (result.ec != std::errc{}) return false;
+	input.remove_prefix(result.ptr - input.data());
+	return true;
+}
+bool Hex(View& input, size_t digits, unsigned& value) {
+	if (input.size() < digits) return false;
+	auto end = input.data() + digits;
+	auto result = std::from_chars(input.data(), end, value, 16);
+	if (result.ec != std::errc{} || result.ptr != end) return false;
+	input.remove_prefix(digits);
+	return true;
+}
+bool Component(View& input, unsigned char& channel) {
+	Blanks(input);
+	unsigned value = 0;
+	size_t i = 0;
+	while (i < input.size() && i < 3 && input[i] >= '0' && input[i] <= '9') {
+		value = value * 10 + (input[i] - '0');
+		if (value > 255) return false;
+		channel = static_cast<unsigned char>(value);
+		++i;
 	}
-
-	agi::Color operator()(int abgr) const { return (*this)((unsigned)abgr); }
-	agi::Color operator()(unsigned int abgr) const {
-		return agi::Color(abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF, (abgr >> 24) & 0xFF);
-	}
-};
-
-template<typename Iterator>
-struct color_grammar : qi::grammar<Iterator, agi::Color()> {
-	qi::rule<Iterator, agi::Color()> color;
-
-	qi::rule<Iterator, agi::Color()> css_color;
-	qi::rule<Iterator, agi::Color()> ass_color;
-
-	qi::rule<Iterator, unsigned char()> rgb_component;
-	qi::rule<Iterator, unsigned char()> rgb_percent;
-	qi::rule<Iterator, unsigned char()> hex_byte;
-	qi::rule<Iterator, unsigned char()> hex_char;
-
-	qi::rule<Iterator> comma;
-	qi::rule<Iterator> blank;
-
-#define HEX_PARSER(type, len) qi::uint_parser<unsigned type, 16, len, len>()
-
-	color_grammar() : color_grammar::base_type(color) {
-		color = css_color | ass_color;
-
-		boost::phoenix::function<unpack_colors> unpack;
-
-		// Order is important here; int_ (for SSA) needs to come before the ASS
-		// option as decimal numbers of the appropriate length are also valid
-		// hex numbers
-		// ASS with alpha needs to come before ASS without alpha for the same
-		// reason
-		ass_color = (
-			int_
-			| -lit('&') >> -(lit('H') | lit('h')) >> (HEX_PARSER(int, 8) | HEX_PARSER(int, 6)) >> -lit('&')
-		)[_val = unpack(_1)] >> blank >> qi::eoi;
-
-		css_color
-			= "rgb(" >> blank >> rgb_component >> comma >> rgb_component >> comma >> rgb_component >> blank >> ')'
-			| '#' >> hex_byte >> hex_byte >> hex_byte >> hex_byte
-			| '#' >> hex_byte >> hex_byte >> hex_byte
-			| '#' >> hex_char >> hex_char >> hex_char
-			;
-
-		hex_char = HEX_PARSER(int, 1)[_val = _1 * 16 + _1];
-		hex_byte = HEX_PARSER(int, 2);
-		rgb_component = qi::uint_parser<unsigned char, 10, 1, 3>();
-
-		comma = *qi::blank >> "," >> *qi::blank;
-		blank = *qi::blank;
-	}
-};
-
-template <typename Lexer>
-struct dialogue_tokens final : lex::lexer<Lexer> {
-	int paren_depth;
-
-	template<typename KT>
-	void init(KT &&kara_templater) {
-		using lex::_state;
-		using lex::char_;
-		using lex::string;
-		using namespace boost::phoenix;
-		using namespace agi::ass::DialogueTokenType;
-
-		this->self
-			= string("\\\\[nNh]", LINE_BREAK)
-			| char_('{', OVR_BEGIN)[ref(paren_depth) = 0, _state = "OVR"]
-			| kara_templater
-			| string(".", TEXT)
-			;
-
-		this->self("OVR")
-			= char_('{', ERROR)
-			| char_('}', OVR_END)[_state = "INITIAL"]
-			| char_('\\', TAG_START)[_state = "TAGSTART"]
-			| string("\\s+", WHITESPACE)
-			| kara_templater
-			| string(".", COMMENT)
-			;
-
-		this->self("ARG")
-			= char_('{', ERROR)
-			| char_('}', OVR_END)[_state = "INITIAL"]
-			| char_('(', OPEN_PAREN)[++ref(paren_depth)]
-			| char_(')', CLOSE_PAREN)[--ref(paren_depth), if_(ref(paren_depth) == 0)[_state = "OVR"]]
-			| char_('\\', TAG_START)[_state = "TAGSTART"]
-			| char_(',', ARG_SEP)
-			| string("\\s+", WHITESPACE)
-			| string(".", ARG)
-			| kara_templater
-			;
-
-		this->self("TAGSTART")
-			= string("\\s+", WHITESPACE)
-			| string("r|fn", TAG_NAME)[_state = "ARG"]
-			| char_('\\', TAG_START)
-			| char_('}', OVR_END)[_state = "INITIAL"]
-			| string("[a-z0-9]", TAG_NAME)[_state = "TAGNAME"]
-			| string(".", COMMENT)[_state = "OVR"]
-			| kara_templater
-			;
-
-		this->self("TAGNAME")
-			= string("[a-z]+", TAG_NAME)[_state = "ARG"]
-			| char_('(', OPEN_PAREN)[++ref(paren_depth), _state = "ARG"]
-			| char_(')', CLOSE_PAREN)[--ref(paren_depth), if_(ref(paren_depth) == 0)[_state = "OVR"]]
-			| char_('}', OVR_END)[_state = "INITIAL"]
-			| char_('\\', TAG_START)[_state = "TAGSTART"]
-			| string(".", ARG)[_state = "ARG"]
-			| kara_templater
-			;
-	}
-
-	dialogue_tokens(bool karaoke_templater) : paren_depth(0) {
-		using lex::string;
-		using namespace agi::ass::DialogueTokenType;
-
-		if (karaoke_templater)
-			init(string("![^!]*!", KARAOKE_TEMPLATE) | string("\\$[A-Za-z_]+", KARAOKE_VARIABLE));
-		else
-			init(lex::char_('\1'));
-	}
-};
-
-template<typename Parser, typename T>
-bool do_try_parse(std::string const& str, Parser parser, T *out) {
-	using namespace boost::spirit::qi;
-	T res;
-	char const* cstr = str.c_str();
-
-	bool parsed = parse(cstr, cstr + str.size(), parser, res);
-	if (parsed && cstr == &str[str.size()]) {
-		*out = res;
-		return true;
-	}
-
-	return false;
+	input.remove_prefix(i);
+	Blanks(input);
+	return i > 0;
+}
 }
 
-}
-
-namespace agi {
-namespace parser {
-	bool parse(Color &dst, std::string const& str) {
-		std::string::const_iterator begin = str.begin();
-		bool parsed = parse(begin, str.end(), color_grammar<std::string::const_iterator>(), dst);
-		return parsed && begin == str.end();
+bool agi::parser::parse(Color& dst, std::string const& str) {
+	View text = str;
+	if (text.starts_with("rgb(")) {
+		text.remove_prefix(4);
+		return Component(text, dst.r) && Consume(text, ',') && Component(text, dst.g) && Consume(text, ',') && Component(text, dst.b) && text == ")";
 	}
-}
-
-namespace ass {
-	std::vector<DialogueToken> TokenizeDialogueBody(std::string const& str, bool karaoke_templater) {
-		static const dialogue_tokens<lex::lexertl::actor_lexer<>> kt(true);
-		static const dialogue_tokens<lex::lexertl::actor_lexer<>> not_kt(false);
-		auto const& tokenizer = karaoke_templater ? kt : not_kt;
-
-		char const *first = str.c_str();
-		char const *last = first + str.size();
-		std::vector<DialogueToken> data;
-		auto it = tokenizer.begin(first, last), end = tokenizer.end();
-
-		for (; it != end && token_is_valid(*it); ++it) {
-			int id = it->id();
-			ptrdiff_t len = it->value().end() - it->value().begin();
-			assert(len > 0);
-			if (data.empty() || data.back().type != id)
-				data.push_back(DialogueToken{id, static_cast<size_t>(len)});
-			else
-				data.back().length += len;
+	if (Consume(text, '#')) {
+		for (size_t width : {2u, 1u}) {
+			auto next = text;
+			auto channel = [&](unsigned char& byte) {
+				unsigned n = 0;
+				if (!Hex(next, width, n)) return false;
+				byte = static_cast<unsigned char>(width == 2 ? n : n * 17);
+				return true;
+			};
+			if (!channel(dst.r) || !channel(dst.g) || !channel(dst.b)) continue;
+			if (width == 2) channel(dst.a);
+			return next.empty();
 		}
-
-		return data;
+		return false;
 	}
+	// A decimal prefix wins before end-of-input validation. Even a failed
+	// trailing check exposes the channels already read by the legacy API.
+	int decimal = 0;
+	unsigned color = 0;
+	if (Integer(text, decimal))
+		color = static_cast<unsigned>(decimal);
+	else {
+		Consume(text, '&');
+		if (!Consume(text, 'H')) Consume(text, 'h');
+		if (!Hex(text, 8, color) && !Hex(text, 6, color)) return false;
+		Consume(text, '&');
+	}
+	dst = Color(color & 255, (color >> 8) & 255, (color >> 16) & 255, color >> 24);
+	Blanks(text);
+	return text.empty();
 }
 
-namespace util {
-	// from util.h
-	bool try_parse(std::string const& str, double *out) {
-		return do_try_parse(str, boost::spirit::qi::double_, out);
-	}
-
-	bool try_parse(std::string const& str, int *out) {
-		return do_try_parse(str, boost::spirit::qi::int_, out);
-	}
+namespace agi::util {
+bool try_parse(std::string const& str, double *out) {
+	// from_chars differs in underflow handling and binary64 rounding.
+	auto begin = str.data();
+	auto end = begin + str.size();
+	double value = 0;
+	if (!boost::spirit::qi::parse(begin, end, boost::spirit::qi::double_, value) || begin != end) return false;
+	*out = value;
+	return true;
+}
+bool try_parse(std::string const& str, int *out) {
+	View text = str;
+	int value = 0;
+	if (!Integer(text, value) || !text.empty()) return false;
+	*out = value;
+	return true;
 }
 }

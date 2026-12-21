@@ -55,6 +55,21 @@ enum {
 	SUBS_FILE_ALREADY_LOADED = -2
 };
 
+// Immutable provenance for independently sampling a delivered libass overlay.
+// In particular, a compatibility renderer can overwrite source_frame_storage.
+struct VideoSubtitleSampleSource {
+	VideoSubtitleInput input;
+	std::uint64_t provider, content;
+	int frame, time_ms, filter_ms;
+	std::shared_ptr<const VideoFrame> background;
+	SourceFrameColorMetadata color;
+	double pixel_aspect_ratio;
+	std::shared_ptr<const agi::vfr::Framerate> fps;
+	std::shared_ptr<const TransientFontSet> fonts;
+	std::shared_ptr<const std::vector<char>> serialized;
+	SubtitlesProvider::IsolatedFactory create;
+};
+
 namespace {
 constexpr char const *kSourceModeLogTag = "video/source/mode";
 constexpr char const *kSubtitleProviderUseLogTag = "subtitle/provider/use";
@@ -756,7 +771,7 @@ AsyncVideoProvider::RenderResult AsyncVideoProvider::ProcRenderPacket(int frame_
 
 	try {
 		if (single_frame != frame_number && single_frame != SUBS_FILE_ALREADY_LOADED) {
-			auto const& fps = subtitles_timecodes;
+			auto const& fps = *subtitles_timecodes;
 			// Generally edits and seeks come in groups; if the last thing done
 			// was seek it is more likely that the user will seek again and
 			// vice versa. As such, if this is the first frame requested after
@@ -765,12 +780,14 @@ AsyncVideoProvider::RenderResult AsyncVideoProvider::ProcRenderPacket(int frame_
 			// again), and if it's a different frame, export the entire file.
 			if (single_frame != NEW_SUBS_FILE) {
 				subs_provider->LoadSubtitles(subs.get(), -1, &fps);
+				subtitle_filter_ms = -1;
 				single_frame = SUBS_FILE_ALREADY_LOADED;
 			}
 			else {
 				aegisub::ass_fixstyle::ReplaceMissingStylesWithDefault(subs.get());
-				single_frame = frame_number;
 				subs_provider->LoadSubtitles(subs.get(), static_cast<int>(time), &fps);
+				subtitle_filter_ms = static_cast<int>(time);
+				single_frame = frame_number;
 			}
 		}
 	}
@@ -900,8 +917,9 @@ AsyncVideoProvider::AsyncVideoProvider(std::unique_ptr<VideoProvider> source_pro
 , event_sink(std::move(event_sink))
 , provider_version(next_provider_delivery_version.fetch_add(1, std::memory_order_relaxed))
 {
-	subtitles_timecodes = this->source_provider->GetFPS();
+	subtitles_timecodes = std::make_shared<const agi::vfr::Framerate>(this->source_provider->GetFPS());
 	if (this->subs_provider) {
+		submitted_subtitle_input.renderer = this->subs_provider->GetDebugName();
 		LOG_I(kSubtitleProviderUseLogTag) << "Activated subtitles provider: "
 			<< this->subs_provider->GetDebugName()
 			<< " (mode=" << SubtitleRenderModeName(this->subs_provider->GetRenderMode()) << ")";
@@ -1013,13 +1031,189 @@ void AsyncVideoProvider::GenerateSceneChangeKeyframes(scenechange::KeyframeReque
 		run(nullptr);
 }
 
+void AsyncVideoProvider::RecordSubtitleInput(VideoSubtitleInput const& input, std::uint64_t version) {
+	submitted_subtitle_input.document = input.document;
+	submitted_subtitle_input.revision = input.revision;
+	submitted_subtitle_input.version = version;
+}
+
+bool AsyncVideoProvider::IsSubtitleInputCurrent(VideoRenderPacket const& packet, AssFile const& file) const {
+	std::scoped_lock lock(pending_mutex);
+	return IsCurrent(packet.delivery_version) && subtitle_source_file == &file
+		&& packet.subtitle_input.document && packet.subtitle_input.version
+		&& packet.subtitle_input == submitted_subtitle_input
+		&& (!packet.subtitle_sample_source || packet.subtitle_sample_source->fonts == file.GetTransientFonts());
+}
+
+namespace {
+// Accept the exact packed buffer used for the overlay. A cropped or rotated
+// display needs an explicit storage-to-display transform before comparison.
+bool IsSampleBackground(VideoRenderPacket const& packet) {
+	auto const& frame = packet.source_frame_storage;
+	auto const& view = packet.source_frame;
+	auto const& geometry = view.geometry;
+	auto const& rect = geometry.visible_rect;
+	return frame && packet.source_frame_owner.get() == frame.get() && !packet.composited_frame_storage
+		&& view.output_mode == SourceFrameOutputMode::Bgra8 && view.IsValid()
+		&& std::cmp_equal(frame->width, view.width) && std::cmp_equal(frame->height, view.height)
+		&& frame->flipped == view.flipped && frame->data.data() == view.planes[0].data
+		&& frame->width <= frame->pitch / 4 && frame->height <= frame->data.size() / frame->pitch
+		&& std::cmp_equal(frame->pitch, view.planes[0].stride)
+		&& geometry.storage_width == view.width && geometry.storage_height == view.height
+		&& rect.x == 0 && rect.y == 0 && rect.width == view.width && rect.height == view.height
+		&& geometry.rotation == 0 && !geometry.display_vflip
+		&& geometry.pixel_aspect_ratio > 0 && std::isfinite(geometry.pixel_aspect_ratio);
+}
+}
+
+void AsyncVideoProvider::StampSubtitleInput(VideoRenderPacket& packet) {
+	auto previous = std::move(packet.subtitle_sample_source);
+	{
+		std::scoped_lock lock(pending_mutex);
+		if (!IsCurrent(packet.delivery_version)) return;
+		packet.subtitle_input = submitted_subtitle_input;
+	}
+	if (!subs || !subs_provider || !packet.subtitle_input.document || packet.subtitle_input.renderer != "libass"
+		|| subs_provider->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay || !IsSampleBackground(packet)
+		|| packet.frame_number < 0 || !subtitles_timecodes->IsLoaded()) return;
+	auto const fonts = subs->GetTransientFonts();
+	auto create = subs_provider->GetIsolatedLibassFactory(fonts);
+	auto const& color = packet.source_frame.color;
+	if (!create || color.matrix.empty()) return;
+	int const time_ms = subtitles_timecodes->TimeAtFrame(packet.frame_number, agi::vfr::EXACT);
+	if (packet.time != time_ms) return;
+	int filter_ms = subtitle_filter_ms;
+	auto serialized = subs_provider->SerializedInput();
+	if (single_frame == NEW_SUBS_FILE) {
+		// After a seek the loaded track can still contain old off-screen text.
+		// Compare the normal single-frame export against the loaded header and
+		// the lines that actually produced this overlay, never the pending edits.
+		if (!previous) return;
+		filter_ms = time_ms;
+		serialized = previous->filter_ms < 0
+			? subs_provider->SerializedFrameInput(last_lines, *subtitles_timecodes)
+			: previous->serialized;
+	}
+	if (!serialized || (filter_ms >= 0 && filter_ms != time_ms)) return;
+	packet.subtitle_sample_source = std::make_shared<const VideoSubtitleSampleSource>(VideoSubtitleSampleSource{
+		.input = packet.subtitle_input, .provider = packet.delivery_version.provider, .content = packet.delivery_version.content,
+		.frame = packet.frame_number, .time_ms = time_ms, .filter_ms = filter_ms,
+		.background = packet.source_frame_storage, .color = color, .pixel_aspect_ratio = packet.source_frame.geometry.pixel_aspect_ratio,
+		.fps = subtitles_timecodes, .fonts = fonts, .serialized = std::move(serialized), .create = create});
+}
+
+namespace {
+bool SampleComposite(VideoSubtitleSampleSource const& source, SubtitlesProvider& renderer, AssFile& file, std::stop_token const& stop, bool original,
+	std::shared_ptr<const VideoFrame>& frame, std::optional<FrameDiff>& observation) {
+	if (stop.stop_requested()) return false;
+	renderer.LoadSubtitles(&file, source.filter_ms, source.fps.get());
+	auto const serialized = renderer.SerializedInput();
+	if (!serialized || serialized->empty() || (*serialized == *source.serialized) != original || stop.stop_requested()) return false;
+
+	auto view = MakeSourceFrameView(*source.background, source.color);
+	view.geometry.pixel_aspect_ratio = source.pixel_aspect_ratio;
+	SubtitleOverlayStorage storage;
+	storage.Reset(view.width, view.height, view.flipped, !renderer.RenderOverlayClearsTarget());
+	auto overlay = storage.MakeView(true);
+	if (!renderer.RenderOverlay(view, overlay, source.time_ms / 1000.) || stop.stop_requested()) return false;
+	auto composite = std::make_shared<VideoFrame>(*source.background);
+	if (overlay.has_visible_content)
+		CompositePremultipliedBgraOverlayOntoVideoFrame(*composite, overlay);
+	auto diff = DiffVideoFrames(*source.background, *composite);
+	if (stop.stop_requested()) return false;
+	observation = diff;
+	frame = std::move(composite);
+	return true;
+}
+
+VideoSubtitleSample SampleSubtitles(VideoSubtitleSampleSource const& source, AssFile& file,
+	std::optional<VideoSubtitleCandidate> const& candidate, std::stop_token const& stop) {
+	VideoSubtitleSample result;
+	try {
+		if (stop.stop_requested()) return {};
+		aegisub::ass_fixstyle::ReplaceMissingStylesWithDefault(&file);
+		auto renderer = source.create(source.fonts);
+		if (!renderer || renderer->GetDebugName() != source.input.renderer
+			|| renderer->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay) return {};
+		result.input = source.input;
+		result.video_ms = source.time_ms;
+		if (!SampleComposite(source, *renderer, file, stop, true, result.original, result.original_observation)) return {};
+		result.background = source.background;
+		if (!candidate || candidate->replacement.find_first_of("\r\n\0", 0, 3) != std::string::npos) return result;
+		for (auto& line : file.Events) {
+			if (line.Id != candidate->id) continue;
+			if (line.Comment || line.Text.get() != candidate->original
+				|| !IsAssDialogueVisibleAtTimeForOutput(line.Start, line.End, source.time_ms,
+					AssTimeOutputMode::LegacyRounding, source.fps.get())) break;
+			line.Text = candidate->replacement;
+			if (!SampleComposite(source, *renderer, file, stop, false, result.candidate, result.candidate_observation)) break;
+			// Both composites were copied from the same storage. Compare the visible
+			// channels directly, even when the two background differences have equal bounds.
+			result.matching_pixels = true;
+			for (size_t y = 0; y < source.background->height && *result.matching_pixels; ++y) {
+				if (stop.stop_requested()) return {};
+				auto offset = y * source.background->pitch;
+				auto before = result.original->data.data() + offset;
+				auto after = result.candidate->data.data() + offset;
+				for (size_t x = 0; x < source.background->width; ++x, before += 4, after += 4) {
+					if (std::equal(before, before + 3, after)) continue;
+					result.matching_pixels = false;
+					break;
+				}
+			}
+			break;
+		}
+	}
+	catch (agi::UserCancelException const&) { return {}; }
+	catch (agi::Exception const& err) { LOG_E("video/subtitle/sample") << err.GetMessage(); }
+	catch (std::exception const& err) { LOG_E("video/subtitle/sample") << err.what(); }
+	if (stop.stop_requested()) return {};
+	return result;
+}
+}
+
+std::function<VideoSubtitleSample()> AsyncVideoProvider::PrepareSubtitleSample(VideoRenderPacket const& packet,
+	AssFile const& file, std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop) const {
+	auto source = packet.subtitle_sample_source;
+	auto const& color = packet.source_frame.color;
+	if (!source || stop.stop_requested() || !IsSubtitleInputCurrent(packet, file)
+		|| source->provider != packet.delivery_version.provider || source->content != packet.delivery_version.content
+		|| source->input != packet.subtitle_input || source->frame != packet.frame_number || source->time_ms != packet.time
+		|| source->background != packet.source_frame_storage
+		|| !IsSampleBackground(packet) || source->pixel_aspect_ratio != packet.source_frame.geometry.pixel_aspect_ratio
+		|| source->color.matrix != color.matrix || source->color.primaries != color.primaries
+		|| source->color.transfer != color.transfer || source->color.range != color.range) return {};
+
+	// AssFile's ordinary copy generates new IDs. Retain the submitted event
+	// identities for candidate matching without borrowing live rows.
+	auto snapshot = std::make_shared<AssFile>(file);
+	{
+		std::scoped_lock lock(pending_mutex);
+		if (!IsCurrent(packet.delivery_version)) return {};
+		auto original = file.Events.begin();
+		auto input = subtitle_source_lines.begin();
+		for (auto& row : snapshot->Events) {
+			if (input == subtitle_source_lines.end() || input->first != &*original || input->second != original->Id) return {};
+			row.Id = input->second;
+			++original;
+			++input;
+		}
+		if (input != subtitle_source_lines.end()) return {};
+	}
+	return [source = std::move(source), snapshot = std::move(snapshot), candidate = std::move(candidate), stop] {
+		return SampleSubtitles(*source, *snapshot, candidate, stop);
+	};
+}
+
 void AsyncVideoProvider::LoadSubtitles(
 	const AssFile *new_subs,
 	VideoSubtitleUpdateOptions options) throw() {
+	auto input = event_sink.subtitle_input ? event_sink.subtitle_input(new_subs) : VideoSubtitleInput{};
 	aegisub::async_video_trace::PipelineEvent submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
 		submitted.version.content = ++content_version;
+		RecordSubtitleInput(input, submitted.version.content);
 		pending_subs = agi::make_unique<AssFile>(*new_subs);
 		pending_changed_lines.clear();
 		subtitle_source_file = new_subs;
@@ -1055,10 +1249,12 @@ void AsyncVideoProvider::UpdateSubtitles(
 	const AssFile *new_subs,
 	std::span<const AssDialogue *const> changed,
 	VideoSubtitleUpdateOptions options) throw() {
+	auto input = event_sink.subtitle_input ? event_sink.subtitle_input(new_subs) : VideoSubtitleInput{};
 	aegisub::async_video_trace::PipelineEvent submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
 		submitted.version.content = ++content_version;
+		RecordSubtitleInput(input, submitted.version.content);
 		bool valid = !changed.empty() && subtitle_source_file == new_subs;
 		for (auto line : changed) {
 			if (!valid)
@@ -1479,7 +1675,7 @@ bool AsyncVideoProvider::ProcessPending() {
 
 	std::vector<AssDialogueBase const*> visible_lines;
 	if (subs) {
-		auto const& fps = subtitles_timecodes;
+		auto const& fps = *subtitles_timecodes;
 		for (auto const& line : subs->Events) {
 			if (!line.Comment && IsAssDialogueVisibleAtTimeForOutput(line.Start, line.End, static_cast<int>(time), AssTimeOutputMode::LegacyRounding, &fps))
 				visible_lines.push_back(&line);
@@ -1505,6 +1701,10 @@ bool AsyncVideoProvider::ProcessPending() {
 		auto const reuse_begin = std::chrono::steady_clock::now();
 		auto packet = *cached_render_payload;
 		packet.delivery_version = work.delivery_version;
+		StampSubtitleInput(packet);
+		// Retain the frame export across further invisible edits. A superseded
+		// delivery has no stamp and must leave the last verified payload intact.
+		if (packet.subtitle_sample_source) cached_render_payload = packet;
 		packet.delivery_class = work.delivery_class;
 		packet.visual_interaction_id = work.visual_interaction_id;
 		packet.visual_tool_snapshot = std::move(work.subtitle_update_options.visual_tool_snapshot);
@@ -1546,6 +1746,7 @@ bool AsyncVideoProvider::ProcessPending() {
 			remember_rendered_lines();
 			auto& packet = result.packet;
 			packet.delivery_version = work.delivery_version;
+			if (result.complete) StampSubtitleInput(packet);
 			packet.delivery_class = work.delivery_class;
 			packet.visual_interaction_id = work.visual_interaction_id;
 			if (result.complete
@@ -2133,8 +2334,10 @@ VideoRenderPacket AsyncVideoProvider::GetRenderPacket(int frame, double time, bo
 				.request = request_version.load(std::memory_order_relaxed)};
 		}
 		while (ProcessPending()) { }
-		ret = ProcRenderPacket(frame, time, raw).packet;
+		auto result = ProcRenderPacket(frame, time, raw);
+		ret = std::move(result.packet);
 		ret.delivery_version = version;
+		if (!raw && result.complete) StampSubtitleInput(ret);
 		auto const render_duration_ms =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - render_begin).count();
 		aegisub::async_video_trace::ObserveVideoFrameRenderDuration(frame, time, true, true, render_duration_ms);
@@ -2165,7 +2368,7 @@ void AsyncVideoProvider::SetSubtitlesTimecodes(agi::vfr::Framerate timecodes) {
 			std::scoped_lock lock(pending_mutex);
 			++content_version;
 		}
-		subtitles_timecodes = std::move(timecodes);
+		subtitles_timecodes = std::make_shared<const agi::vfr::Framerate>(std::move(timecodes));
 		single_frame = NEW_SUBS_FILE;
 		last_rendered = -1;
 		last_lines.clear();
@@ -2197,6 +2400,7 @@ void AsyncVideoProvider::ReplaceSubtitlesProvider(std::unique_ptr<SubtitlesProvi
 			std::scoped_lock lock(pending_mutex);
 			old_provider = std::move(subs_provider);
 			subs_provider = std::move(provider);
+			submitted_subtitle_input.renderer = subs_provider ? subs_provider->GetDebugName() : "";
 			++content_version;
 		}
 		if (subs_provider) {

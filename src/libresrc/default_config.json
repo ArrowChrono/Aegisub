@@ -8,6 +8,12 @@
 			"Save on Every Change" : false,
 			"Reload External Changes" : true
 		},
+		"ASS Language Hints" : false,
+		"ASS Language Targets" : {
+			"libass" : true,
+			"VSFilter" : true,
+			"VSFilterMod" : false
+		},
 		"Call Tips" : false,
 		"First Start" : true,
 		"Hotkey Migrations" : [{"string": "placeholder since empty arrays aren't supported"}],

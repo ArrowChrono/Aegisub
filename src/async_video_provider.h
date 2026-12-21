@@ -34,6 +34,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -159,16 +160,17 @@ class AsyncVideoProvider {
 
 	int frame_number = -1; ///< Last frame number requested
 	double time = -1.; ///< Time of the frame for UI/display state
-	agi::vfr::Framerate subtitles_timecodes;
+	std::shared_ptr<const agi::vfr::Framerate> subtitles_timecodes;
+	int subtitle_filter_ms = -1;
 
 	/// Copy of the subtitles file to avoid having to touch the project context
 	std::unique_ptr<AssFile> subs;
 	/// Worker-owned row index for applying incremental subtitle patches.
 	std::vector<AssDialogue*> subs_lines_by_row;
 
-	/// If >= 0, the subtitles provider current has just the lines visible on
-	/// that frame loaded. If -1, the entire file is loaded. If -2, the
-	/// currently loaded file is out of date.
+	/// A nonnegative frame limits the loaded track to its visible events.
+	/// NEW_SUBS_FILE (-1) requires a reload, SUBS_FILE_ALREADY_LOADED (-2)
+	/// indicates a complete track.
 	int single_frame = -1;
 
 	/// Last rendered frame number
@@ -212,12 +214,13 @@ class AsyncVideoProvider {
 	uint64_t overlay_continuity_generation = 1;
 
 	/// Pending payload changes and their version increments are committed together.
-	std::mutex pending_mutex;
+	mutable std::mutex pending_mutex;
 	std::unique_ptr<AssFile> pending_subs;
 	/// Sorted, unique, latest-wins snapshots of changed existing lines.
 	std::vector<AssDialogueBase> pending_changed_lines;
 	/// UI-side identity of the source AssFile represented by pending/worker state.
 	const AssFile *subtitle_source_file = nullptr;
+	VideoSubtitleInput submitted_subtitle_input;
 	std::vector<std::pair<const AssDialogue*, int>> subtitle_source_lines;
 	bool pending_overlay_upload_continuity_invalidation = false;
 	bool pending_check_updated = false;
@@ -263,6 +266,8 @@ class AsyncVideoProvider {
 	WorkerSyncState sync_state;
 
 private:
+	void RecordSubtitleInput(VideoSubtitleInput const& input, std::uint64_t version);
+	void StampSubtitleInput(VideoRenderPacket& packet);
 	void DeliverFrameReady(VideoRenderPacket packet, double time);
 	void DeliverVideoError(std::string const& message);
 	void DeliverSubtitlesError(std::string const& message);
@@ -300,7 +305,7 @@ public:
 
 	/// @brief Queue a latest-only preview request for a frame
 	/// @brief frame Frame number
-	/// @brief time  Exact start time of the frame in seconds
+	/// @brief time  Exact start time of the frame in milliseconds
 	///
 	/// This is intended for seek/drag preview. Pending requests are replaced by
 	/// newer ones, so there is no guarantee that every requested frame is shown.
@@ -334,16 +339,22 @@ public:
 
 	/// @brief Synchronously get a CPU-readable BGRA frame
 	/// @brief frame Frame number
-	/// @brief time  Exact start time of the frame in seconds
+	/// @brief time  Exact start time of the frame in milliseconds
 	/// @brief raw   Get raw frame without subtitles
 	std::shared_ptr<VideoFrame> GetFrame(int frame, double time, bool raw = false);
 	/// @brief Synchronously get a CPU-readable BGRA frame regardless of display source mode
 	/// @brief frame Frame number
-	/// @brief time  Exact start time of the frame in seconds
+	/// @brief time  Exact start time of the frame in milliseconds
 	/// @brief raw   Get raw frame without subtitles
 	std::shared_ptr<VideoFrame> GetFrameBgra(int frame, double time, bool raw = false);
 	KeyPointRangeScanResult FindKeyPointRange(KeyPointRangeScanRequest const& request);
 	VideoRenderPacket GetRenderPacket(int frame, double time, bool raw = false);
+
+	/// Called by the owner on the document thread. Only the returned job may
+	/// run in the background. It owns all inputs and never touches the provider.
+	[[nodiscard]] std::function<VideoSubtitleSample()> PrepareSubtitleSample(VideoRenderPacket const& packet,
+		AssFile const& file, std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop) const;
+	[[nodiscard]] bool IsSubtitleInputCurrent(VideoRenderPacket const& packet, AssFile const& file) const;
 
 	/// Snapshot of the raw source identity (generation + geometry). A pure
 	/// read; it grants no lifetime. Holding a provider pointer/identity

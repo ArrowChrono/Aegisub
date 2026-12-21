@@ -33,7 +33,7 @@ class AssDialogue;
 namespace agi { class SmpteFormatter; }
 
 class TranStationSubtitleFormat final : public SubtitleFormat {
-	std::string ConvertLine(AssFile *file, const AssDialogue *line, agi::vfr::Framerate const& fps, agi::SmpteFormatter const& ft, int nextl_start) const;
+	std::string ConvertLine(AssFile const& file, Cue const& cue, agi::vfr::Framerate const& fps, agi::SmpteFormatter const& ft, int nextl_start) const;
 
 public:
 	TranStationSubtitleFormat();

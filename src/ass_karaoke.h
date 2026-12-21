@@ -57,7 +57,7 @@ private:
 	int line_end = 0;
 
 	agi::signal::Signal<> AnnounceSyllablesChanged;
-	void ParseSyllables(const AssDialogue *line, Syllable &syl);
+	static std::vector<Syllable> ParseSyllables(AssDialogue const& line);
 
 public:
 	/// Constructor

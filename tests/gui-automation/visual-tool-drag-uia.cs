@@ -1122,7 +1122,7 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
         if (name == "scale")
         {
             var expectedTags1 = @"\pos(300,200)\org(260,180)\frz90\fscx200\fscy50\clip(270,60,310,220)";
-            var expectedTags2 = @"\pos(420,320)\org(390,300)\frz90\fscx200\fscy50\iclip(6,m 12320 6933 l 13920 6933 13920 10773 12320 10773)";
+            var expectedTags2 = @"\pos(420,320)\org(390,300)\frz90\fscx200\fscy50\iclip(1,m 385 216.65625 l 435 216.65625 435 336.65625 385 336.65625)";
             var expectedAss = Path.Combine(options.Artifacts, "expected.ass");
             File.WriteAllText(expectedAss, File.ReadAllText(Path.Combine(options.Artifacts, "before.ass")).Replace(firstTags, expectedTags1, StringComparison.Ordinal).Replace(secondTags, expectedTags2, StringComparison.Ordinal), new UTF8Encoding(false));
             var expectedHost = Path.Combine(options.Artifacts, "expected-host");
@@ -1360,7 +1360,7 @@ static int RunInputContract(DriverOptions options)
 {
     var rapid = options.InputContract.StartsWith("rapid-", StringComparison.Ordinal);
     var scenario = InputContractCase.Get(rapid ? options.InputContract[6..] : options.InputContract);
-    if (rapid && (scenario.Hold || scenario.Freehand || scenario.Name == "vector-node"))
+    if (rapid && (scenario.Hold || scenario.Freehand || scenario.RejectPress || scenario.Name == "vector-node"))
         throw new ArgumentException("Rapid regrab requires a paired-snapshot feature tool");
     PrepareArtifactsDirectory(options.Artifacts);
     var fixturePath = Path.Combine(options.Artifacts, "scenario.ass");
@@ -1434,9 +1434,15 @@ static int RunInputContract(DriverOptions options)
             Console.WriteLine("visual_tool_input_contract.initial_capture=setup_diagnostic_only_not_pixel_coherence_evidence");
         }
 
-        string Save(string name)
+        string Save(string name, bool requireEdit = false)
         {
             SendWindowMessage(canvas, WindowMessage.Null, 0, 0);
+            if (requireEdit && !IsModified(mainWindow))
+            {
+                process.Refresh();
+                throw new InvalidOperationException(
+                    $"{name}: expected a modified document before Save. Frame {mainHwnd} '{mainWindow.Current.Name}', process window {process.MainWindowHandle} '{process.MainWindowTitle}'");
+            }
             EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
             File.Copy(fixturePath, Path.Combine(options.Artifacts, name + ".ass"));
             return ContractDocument(fixturePath);
@@ -1512,6 +1518,25 @@ static int RunInputContract(DriverOptions options)
                 rapidChecks.Add((initial, Save("rapid-first-undo"), "Rapid first drag has its own Undo boundary"));
             }
         }
+        else if (scenario.RejectPress)
+        {
+            SendMouseToWindow(canvas, WindowMessage.MouseMove, start, 0);
+            SendMouseToWindow(canvas, WindowMessage.LeftButtonDown, start, NativeConstants.MouseKeyLeftButton);
+            SendWindowMessage(canvas, WindowMessage.Null, 0, 0);
+            var thread = GetWindowThreadProcessId(canvas, out _);
+            var capture = GuiThreadInfo.Create();
+            if (thread == 0 || !GetGUIThreadInfo(thread, ref capture))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot inspect mouse capture after press");
+            if (capture.Capture != 0)
+                throw new InvalidOperationException($"Rejected clip press captured the mouse (canvas={canvas}, capture={capture.Capture})");
+            SendMouseToWindow(canvas, WindowMessage.MouseMove, terminal, NativeConstants.MouseKeyLeftButton);
+            SendMouseToWindow(canvas, WindowMessage.LeftButtonUp, terminal, 0);
+            SendWindowMessage(canvas, WindowMessage.Null, 0, 0);
+            if (IsModified(mainWindow))
+                throw new InvalidOperationException("Rejected clip gesture modified the document");
+            AssertContractEqual(initial, Save("rejected"), "Rejected clip gesture preserves ASS exactly");
+            results.Add("UnsafeMaskRejectsPressAndPreservesDocument");
+        }
         else if (scenario.Freehand)
         {
             SelectVisualTool(mainWindow, scenario.Submode!);
@@ -1540,13 +1565,13 @@ static int RunInputContract(DriverOptions options)
                 var end = variant == "return-to-start" ? start : terminal;
                 var shift = variant == "shift-endpoint";
                 Gesture(end, endpointMotion: true, shift);
-                var reference = Save(variant + "-reference");
+                var reference = Save(variant + "-reference", requireEdit: variant != "return-to-start");
                 AssertContractUnrelated(initial, reference, scenario.TagPattern);
                 if (variant != "return-to-start" && reference == initial)
                     throw new InvalidOperationException(variant + ": reference did not edit the intended subtitle");
                 Restore(variant + "-reference");
                 Gesture(end, endpointMotion: false, shift);
-                var actual = Save(variant + "-release-gap");
+                var actual = Save(variant + "-release-gap", requireEdit: variant != "return-to-start");
                 AssertContractEqual(reference, actual, variant + ": distinct release equals explicit terminal motion");
                 Restore(variant + "-release-gap");
                 results.Add(variant switch
@@ -2023,7 +2048,7 @@ static void SelectVisualTool(AutomationElement mainWindow, string tooltip)
         }
         catch (ElementNotAvailableException)
         {
-            // The video toolbar can be rebuilt while the video settles.
+            candidates.Add("Toolbar element disappeared during tool selection");
         }
     }
     throw new InvalidOperationException(
@@ -2128,14 +2153,17 @@ static void AssertNear(double expected, double actual, string label)
             $"got {actual.ToString("F4", CultureInfo.InvariantCulture)}");
 }
 
+// Keep checking the frame selected at startup even when another top-level window appears.
+static bool IsModified(AutomationElement mainWindow) =>
+    mainWindow.Current.Name.TrimStart().StartsWith("* ", StringComparison.Ordinal);
+
 static void EnsureSaved(
     AutomationElement mainWindow,
     Process process,
     string projectPath,
     int timeoutSeconds)
 {
-    process.Refresh();
-    if (!process.MainWindowTitle.TrimStart().StartsWith("* ", StringComparison.Ordinal))
+    if (!IsModified(mainWindow))
         return;
 
     var save = UiaDriver.FindEnabledInvokableButton(
@@ -2150,8 +2178,7 @@ static void EnsureSaved(
     while (Stopwatch.GetTimestamp() < deadline)
     {
         ThrowIfProcessFailed(process);
-        process.Refresh();
-        if (!process.MainWindowTitle.TrimStart().StartsWith("* ", StringComparison.Ordinal)
+        if (!IsModified(mainWindow)
             && File.GetLastWriteTimeUtc(projectPath) >= previousWrite)
             return;
         Thread.Sleep(50);
@@ -2167,8 +2194,7 @@ static void InvokeUndo(AutomationElement mainWindow, Process process, int timeou
     while (Stopwatch.GetTimestamp() < deadline)
     {
         ThrowIfProcessFailed(process);
-        process.Refresh();
-        if (process.MainWindowTitle.TrimStart().StartsWith("* ", StringComparison.Ordinal))
+        if (IsModified(mainWindow))
             return;
         Thread.Sleep(50);
     }
@@ -2571,7 +2597,7 @@ sealed record RapidTraceEntry
 }
 sealed record InputContractCase(
     string Name, string Tooltip, string Tags, PointI Start, string TagPattern,
-    bool Hold = false, bool Freehand = false, string? Submode = null)
+    bool Hold = false, bool Freehand = false, string? Submode = null, bool RejectPress = false)
 {
     private const string Drag = "Drag subtitles";
     private const string RotateZ = "Rotate subtitles on their Z axis";
@@ -2590,6 +2616,8 @@ sealed record InputContractCase(
         new("drag-org", Drag, @"\pos(280,230)\org(160,120)", new(160, 120), Origin),
         new("rotate-z-origin", RotateZ, @"\pos(280,230)\org(160,120)", new(160, 120), Origin),
         new("rotate-xy-origin", RotateXY, @"\pos(280,230)\org(160,120)", new(160, 120), Origin),
+        new("rect-fractional-edge", Clip, @"\pos(280,230)\iclip(159.99999999999999999,120,460,350)", new(160, 120), ClipTag, RejectPress: true),
+        new("vector-zero-level", Vector, @"\pos(280,230)\iclip(0,m 160 120 l 430 110 b 470 150 470 300 410 340 l 120 310)", new(160, 120), ClipTag, RejectPress: true),
         new("rect-corner", Clip, @"\pos(280,230)\iclip(160,120,460,350)", new(160, 120), ClipTag),
         new("vector-node", Vector, @"\pos(280,230)\iclip(m 160 120 l 430 110 b 470 150 470 300 410 340 l 120 310)", new(160, 120), ClipTag),
         new("hold-rotate-z", RotateZ, @"\pos(280,230)\org(280,230)\frz17", new(390, 310), @"\\frz-?[\d.]+", Hold: true),

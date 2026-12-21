@@ -17,10 +17,13 @@ The video in this example is an existing generated fixture, not a checked-in ass
 
 | Cases | Behavior checked |
 |---|---|
+| `rect-fractional-edge`, `vector-zero-level` | At the same handles as `rect-corner` and `vector-node`, reject the press without capturing the mouse, dirtying the document or changing saved ASS |
 | `drag-pos`, `drag-move-start`, `drag-move-end`, `drag-org`, `rotate-z-origin`, `rotate-xy-origin`, `rect-corner`, `vector-node` | Release with a unique final coordinate equals a reference containing that terminal motion; return to start; Shift constraint; no-motion feature click; exact one-Undo restoration |
 | `hold-rotate-z`, `hold-rotate-xy`, `hold-scale`, `hold-rect` | Existing hold release semantics equal explicit terminal motion and restore with one Undo |
 | `freehand`, `freehand-smooth` | A short release tail below the normal sampling distance still ends at the release coordinate, within one script unit of native pixel quantization; exact Undo |
 | `rapid-` plus a paired feature case (all feature cases above except `vector-node`) | A displayed old handle selects the live semantic feature; a new relative delta accumulates on the latest model; two independent Undo boundaries |
+
+The endpoint and Shift gestures require a modified frame before saving both the explicit-motion reference and the release-only result. Save and Undo read the frame selected at startup. A missing modification reports both window identities. The saved document remains the comparison oracle.
 
 Each ordinary case generates 48 ASS events, preserves unrelated tags, styles and dialogue bytes, and compares the saved style/event document. The edited tag may move within the override block, but it may not be removed or duplicated; reference-versus-gap and Undo comparisons remain exact. The fixture contains one active edited line, not a multi-selection stress test. It uses explicit tags; it does not directly establish implicit-position materialization behavior.
 
@@ -36,6 +39,8 @@ dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- `
   build-dir/artifacts/visual-tool-drag/baseline-640x480-square.mp4 `
   build-dir/artifacts/input-contract-roi-libass libass
 ```
+
+Each attempt records the selected UIA button and its parent, enabled state and visibility in the `toolbar` array of `result.json`. The driver requires the application’s own toolbar button and checks for the dialog after Invoke returns. A menu command cannot substitute for this step.
 
 The ROI driver uses actual native input and the MotionTrack dialog's UIA `RangeValuePattern` values. It checks Band, Move, crossing Resize, no-motion resize near a grip, return to start, release-capture and capture cancellation against independent exact rectangles. It verifies that the ASS document is unchanged; ROI edits are not subtitle Undo operations. It writes `result.json`, per-case dialog/window PNGs and UIA evidence, and has a 180-second total watchdog (30 seconds in `--inspect` mode).
 

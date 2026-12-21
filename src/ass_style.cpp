@@ -205,7 +205,17 @@ bool AssStyle::HasSameProperties(AssStyle const& other) const {
 		&& encoding == other.encoding;
 }
 
+AssStyle AssStyle::RenderedDefinition() const {
+	auto copy = *this;
+	copy.Serialize(true);
+	return copy;
+}
+
 void AssStyle::UpdateData() {
+	Serialize(false);
+}
+
+void AssStyle::Serialize(bool capture_values) {
 	AssCompat::NormalizeStyleField(name);
 	AssCompat::NormalizeStyleField(font);
 
@@ -213,9 +223,18 @@ void AssStyle::UpdateData() {
 	bool first = true;
 	auto append = [&](std::string const& value) { append_style_field(data, value, first); };
 
+	// Capture numeric output without running the editor parser, which trims
+	// whitespace from font names that pinterf distinguishes for alias allocation.
+	auto decimal = [&](double& value, bool clamp) {
+		auto text = AssCompat::FormatFloat(clamp ? non_negative(value) : value);
+		if (capture_values && !AssCompat::ParseFloat(text, value))
+			throw SubtitleFormatParseError("Invalid serialized style number");
+		append(text);
+	};
+
 	append(name);
 	append(font);
-	append(AssCompat::FormatFloat(fontsize));
+	decimal(fontsize, false);
 	append(AssCompat::FormatStyleColor(primary));
 	append(AssCompat::FormatStyleColor(secondary));
 	append(AssCompat::FormatStyleColor(outline));
@@ -224,13 +243,13 @@ void AssStyle::UpdateData() {
 	append(AssCompat::FormatInteger(italic ? -1 : 0));
 	append(AssCompat::FormatInteger(underline ? -1 : 0));
 	append(AssCompat::FormatInteger(strikeout ? -1 : 0));
-	append(AssCompat::FormatFloat(non_negative(scalex)));
-	append(AssCompat::FormatFloat(non_negative(scaley)));
-	append(AssCompat::FormatFloat(non_negative(spacing)));
-	append(AssCompat::FormatFloat(angle));
+	decimal(scalex, true);
+	decimal(scaley, true);
+	decimal(spacing, true);
+	decimal(angle, false);
 	append(AssCompat::FormatInteger(borderstyle));
-	append(AssCompat::FormatFloat(non_negative(outline_w)));
-	append(AssCompat::FormatFloat(non_negative(shadow_w)));
+	decimal(outline_w, true);
+	decimal(shadow_w, true);
 	append(AssCompat::FormatInteger(alignment));
 	append(AssCompat::FormatInteger(Margin[0]));
 	append(AssCompat::FormatInteger(Margin[1]));

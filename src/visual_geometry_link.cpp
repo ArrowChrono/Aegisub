@@ -1,224 +1,125 @@
 #include "visual_geometry_link.h"
 
-#include "ass_compat.h"
+#include "ass/binder.h"
+#include "ass/geometry_source.h"
+#include "ass/semantics.h"
 #include "ass_dialogue.h"
 #include "ass_style.h"
-#include "ass_tag_scanner.h"
 #include "motion_track/geometry_tags.h"
 #include "perspective_quad_geometry.h"
 #include "translation_service.h"
 #include "visual_ass_edit.h"
 
-#include <libaegisub/of_type_adaptor.h>
-
 #include <algorithm>
-#include <array>
-#include <cctype>
-#include <charconv>
 #include <cmath>
 #include <numbers>
-#include <set>
 #include <stdexcept>
 
 namespace aegisub::visual_geometry {
 namespace {
-enum class ValidationKind : std::uint8_t { None,
-										   StaticPose,
-										   UnsupportedSource };
 struct State {
 	Vector2D position, origin, scale;
 	float rx = 0, ry = 0, rz = 0, fax = 0, fay = 0;
 };
-using param_vec = std::vector<AssOverrideParameter> const *;
 
-static param_vec find_tag(std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks, std::string const& tag_name) {
-	for (auto ovr : blocks | agi::of_type<AssDialogueBlockOverride>()) {
-		for (auto const& tag : ovr->Tags) {
-			if (tag.Name == tag_name)
-				return &tag.Params;
+// Source errors apply even to a whole-trajectory translation. Check the
+// highest-priority reason first so that a later test cannot mask it.
+std::string SourceError(ass::GeometrySource const& facts, AssDialogue const& line, AssStyle const *style,
+						Vector2D script_size, Vector2D position) {
+	// Protect authored scrolling commands even when a file reader clears them
+	// or their arguments fail. The case-insensitive names cover both standard targets.
+	if (ass::BindEffect(ass::Target::VSFilter, ass::FileInput(!line.ExtradataIds.get().empty()), line.Effect.get(), line.Text.get()).Recognized()) {
+		return _("Scrolling dialogue effects do not have a supported geometry transform.");
+	}
+	if (facts.noncanonical) {
+		return _("Noncanonical geometry tags are parsed differently by visual tools and renderers. Normalize their spelling before linking.");
+	}
+	if (facts.malformed_position) {
+		return _("Malformed position or move parameters cannot be linked safely. Use complete canonical pos or move parameters, or disable geometry linking.");
+	}
+	if (!facts.has_position && !facts.has_move) {
+		if (facts.has_reset || facts.repeated_alignment) {
+			return _("Implicit positioning with style resets or ambiguous alignment cannot be linked safely. Set an explicit pos or disable geometry linking.");
+		}
+		auto const margins = style != nullptr ? ass::ResolveMargins(line.Margin, style->Margin) : line.Margin;
+		int const fallback = style != nullptr ? style->alignment : 2;
+		int const alignment = facts.alignment.value_or(0) != 0 ? *facts.alignment : fallback;
+		auto const [x, y] = ass::DefaultAnchor(script_size.X(), script_size.Y(), alignment, margins);
+		if (style == nullptr || x != std::trunc(x) || y != std::trunc(y) || x != position.X() || y != position.Y()) {
+			return _("The implicit default position cannot be linked consistently with the renderer. Set an explicit pos or disable geometry linking.");
 		}
 	}
-
-	return nullptr;
-}
-
-struct DefaultPositionLayout {
-	std::array<int, 3> margins;
-	int alignment;
-};
-
-static int ReadLineAlignment(std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks) {
-	int alignment = 0;
-	if (auto tag = find_tag(blocks, "\\an"))
-		alignment = (*tag)[0].Get<int>(0);
-	else if (auto tag = find_tag(blocks, "\\a"))
-		alignment = AssCompat::NormalizeLegacyAssAlignment((*tag)[0].Get<int>(0), 0);
-	return alignment;
-}
-
-static DefaultPositionLayout ResolveDefaultPositionLayout(AssDialogue const& line, AssStyle const *style, int override_alignment) {
-	DefaultPositionLayout layout{.margins = line.Margin, .alignment = style ? style->alignment : 2};
-	if (style) {
-		for (size_t i = 0; i < layout.margins.size(); ++i)
-			if (layout.margins[i] == 0)
-				layout.margins[i] = style->Margin[i];
+	if (facts.has_position && facts.has_move) {
+		return _("Conflicting position and move tags cannot be linked safely.");
 	}
-	if (override_alignment > 0 && override_alignment <= 9)
-		layout.alignment = override_alignment;
-	return layout;
+	if (facts.animated) {
+		return _("Animated geometry cannot be linked. Disable geometry linking to edit this line.");
+	}
+	return {};
 }
 
+std::string StaticPoseError(ass::GeometrySource::PoseChange change) {
+	using enum ass::GeometrySource::PoseChange;
+	switch (change) {
+		case Reset: return _("Style resets cannot be linked safely.");
+		case CombinedScale: return _("Combined scale tags cannot be linked safely; use fscx and fscy.");
+		case BetweenRuns: return _("Visible runs do not have one static geometry transform.");
+		case LeadingReset:
+		case RepeatedAxis: return _("Duplicate pose tags or style resets cannot be linked safely.");
+		case None: return {};
+	}
+	throw std::logic_error("Unknown geometry pose change");
 }
+
+std::string ClipOrientationError(AssDialogue const& line, AssStyle const *style) {
+	auto const tree = ass::ParseDialogueText(line.Text.get());
+	// A recovered preview cannot establish safe clip orientation for a rewrite.
+	if (std::ranges::any_of(tree->Diagnostics(), [](auto const& issue) { return issue.code == "invalid_transform"; })) {
+		return _("The text orientation could not be determined for the linked clip.");
+	}
+	ass::Context context;
+	if (style != nullptr) {
+		context.event.family = style->font;
+	}
+	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
+		context.target = target;
+		auto const vertical = ass::HasVerticalText(tree, context);
+		if (!vertical) {
+			return _("The text orientation could not be determined for the linked clip.");
+		}
+		if (*vertical) {
+			return _("Vertical fonts do not have a supported static clip transform in this phase.");
+		}
+	}
+	return {};
+}
+}
+
 struct Snapshot::Impl {
 	AssDialogue source;
 	State state;
 	Vector2D script_size;
 	motion_track::PreparedAffineGeometry geometry;
 	std::string validation_error;
-	ValidationKind validation_kind = ValidationKind::None;
+	bool translation_allowed = false;
+	bool moving = false;
 	Impl(AssDialogue const& line, AssStyle const *style, Vector2D script_size);
 };
 Snapshot::Impl::Impl(AssDialogue const& line, AssStyle const *style, Vector2D script_size)
 	: source(line), script_size(script_size), geometry(line.Text.get()) {
 	source.Id = line.Id;
 	source.Row = line.Row;
-	auto const parsed = visual_edit::ReadLine(line, style, script_size);
+	ass::GeometrySource facts;
+	auto const parsed = visual_edit::ReadLine(line, style, script_size, &facts);
+	moving = parsed.move.has_value();
 	state = {.position = parsed.position, .origin = parsed.origin.value_or(parsed.position), .scale = parsed.scale, .rx = parsed.rotation_x, .ry = parsed.rotation_y, .rz = parsed.rotation_z, .fax = parsed.fax, .fay = parsed.fay};
-	int const script_width = static_cast<int>(script_size.X()), script_height = static_cast<int>(script_size.Y());
-	bool visible = false;
-	bool animated_geometry = false;
-	bool has_position = false;
-	bool has_move = false;
-	bool malformed_position = false;
-	bool noncanonical_geometry = false;
-	bool vertical_font = style && style->font.starts_with("@");
-	bool const style_vertical_font = vertical_font;
-	bool has_reset = false;
-	size_t alignment_tags = 0;
-	std::set<std::string_view> initial_pose_tags;
-	auto const blocks = source.ParseTags();
-	size_t last_visible = 0;
-	for (size_t i = 0; i < blocks.size(); ++i) {
-		if ((blocks[i]->GetType() == AssBlockType::PLAIN || blocks[i]->GetType() == AssBlockType::DRAWING) && !blocks[i]->GetRawText().empty())
-			last_visible = i;
-	}
-	for (size_t block_index = 0; block_index < blocks.size(); ++block_index) {
-		auto const& block = blocks[block_index];
-		if (block->GetType() == AssBlockType::PLAIN || block->GetType() == AssBlockType::DRAWING) {
-			visible |= !block->GetRawText().empty();
-			if (block->GetType() == AssBlockType::PLAIN && !block->GetRawText().empty() && vertical_font)
-				validation_error = _("Vertical fonts do not have a supported static clip transform in this phase.");
-			continue;
+	validation_error = SourceError(facts, line, style, script_size, state.position);
+	translation_allowed = validation_error.empty();
+	if (translation_allowed) {
+		validation_error = StaticPoseError(facts.last_change);
+		if (validation_error.empty() && geometry.HasClip()) {
+			validation_error = ClipOrientationError(line, style);
 		}
-		if (block->GetType() != AssBlockType::OVERRIDE)
-			continue;
-		auto scan = [&](auto&& self, std::string_view body, bool animated, int depth) -> void {
-			aegisub::ass_tag_scanner::ScanRawTags(body, [&](auto const& tag) {
-				if (aegisub::ass_tag_scanner::NameHasPrefix(tag.name, "t") && tag.has_paren) {
-					if (depth >= 32)
-						animated_geometry = true;
-					else
-						self(self, tag.args, true, depth + 1);
-					return;
-				}
-				for (std::string_view name : {"pos", "move", "org"}) {
-					if (tag.name.starts_with(name) && (tag.name != name || tag.name.data() != tag.bytes.data() + 1))
-						noncanonical_geometry = true;
-				}
-				if (!animated && tag.name.starts_with("fn")) {
-					auto const font = tag.name.substr(2);
-					vertical_font = font.empty() ? style_vertical_font : font.starts_with("@");
-				}
-				for (std::string_view name : {"fsc", "fscx", "fscy", "frz", "frx", "fry", "fr", "fax", "fay", "fs", "fsp", "pos", "move", "org", "clip", "iclip", "an", "a", "r", "pbo", "p"}) {
-					bool const reset = name == "r" && tag.name.starts_with("r");
-					if (!reset && !aegisub::ass_tag_scanner::NameIs(tag.name, name))
-						continue;
-					if (name != "clip" && name != "iclip" && tag.name.data() != tag.bytes.data() + 1)
-						noncanonical_geometry = true;
-					if (reset) {
-						has_reset = true;
-						validation_error = _("Style resets cannot be linked safely.");
-					}
-					if (!animated && (name == "an" || name == "a"))
-						++alignment_tags;
-					if (animated)
-						animated_geometry = true;
-					if (!animated && (name == "pos" || name == "move")) {
-						auto const args = aegisub::ass_tag_scanner::SplitLibassArgs(tag.args);
-						bool supported = tag.has_paren && tag.bytes.ends_with(')') && (name == "pos" ? args.size() == 2 : args.size() == 4 || args.size() == 6) && static_cast<size_t>(std::ranges::count(tag.args, ',')) + 1 == args.size();
-						for (size_t i = 0; supported && i < args.size(); ++i) {
-							auto number = args[i];
-							if (number.starts_with('+'))
-								number.remove_prefix(1);
-							if (i >= 4) {
-								int value = 0;
-								auto const parsed = std::from_chars(number.data(), number.data() + number.size(), value);
-								supported = parsed.ec == std::errc{} && parsed.ptr == number.data() + number.size();
-							}
-							else {
-								double value = 0;
-								auto const parsed = std::from_chars(number.data(), number.data() + number.size(), value);
-								supported = parsed.ec == std::errc{} && parsed.ptr == number.data() + number.size() && std::isfinite(value);
-							}
-						}
-						malformed_position |= !supported;
-						has_position |= supported && name == "pos";
-						has_move |= supported && name == "move";
-					}
-					if (name == "fsc")
-						validation_error = _("Combined scale tags cannot be linked safely; use fscx and fscy.");
-					if (visible && block_index < last_visible && name != "clip" && name != "iclip" && name != "org")
-						validation_error = _("Visible runs do not have one static geometry transform.");
-					if (!animated && !visible && (name == "fscx" || name == "fscy" || name == "frz" || name == "fr" || name == "frx" || name == "fry" || name == "fax" || name == "fay" || name == "r")) {
-						if (!initial_pose_tags.insert(name == "fr" ? "frz" : name).second || name == "r")
-							validation_error = _("Duplicate pose tags or style resets cannot be linked safely.");
-					}
-				}
-			});
-		};
-		scan(scan, block->GetRawText(), false, 0);
-	}
-	if (!validation_error.empty())
-		validation_kind = ValidationKind::StaticPose;
-	if (animated_geometry) {
-		validation_error = _("Animated geometry cannot be linked. Disable geometry linking to edit this line.");
-		validation_kind = ValidationKind::UnsupportedSource;
-	}
-	if (has_position && has_move) {
-		validation_error = _("Conflicting position and move tags cannot be linked safely.");
-		validation_kind = ValidationKind::UnsupportedSource;
-	}
-	if (!has_position && !has_move) {
-		auto const layout = ResolveDefaultPositionLayout(line, style, ReadLineAlignment(blocks));
-		int const horizontal = (layout.alignment - 1) % 3;
-		int const vertical = (layout.alignment - 1) / 3;
-		double const x = horizontal == 0 ? layout.margins[0] : horizontal == 1 ? (static_cast<double>(script_width) + layout.margins[0] - layout.margins[1]) / 2.0
-																			   : static_cast<double>(script_width) - layout.margins[1];
-		double const y = vertical == 0   ? static_cast<double>(script_height) - layout.margins[2]
-						 : vertical == 1 ? script_height / 2.0
-										 : layout.margins[2];
-		if (!style || x != std::trunc(x) || y != std::trunc(y) || x != state.position.X() || y != state.position.Y()) {
-			validation_error = _("The implicit default position cannot be linked consistently with the renderer. Set an explicit pos or disable geometry linking.");
-			validation_kind = ValidationKind::UnsupportedSource;
-		}
-		if (has_reset || alignment_tags > 1) {
-			validation_error = _("Implicit positioning with style resets or ambiguous alignment cannot be linked safely. Set an explicit pos or disable geometry linking.");
-			validation_kind = ValidationKind::UnsupportedSource;
-		}
-	}
-	if (malformed_position) {
-		validation_error = _("Malformed position or move parameters cannot be linked safely. Use complete canonical pos or move parameters, or disable geometry linking.");
-		validation_kind = ValidationKind::UnsupportedSource;
-	}
-	if (noncanonical_geometry) {
-		validation_error = _("Noncanonical geometry tags are parsed differently by visual tools and renderers. Normalize their spelling before linking.");
-		validation_kind = ValidationKind::UnsupportedSource;
-	}
-	auto effect = line.Effect.get();
-	std::ranges::transform(effect, effect.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-	if (effect.starts_with("banner;") || effect.starts_with("scroll up;") || effect.starts_with("scroll down;")) {
-		validation_error = _("Scrolling dialogue effects do not have a supported geometry transform.");
-		validation_kind = ValidationKind::UnsupportedSource;
 	}
 }
 
@@ -278,8 +179,9 @@ PlanResult Plan(std::span<Request const> requests, Vector2D layout_size, bool re
 		if (linked_object) {
 			if (mixed)
 				return reject(_("Selected features request incompatible geometry edits on the same line. Select a position or one origin, or disable geometry linking."));
-			if (!snapshot.validation_error.empty() && !(kind == EditKind::Translation && snapshot.validation_kind == ValidationKind::StaticPose))
+			if (!snapshot.validation_error.empty() && !(kind == EditKind::Translation && snapshot.translation_allowed)) {
 				return reject(snapshot.validation_error);
+			}
 			if (kind == EditKind::Endpoint)
 				return reject(_("Editing a single move endpoint or its time cannot preserve attached geometry over the complete trajectory. Use Drag double-click to translate the complete trajectory, or disable geometry linking."));
 			aegisub::motion_track::TrackTransform transform;
@@ -304,7 +206,7 @@ PlanResult Plan(std::span<Request const> requests, Vector2D layout_size, bool re
 				}
 				if (kind == EditKind::Perspective || snapshot.state.rx != 0 || snapshot.state.ry != 0 || next.rx != 0 || next.ry != 0)
 					return reject(_("Perspective clip linking is not supported in this phase. Disable geometry linking to edit this pose."));
-				if (visual_edit::ReadLine(snapshot.source, nullptr, snapshot.script_size).move)
+				if (snapshot.moving)
 					return reject(_("A moving line has no single static clip transform. Translate its complete trajectory, or disable geometry linking."));
 				if (snapshot.state.scale.X() <= 0 || snapshot.state.scale.Y() <= 0 || next.scale.X() <= 0 || next.scale.Y() <= 0)
 					return reject(_("Non-positive scales cannot be linked. Use positive X and Y scales."));

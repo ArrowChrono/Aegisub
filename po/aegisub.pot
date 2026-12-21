@@ -1847,6 +1847,7 @@ msgstr ""
 msgid "Te&xt"
 msgstr ""
 
+#: ../src/ass_video_inspector.cpp
 #: ../src/command/grid.cpp:549 ../src/command/grid.cpp:562
 #: ../src/dialog_kara_timing_copy.cpp:476 ../src/dialog_paste_over.cpp:75
 #: ../src/grid_column.cpp:416 ../src/grid_column.cpp:417
@@ -2156,6 +2157,7 @@ msgstr ""
 msgid "&Find..."
 msgstr ""
 
+#: ../src/ass_video_inspector.cpp
 #: ../src/command/subtitle.cpp:121 ../src/dialog_log.cpp:468
 #: ../src/dialog_search_replace.cpp:62
 msgid "Find"
@@ -2241,6 +2243,7 @@ msgstr ""
 msgid "New subtitles"
 msgstr ""
 
+#: ../src/dialog_ass_problems.cpp
 #: ../src/command/subtitle.cpp:312 ../src/command/subtitle.cpp:313
 #: ../src/command/subtitle.cpp:314 ../src/dialog_motion_track.cpp:268
 #: ../src/dialog_progress.cpp:198 ../src/dialog_style_manager.cpp:371
@@ -4988,6 +4991,7 @@ msgstr ""
 msgid "Updating..."
 msgstr ""
 
+#: ../src/ass_video_inspector.cpp
 #: ../src/dialog_font_usage_inventory.cpp:802
 msgid "Scanning..."
 msgstr ""
@@ -5200,6 +5204,7 @@ msgstr ""
 msgid "Invalid destination."
 msgstr ""
 
+#: ../src/ass_diagnostics.cpp
 #: ../src/dialog_fonts_collector.cpp:379 ../src/dialog_fonts_collector.cpp:385
 #: ../src/dialog_fonts_collector.cpp:388 ../src/dialog_kara_timing_copy.cpp:575
 #: ../src/dialog_kara_timing_copy.cpp:577
@@ -5367,6 +5372,7 @@ msgstr ""
 msgid "Info"
 msgstr ""
 
+#: ../src/ass_diagnostics.cpp
 #: ../src/dialog_log.cpp:459
 msgid "Warning"
 msgstr ""
@@ -5935,10 +5941,12 @@ msgstr ""
 msgid "Replace &all"
 msgstr ""
 
+#: ../src/ass_video_inspector.cpp ../src/dialog_ass_problems.cpp
 #: ../src/dialog_search_results.cpp:225
 msgid "Line number"
 msgstr ""
 
+#: ../src/dialog_ass_problems.cpp
 #: ../src/dialog_search_results.cpp:227 ../src/grid_column.cpp:194
 msgid "Start"
 msgstr ""
@@ -6753,6 +6761,7 @@ msgstr ""
 msgid "style move"
 msgstr ""
 
+#: ../src/dialog_ass_problems.cpp
 #: ../src/dialog_styling_assistant.cpp:68
 #: ../src/dialog_styling_assistant.cpp:69
 msgid "Current line"
@@ -7274,6 +7283,7 @@ msgstr ""
 msgid "L"
 msgstr ""
 
+#: ../src/dialog_ass_problems.cpp
 #: ../src/grid_column.cpp:218
 msgid "End"
 msgstr ""
@@ -10946,3 +10956,1181 @@ msgstr ""
 msgid "Audio timing"
 msgstr ""
 
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Tag"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Snippet"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Parameter"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Complete ASS tag or parameter (Ctrl+Space)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Open referenced style..."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Select all lines referencing this style"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Next style reference"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Return to original position"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Cannot return because the source changed"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "  Static"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "  Event time %d ms"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "  Consumed bytes [%zu, %zu)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nAffected bytes [%zu, %zu)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "Writes %s = %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid " from %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid " from the event style"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid " (previous source %s)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid " (event style)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid " previous value %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid " (overridden before use)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nReset from %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Some affected values need more context or a video time."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Some affected values could not be evaluated."
+msgstr ""
+
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nThe effect is only partially known."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid " (sample only)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid " (unresolved)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nEffective anchor (%.12g, %.12g) from [%zu, %zu)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nNo reliable anchor."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nKeep outside (%.12g, %.12g, %.12g, %.12g)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nKeep inside (%.12g, %.12g, %.12g, %.12g)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "%zu changed pixels"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Model only. No matching frame sampled."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The source or frame changed. Open a new preview."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The two sampled frames have identical BGR pixels."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The sampled pixels differ despite an unchanged model anchor."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "Independent libass sample at %d ms. Original  %s"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Candidate"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Sampling the paused frame..."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "No isolated sample is available for this frame or renderer."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Sample paused frame"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Jump to event start"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "Style %s   Event [%d, %d) ms   Output [%d, %d) ms"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nUncommitted buffer. Source model only."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nNo verified presentation. Showing static sources only."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nThe presented frame is outside this event."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nFrame %d at %d ms. Cross = original, circle = candidate."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "\nSelect an analysis target for geometry."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "keep outside"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "keep inside"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "Near anchor (%.2f px)"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "Clip edge (%.2f px), %s"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Clip allows point"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Point clipped out"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "All channels transparent"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Vector clip unresolved"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Geometry unresolved"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Scrolling effect"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Time only"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#: ../src/ass_video_inspector.cpp
+msgid "Target"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Evidence"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The source or frame changed. Select a point again."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Select an analysis target for geometry."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "No verified video frame is available."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Click in the video. Escape or right-click cancels."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The video is busy. Finish the current interaction first."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Enter a point in the visible video area."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "Frame %d at %d ms   (%.12g, %.12g)   %zu candidates   %s"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#: ../src/ass_video_inspector.cpp
+msgid "Scan complete"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Finish editing the active line before jumping."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp ../src/command/tool.cpp
+msgid "Find subtitle sources"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Pick in video"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Script X"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Script Y"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Go to source"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Pick in video or enter script coordinates."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Timing and geometry cannot confirm glyph coverage or rule out occlusion."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "View in video"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Quick fix..."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp ../src/ass_language_actions.cpp
+msgid "View in video..."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp ../src/command/tool.cpp
+msgid "Find subtitle sources..."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "The source changed. Refreshing problems..."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Use Go to problem first, then review the active line."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "The selected subtitles changed. Open a new preview."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Select libass, VSFilter or both without other targets."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "A complete style and a known alignment are required."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The event must have positive duration."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The Effect field must be empty."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Both positions need two complete decimal coordinates."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Only two static positions and single-digit alignments are supported."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Check the override syntax and other diagnostics first."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The effective position could not be determined."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The candidate failed the whole-line position check."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Quick fix unavailable"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Only a second static position has a quick fix."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Select just the active dialogue line first."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Place the caret inside the second position or select that whole command."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Finish editing and composition in a writable dialogue line first."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Select at least one analysis target."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Remove ignored position and keep current anchor"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Use the second position for the whole line"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Review whole-line position"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Whole-line position for %s. Anchor changes from %s to %s. Alignment is preserved. A frame sample only describes its renderer and time."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\nOriginal  %s\nCandidate  %s\nUTF-8 [%zu, %zu)   Related [%zu, %zu)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n%s   (%.12g, %.12g) to (%.12g, %.12g)   alignment %.0f\n%s   [%d, %d) ms"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "List possible subtitle sources at a point in the presented frame"
+msgstr ""
+
+#: ../src/video_display.cpp
+msgid "Click a video point to find subtitle sources. Escape or right-click cancels."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "%s may interpret markup or escaped braces differently. This operation requires plain text."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "%s could not verify %s. Original %s, candidate %s. Check the style, duration and effect."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Incomplete"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Information"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Missing tag name"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Invalid alignment value"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "An earlier tag already sets this line property."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Incomplete or damaged text limits evaluation."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The drawing mode cannot be determined."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Players may interpret this drawing mode differently."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Players may handle whitespace before a tag differently."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Tag nesting exceeds the analysis limit."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Unexpected closing parenthesis"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Unexpected opening brace inside a block"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Embedded null character"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Invalid UTF-8 sequence"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The reset style is ambiguous."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The style table is incomplete."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Evaluation needs timing information."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "This value is unsupported."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "A renderer script may change this result."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "This transform cannot be evaluated for this target."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "This tag cannot be evaluated for this target."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Invalid timing parameters"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The position cannot be determined."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Evaluation needs the script resolution."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+#, c-format
+msgid "ASS %s (%s)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "\nPlacement rules change for the entire line. Check positioning in the black bars."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Invalid subtitle sample image."
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Enable the styled edit box and ASS language hints in Preferences > Interface > Edit Box."
+msgstr ""
+
+#: ../src/command/tool.cpp ../src/dialog_ass_problems.cpp
+msgid "ASS Problems"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "ASS Problems..."
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Show ASS diagnostics for the document or current line"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Next ASS Problem"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Go to the next matching ASS problem"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Previous ASS Problem"
+msgstr ""
+
+#: ../src/command/tool.cpp
+msgid "Go to the previous matching ASS problem"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Severity"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Problem"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Whole document"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "All severities"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "All targets"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Refresh"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Cancel scan"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Previous problem"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Next problem"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Go to problem"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Related source"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "Scanning... %zu lines checked"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Scan cancelled"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "Scan failed. See the log for details."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "No matching problems"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "No problems found"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "%ld matches   %s"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "   Related [%zu, %zu)"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "   Consumed [%zu, %zu)"
+msgstr ""
+
+#: ../src/dialog_font_face.cpp
+#, c-format
+msgid "Horizontal scale cannot be edited here. Check the animation on %d selected line(s)."
+msgstr ""
+
+#: ../src/dialog_font_face.cpp
+#, c-format
+msgid "Vertical scale cannot be edited here. Check the animation on %d selected line(s)."
+msgstr ""
+
+#: ../src/dialog_font_face.cpp
+#, c-format
+msgid "Character spacing cannot be edited here. Check the animation on %d selected line(s)."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "\nStyle not found. Using the event style."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "\nThe style list is incomplete. The reset cannot be resolved."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "\nThe style name is ambiguous. The reset cannot be resolved."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Fade-in duration (ms)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Fade-out duration (ms)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Start Alpha"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Middle Alpha"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "End Alpha"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Start In"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "End In"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Start Out"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "End Out"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Acceleration"
+msgstr ""
+
+#: ../src/visual_geometry_link.cpp
+msgid "The text orientation could not be determined for the linked clip."
+msgstr ""
+
+#: ../src/visual_tool_measure_shared.cpp
+msgid "Normalize noncanonical geometry parameters before applying Perspective."
+msgstr ""
+
+#: ../src/preferences.cpp
+msgid "Show ASS language hints and diagnostics"
+msgstr ""
+
+#: ../src/preferences.cpp
+msgid "Check ASS for libass"
+msgstr ""
+
+#: ../src/preferences.cpp
+msgid "Check ASS for VSFilter"
+msgstr ""
+
+#: ../src/preferences.cpp
+msgid "Check ASS for VSFilterMod"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Unexpected characters after the number. Use a number without a unit, for example 8 instead of 8px."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the coordinates or vector clip scale."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The value does not match the parameter format for this tag."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Use two hexadecimal digits, for example &H80&."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp ../src/ass_language_actions.cpp
+msgid "Expected a finite non-negative decimal number."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Missing closing brace"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Missing closing parenthesis"
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Players disagree on where this transform ends."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "This extension can be read as a different tag by another player."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The earlier position applies for the whole line. Editing this position will not move it."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "An earlier alignment already applies to the entire line."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the number and order of the parameters."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the empty timing parameters in this transform."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Expected optional timing parameters followed by a list of tags."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Value"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "unavailable"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "the event context"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Line %d, %s. %s changed. Preview value %s, current value %s. Open a new preview."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Style index"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Duration"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Line %d, %s. The event context changed. Open a new preview."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "%s from %s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Compare optimized output copies"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Cannot verify this line. Use one static leading block with decimal \\bord, \\xbord, \\ybord, \\blur or six-digit \\c and \\1c colors, one text run, a resolved style, positive duration and no effect."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Read-only comparison for %s. Static values and text were checked against each original. Pixels and playback cost were not measured. Select text to copy it."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n\n%s (%zu UTF-8 bytes)\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Editability first"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Smallest verified copy"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Export optimized ASS copy"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter a finite non-negative blur budget."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "%s. Export all events to a new file. Only the rows below may change. Static values checked per target, no pixel or speed comparison. Blur budget per line: %g px."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "\nAllow repeated static values to be removed and isolated adjacent events to merge. This may reduce the event count."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Merged into #%zu"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Changed"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Unchanged"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Skipped comment"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Skipped effect"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Skipped animation"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Skipped karaoke"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Skipped drawing"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Cannot verify static values for all targets"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid " (%d-%d ms -> %d-%d ms)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n\n#%zu %s (%zu candidates, %zu -> %zu bytes, blur error %g px)\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Choose a new ASS file"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "ASS subtitles (*.ass)|*.ass"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Could not export the ASS copy. Choose a new path and check that the script survives saving and reloading.\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Keep all tag sources"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Compact with a blur budget"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Reuse static values and merge isolated events"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Change shared style font"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter the font family for the active line's shared style. To override only selected lines, use Set final property with \\fn instead."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The style cannot preserve this font name exactly."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "This font would redirect style references. Use a line override instead."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Check the font name and style references. All targets must resolve the same style and all resets must be known."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Style %s, font %s to %s. Dialogue bytes and all other style fields are protected."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\nLine %d (%s) %s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid " (reset at byte %zu)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid " (outside authorization)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "\n\nSelect every referenced dialogue or use a line override. Comment references prevent shared edits."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "The shared style or its references changed. Open a new preview."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Edit blur transform"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter start ms, end ms, acceleration and final blur, e.g. 200,1000,2,8."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "%s\n%s\nBlur may vary across the entire event. Only one explicit blur transform with increasing integer times inside the event can be edited. Nested or overlapping transforms require manual review."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "%s\nOriginal\n%s\nProposed text\n%s\nOnly blur may change, from 0 to %d ms. The endpoint persists after the window. Other properties are protected."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Set final property in selection"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Set final property on selected lines"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter one absolute ASS tag, e.g. \\1c&H0000FF&, \\alpha&H80&, \\blur2, \\xbord3, \\fs40 or \\i1."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter a supported absolute property."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Only the requested property changes. Other fields and text outside the range are protected. Layout and glyph shapes may change."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n\nLine %d\n%s\nProposed text\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n%s (%s = %s from %s)"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Line %d. %s No lines were changed."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Line %d cannot be verified. Check the absolute value, selection boundaries and static tags."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Border previews in script pixels require ScaledBorderAndShadow=yes. No lines were changed."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Enter a non-negative border width in script pixels for all selected lines."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Whole-line static borders for %s. Values were checked by reparsing for each target. Actual pixels have not been verified for these lines."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\n\nLine %d\n%s\n%s\nProposed text\n%s\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "Line %d cannot be verified. Each selected dialogue must have a single static \\bord followed by \\xbord, one text run, a resolved style and no effect. No lines were changed."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Change only the source \\bord value"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Set both border axes"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Set only the horizontal border"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nPosition (%.12g, %.12g) from %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nOrigin (%.12g, %.12g) from %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nInverse rectangle (%.12g, %.12g, %.12g, %.12g)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nRectangle (%.12g, %.12g, %.12g, %.12g)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nInverse vector clip, scale %d"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nVector clip, scale %d"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Negative encoding values depend on the VSFilter build."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "Interpolation for %s is unsupported."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "%s needs a resolved style."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "%s needs a video time."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "%s could not be evaluated."
+msgstr ""

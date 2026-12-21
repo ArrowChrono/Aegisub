@@ -7,29 +7,37 @@ a document transaction, row owner or preview session.
 ## Units and lookup
 
 - `original.raw` is the exact input UTF-8 byte position in the complete ASS text.
-- `original.plain` is the existing normalized plain-text UTF-8 byte position.
+- `original.plain` counts UTF-8 bytes outside raw brace blocks, including drawing coordinates. Tag insertion uses this coordinate.
 - `characters` is the existing ICU character-boundary/grapheme count used for
   other-row projection. It is not a byte, UTF-16-unit or codepoint count.
 - `CaptureOverridePosition` computes normalization and counting once.
 - `ForLine(line, true)` returns the captured original pair. It does not re-read
   or normalize already-rewritten active text.
-- `ForLine(line, false)` delegates to existing `RemapPosForLine`, including its
-  short-target clamping and plain/raw conversion rules.
+- `ForLine(line, false)` maps the grapheme ordinal to the target source byte first, then normalizes that byte for insertion. An ordinal beyond the target clamps to the end.
 
 Hosts convert their native positions before capture and convert the final
 operation-specific result back afterward. The helper does not move an active
 caret to a visible-text anchor, mutate rows or decide which row is active.
 
-The independent closed-block counting repair from `b9070bc61` remains in
-`CharacterPos`. Capture consumes that corrected result without adding another
-parser or changing escaped-brace, drawing or rendered-text semantics.
+Capture and remapping walk the same display ranges before word splitting. They skip complete override blocks and drawing payloads. An unfinished text override remains literal. A caret inside a complete block counts the preceding text, even if the closing brace lies beyond the caret. Line escapes count as their source spelling for editing.
 
 ## Adapter boundary
 
 The wx immediate toggle path captures both range endpoints before its row loop.
-Color preparation captures its insertion endpoint before its row loop. Their
-existing writes, alpha/reset handling, final selection/caret, commit amendment,
-Cancel and Undo policies remain local.
+Color preparation captures its insertion endpoint before its row loop.
+The toggle reads the same effective switch argument as static emphasis export.
+For example, `\i0(1)` enables italic, so toggling it writes `\i0`.
+
+Within the chosen block, the editor replaces only the last active assignment
+to a channel. A later reset or broader assignment requires a new tag.
+Commands with spaces or tabs between the backslash and name contribute
+to the current value. The editor preserves those bytes and writes a new
+value after the command. Changing primary alpha after `\alpha` leaves
+earlier alpha tags intact. The primary color spellings `\c`
+and `\1c` share one channel. The picker places the caret after the final
+matching tag in the written block. The editor patches the original bytes
+and reparses the changed block. Unrelated formatting after the selection
+cannot shift its closing tag. The wx host owns commit amendment, Cancel and Undo.
 
 Font insertion-point reads, pristine preview snapshots, identity/lifetime checks,
 rendered-versus-committed changes and preview restoration are not unified by this

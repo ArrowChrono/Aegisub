@@ -37,6 +37,7 @@ using var supervisor = new Timer(_ =>
 }, null, TimeSpan.FromSeconds(inspect ? 30 : 180), Timeout.InfiniteTimeSpan);
 
 var outcomes = new List<object>();
+var toolbar = new List<object>();
 try
 {
     var fixture = Path.Combine(artifacts, "scenario.ass");
@@ -92,7 +93,7 @@ try
         foreach (var terminalMotion in kind == "resize-no-motion" ? new[] { false } : new[] { true, false })
         {
             var label = kind + (terminalMotion ? "-reference" : "-release-gap");
-            var dialog = OpenDialog(main, app);
+            var dialog = OpenDialog(main, app, toolbar);
             var initial = ReadRoi(dialog, artifacts);
             if (inspect) { CloseDialog(dialog); UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10)); return 2; }
             if (initial != new Roi(40, 30, 24, 16))
@@ -122,7 +123,7 @@ try
         }
     }
 
-    var cancelDialog = OpenDialog(main, app);
+    var cancelDialog = OpenDialog(main, app, toolbar);
     Drag(canvas, new(100, 80), [new(140, 110)], new(220, 160), true);
     Native.Mouse(canvas, 0x0200, new(160, 120), 0);
     Native.Mouse(canvas, 0x0201, new(160, 120), 1);
@@ -155,13 +156,13 @@ try
             failures.Add("Requested subtitle provider was not selected exactly");
     }
     finally { foreach (var document in providerLog) document.Dispose(); }
-    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { provider, outcomes, failures, passed = failures.Count == 0 }, new JsonSerializerOptions { WriteIndented = true }));
+    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { provider, toolbar, outcomes, failures, passed = failures.Count == 0 }, new JsonSerializerOptions { WriteIndented = true }));
     foreach (var failure in failures) Console.Error.WriteLine(failure);
     return failures.Count == 0 ? 0 : 1;
 }
 catch (Exception error)
 {
-    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
+    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
     Console.Error.WriteLine(error);
     return 1;
 }
@@ -175,12 +176,19 @@ finally
     app?.Dispose();
 }
 
-static AutomationElement OpenDialog(AutomationElement main, Process app)
+static AutomationElement OpenDialog(AutomationElement main, Process app, List<object> toolbar)
 {
     var command = main.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
         .FirstOrDefault(e => e.Current.Name.Contains("Open the motion tracking dialog", StringComparison.OrdinalIgnoreCase)
             && e.TryGetCurrentPattern(InvokePattern.Pattern, out _))
         ?? throw new InvalidOperationException("Motion Track toolbar command is unavailable");
+    var parent = TreeWalker.ControlViewWalker.GetParent(command);
+    var button = command.Current;
+    toolbar.Add(new { button.Name, button.AutomationId, button.IsEnabled, button.IsOffscreen,
+        type = button.ControlType.ProgrammaticName, parent = parent?.Current.ControlType.ProgrammaticName });
+    if (button.ControlType != ControlType.Button || parent?.Current.ControlType != ControlType.ToolBar
+        || button.ProcessId != app.Id || !button.IsEnabled || button.IsOffscreen)
+        throw new InvalidOperationException("Motion Track requires a visible enabled toolbar button in the test process");
     UiaDriver.Invoke(command);
     var deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
     while (Stopwatch.GetTimestamp() < deadline)
@@ -193,7 +201,7 @@ static AutomationElement OpenDialog(AutomationElement main, Process app)
         }
         Thread.Sleep(50);
     }
-    throw new TimeoutException("Motion Track dialog did not open; windows=" + string.Join("; ", Native.TopWindows(app.Id).Select(Native.Title)));
+    throw new TimeoutException("Motion Track toolbar Invoke returned but the dialog did not open; windows=" + string.Join("; ", Native.TopWindows(app.Id).Select(Native.Title)));
 }
 
 static void CloseDialog(AutomationElement dialog)

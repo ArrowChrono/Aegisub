@@ -3,6 +3,7 @@
 #include "ass_style_resolution.h"
 #include "translation_service.h"
 
+#include "ass/binder.h"
 #include "ass_compat.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -124,6 +125,11 @@ void RewriteReferences(StyleResolutionGraph const& graph, std::map<size_t, std::
 	}
 }
 
+bool IsSafeResetName(std::string const& name) {
+	return !name.empty() && name.find_first_of("\\{}()\r\n") == std::string::npos && name.find('\0') == std::string::npos
+		&& agi::util::strings::trim_copy(name) == name;
+}
+
 bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string const *new_name) {
 	auto graph = BuildStyleResolutionGraph(file);
 	std::map<size_t, std::string> edits;
@@ -134,7 +140,7 @@ bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string co
 		// An event name can contain characters which would start another override tag.
 		auto name = use.strict_lookup ? definition_key(*new_name) : *new_name;
 		AssCompat::NormalizeStyleField(name);
-		if (use.strict_lookup && (name.find_first_of("\\{}()") != std::string::npos || agi::util::strings::trim_copy(name) != name)) continue;
+		if (use.strict_lookup && !IsSafeResetName(name)) continue;
 		edits[i] = std::move(name);
 	}
 	RewriteReferences(graph, edits);
@@ -207,7 +213,7 @@ static void insert_xy(StyleResolutionGraph& graph, StyleRecord const& record) {
 	auto [it, inserted] = graph.xy.emplace(key, Target{.row = record.index, .reason = Reason::Direct});
 	if (inserted) return;
 	auto old = it->second;
-	if (old.row >= 0 && graph.styles[old.row].style->HasSameProperties(*record.style)) {
+	if (old.row >= 0 && graph.styles[old.row].style->RenderedDefinition().HasSameProperties(record.style->RenderedDefinition())) {
 		// xy keeps the first copy, but the key now has an explicit definition.
 		it->second.reason = Reason::Direct;
 		return;
@@ -283,30 +289,18 @@ StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
 				.strict_lookup = kind == StyleUsageKind::ResetTag, .targets = targets, .offset = offset, .comment = line.Comment});
 		};
 		add(StyleUsageKind::EventStyle, line.Style.get(), event, 0);
-		if (line.Text.get().find("\\r") == std::string::npos) continue;
-		size_t offset = 0;
-		for (auto const& block : line.ParseTags()) {
-			auto const& text = block->GetRawText();
-			if (block->GetType() == AssBlockType::OVERRIDE) {
-				// Keep byte ranges so editing a reset cannot reformat neighbouring tags.
-				int depth = 0;
-				for (size_t i = 0; i < text.size(); ++i) {
-					if (text[i] == '(') ++depth;
-					if (text[i] == ')') --depth;
-					if (text.compare(i, 2, "\\r") != 0) continue;
-					auto start = i + 2;
-					auto raw = text.substr(start, text.find('\\', start) - start);
-					auto lookup = [&](auto const& table, Target base) -> Target {
-						if (depth || raw.find_first_of("(){}") != std::string::npos || agi::util::strings::trim_copy(raw) != raw)
-							return {.row = -1, .reason = Reason::Unknown};
-						if (raw.empty()) return {.row = base.row, .reason = Reason::BareReset};
-						if (auto it = table.find(raw); it != table.end()) return it->second;
-						return {.row = base.row, .reason = Reason::EventFallback};
-					};
-					add(StyleUsageKind::ResetTag, raw, {.libass = lookup(graph.libass, event.libass), .xy = lookup(graph.xy, event.xy)}, offset + 1 + start);
+		auto const& text = line.Text.get();
+		for (auto const& reset : ass::ResetReferences(text)) {
+			auto raw = text.substr(reset.name.start, reset.name.length);
+			auto lookup = [&](auto const& table, Target base) -> Target {
+				if (reset.uncertain || agi::util::strings::trim_copy(raw) != raw) {
+					return {.row = -1, .reason = Reason::Unknown};
 				}
-			}
-			offset += block->GetRawLength();
+				if (raw.empty()) return {.row = base.row, .reason = Reason::BareReset};
+				if (auto it = table.find(raw); it != table.end()) return it->second;
+				return {.row = base.row, .reason = Reason::EventFallback};
+			};
+			add(StyleUsageKind::ResetTag, raw, {.libass = lookup(graph.libass, event.libass), .xy = lookup(graph.xy, event.xy)}, reset.name.start);
 		}
 	}
 	return graph;

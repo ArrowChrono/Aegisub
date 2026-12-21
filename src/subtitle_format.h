@@ -34,6 +34,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs_fwd.h>
 
+#include <list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,9 +61,18 @@ public:
 	/// Convert newlines to the specified character(s)
 	/// @param lineEnd newline character(s)
 	/// @param mergeLineBreaks Should multiple consecutive line breaks be merged into one?
+	static void ConvertNewlines(std::string& repl, std::string const& newline, bool mergeLineBreaks = true);
 	static void ConvertNewlines(AssFile &file, std::string const& newline, bool mergeLineBreaks = true);
 	/// Remove All commented and empty lines
 	static void StripComments(AssFile &file);
+	/// Borrow the original events in display order. The last source supplies cue alignment.
+	struct Cue {
+		int start;
+		int end;
+		std::vector<AssDialogue const *> sources;
+		std::string Text() const;
+	};
+	static std::list<Cue> FormattedCues(AssFile const& file);
 	/// Sort a disposable copy by start millisecond and split overlaps. The shared
 	/// interval uses the earlier row's style and later text + \N + earlier text.
 	/// The row ending last supplies the tail.

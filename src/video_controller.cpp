@@ -40,6 +40,7 @@
 #include "perf_trace.h"
 #include "project.h"
 #include "selection_controller.h"
+#include "subs_controller.h"
 #include "time_range.h"
 #include "ui_deadline_timer.h"
 #include "async_video_provider.h"
@@ -96,6 +97,7 @@ VideoController::VideoController(agi::Context *c)
 	: context(c), playback_timer(CreateVideoControllerTimer([this] { OnPlayTimer(); })), visual_subtitle_update_timer(std::make_unique<UiDeadlineTimer>([this] { OnVisualSubtitleUpdateTimer(); })), paused_prefetch_timer(CreateVideoControllerTimer([this] { OnPausedPrefetchTimer(); })), playAudioOnStep(OPT_GET(aegisub::audio_playback_section::StepOption)) {
 	auto core = context->GetCore();
 	ui_activation.AddConnections(
+		Seek.Connect([this](int) { subtitle_samples.Cancel(); }),
 		core.ass->AddCommitDetailsListener(&VideoController::OnSubtitlesCommit, this),
 		core.project->AddVideoProviderListener(&VideoController::OnNewVideoProvider, this),
 		core.project->AddTimecodesListener(&VideoController::OnTimecodesChanged, this),
@@ -103,6 +105,7 @@ VideoController::VideoController(agi::Context *c)
 }
 
 VideoController::~VideoController() {
+	subtitle_samples.Cancel();
 	ui_activation.Deactivate();
 	ResetVisualSubtitleInteraction();
 }
@@ -117,6 +120,7 @@ void VideoController::ResetPlaybackState() {
 }
 
 void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
+	subtitle_samples.Cancel();
 	paused_prefetch_timer->Stop();
 	StopPlayback(true, false);
 	ResetVisualSubtitleInteraction();
@@ -132,6 +136,7 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 }
 
 void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
+	subtitle_samples.Cancel();
 	if (!provider) return;
 	auto core = context->GetCore();
 	ClearInspectionStepState();
@@ -327,6 +332,7 @@ void VideoController::ResetVisualSubtitleInteraction() noexcept {
 }
 
 void VideoController::OnTimecodesChanged(agi::vfr::Framerate const&) {
+	subtitle_samples.Cancel();
 	ClearInspectionStepState();
 	ClearInteractiveSeekPreviewState();
 	ClearRecentRenderPacketCache();
@@ -702,6 +708,7 @@ bool VideoController::PreparePlayback(PlaybackMode mode, int start_frame, int ra
 	if (!provider || mode == PlaybackMode::None)
 		return false;
 
+	subtitle_samples.Cancel();
 	paused_prefetch_timer->Stop();
 	provider->CancelFramePrefetch();
 	auto core = context->GetCore();
@@ -904,6 +911,50 @@ bool VideoController::StopIfAudioEnded() {
 	// Preserve a held gesture across natural completion, but honor explicit stops.
 	StopPlayback(!core.audioController->IsPlaybackComplete());
 	return true;
+}
+
+bool VideoController::IsSubtitleFrameCurrent(VideoRenderPacket const& packet) const {
+	auto core = context->GetCore();
+	return provider && core.project->VideoProvider() == provider && core.subsController && core.ass
+		&& packet.frame_number == frame_n && frame_n >= 0 && frame_n < provider->GetFrameCount()
+		&& core.project->Timecodes().IsLoaded() && packet.time == TimeAtFrame(frame_n, agi::vfr::EXACT)
+		&& packet.subtitle_input.document == core.subsController->GetDocumentGeneration()
+		&& packet.subtitle_input.revision == core.subsController->GetDocumentRevision()
+		&& provider->IsSubtitleInputCurrent(packet, *core.ass);
+}
+
+bool VideoController::CanSampleSubtitles(VideoRenderPacket const& packet) const {
+	return !IsPlaying() && playback_mode == PlaybackMode::None && !playback_start_pending
+		&& interactive_seek_phase == InteractiveSeekPhase::None && !visual_subtitle_interaction_active
+		&& !inspection_step_in_flight && !has_pending_inspection_step && IsSubtitleFrameCurrent(packet);
+}
+
+bool VideoController::RequestSubtitleSample(VideoRenderPacket const& packet,
+	std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop,
+	std::function<void(VideoSubtitleSample)> complete) {
+	agi::ui::VerifyAccess();
+	if (!complete || stop.stop_requested() || !CanSampleSubtitles(packet)) return false;
+	std::stop_source cancel;
+	auto token = cancel.get_token();
+	auto work = provider->PrepareSubtitleSample(packet, *context->GetCore().ass, std::move(candidate), token);
+	if (!work) return false;
+	auto start = subtitle_samples.Submit(std::move(cancel), stop, std::move(work),
+		[this, packet, complete = std::move(complete)](VideoSubtitleSample result) {
+			if (!CanSampleSubtitles(packet)) result = {};
+			complete(std::move(result));
+		});
+	if (start) StartSubtitleSample(std::move(start));
+	return !token.stop_requested();
+}
+
+void VideoController::StartSubtitleSample(std::function<VideoSubtitleSample()> work) {
+	// The job has no provider reference or lease to drain when the project closes.
+	agi::dispatch::Background().Async([this, lifetime = GetAsyncUiLifetime(), work = std::move(work)] {
+		auto result = work();
+		agi::ui::MainAsyncIfAlive(lifetime, [this, result = std::move(result)]() mutable {
+			if (auto next = subtitle_samples.Finish(std::move(result))) StartSubtitleSample(std::move(next));
+		});
+	});
 }
 
 bool VideoController::IsPlaying() const {
@@ -1177,6 +1228,13 @@ AsyncVideoProviderEventSink VideoController::CreateAsyncVideoProviderEventSink()
 			 aegisub::async_video_trace::ObservePipelineEvent({.stage = "gui_accept", .version = packet.delivery_version, .delivery_class = packet.delivery_class, .visual_interaction_id = packet.visual_interaction_id, .frame = packet.frame_number});
 			 DeliverFrameReady(std::move(packet), time); },
 		 .on_video_error = [this](std::string const& message) { HandleVideoError(message); },
-		 .on_subtitles_error = [this](std::string const& message) { HandleSubtitlesError(message); }},
+		 .on_subtitles_error = [this](std::string const& message) { HandleSubtitlesError(message); },
+		 .subtitle_input = [this, lifetime = GetAsyncUiLifetime()](AssFile const *file) {
+			 if (lifetime.expired()) return VideoSubtitleInput{};
+			 auto core = context->GetCore();
+			 if (!core.subsController || file != core.ass.get()) return VideoSubtitleInput{};
+			 return VideoSubtitleInput{.document = core.subsController->GetDocumentGeneration(),
+				 .revision = core.subsController->GetDocumentRevision()};
+		 }},
 		AsyncVideoFrameDeliveryMode::VisualSubtitleBatches);
 }

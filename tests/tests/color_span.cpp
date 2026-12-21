@@ -197,16 +197,15 @@ TEST(color_span, value_bounds_variants) {
 }
 
 TEST(color_span, tag_names_match_override_proto_classification) {
-	// The span finder's name table is a copy of knowledge that the override
-	// proto table in ass_override.cpp already owns. Drift between the two
-	// would paint swatches for tags the colour-editing path classifies
-	// differently, so pin the agreement here.
-	for (auto name : aegisub::subtitle_edit_ops::ColorTagNames) {
+	for (std::string_view name : {"c", "1c", "2c", "3c", "4c", "alpha", "1a", "2a", "3a", "4a"}) {
 		bool const is_alpha_name = name.back() == 'a';
 		std::string tag_text = "\\";
 		tag_text += name;
 		tag_text += is_alpha_name ? "&H80&" : "&HFF0000&";
 
+		auto spans = Spans("{" + tag_text + "}");
+		ASSERT_EQ(1U, spans.size()) << tag_text;
+		EXPECT_EQ(is_alpha_name, spans.front().is_alpha) << tag_text;
 		AssOverrideTag tag(tag_text);
 		ASSERT_TRUE(tag.IsValid()) << tag_text;
 		ASSERT_FALSE(tag.Params.empty()) << tag_text;

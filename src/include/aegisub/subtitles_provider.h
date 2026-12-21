@@ -41,10 +41,12 @@
 #include <libaegisub/fs_fwd.h>
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 class AssFile;
+struct AssDialogueBase;
 class TransientFontSet;
 struct VideoFrame;
 namespace agi { namespace vfr { class Framerate; } }
@@ -55,7 +57,9 @@ enum class SubtitleRenderMode {
 };
 
 class SubtitlesProvider {
-	std::vector<char> buffer;
+	std::shared_ptr<std::vector<char>> serialized;
+	size_t events_offset = 0;
+	std::vector<char> const& SerializeInput(AssFile *subs, int time, agi::vfr::Framerate const* fps);
 	virtual void LoadSubtitles(const char *data, size_t len)=0;
 
 public:
@@ -63,6 +67,13 @@ public:
 	void LoadSubtitles(AssFile *subs, int time = -1, agi::vfr::Framerate const* fps = nullptr);
 	virtual void OnActivated() { }
 	virtual std::string GetDebugName() const { return "unknown"; }
+	// Only an active libass renderer with the same font environment can issue
+	// a factory. A debug name or a configured preference alone is insufficient.
+	using IsolatedFactory = std::unique_ptr<SubtitlesProvider>(*)(std::shared_ptr<const TransientFontSet>);
+	[[nodiscard]] virtual IsolatedFactory GetIsolatedLibassFactory(std::shared_ptr<const TransientFontSet> const&) const { return nullptr; }
+	[[nodiscard]] std::shared_ptr<const std::vector<char>> SerializedInput() const { return serialized; }
+	[[nodiscard]] std::shared_ptr<const std::vector<char>> SerializedFrameInput(
+		std::span<AssDialogueBase const> visible, agi::vfr::Framerate const& fps) const;
 	virtual SubtitleRenderMode GetRenderMode() const { return SubtitleRenderMode::CompatibilityFrameOnly; }
 	virtual bool RenderOverlayClearsTarget() const { return false; }
 	virtual bool SupportsOverlayDirtyRects() const { return false; }

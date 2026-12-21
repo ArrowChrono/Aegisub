@@ -44,8 +44,6 @@
 #include "visual_tool_vector_clip.h"
 
 #include <libaegisub/ass/time.h>
-#include <libaegisub/format.h>
-#include <libaegisub/of_type_adaptor.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
@@ -750,20 +748,6 @@ void VisualTool<FeatureType>::RemoveSelection(FeatureType *feat) {
 
 //////// PARSERS
 
-typedef const std::vector<AssOverrideParameter> * param_vec;
-
-// Find a tag's parameters in a line or return nullptr if it's not found
-static param_vec find_tag(std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks, std::string const& tag_name) {
-	for (auto ovr : blocks | agi::of_type<AssDialogueBlockOverride>()) {
-		for (auto const& tag : ovr->Tags) {
-			if (tag.Name == tag_name)
-				return &tag.Params;
-		}
-	}
-
-	return nullptr;
-}
-
 Vector2D VisualToolBase::GetLinePosition(AssDialogue const *diag) {
 	return aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).position;
 }
@@ -800,6 +784,16 @@ void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
 	scale = aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).scale;
 }
 
+bool VisualToolBase::CanEditSelectedClips(bool vector) const {
+	auto editable = [&](AssDialogue const *line) {
+		auto const state = aegisub::visual_edit::ReadLine(*line, nullptr, script_res);
+		return vector ? state.vector_clip.editable : state.clip.editable;
+	};
+	auto const& selected = c->GetCore().selectionController->GetSelectedSet();
+	return active_line != nullptr && std::ranges::all_of(selected, editable) &&
+		(selected.contains(active_line) || editable(active_line));
+}
+
 void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, bool& inverse) {
 	auto clip = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).clip;
 	p1 = clip.first;
@@ -808,30 +802,10 @@ void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, 
 }
 
 std::string VisualToolBase::GetLineVectorClip(AssDialogue *diag, int& scale, bool& inverse) {
-	auto blocks = diag->ParseTags();
-
-	scale = 1;
-	inverse = false;
-
-	param_vec tag = find_tag(blocks, "\\iclip");
-	if (tag)
-		inverse = true;
-	else
-		tag = find_tag(blocks, "\\clip");
-
-	if (tag && tag->size() == 4) {
-		return agi::format("m %d %d l %d %d %d %d %d %d"
-			, (*tag)[0].Get<int>(), (*tag)[1].Get<int>()
-			, (*tag)[2].Get<int>(), (*tag)[1].Get<int>()
-			, (*tag)[2].Get<int>(), (*tag)[3].Get<int>()
-			, (*tag)[0].Get<int>(), (*tag)[3].Get<int>());
-	}
-	if (tag) {
-		scale = std::max((*tag)[0].Get(scale), 1);
-		return (*tag)[1].Get<std::string>("");
-	}
-
-	return "";
+	auto clip = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).vector_clip;
+	scale = clip.scale;
+	inverse = clip.inverse;
+	return std::move(clip.drawing);
 }
 
 void VisualToolBase::SetSelectedOverride(std::string const& tag, std::string const& value) {

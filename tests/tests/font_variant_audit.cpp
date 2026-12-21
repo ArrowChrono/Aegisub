@@ -328,6 +328,14 @@ TEST(font_variant_audit, classifies_noncanonical_synthetic_and_unknown_requests)
 		EXPECT_FALSE(finding.safe_to_apply);
 }
 
+TEST(font_variant_audit, zero_family_ends_an_explicit_span) {
+	FontFamilyCatalog catalog({family(1, "Base", regular_profile()), family(2, "0", bold_only_profile())});
+	AssFile file;
+	add_style(file, "Default", "Base");
+	add_event(file, R"({\fnBase}A{\fn0}B)");
+	EXPECT_TRUE(BuildFontVariantAuditPlan(file, catalog).findings.empty());
+}
+
 TEST(font_variant_audit, applies_an_explicit_family_fix_at_the_text_span) {
 	FontFamilyCatalog catalog({
 		family(1, "Base", regular_profile()),
@@ -463,6 +471,25 @@ TEST(font_variant_audit, numeric_weight_remains_report_only_even_with_opt_in) {
 	auto applied = ApplyFontVariantAuditChanges(file, plan, selected, {true});
 	EXPECT_FALSE(applied.success);
 	EXPECT_EQ("{\\fnBold Only\\b600}text", event.Text.get());
+}
+
+TEST(font_variant_audit, relative_sizes_and_nested_font_arguments_block_style_changes) {
+	FontFamilyCatalog catalog({family(1, "BoldOnly", bold_only_profile())});
+	for (auto const *text : {R"({\fs25(+2)}A)", R"({\fs50\fs(,+2)}A)", R"({\fs50\fs25(+2)note}A)",
+		R"({\fs((+2))}A)", R"({\fs(48(+2))}A)", R"({\i((1))}A)",
+		R"({\ fs(48(+2))}A)", R"({\ i((1))}A)", R"({\ b((1))}A)", "{\\\tfs((+2))}A",
+		R"({\ t(\fs(48(+2)))}A)", R"({\t(\ i((1)))}A)"}) {
+		SCOPED_TRACE(text);
+		AssFile file;
+		add_style(file, "Default", "BoldOnly");
+		add_event(file, text);
+		auto before = snapshot_ass(file);
+		auto plan = BuildFontVariantAuditPlan(file, catalog);
+		ASSERT_EQ(1U, plan.findings.size());
+		EXPECT_FALSE(plan.findings.front().safe_to_apply);
+		std::array<std::size_t, 1> selected{0};
+		expect_rejected_apply(file, before, ApplyFontVariantAuditChanges(file, plan, selected));
+	}
 }
 
 TEST(font_variant_audit, transform_derived_variant_state_is_report_only) {
@@ -922,6 +949,30 @@ TEST(font_variant_audit, apply_rechecks_live_profile_of_dependent_unselected_tex
 		if (live_index == 0)
 			ASSERT_TRUE(applied.success) << applied.error;
 		expect_safe_apply(file, catalog, before_ass, before_rendered, selected.size(), applied, live);
+	}
+}
+
+TEST(font_variant_audit, style_pin_checks_text_restored_inside_drawing_blocks) {
+	FontFamilyCatalog catalog({
+		family(1, "BoldOnly", bold_only_profile()),
+		family(2, "CompleteRBIZ", regular_profile()),
+	});
+	for (auto const *text : {R"({\p1\p0\fnCompleteRBIZ}A)",
+	                         R"({\p1\t(1000,1500,\p0)\fnCompleteRBIZ}A)",
+	                         R"({\p1\t(1000,1500,\p0)}<font face="CompleteRBIZ">A</font>)",
+	                         R"({\p1\t(1000,1500,\p0)}\{\fnCompleteRBIZ}A)",
+	                         R"({\p1}<font face="CompleteRBIZ">{\p0}A</font>)"}) {
+		SCOPED_TRACE(text);
+		AssFile file;
+		add_style(file, "Default", "BoldOnly");
+		add_event(file, text);
+		auto const before = snapshot_ass(file);
+		auto const plan = BuildFontVariantAuditPlan(file, catalog);
+		ASSERT_EQ(1u, plan.findings.size());
+		EXPECT_FALSE(plan.findings.front().safe_to_apply);
+		EXPECT_EQ("font_state_preservation_unproven", plan.findings.front().reason_code);
+		std::array<std::size_t, 1> selected{0};
+		expect_rejected_apply(file, before, ApplyFontVariantAuditChanges(file, plan, selected));
 	}
 }
 

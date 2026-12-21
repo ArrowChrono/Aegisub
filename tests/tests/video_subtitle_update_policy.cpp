@@ -1,6 +1,60 @@
 #include <main.h>
 
 #include "../../src/video_subtitle_update_policy.h"
+#include "../../src/video_subtitle_sample_queue.h"
+#include <memory>
+
+TEST(video_subtitle_update_policy, stopped_samples_neither_start_nor_retain_pending_callbacks) {
+	VideoSubtitleSampleQueue queue;
+	auto work = [] { return VideoSubtitleSample{}; };
+	auto unexpected = [](VideoSubtitleSample const&) { FAIL() << "cancelled sample published"; };
+	std::stop_source stopped;
+	stopped.request_stop();
+	EXPECT_FALSE(queue.Submit(stopped, {}, work, unexpected));
+	EXPECT_FALSE(queue.Submit({}, stopped.get_token(), work, unexpected));
+	ASSERT_TRUE(queue.Submit({}, {}, work, unexpected));
+
+	auto owner = std::make_shared<int>(0);
+	std::weak_ptr<int> held = owner;
+	EXPECT_FALSE(queue.Submit({}, stopped.get_token(), work, [owner](VideoSubtitleSample const&) { FAIL(); }));
+	owner.reset();
+	EXPECT_TRUE(held.expired());
+	bool published = false;
+	EXPECT_FALSE(queue.Submit({}, {}, work, [&](VideoSubtitleSample const&) { published = true; }));
+	auto next = queue.Finish({});
+	ASSERT_TRUE(next);
+	EXPECT_FALSE(published);
+	EXPECT_FALSE(queue.Finish(next()));
+	EXPECT_TRUE(published);
+}
+
+TEST(video_subtitle_update_policy, invalidation_stops_active_and_drops_pending_subtitle_samples) {
+	VideoSubtitleSampleQueue queue;
+	auto work = [] { return VideoSubtitleSample{}; };
+	auto unexpected = [](VideoSubtitleSample const&) { FAIL() << "cancelled sample published"; };
+	std::stop_source active, pending, caller;
+	ASSERT_TRUE(queue.Submit(active, {}, work, unexpected));
+	queue.Cancel();
+	EXPECT_TRUE(active.stop_requested());
+	EXPECT_FALSE(queue.Submit(pending, {}, work, unexpected));
+	queue.Cancel();
+	EXPECT_TRUE(pending.stop_requested());
+	EXPECT_FALSE(queue.Finish({}));
+
+	ASSERT_TRUE(queue.Submit({}, {}, work, unexpected));
+	EXPECT_FALSE(queue.Submit({}, caller.get_token(), work, unexpected));
+	caller.request_stop();
+	EXPECT_FALSE(queue.Finish({}));
+
+	bool published = false;
+	ASSERT_TRUE(queue.Submit({}, {}, work, unexpected));
+	EXPECT_FALSE(queue.Submit({}, {}, work, [&](VideoSubtitleSample const&) { published = true; }));
+	auto next = queue.Finish({});
+	ASSERT_TRUE(next);
+	EXPECT_FALSE(published);
+	EXPECT_FALSE(queue.Finish(next()));
+	EXPECT_TRUE(published);
+}
 
 TEST(video_subtitle_update_policy, incremental_rows_are_sorted_unique_and_latest_state_bounded) {
 	video_subtitle_update_policy::UpdateCoalescer updates;

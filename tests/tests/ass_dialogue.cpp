@@ -8,6 +8,19 @@
 #include <libaegisub/color.h>
 #include <libaegisub/vfr.h>
 
+TEST(ass_dialogue, drawing_projection_reads_the_original_command_before_parameter_binding) {
+	AssDialogue line;
+	line.Text = R"(A{\p0(1)}m{\ p2}n{\pbo1}o{\p2(0)}B{\p(,2,1)}p{\p-1}C)";
+	auto blocks = line.ParseTags();
+	ASSERT_EQ(13U, blocks.size());
+	for (auto index : {2, 4, 6, 10}) {
+		ASSERT_EQ(AssBlockType::DRAWING, blocks[index]->GetType()) << index;
+		EXPECT_EQ(index == 2 ? 1 : 2, static_cast<AssDialogueBlockDrawing const&>(*blocks[index]).Scale);
+	}
+	EXPECT_EQ("ABC", line.GetStrippedText());
+	EXPECT_EQ(R"(\p(,2,1))", blocks[9]->GetRawText());
+}
+
 TEST(ass_dialogue, escaped_braces_remain_plain_text) {
 	AssDialogue line;
 	line.Text = R"(A\{B\}C)";
@@ -501,6 +514,46 @@ TEST(ass_dialogue, override_parser_accepts_compatible_signed_fs_kt_and_fsc) {
 	EXPECT_EQ("{\\fs+10\\fs-5\\kt50\\fsc}", override_block->GetText());
 }
 
+TEST(ass_karaoke, sweep_alias_and_absolute_reset_preserve_other_tags) {
+	AssDialogue line;
+	line.Start = 1000;
+	line.End = 3000;
+	line.Text = R"({\k20}A{\b1\kt80\K40\i1}BBBB)";
+	AssKaraoke kara(&line, false, false);
+	ASSERT_EQ(2U, kara.size());
+	EXPECT_FALSE(kara.IsContinuous());
+	EXPECT_EQ(R"(A{\b1})", kara.begin()->GetText(false));
+	auto const& last = kara.begin()[1];
+	EXPECT_EQ(1800, last.start_time);
+	EXPECT_EQ(400, last.duration);
+	EXPECT_EQ(R"(\kf)", last.tag_type);
+	EXPECT_EQ(R"({\kt80\kf40}{\i1}BBBB)", last.GetText(true));
+	EXPECT_EQ("BBBB", last.text);
+}
+
+TEST(ass_karaoke, unrepresentable_times_cannot_wrap_to_editable_boundaries) {
+	AssDialogue line;
+	line.Start = 1000;
+	line.End = 3000;
+	for (auto text : {R"({\k214748365}A)", R"({\kt214748300\k1}A)", R"({\k200000000}A{\k20000000}B)"}) {
+		SCOPED_TRACE(text);
+		line.Text = text;
+		EXPECT_THROW(AssKaraoke(&line, false, false), std::overflow_error);
+	}
+}
+
+TEST(ass_karaoke, oversized_integer_prefix_cannot_replace_the_loaded_row) {
+	AssDialogue line;
+	line.Text = R"({\k10}A)";
+	AssKaraoke kara(&line, false, false);
+	for (auto text : {R"({\k4294967297}B)", R"({\kt-4294967297\k1}B)", R"({\kf&H100000001&}B)"}) {
+		SCOPED_TRACE(text);
+		line.Text = text;
+		EXPECT_THROW(kara.SetLine(&line, false, false), std::overflow_error);
+		EXPECT_EQ(R"({\k10}A)", kara.GetText());
+	}
+}
+
 TEST(ass_karaoke, kt_sets_absolute_syllable_start_instead_of_duration) {
 	AssDialogue line;
 	line.Start = 1000;
@@ -734,6 +787,29 @@ TEST(ass_dialogue, override_color_and_alpha_parameters_parse_compatible_hex_pref
 	EXPECT_EQ(0x23, override_block->Tags[1].Params[0].Get<int>());
 	EXPECT_EQ(0x80, override_block->Tags[2].Params[0].Get<int>());
 	EXPECT_EQ("{\\c&H010203&tail\\1a&H123&junk\\alpha&H80&}", override_block->GetText());
+}
+
+TEST(ass_dialogue, mutable_tags_preserve_standard_prefixes_and_case) {
+	for (auto const& [source, name] : std::initializer_list<std::pair<const char *, const char *>>{
+		{R"(\rnds10)", R"(\r)"}, {R"(\fshp4)", R"(\fs)"}, {R"(\frs9)", R"(\fr)"},
+		{R"(\movevc(2,3))", R"(\move)"}, {R"(\blend(add))", R"(\b)"},
+		{R"(\K10)", R"(\K)"}, {R"(\kt10)", R"(\kt)"}, {R"(\fscx125)", R"(\fscx)"}}) {
+		AssOverrideTag tag(source);
+		ASSERT_TRUE(tag.IsValid()) << source;
+		EXPECT_EQ(name, tag.Name) << source;
+	}
+	EXPECT_FALSE(AssOverrideTag(R"(\lua(test))").IsValid());
+	EXPECT_FALSE(AssOverrideTag(R"(\1vc(1,2,3,4))").IsValid());
+}
+
+TEST(ass_dialogue, excess_parameters_cannot_wrap_to_a_supported_arity) {
+	for (size_t count : {9U, 32U, 33U, 34U, 65U}) {
+		SCOPED_TRACE(count);
+		AssOverrideTag tag(R"(\pos(1,2)" + std::string(count - 2, ',') + ")");
+		ASSERT_EQ(2U, tag.Params.size());
+		EXPECT_TRUE(tag.Params[0].omitted);
+		EXPECT_TRUE(tag.Params[1].omitted);
+	}
 }
 
 TEST(ass_dialogue, transform_parser_keeps_style_modifier_commas_together) {

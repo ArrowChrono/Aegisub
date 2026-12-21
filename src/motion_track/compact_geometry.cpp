@@ -32,9 +32,10 @@ std::optional<perspective::ForwardInput> PrepareCompactGeometry(
 	auto const evaluated = EvaluateEffectiveAssState({.file = &file, .line = &frozen, .play_resolution = {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}, .capture_time_ms = capture_time});
 	// A named reset can still yield one homogeneous static geometry. We only
 	// measure the source here; Perspective's rewrite restriction does not apply.
-	if (!evaluated || (evaluated.apply_blocker != AssApplyBlocker::None &&
-					   evaluated.apply_blocker != AssApplyBlocker::UnsupportedNamedReset))
+	if (!evaluated || evaluated.recovered_layout ||
+		(evaluated.apply_blocker != AssApplyBlocker::None && evaluated.apply_blocker != AssApplyBlocker::UnsupportedNamedReset)) {
 		return std::nullopt;
+	}
 	if (!evaluated.value.drawing_mode &&
 		(!input.text_extents || evaluated.value.text_style.font_name.empty()))
 		return std::nullopt;

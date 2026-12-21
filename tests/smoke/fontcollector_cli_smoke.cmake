@@ -31,6 +31,7 @@ set(NESTED_DRAWING_ASS "${TEST_WORK_DIR}/nested-drawing.ass")
 set(NESTED_TEXT_ASS "${TEST_WORK_DIR}/nested-text.ass")
 set(VARIANT_STATE_ASS "${TEST_WORK_DIR}/variant-state.ass")
 set(ISO2022_ASS "${TEST_WORK_DIR}/iso2022.ass")
+set(ISO2022_EMPTY_ASS "${TEST_WORK_DIR}/iso2022-empty-segment.ass")
 set(COPY_DIR "${TEST_WORK_DIR}/copy")
 
 file(WRITE "${A_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,ASCII only\n")
@@ -48,7 +49,11 @@ file(WRITE "${NESTED_DRAWING_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:
 file(WRITE "${NESTED_TEXT_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\p1\\t(0,1000,\\p0)}A\n")
 file(WRITE "${VARIANT_STATE_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\b600\\fe-1}A\n")
 string(ASCII 27 36 66 36 34 27 40 66 ISO2022_CHARACTER)
-string(REPEAT "${ISO2022_CHARACTER}" 600 ISO2022_TEXT)
+# RFC 1468 requires a character between consecutive shifts. ICU rejects
+# the empty ASCII segments produced by repeating just the escaped glyph.
+string(REPEAT "${ISO2022_CHARACTER}" 600 ISO2022_EMPTY_TEXT)
+file(WRITE "${ISO2022_EMPTY_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,${ISO2022_EMPTY_TEXT}\n")
+string(REPEAT "${ISO2022_CHARACTER}A" 600 ISO2022_TEXT)
 file(WRITE "${ISO2022_ASS}" "${COMMON_HEADER}Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,${ISO2022_TEXT}\n")
 
 function(run_fontcollector EXPECTED_RESULT)
@@ -178,6 +183,9 @@ endif()
 run_fontcollector(0 normalize "${MISSING_ASS}" --target localized --details)
 require_contains("${FONTCOLLECTOR_STDOUT}" "ISSUE: style 'Default' (line 7)" "normalize human style line")
 require_contains("${FONTCOLLECTOR_STDOUT}" "unrecognized_family_name" "normalize human reason")
+
+run_fontcollector(5 normalize "${ISO2022_EMPTY_ASS}" --json)
+require_json_equals("${FONTCOLLECTOR_STDOUT}" "U_ILLEGAL_ESCAPE_SEQUENCE" "empty ISO-2022-JP segment" files 0 error)
 
 run_fontcollector(0 normalize "${ISO2022_ASS}" --json)
 require_json_equals("${FONTCOLLECTOR_STDOUT}" "0" "ISO-2022-JP automatic encoding result" result)

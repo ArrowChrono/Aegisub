@@ -1,6 +1,8 @@
 #include <main.h>
 
 #include "../../src/motion_track/apply_source.h"
+#include "../../src/ass/workspace.h"
+#include "../../src/motion_track/geometry_preview.h"
 #include "../../src/perspective_ass_state.h"
 
 #include <ass_attachment.h>
@@ -351,7 +353,8 @@ class IndependentAssReader {
 	}
 
 	public:
-	IndependentAssReader(int timestamp, int start, int end) : elapsed(timestamp - start), duration(end - start) {
+	IndependentAssReader(int timestamp, int start, int end, int style_alignment = 0) : elapsed(timestamp - start), duration(end - start) {
+		pose.top_left_alignment = style_alignment == 7;
 		if (elapsed < 0 || elapsed >= duration)
 			throw std::runtime_error("ASS event is not active");
 	}
@@ -368,7 +371,7 @@ class IndependentAssReader {
 		if (!positioned || remaining.find_first_of("{}") != std::string_view::npos)
 			throw std::runtime_error("Unsupported ASS body or absent position");
 		if (pose.drawing && !pose.top_left_alignment)
-			throw std::runtime_error("Drawing requires explicit supported alignment");
+			throw std::runtime_error("Drawing requires top-left alignment");
 		pose.body = remaining;
 		return pose;
 	}
@@ -377,7 +380,7 @@ class IndependentAssReader {
 IndependentAssPoint IndependentProjectDrawing(IndependentAssPose const& pose, IndependentAssPoint point,
 											  double aspect, double camera) {
 	if (!pose.drawing || !pose.top_left_alignment)
-		throw std::runtime_error("Independent projection requires an explicit an7 drawing");
+		throw std::runtime_error("Independent projection requires a top-left aligned drawing");
 	using Matrix = std::array<std::array<double, 4>, 4>;
 	auto const origin = pose.origin.value_or(pose.position);
 	std::array<double, 4> value{point.x, point.y, 0.0, 1.0};
@@ -425,7 +428,9 @@ AssDialogue const *UniqueActiveEvent(AssFile const& file, std::string const& act
 
 IndependentAssPose ReadActivePose(AssFile const& file, std::string const& actor, int timestamp) {
 	auto const *line = UniqueActiveEvent(file, actor, timestamp);
-	return IndependentAssReader(timestamp, line->Start, line->End).Read(line->Text.get());
+	auto style = std::ranges::find(file.Styles, line->Style.get(), &AssStyle::name);
+	int alignment = style == file.Styles.end() ? 0 : style->alignment;
+	return IndependentAssReader(timestamp, line->Start, line->End, alignment).Read(line->Text.get());
 }
 
 class motion_track_geometry_serialized_precision : public motion_track_apply_source,
@@ -439,7 +444,7 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 		std::array<IndependentAssPoint, 4>{{{.x = 0, .y = 0}, {.x = 80, .y = 0}, {.x = 80, .y = 40}, {.x = 0, .y = 40}}},
 		std::array<IndependentAssPoint, 4>{{{.x = 0, .y = 0}, {.x = 60, .y = 0}, {.x = 60, .y = 50}, {.x = 0, .y = 50}}}};
 
-	void ConfigureGeometry(TrackModel model) {
+	void ConfigureGeometry(TrackModel model, double vertical_step = 2.0) {
 		file.SetScriptInfo("PlayResX", "960");
 		file.SetScriptInfo("PlayResY", "360");
 		file.SetScriptInfo("LayoutResX", "1920");
@@ -475,7 +480,8 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 			double const d = zoom * (std::sin(angle) * shear + std::cos(angle));
 			double const p = std::sin(tilt) * c / (312.5 / StorageY);
 			double const q = std::sin(tilt) * d / (312.5 / StorageY);
-			double const tx = 4.0 * frame, ty = 2.0 * frame;
+			double const tx = 4.0 * frame;
+			double const ty = vertical_step * frame;
 			TrackSample sample;
 			sample.frame = frame;
 			sample.model = model;
@@ -488,6 +494,17 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 			input.samples.push_back(sample);
 		}
 		source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	}
+
+	void CheckGridFallbackAndConfigureBoth(TrackModel model) {
+		using namespace aegisub::ass;
+		// At frame 3, the original 450 -> 492 trajectory lands at 467.875 on VSFilter.
+		auto tight = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
+		ASSERT_EQ(1u, tight.verified.size());
+		EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
+		EXPECT_EQ(2u, PreviewGeometry(file, source, input, {.vsfilter = false}, OutputRank::Bytes).verified.size());
+		// 450 -> 597 keeps both candidates inside the same 0.075 px budget.
+		ConfigureGeometry(model, 7.0);
 	}
 
 	void ExpectSerializedCoverage(AssFile const& reopened, int end = 750) const {
@@ -551,16 +568,19 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 		EXPECT_EQ(1, commits);
 		SerializedPrecisionFile saved;
 		WriteAssFileForCore(&file, saved.Path(), input.timecodes, "UTF-8", AssWriteOptions{});
-		AssFile const reopened = ReadAssFileForCore(saved.Path(), "UTF-8");
+		AssFile reopened = ReadAssFileForCore(saved.Path(), "UTF-8");
 		ExpectSerializedCoverage(reopened, end);
 		ExpectGeometry(reopened, mode == ApplyMode::Exact ? 0.05 : input.options.compact_epsilon, baseline, mode == ApplyMode::Compact);
 	}
 
-	void ExpectGeometry(AssFile const& reopened, double tolerance,
+	void ExpectGeometry(AssFile& reopened, double tolerance,
 						std::array<IndependentAssPose, 2> const& baseline, bool require_animation = false) const {
 		bool moved = false, animated = false, offset_window = false;
 		double max_error = 0.0;
+		int worst_frame = -1;
 		int checked_corners = 0;
+		using namespace aegisub::ass;
+		std::array models{Workspace{}.Update(reopened, 1, 0, Target::Libass), Workspace{}.Update(reopened, 1, 0, Target::VSFilter)};
 		for (size_t target = 0; target < actors.size(); ++target) {
 			TrackSample const *previous = nullptr;
 			AssDialogue const *held_event = nullptr;
@@ -572,6 +592,28 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 				SCOPED_TRACE(testing::Message() << "target=" << target << " frame=" << sample.frame);
 				auto const actual = ReadActivePose(reopened, actors[target], time);
 				EXPECT_EQ(drawings[target], actual.body);
+				auto event = UniqueActiveEvent(reopened, actors[target], time);
+				for (auto const& doc : models) {
+					SCOPED_TRACE(static_cast<int>(doc->target));
+					auto snapshot = doc->Find(event->Id)->Event();
+					EXPECT_EQ(960, snapshot.context.play_width);
+					EXPECT_EQ(360, snapshot.context.play_height);
+					EXPECT_EQ(1920, snapshot.context.layout_width);
+					EXPECT_EQ(1080, snapshot.context.layout_height);
+					auto pose = perspective::ReadLanguageTransform(snapshot, time);
+					ASSERT_TRUE(pose) << event->Text.get();
+					EXPECT_EQ(7, pose->alignment);
+					EXPECT_NEAR(actual.position.x, pose->position.x, 1e-8);
+					EXPECT_NEAR(actual.position.y, pose->position.y, 1e-8);
+					ASSERT_EQ(actual.origin.has_value(), pose->origin.has_value());
+					if (actual.origin) {
+						EXPECT_NEAR(actual.origin->x, pose->origin->x, 1e-8);
+						EXPECT_NEAR(actual.origin->y, pose->origin->y, 1e-8);
+					}
+					std::array channels{pose->scale_x, pose->scale_y, pose->shear_x, pose->shear_y, pose->rotation_x, pose->rotation_y, pose->rotation_z};
+					for (size_t i = 0; i < channels.size(); ++i)
+						EXPECT_NEAR(actual.channels[i], channels[i], 1e-8) << event->Text.get();
+				}
 				EXPECT_TRUE(actual.drawing);
 				moved |= actual.moved;
 				animated |= actual.animated;
@@ -595,12 +637,16 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 					double const expected_y = input.origin_center_y + (m[3] * x + m[4] * y + m[5]) / denominator;
 					auto const actual_corner = IndependentProjectDrawing(actual, corner, StorageX / StorageY, 312.5 / StorageY);
 					double const error = std::hypot(actual_corner.x * StorageX - expected_x, actual_corner.y * StorageY - expected_y);
-					max_error = std::max(max_error, error);
+					if (worst_frame < 0 || error > max_error) {
+						max_error = error;
+						worst_frame = sample.frame;
+					}
 					++checked_corners;
 					EXPECT_LE(error, tolerance + 1e-8);
 				}
 			}
 		}
+		RecordProperty("worst_storage_frame", worst_frame);
 		RecordProperty("checked_storage_corners", checked_corners);
 		RecordProperty("max_storage_corner_error", std::to_string(max_error));
 		if (require_animation) {
@@ -855,6 +901,233 @@ TEST_P(motion_track_similarity_serialized_precision, compact_vfr_failed_hold_sav
 	RecordProperty("checked_similarity_poses", checked_poses);
 }
 
+TEST_F(motion_track_apply_source, preview_rejects_compact_motion_outside_the_vsfilter_grid_budget) {
+	using namespace aegisub::ass;
+	file.SetScriptInfo("PlayResX", "640");
+	file.SetScriptInfo("PlayResY", "360");
+	auto *style = file.GetStyle("Default");
+	style->outline_w = style->shadow_w = 0;
+	style->UpdateData();
+	selection.resize(1);
+	selection.front()->Text = R"({\an7\pos(80,80)\p1}m 0 0 l 80 0 80 40 0 40)";
+	selection.front()->End = 750;
+	input.model = TrackModel::Affine;
+	input.direction_domain = input.decode_interval = {.first = 0, .last = 7};
+	input.storage_width = input.script_width = 640;
+	input.storage_height = input.script_height = 360;
+	input.video_frame_count = 8;
+	input.origin_center_x = input.origin_center_y = 80;
+	input.samples.clear();
+	for (int frame = 0; frame < 8; ++frame) {
+		TrackSample sample;
+		sample.frame = frame;
+		sample.model = input.model;
+		sample.status = TrackStatus::Ok;
+		sample.transform.matrix[2] = 7 * frame;
+		sample.transform.matrix[5] = 14 * frame;
+		sample.center_x = 80 + (7 * frame);
+		sample.center_y = 80 + (14 * frame);
+		input.samples.push_back(sample);
+	}
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	input.options.compact_epsilon = 0.075;
+	auto tight = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
+	ASSERT_EQ(1u, tight.verified.size());
+	EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
+	EXPECT_EQ(2u, PreviewGeometry(file, source, input, {true, false, false}, OutputRank::Bytes).verified.size());
+	input.options.compact_epsilon = 0.125;
+	auto inclusive = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
+	ASSERT_EQ(2u, inclusive.verified.size());
+	auto const& compact = inclusive.verified.front();
+	ASSERT_EQ(ApplyMode::Compact, compact.mode);
+	ASSERT_EQ(2u, compact.errors.size());
+	EXPECT_EQ(Target::VSFilter, compact.errors.back().target);
+	EXPECT_EQ(3, compact.errors.back().frame);
+	EXPECT_DOUBLE_EQ(0.125, compact.errors.back().pixels);
+	EXPECT_EQ(0, commits);
+}
+
+TEST_P(motion_track_geometry_serialized_precision, preview_checks_saved_candidates_without_installing_them) {
+	using namespace aegisub::ass;
+	auto const [model, decimals] = GetParam();
+	ConfigureGeometry(model);
+	input.options.position_decimals = decimals;
+	CheckGridFallbackAndConfigureBoth(model);
+	auto const original = Entries();
+	auto const ids = EventIdentities();
+	auto preview = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
+	ASSERT_FALSE(preview.verified.empty());
+	ASSERT_EQ(2u, preview.verified.size());
+	EXPECT_LE(preview.verified.front().bytes, preview.verified.back().bytes);
+	for (auto const& copy : preview.verified) {
+		ASSERT_EQ(2u, copy.errors.size());
+		EXPECT_EQ(Target::Libass, copy.errors.front().target);
+		EXPECT_EQ(Target::VSFilter, copy.errors.back().target);
+		for (auto const& error : copy.errors) {
+			EXPECT_EQ(64u, error.corners);
+			EXPECT_GE(error.frame, 0);
+			EXPECT_LT(error.frame, 8);
+			EXPECT_LE(error.pixels, copy.mode == ApplyMode::Exact ? 0.05 : 0.075);
+		}
+		ExpectSerializedCoverage(*copy.document);
+		ExpectGeometry(*copy.document, copy.mode == ApplyMode::Exact ? 0.05 : 0.075,
+			{ReadActivePose(file, actors[0], 0), ReadActivePose(file, actors[1], 0)});
+	}
+	EXPECT_TRUE(PreviewGeometry(file, source, input, {}, OutputRank::MeasuredCost).verified.empty());
+	EXPECT_TRUE(PreviewGeometry(file, source, input, {.mod = true}, OutputRank::Bytes).verified.empty());
+	EXPECT_TRUE(PreviewGeometry(file, source, input, {false, false, false}, OutputRank::Bytes).verified.empty());
+	EXPECT_EQ(original, Entries());
+	EXPECT_EQ(ids, EventIdentities());
+	EXPECT_EQ(0, commits);
+	selection.front()->Actor = "stale";
+	EXPECT_TRUE(PreviewGeometry(file, source, input, {}, OutputRank::Bytes).verified.empty());
+}
+
+class motion_track_geometry_preview : public motion_track_geometry_serialized_precision {};
+
+TEST_F(motion_track_geometry_preview, rejects_stale_raw_times_before_and_after_apply) {
+	ConfigureGeometry(TrackModel::Affine);
+	auto preview = [&] { return PreviewGeometry(file, source, input, {}, aegisub::ass::OutputRank::Bytes); };
+	auto plan = Plan(ApplyMode::Exact);
+	ASSERT_TRUE(plan.has_mutations());
+	for (auto *time : {&selection.front()->Start, &selection.back()->End}) {
+		auto original = time->GetMillisecond();
+		*time = original + 4;
+		EXPECT_FALSE(source.ContinueTargetsMatch(selection));
+		EXPECT_TRUE(preview().verified.empty());
+		std::string message;
+		EXPECT_FALSE(source.Prepare(file, plan, input.timecodes, message));
+		EXPECT_EQ(original + 4, time->GetMillisecond());
+		*time = original;
+	}
+	ASSERT_TRUE(Apply(plan, input.timecodes));
+	ASSERT_FALSE(preview().verified.empty());
+	auto& end = selection.back()->End;
+	end = end.GetMillisecond() - 1;
+	EXPECT_TRUE(preview().verified.empty());
+	EXPECT_EQ(1, commits);
+}
+
+TEST_F(motion_track_geometry_preview, allows_output_to_inherit_top_left_alignment) {
+	ConfigureGeometry(TrackModel::Homography);
+	auto style = file.GetStyle("Default");
+	style->alignment = 7;
+	style->UpdateData();
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	CheckGridFallbackAndConfigureBoth(TrackModel::Homography);
+	auto preview = PreviewGeometry(file, source, input, {}, aegisub::ass::OutputRank::Bytes);
+	ASSERT_EQ(2u, preview.verified.size());
+	for (auto const& copy : preview.verified) {
+		ASSERT_EQ(7, copy.document->GetStyle("Default")->alignment);
+		EXPECT_TRUE(std::ranges::any_of(copy.document->Events, [](AssDialogue const& line) {
+			return !line.Actor.get().empty() && line.Text.get().find("\\an") == std::string::npos;
+		}));
+		ExpectGeometry(*copy.document, copy.mode == ApplyMode::Exact ? 0.05 : 0.075,
+			{ReadActivePose(file, actors[0], 0), ReadActivePose(file, actors[1], 0)});
+	}
+}
+
+TEST_F(motion_track_geometry_preview, preview_requires_each_selected_style_resolution) {
+	using namespace aegisub::ass;
+	ConfigureGeometry(TrackModel::Affine);
+	// The duplicate suffix exceeds the xy alias counter. libass still uses the last definition.
+	constexpr auto name = "Sign9999999999999";
+	for (int border : {2, 0}) {
+		auto style = new AssStyle(*file.GetStyle("Default"));
+		style->name = name;
+		style->outline_w = border;
+		style->UpdateData();
+		file.Styles.push_back(*style);
+	}
+	selection.front()->Style = name;
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto const original = Entries();
+	auto inspect = [&](LanguageTargets targets) { return PreviewGeometry(file, source, input, targets, OutputRank::Bytes); };
+	EXPECT_FALSE(inspect({.vsfilter = false}).verified.empty());
+	EXPECT_TRUE(inspect({.libass = false}).verified.empty());
+	EXPECT_TRUE(inspect({}).verified.empty());
+	EXPECT_EQ(original, Entries());
+}
+
+TEST_F(motion_track_geometry_preview, verifies_only_the_captured_interval_inside_a_longer_video) {
+	using namespace aegisub::ass;
+	ConfigureGeometry(TrackModel::Affine);
+	input.video_frame_count = 200;
+	input.decode_interval = input.direction_domain = {.first = 10, .last = 17};
+	input.seed_time_ms = 1000;
+	for (auto& sample : input.samples) sample.frame += 10;
+	for (auto line : selection) {
+		line->Start = 1000;
+		line->End = 1750;
+	}
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto compare = [&] { return PreviewGeometry(file, source, input, {}, OutputRank::Editability); };
+	auto tight = compare();
+	ASSERT_EQ(1u, tight.verified.size());
+	EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
+	for (auto& sample : input.samples) {
+		double shift = 15. * (sample.frame - 10);
+		sample.transform.matrix[5] += shift;
+		sample.center_y += shift;
+	}
+	auto preview = compare();
+	ASSERT_EQ(2u, preview.verified.size());
+	EXPECT_LE(preview.verified.front().events, preview.verified.back().events);
+	for (auto const& copy : preview.verified) {
+		for (auto const& error : copy.errors) {
+			EXPECT_EQ(64u, error.corners);
+			EXPECT_GE(error.frame, 10);
+			EXPECT_LE(error.frame, 17);
+		}
+	}
+	input.direction_domain.last = 16;
+	EXPECT_TRUE(compare().verified.empty());
+	input.direction_domain.last = 17;
+	input.timecodes = {};
+	EXPECT_TRUE(compare().verified.empty());
+}
+
+TEST_F(motion_track_geometry_preview, preview_falls_back_after_quantization_or_missing_evidence) {
+	using namespace aegisub::ass;
+	ConfigureGeometry(TrackModel::Homography);
+	auto preview = [&] { return PreviewGeometry(file, source, input, {}, OutputRank::Editability); };
+	auto const baseline = Entries();
+	input.options.compact_epsilon = 0;
+	auto exact = preview();
+	ASSERT_EQ(1u, exact.verified.size());
+	EXPECT_EQ(ApplyMode::Exact, exact.verified.front().mode);
+	input.options.compact_epsilon = 0.075;
+	input.timecodes = agi::vfr::Framerate({0, 43, 99, 157, 233, 311, 397, 499, 601});
+	for (auto line : selection) line->End = 550;
+	input.samples[3].status = input.samples[4].status = TrackStatus::Failed;
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto vfr = preview();
+	ASSERT_FALSE(vfr.verified.empty());
+	for (auto const& copy : vfr.verified) {
+		ExpectSerializedCoverage(*copy.document, 550);
+		ExpectGeometry(*copy.document, copy.mode == ApplyMode::Exact ? 0.05 : 0.075,
+			{ReadActivePose(file, actors[0], 0), ReadActivePose(file, actors[1], 0)});
+	}
+	untouched->Start = 4;
+	EXPECT_TRUE(preview().verified.empty());
+	EXPECT_EQ(4, untouched->Start.GetMillisecond());
+	untouched->Start = 0;
+	selection.front()->End = 549;
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	EXPECT_TRUE(preview().verified.empty());
+	selection.front()->End = 0;
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	EXPECT_TRUE(preview().verified.empty());
+	for (auto line : selection) line->End = 750;
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	input.samples.pop_back();
+	EXPECT_TRUE(preview().verified.empty());
+	input.timecodes = {};
+	EXPECT_TRUE(preview().verified.empty());
+	EXPECT_EQ(baseline, Entries());
+	EXPECT_EQ(0, commits);
+}
+
 TEST_P(motion_track_geometry_serialized_precision, exact_apply_save_reload_preserves_every_sample_corner) {
 	RunGeometry(ApplyMode::Exact);
 }
@@ -933,7 +1206,7 @@ TEST_P(motion_track_geometry_atomic_serialized_precision, rejects_both_targets_t
 	EXPECT_EQ(1, commits);
 	SerializedPrecisionFile saved;
 	WriteAssFileForCore(&file, saved.Path(), input.timecodes, "UTF-8", AssWriteOptions{});
-	AssFile const reopened = ReadAssFileForCore(saved.Path(), "UTF-8");
+	AssFile reopened = ReadAssFileForCore(saved.Path(), "UTF-8");
 	ExpectSerializedCoverage(reopened, 250);
 	ExpectGeometry(reopened, compact ? input.options.compact_epsilon : 0.05, baseline);
 }

@@ -29,6 +29,17 @@ Edit ScaleX(std::string value) {
 }
 }
 
+TEST(visual_geometry_link, scrolling_effects_protect_geometry_even_when_the_arguments_fail) {
+	AssStyle style;
+	auto line = Dialogue(R"({\pos(100,100)\clip(0,0,20,20)}Text)");
+	for (auto const *effect : {"Banner,10", "Scroll up,10,40,20", " banner;10", "\tScroll Down;10;40;20", "Banner;bad", "scroll up;10;40"}) {
+		line.Effect = effect;
+		EXPECT_FALSE(Apply(Snapshot(line, &style, {640, 480}), {ScaleX("200")})) << effect;
+	}
+	line.Effect = "BannerFoo";
+	EXPECT_TRUE(Apply(Snapshot(line, &style, {640, 480}), {ScaleX("200")}));
+}
+
 TEST(visual_geometry_link, affine_uses_source_pose_and_never_accumulates_preview) {
 	AssStyle style;
 	auto line = Dialogue(R"({\pos(300,200)\org(260,180)\frz90\fscx100\fscy100\clip(260,100,340,180)\bord3}Text)");
@@ -66,6 +77,19 @@ TEST(visual_geometry_link, layout_aspect_and_origin_change_follow_the_text_trans
 	EXPECT_NE(std::string::npos, no_clip_move.edits[0].text.find(R"(\clip(0,0,20,20))"));
 }
 
+TEST(visual_geometry_link, affine_updates_reject_a_moving_clip_from_the_captured_source) {
+	AssStyle style;
+	for (auto const *motion : {R"(\move(20,30,60,70))", R"(\move(20,30,60,70,10,100))"}) {
+		auto line = Dialogue(std::string("{") + motion + R"(\clip(0,0,20,20)}Text)");
+		Snapshot source(line, &style, {640, 480});
+		for (auto const *scale : {"150", "75"}) {
+			auto result = Apply(source, {ScaleX(scale)});
+			EXPECT_FALSE(result);
+			EXPECT_TRUE(result.edits.empty());
+		}
+	}
+}
+
 TEST(visual_geometry_link, complete_move_translation_preserves_times_and_translates_origin_and_clip) {
 	AssStyle style;
 	auto line = Dialogue(R"({\move(20,30,60,70,10,100)\org(5,6)\clip(0,0,20,20)\frx30\b1}Text)");
@@ -92,6 +116,14 @@ TEST(visual_geometry_link, later_rejection_returns_no_partial_selected_edits) {
 	EXPECT_EQ(second.Text.get(), b.Source().Text.get());
 }
 
+TEST(visual_geometry_link, origin_only_endpoint_reports_pose_conflict_first) {
+	AssStyle style;
+	Snapshot source(Dialogue(R"({\move(20,30,60,70)\org(5,6)}A{\fs20}B)"), &style, {640, 480});
+	auto result = Apply(source, {{.tag = "\\move", .value = "(30,40,60,70)", .kind = EditKind::Endpoint}});
+	EXPECT_TRUE(result.edits.empty());
+	EXPECT_EQ("Visible runs do not have one static geometry transform.", result.error);
+}
+
 TEST(visual_geometry_link, endpoint_and_perspective_restrictions_require_the_relevant_attachment) {
 	AssStyle style;
 	for (auto const& attachment : {R"(\org(5,6))", R"(\clip(0,0,20,20))"}) {
@@ -112,6 +144,53 @@ TEST(visual_geometry_link, endpoint_and_perspective_restrictions_require_the_rel
 	ASSERT_TRUE(perspective);
 	ASSERT_EQ(1u, perspective.edits.size());
 	EXPECT_NE(std::string::npos, perspective.edits[0].text.find(R"(\frx20)"));
+}
+
+TEST(visual_geometry_link, family_reset_restores_vertical_font_restrictions) {
+	AssStyle style;
+	style.font = "@Arial";
+	for (auto const *text : {R"({\pos(20,30)\clip(0,0,20,20)\fnArial\fn0}Text)",
+			R"({\pos(20,30)\clip(0,0,20,20)\fn0 }Text)", R"({\pos(20,30)\clip(0,0,20,20)\fn @Arial}Text)",
+			R"({\pos(20,30)\clip(0,0,20,20)\fnArial(@Arial)}Text)", R"({\pos(20,30)\clip(0,0,20,20)\fnArial}A{\fn0}B)"}) {
+		SCOPED_TRACE(text);
+		Snapshot vertical(Dialogue(text), &style, {640, 480});
+		EXPECT_FALSE(Apply(vertical, {ScaleX("200")}));
+		auto const move = Apply(vertical, {{.tag = "\\pos", .value = "(30,40)", .kind = EditKind::Translation, .translation = {10, 10}}});
+		ASSERT_TRUE(move) << move.error;
+		ASSERT_EQ(1U, move.edits.size());
+		EXPECT_NE(std::string::npos, move.edits.front().text.find(R"(\clip(10,10,30,30))"));
+	}
+	Snapshot horizontal(Dialogue(R"({\pos(20,30)\clip(0,0,20,20)\fn0\fnArial}Text)"), &style, {640, 480});
+	EXPECT_TRUE(Apply(horizontal, {ScaleX("200")}));
+}
+
+TEST(visual_geometry_link, transform_family_obeys_static_write_order) {
+	AssStyle style;
+	style.font = "@MS Gothic";
+	for (auto const *text : {R"({\pos(20,30)\clip(0,0,20,20)\fnArial\t(1000,1500,\fn0)}A)",
+			R"({\pos(20,30)\clip(0,0,20,20)\fnArial\t(1000,1500,\fn@MS Gothic)}A)"}) {
+		SCOPED_TRACE(text);
+		Snapshot vertical(Dialogue(text), &style, {640, 480});
+		EXPECT_FALSE(Apply(vertical, {ScaleX("200")}));
+		EXPECT_TRUE(Apply(vertical, {{.tag = "\\pos", .value = "(30,40)", .kind = EditKind::Translation, .translation = {10, 10}}}));
+	}
+	Snapshot horizontal(Dialogue(R"({\pos(20,30)\clip(0,0,20,20)\t(1000,1500,\fn0)\fnArial}A)"), &style, {640, 480});
+	EXPECT_TRUE(Apply(horizontal, {ScaleX("200")}));
+}
+
+TEST(visual_geometry_link, rejected_transform_does_not_authorize_clip_scaling) {
+	AssStyle style;
+	style.font = "Arial";
+	Snapshot source(Dialogue(R"({\pos(20,30)\clip(0,0,20,20)\t(0,1,2,3,\i1)}A)"), &style, {640, 480});
+	EXPECT_FALSE(Apply(source, {ScaleX("200")}));
+	EXPECT_TRUE(Apply(source, {{.tag = "\\pos", .value = "(30,50)", .kind = EditKind::Translation, .translation = {10, 20}}}));
+}
+
+TEST(visual_geometry_link, either_target_can_require_vertical_text_protection) {
+	AssStyle style;
+	Snapshot source(Dialogue(R"({\pos(20,30)\clip(0,0,20,20)}<font face="@Arial">A</font>)"), &style, {640, 480});
+	EXPECT_FALSE(Apply(source, {ScaleX("200")}));
+	EXPECT_TRUE(Apply(source, {{.tag = "\\pos", .value = "(30,40)", .kind = EditKind::Translation, .translation = {10, 10}}}));
 }
 
 TEST(visual_geometry_link, static_pose_validation_has_only_the_translation_exemption) {
@@ -137,6 +216,26 @@ TEST(visual_geometry_link, static_pose_validation_has_only_the_translation_exemp
 	}
 }
 
+TEST(visual_geometry_link, leading_reset_writes_rotation_before_combined_scale) {
+	AssStyle style;
+	Snapshot source(Dialogue(R"({\pos(20,30)\r\fsc\frz30\clip(0,0,20,20)}A)"), &style, {640, 480});
+	auto result = Apply(source, {ScaleX("150")});
+	EXPECT_TRUE(result.edits.empty());
+	EXPECT_EQ("Duplicate pose tags or style resets cannot be linked safely.", result.error);
+}
+
+TEST(visual_geometry_link, pose_changes_require_content_on_both_sides_to_split_runs) {
+	AssStyle style;
+	auto const text = std::string(R"({\pos(20,30)\clip(0,0,20,20)\p1}m 0 0 l 20 0 20 20{\p0})");
+	Snapshot trailing(Dialogue(text + "{comment}{}"), &style, {640, 480});
+	EXPECT_TRUE(Apply(trailing, {ScaleX("150")}));
+	for (auto const *suffix : {"A", "{comment}A", "{unfinished"}) {
+		Snapshot mixed(Dialogue(text + suffix), &style, {640, 480});
+		EXPECT_FALSE(Apply(mixed, {ScaleX("150")}));
+		EXPECT_TRUE(Apply(mixed, {{.tag = "\\pos", .value = "(30,40)", .kind = EditKind::Translation, .translation = {10, 10}}}));
+	}
+}
+
 TEST(visual_geometry_link, implicit_anchor_requires_integer_unambiguous_style_position) {
 	AssStyle style;
 	auto line = Dialogue(R"({\clip(0,0,20,20)\bord3}Text)");
@@ -153,6 +252,52 @@ TEST(visual_geometry_link, implicit_anchor_requires_integer_unambiguous_style_po
 	EXPECT_FALSE(Apply(reset, {ScaleX("200")}));
 }
 
+TEST(visual_geometry_link, repeated_signs_recover_zero_but_do_not_authorize_linked_edits) {
+	AssStyle style;
+	for (auto const *tag : {R"(\pos(+-50,80))", R"(\move(+-50,80,200,80,0,1000))", R"(\move(0,80,200,80,+-200,1000))"}) {
+		SCOPED_TRACE(tag);
+		auto line = Dialogue(std::string("{") + tag + R"(\clip(0,0,20,20)}Text)");
+		auto state = aegisub::visual_edit::ReadLine(line, &style, {640, 480});
+		EXPECT_EQ(Vector2D(0, 80), state.position);
+		Snapshot snapshot(line, &style, {640, 480});
+		auto result = state.move
+			? Apply(snapshot, {{.tag = "\\move", .value = "(10,80,210,80,0,1000)", .kind = EditKind::Translation, .translation = {10, 0}}})
+			: Apply(snapshot, {{.tag = "\\pos", .value = "(10,80)", .kind = EditKind::Translation, .translation = {10, 0}}});
+		EXPECT_FALSE(result);
+		EXPECT_TRUE(result.edits.empty());
+	}
+	auto line = Dialogue(R"({\pos(+50,80)\org(+-50,80)}Text)");
+	auto state = aegisub::visual_edit::ReadLine(line, &style, {640, 480});
+	EXPECT_EQ(Vector2D(50, 80), state.position);
+	EXPECT_EQ(Vector2D(0, 80), state.origin);
+}
+
+TEST(visual_geometry_link, recovered_pose_does_not_authorize_mask_transforms) {
+	AssStyle style;
+	for (auto const *pose : {R"(\frx10(50))", R"(\fscx80(150))", R"(\fax0.1(0.5))", R"(\frz20junk)",
+							 R"(\fscx80\fscjunk)", R"(\fscxbad)", R"(\frzbad)", R"(\fr15\frz45)"}) {
+		SCOPED_TRACE(pose);
+		Snapshot snapshot(Dialogue(std::string(R"({\pos(20,30)\clip(0,0,20,20))") + pose + "}Text"), &style, {640, 480});
+		auto const result = Apply(snapshot, {ScaleX("200")});
+		EXPECT_FALSE(result);
+		EXPECT_TRUE(result.edits.empty());
+	}
+}
+
+TEST(visual_geometry_link, recovered_alignment_does_not_authorize_implicit_anchor_edits) {
+	AssStyle style;
+	style.alignment = 7;
+	for (auto const *text : {R"({\anbad\an7\clip(0,0,20,20)}Text)", R"({\an7junk\clip(0,0,20,20)}Text)",
+					  R"({\an7(7)\clip(0,0,20,20)}Text)"}) {
+		SCOPED_TRACE(text);
+		Snapshot snapshot(Dialogue(text), &style, {640, 480});
+		auto const result = Apply(snapshot, {ScaleX("200")});
+		EXPECT_FALSE(result);
+		EXPECT_TRUE(result.edits.empty());
+	}
+	Snapshot canonical(Dialogue(R"({\alpha&H00&\an7\clip(0,0,20,20)}Text)"), &style, {640, 480});
+	EXPECT_TRUE(Apply(canonical, {ScaleX("200")}));
+}
 TEST(visual_geometry_link, nonpositive_scales_singular_shear_and_conflicting_edits_are_atomic_failures) {
 	AssStyle style;
 	for (auto const& scale : {"0", "-1"}) {

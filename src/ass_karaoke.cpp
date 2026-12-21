@@ -16,16 +16,29 @@
 
 #include "ass_karaoke.h"
 
+#include "ass/karaoke.h"
 #include "ass_dialogue.h"
 
 #include <libaegisub/format.h>
 #include <libaegisub/string_utils.h>
 
+#include <stdexcept>
+#include <utility>
+
+namespace {
+int CheckedTime(std::int64_t ms) {
+	if (!std::in_range<int>(ms)) {
+		throw std::overflow_error("Karaoke time is outside the supported range");
+	}
+	return static_cast<int>(ms);
+}
+}
+
 std::string AssKaraoke::Syllable::GetText(bool k_tag) const {
 	std::string ret;
 
 	if (k_tag) {
-		int duration_cs = duration < 0 ? duration / 10 : (duration + 5) / 10;
+		int duration_cs = duration < 0 ? duration / 10 : static_cast<int>((duration + 5LL) / 10);
 		if (explicit_start)
 			ret = agi::format("{\\kt%d%s%d}", explicit_start_cs, tag_type, duration_cs);
 		else
@@ -47,51 +60,45 @@ AssKaraoke::AssKaraoke(const AssDialogue *line, bool auto_split, bool normalize)
 }
 
 void AssKaraoke::SetLine(const AssDialogue *line, bool auto_split, bool normalize) {
-	syls.clear();
-	Syllable syl;
-	line_start = line->Start;
-	line_end = line->End;
-	syl.start_time = line_start;
-	syl.duration = 0;
-	syl.tag_type = "\\k";
-
-	ParseSyllables(line, syl);
+	auto parsed = ParseSyllables(*line);
+	int start = line->Start;
+	int end = line->End;
 
 	// Check before normalization can clip a gap or overlap out of sight.
-	continuous = true;
-	long long expected_start = line_start;
-	for (auto const& parsed : syls) {
-		if (parsed.duration < 0 || parsed.start_time != expected_start) {
-			continuous = false;
+	bool contiguous = true;
+	long long expected_start = start;
+	for (auto const& syl : parsed) {
+		if (syl.duration < 0 || syl.start_time != expected_start) {
+			contiguous = false;
 			break;
 		}
-		expected_start = static_cast<long long>(parsed.start_time) + parsed.duration;
+		expected_start = static_cast<long long>(syl.start_time) + syl.duration;
 	}
 
-	// The split editor must leave read-only lines intact. Other consumers
-	// (e.g. split into dialogue lines) still request normalized durations.
-	if (normalize && (continuous || !auto_split)) {
-		// Normalize the syllables so that the total duration is equal to the line length
-		int last_end = syl.start_time + syl.duration;
-
-		// Total duration is shorter than the line length so just extend the last
-		// syllable; this has no effect on rendering but is easier to work with
-		if (last_end < line_end)
-			syls.back().duration += line_end - last_end;
-		else if (last_end > line_end) {
-			// Truncate any syllables that extend past the end of the line
-			for (auto& syl : syls) {
-				if (syl.start_time > line_end) {
-					syl.start_time = line_end;
-					syl.UpdateExplicitStart(line_start);
+	// Preserve discontinuous rows in the split editor. Exporters can request normalization.
+	if (normalize && (contiguous || !auto_split)) {
+		auto& last = parsed.back();
+		int last_end = last.start_time + last.duration;
+		if (last_end < end) {
+			last.duration = CheckedTime(std::int64_t{end} - last.start_time);
+		}
+		else if (last_end > end) {
+			for (auto& syl : parsed) {
+				if (syl.start_time > end) {
+					syl.start_time = end;
+					syl.UpdateExplicitStart(start);
 					syl.duration = 0;
 				}
-				else {
-					syl.duration = std::min(syl.duration, line_end - syl.start_time);
+				else if (syl.start_time + syl.duration > end) {
+					syl.duration = CheckedTime(std::int64_t{end} - syl.start_time);
 				}
 			}
 		}
 	}
+	syls = std::move(parsed);
+	continuous = contiguous;
+	line_start = start;
+	line_end = end;
 
 	// Add karaoke splits at each space
 	if (auto_split && continuous && syls.size() == 1) {
@@ -106,88 +113,75 @@ void AssKaraoke::SetLine(const AssDialogue *line, bool auto_split, bool normaliz
 	AnnounceSyllablesChanged();
 }
 
-void AssKaraoke::ParseSyllables(const AssDialogue *line, Syllable &syl) {
-	for (auto& block : line->ParseTags()) {
-		std::string text = block->GetText();
+std::vector<AssKaraoke::Syllable> AssKaraoke::ParseSyllables(AssDialogue const& line) {
+	using namespace aegisub::ass;
+	std::vector<Syllable> parsed;
+	Syllable syl{};
+	syl.start_time = line.Start;
+	syl.tag_type = "\\k";
+	int end_ms = 0;
+	for (auto const& block : line.ParseTags()) {
+		if (block->GetType() == AssBlockType::PLAIN) {
+			syl.text.append(block->GetText());
+			continue;
+		}
+		if (block->GetType() != AssBlockType::OVERRIDE) {
+			// Comments and drawings survive writeback without entering the lyric text.
+			syl.ovr_tags[syl.text.size()].append(block->GetText());
+			continue;
+		}
 
-		switch (block->GetType()) {
-		case AssBlockType::PLAIN:
-			syl.text.append(text);
-			break;
-		case AssBlockType::COMMENT:
-		// drawings aren't override tags but they shouldn't show up in the
-		// stripped text so pretend they are
-		case AssBlockType::DRAWING:
-			syl.ovr_tags[syl.text.size()].append(text);
-			break;
-		case AssBlockType::OVERRIDE:
-			auto ovr = static_cast<AssDialogueBlockOverride*>(block.get());
-			bool in_tag = false;
-			for (auto& tag : ovr->Tags) {
-				if (tag.IsValid() && tag.Name == "\\kt") {
-					if (in_tag) {
-						syl.ovr_tags[syl.text.size()].push_back('}');
-						in_tag = false;
-					}
-
-					if (syl.duration > 0 || !syl.text.empty()) {
-						syls.push_back(syl);
-						syl.text.clear();
-						syl.ovr_tags.clear();
-					}
-
-					int start_cs = tag.Params[0].Get(0);
-					syl.start_time = line_start + start_cs * 10;
-					syl.duration = 0;
-					syl.explicit_start = true;
-					syl.explicit_start_cs = start_cs;
+		auto const& overrides = static_cast<AssDialogueBlockOverride const&>(*block);
+		bool in_tag = false;
+		auto close = [&] {
+			if (in_tag) {
+				syl.ovr_tags[syl.text.size()].push_back('}');
+				in_tag = false;
+			}
+		};
+		for (auto const& tag : overrides.Tags) {
+			auto role = tag.IsValid() && !tag.Params.empty() ? tag.Params.front().classification : AssParameterClass::NORMAL;
+			if (role != AssParameterClass::KARAOKE_START && role != AssParameterClass::KARAOKE) {
+				auto& text = syl.ovr_tags[syl.text.size()];
+				if (!in_tag) {
+					text.push_back('{');
 				}
-				else if (tag.IsValid() && (tag.Name == "\\k" || tag.Name == "\\K" || tag.Name == "\\kf" || tag.Name == "\\ko")) {
-					if (in_tag) {
-						syl.ovr_tags[syl.text.size()].push_back('}');
-						in_tag = false;
-					}
-
-					// Dealing with both \K and \kf is mildly annoying so just
-					// convert them both to \kf
-					if (tag.Name == "\\K") tag.Name = "\\kf";
-
-					// Don't bother including zero duration zero length syls
-					bool split = syl.duration > 0 || !syl.text.empty();
-					if (split) {
-						syls.push_back(syl);
-						syl.text.clear();
-						syl.ovr_tags.clear();
-					}
-
-					syl.tag_type = tag.Name;
-					syl.start_time += syl.duration;
-					syl.duration = tag.Params[0].Get(0) * 10;
-					if (split) {
-						syl.explicit_start = false;
-						syl.explicit_start_cs = 0;
-					}
-				}
-				else {
-					std::string& otext = syl.ovr_tags[syl.text.size()];
-					// Merge adjacent override tags
-					while (!text.empty() && text.back() == '}')
-						text.pop_back();
-					if (!in_tag)
-						otext.push_back('{');
-
-					in_tag = true;
-					otext.append(static_cast<std::string>(tag));
+				in_tag = true;
+				text.append(static_cast<std::string>(tag));
+				continue;
+			}
+			close();
+			// Empty zero-duration syllables carry an explicit start into the next duration.
+			bool split = syl.duration > 0 || !syl.text.empty();
+			if (split) {
+				parsed.push_back(syl);
+				syl.text.clear();
+				syl.ovr_tags.clear();
+			}
+			int value = tag.Params.front().Get(0);
+			bool absolute = role == AssParameterClass::KARAOKE_START;
+			auto interval = AdvanceKaraoke(end_ms, value * 10LL, absolute);
+			auto origin = static_cast<int>(line.Start);
+			syl.start_time = CheckedTime(origin + interval.start_ms);
+			syl.duration = CheckedTime(interval.end_ms - interval.start_ms);
+			end_ms = CheckedTime(interval.end_ms);
+			CheckedTime(origin + interval.end_ms);
+			if (absolute) {
+				syl.explicit_start = true;
+				syl.explicit_start_cs = value;
+			}
+			else {
+				syl.tag_type = IsKaraokeSweep(std::string_view(tag.Name).substr(1)) ? "\\kf" : tag.Name;
+				if (split) {
+					syl.explicit_start = false;
+					syl.explicit_start_cs = 0;
 				}
 			}
-
-			if (in_tag)
-				syl.ovr_tags[syl.text.size()].push_back('}');
-			break;
 		}
+		close();
 	}
-
-	syls.push_back(syl);
+	parsed.push_back(std::move(syl));
+	return parsed;
 }
 
 std::string AssKaraoke::GetText() const {

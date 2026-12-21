@@ -285,6 +285,8 @@ TEST(presentation_contract, grid_text_formatter_preserves_override_modes) {
 	EXPECT_EQ(text, FormatSubtitleGridText(text, SubtitleGridOverrideMode::Show, "*"));
 	EXPECT_EQ("A*B*C", FormatSubtitleGridText(text, SubtitleGridOverrideMode::Replace, "*"));
 	EXPECT_EQ("ABC", FormatSubtitleGridText(text, SubtitleGridOverrideMode::Hide, "*"));
+	EXPECT_EQ("A}B*C*", FormatSubtitleGridText("A}B{note}C{unfinished", SubtitleGridOverrideMode::Replace, "*"));
+	EXPECT_EQ("A}BC", FormatSubtitleGridText("A}B{note}C{unfinished", SubtitleGridOverrideMode::Hide, "*"));
 }
 
 TEST(presentation_contract, grid_cps_formatter_matches_grid_threshold_text) {
@@ -301,6 +303,12 @@ TEST(presentation_contract, grid_cps_formatter_matches_grid_threshold_text) {
 	decimal_options.show_decimal_cps = true;
 	EXPECT_EQ(4.0, CalculateSubtitleGridCps(row, decimal_options));
 	EXPECT_EQ("4.0", FormatSubtitleGridCell(row, SubtitleGridColumnIdCps, decimal_options));
+
+	row.text = R"(AB\h\N\h\hC)";
+	integer_options.ignore_whitespace = false;
+	EXPECT_EQ("6", FormatSubtitleGridCell(row, SubtitleGridColumnIdCps, integer_options));
+	integer_options.ignore_whitespace = true;
+	EXPECT_EQ("3", FormatSubtitleGridCell(row, SubtitleGridColumnIdCps, integer_options));
 
 	row.text.assign(200, 'x');
 	EXPECT_TRUE(FormatSubtitleGridCell(row, SubtitleGridColumnIdCps, integer_options).empty());

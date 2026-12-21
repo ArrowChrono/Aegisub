@@ -41,6 +41,7 @@
 #include "video_subtitle_scene_cache.h"
 #include "video_tool_release_feedback.h"
 #include "visual_tool_presentation.h"
+#include "visual_guide_overlay.h"
 #include "visual_tool_shear_shared.h"
 
 #include "vector2d.h"
@@ -70,10 +71,7 @@ class OpenGLPresenterD3D11;
 #endif
 class VideoController;
 class VideoOverlayDrawContext;
-struct VisualGuideViewport;
 struct VisualGuideHit;
-struct VisualGuideSnapshotView;
-struct VisualGuideLabelGeometry;
 class VisualToolBase;
 class UiDeadlineTimer;
 enum class VisualScaleAxis;
@@ -96,6 +94,15 @@ struct RenderedViewportCapture {
 	bool current = false;
 	bool swapped = false;
 	std::string error;
+};
+
+class TransientFontSet;
+struct SubtitlePresentation {
+	VideoRenderPacket packet;
+	VisualGuideViewport viewport;
+	wxSize canvas;
+	uint64_t generation;
+	std::shared_ptr<TransientFontSet const> fonts;
 };
 
 class VideoDisplay final : public VideoWindowHost {
@@ -138,6 +145,7 @@ class VideoDisplay final : public VideoWindowHost {
 		/// duration of the session. Click handling is unchanged; the magnifier
 		/// is a passive preview of the frame a click would sample.
 		bool live_zoom = false;
+		std::function<void(std::optional<std::pair<SubtitlePresentation, VisualGuidePoint>>)> subtitle_point;
 	};
 	std::optional<PointSelectionSession> point_selection;
 	/// Magnifier for an armed colour-pick session (point_selection->live_zoom);
@@ -213,6 +221,11 @@ class VideoDisplay final : public VideoWindowHost {
 	/// Last packet successfully uploaded to the current renderer set; reused across backend reloads.
 	VideoRenderPacket displayed_packet;
 	bool has_displayed_packet = false;
+	// Upload and successful presentation are different boundaries, even on a same-frame edit.
+	uint64_t presentation_generation = 0, overlay_owner = 0;
+	bool subtitle_presented = false;
+	std::function<void(VideoOverlayDrawContext&, VisualGuideViewport const&)> subtitle_geometry;
+	void ForgetSubtitlePresentation();
 	bool last_render_succeeded = false;
 	RenderedViewportCapture *viewport_capture = nullptr;
 	void ReadRenderedViewport(int width, int height);
@@ -324,6 +337,7 @@ class VideoDisplay final : public VideoWindowHost {
 	void ScheduleRender();
 	void DoRender();
 	void LayoutContainingSizers();
+	void ArmPointSelection(PointSelectionSession session);
 	void FinishPointSelection(bool cancelled, bool notify);
 	/// Apply the cursor the current state asks for: the point-selection session's
 	/// while one is active, otherwise the active tool's idle cursor. Single owner
@@ -383,6 +397,13 @@ public:
 	Vector2D GetMousePosition() const;
 	/// Get the current logical video-content viewport for visual-guide mapping.
 	VisualGuideViewport GetVisualGuideViewport() const;
+	std::optional<SubtitlePresentation> PresentedSubtitle() const;
+	// Lock-free invalidation hint for an already verified presentation. Actions must use StillPresented.
+	bool PresentationUnchanged(SubtitlePresentation const& frame) const;
+	bool StillPresented(SubtitlePresentation const& frame) const;
+	uint64_t ShowSubtitleGeometry(SubtitlePresentation const& frame, std::function<void(VideoOverlayDrawContext&, VisualGuideViewport const&)> draw);
+	void ClearSubtitleGeometry(uint64_t owner);
+	bool TrySelectSubtitlePoint(std::string owner, std::function<void(std::optional<std::pair<SubtitlePresentation, VisualGuidePoint>>)> done);
 
 	/// Begin a host-owned video point-selection session. Coordinates are
 	/// returned in script resolution when script_coordinates is true, otherwise

@@ -3,16 +3,18 @@
 #include "geometry_apply.h"
 
 #include "../align_video_fade.h"
-#include "../ass_tag_scanner.h"
+#include "ass/geometry_source.h"
+#include "ass/command_scan.h"
 #include "../perspective_ass_state.h"
 
-#include "ass_compat.h"
+#include "ass/workspace.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_info.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/ass/time.h>
 
 #include <algorithm>
@@ -23,6 +25,8 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -31,343 +35,109 @@ namespace aegisub::motion_track {
 
 namespace {
 
-using Blocks = std::vector<std::unique_ptr<AssDialogueBlock>>;
-
-struct PositionInfo {
-	bool has_pos = false;
-	double pos_x = 0.0, pos_y = 0.0;
-	bool has_move = false;
-	double move_x1 = 0.0, move_y1 = 0.0, move_x2 = 0.0, move_y2 = 0.0;
-	int move_t1 = 0, move_t2 = 0;
-	// The \move spelled 6 arguments: t1/t2 are an explicit window even when
-	// one bound is 0 (libass falls back to the whole event only when BOTH
-	// are non-positive). A 4-arg \move leaves this false.
-	bool has_move_window = false;
-	// Presence of absolute geometry in the raw tag bytes. The full geometry
-	// planner validates and transforms these tags when applying the motion.
-	bool has_org = false;
-	bool has_clip = false;
-	int alignment_override = 0; // \\an / \\a (already converted to \\an space)
-	// Whether any \an or \a was seen at all. A legacy \a with an out-of-range
-	// value converts to 0 yet still consumes libass's PARSED_A slot (the
-	// style alignment renders), so "converted value == 0" cannot double as
-	// "not seen".
-	bool has_alignment = false;
-	// Inline transform tags (last occurrence wins, matching ASS override
-	// semantics). Used as the similarity apply base so user styling survives.
-	bool has_frz = false;
-	double frz = 0.0;
-	bool has_fscx = false;
-	double fscx = 100.0;
-	bool has_fscy = false;
-	double fscy = 100.0;
-	// Border/shadow/blur family, same last-wins rule. Growth compensation
-	// composes these with the style base (croni growth semantics).
-	bool has_bord = false;
-	double bord = 0.0;
-	bool has_xbord = false;
-	double xbord = 0.0;
-	bool has_ybord = false;
-	double ybord = 0.0;
-	bool has_shad = false;
-	double shad = 0.0;
-	bool has_xshad = false;
-	double xshad = 0.0;
-	bool has_yshad = false;
-	double yshad = 0.0;
-	bool has_blur = false;
-	double blur = 0.0;
+struct SimilarityBase {
+	double angle = 0, scale_x = 100, scale_y = 100;
+	double border_x = 0, border_y = 0;
+	double shadow_x = 0, shadow_y = 0;
+	double blur = 0;
+	bool operator==(SimilarityBase const&) const = default;
 };
 
-// --- raw \pos / \move / \an / \a scanning ---------------------------------
-//
-// Classification rules, all relative to the shared scanner's libass-faithful
-// cut (aegisub::ass_tag_scanner: spaces/tabs after '\' skipped so
-// "{\ pos(10,20)}" is a real tag, names are prefixes (mystrcmp), arguments
-// end at the first ')' unless a '\' swallows through the next one):
-//   * pos/move require nargs == 2 and nargs == 4 or 6 after dropping
-//     empty/whitespace arguments; extra arguments (3-arg \pos, 7-arg
-//     \move) are ignored and do not occupy the slot;
-//   * unconvertible numeric arguments become 0 (argtod/argtoi32 ignore
-//     conversion failure) and still occupy libass's EVENT_POSITIONED /
-//     PARSED_A slots, so a later well-formed instance does not win;
-//   * \t argument regions are parsed as tag lists again; other tags are not.
-
-struct RawPositionState {
-	bool has_pos = false;
-	double pos_x = 0.0, pos_y = 0.0;
-	bool has_move = false;
-	double move_x1 = 0.0, move_y1 = 0.0, move_x2 = 0.0, move_y2 = 0.0;
-	int move_t1 = 0, move_t2 = 0;
-	// The \move spelled 6 arguments, so t1/t2 are an explicit window even
-	// when one bound is 0. The 4-arg form leaves this false; both forms can
-	// carry move_t1 = move_t2 = 0, and only the explicit one distinguishes
-	// "window [0, 0]" from "no window given".
-	bool has_move_window = false;
-	// The event carries \org (libass's arity-2 first-wins rotation origin)
-	// or \clip/\iclip in any argument form libass accepts, including
-	// \t-animated instances. These pin absolute script-space geometry the
-	// tracked rewrite cannot follow; the plan flags such lines for manual
-	// review instead of trying to rewrite them.
-	bool has_org = false;
-	bool has_clip = false;
-	bool has_alignment = false;
-	int alignment_override = 0;
-};
-
-void ConsumeAlignment(RawPositionState& state, bool legacy_a, int value) {
-	if (state.has_alignment)
-		return;
-	state.has_alignment = true;
-	if (legacy_a)
-		state.alignment_override = AssCompat::NormalizeLegacyAssAlignment(value, 0);
-	else
-		state.alignment_override = (value >= 1 && value <= 9) ? value : 0;
+bool WithinGeometryRange(double value) {
+	return std::abs(value) <= perspective::MaxAbsCoordinate;
 }
 
-// Scans one raw override-block body in textual order; call it for every
-// override block of the event in order so the state carries across blocks.
-// pos and move share one event-level slot (libass's EVENT_POSITIONED): the
-// first arity-valid instance of either kind blocks later instances of both.
-// \t regions recurse; the depth cap keeps pathological nesting from
-// exhausting the stack (libass itself does not bound the depth, but 32
-// levels exceed any real event and match perspective_ass_state.cpp).
-void ScanRawPositions(std::string_view body, RawPositionState& state,
-					  int depth) {
-	if (depth >= 32)
-		return;
-	ass_tag_scanner::ScanRawTags(body, [&](ass_tag_scanner::RawTag const& tag) {
-		if (!tag.has_paren) {
-			// "\a6" / "\an7" must not steal "\alpha": the scanner classifies
-			// a handful of tags, so the short-tag rule stands in for libass's
-			// chain order (alpha tested before a/an).
-			if (ass_tag_scanner::NameIs(tag.name, "an"))
-				ConsumeAlignment(state, false,
-								 ass_tag_scanner::ArgToInt(tag.name.substr(2)));
-			else if (ass_tag_scanner::NameIs(tag.name, "a"))
-				ConsumeAlignment(state, true,
-								 ass_tag_scanner::ArgToInt(tag.name.substr(1)));
-			return;
-		}
-		auto const parts = ass_tag_scanner::SplitLibassArgs(tag.args);
-		if (ass_tag_scanner::NameHasPrefix(tag.name, "t")) {
-			ScanRawPositions(tag.args, state, depth + 1);
-		}
-		else if (ass_tag_scanner::NameHasPrefix(tag.name, "pos") && !state.has_pos && !state.has_move) {
-			if (parts.size() == 2) {
-				state.has_pos = true;
-				state.pos_x = ass_tag_scanner::ArgToDouble(parts[0]);
-				state.pos_y = ass_tag_scanner::ArgToDouble(parts[1]);
-			}
-		}
-		else if (ass_tag_scanner::NameHasPrefix(tag.name, "move") && !state.has_pos && !state.has_move) {
-			if (parts.size() == 4 || parts.size() == 6) {
-				state.has_move = true;
-				state.move_x1 = ass_tag_scanner::ArgToDouble(parts[0]);
-				state.move_y1 = ass_tag_scanner::ArgToDouble(parts[1]);
-				state.move_x2 = ass_tag_scanner::ArgToDouble(parts[2]);
-				state.move_y2 = ass_tag_scanner::ArgToDouble(parts[3]);
-				state.move_t1 = 0;
-				state.move_t2 = 0;
-				if (parts.size() == 6) {
-					state.has_move_window = true;
-					state.move_t1 = ass_tag_scanner::ArgToInt(parts[4]);
-					state.move_t2 = ass_tag_scanner::ArgToInt(parts[5]);
-					// libass swaps a reversed window unconditionally, before
-					// the both-non-positive fallback check, so a reversed
-					// explicit window renders as [t2, t1] and never falls
-					// back and never fails.
-					if (state.move_t1 > state.move_t2)
-						std::swap(state.move_t1, state.move_t2);
-				}
-			}
-		}
-		else if (ass_tag_scanner::NameIs(tag.name, "an")) {
-			int const value = parts.empty()
-				? ass_tag_scanner::ArgToInt(tag.name.substr(2))
-				: ass_tag_scanner::ArgToInt(parts[0]);
-			ConsumeAlignment(state, false, value);
-		}
-		else if (ass_tag_scanner::NameIs(tag.name, "a")) {
-			int const value = parts.empty()
-				? ass_tag_scanner::ArgToInt(tag.name.substr(1))
-				: ass_tag_scanner::ArgToInt(parts[0]);
-			ConsumeAlignment(state, true, value);
-		}
-		else if (ass_tag_scanner::NameHasPrefix(tag.name, "org")) {
-			// libass honors \org only with exactly two arguments, first-wins
-			// per event; a bare \org renders nothing and needs no review.
-			if (parts.size() == 2)
-				state.has_org = true;
-		}
-		else if (ass_tag_scanner::NameHasPrefix(tag.name, "clip")
-			|| ass_tag_scanner::NameHasPrefix(tag.name, "iclip")) {
-			// Rectangles (4 args) and vector drawings (scale + drawing text)
-			// both clip; any accepted argument form pins script-space
-			// geometry, and \t-animated instances count through the
-			// recursion above.
-			if (!parts.empty())
-				state.has_clip = true;
-		}
-	});
+// A padded reset stays verbatim in the output. Its style name must still be literal.
+bool IsPaddedReset(ass::SyntaxTree const& tree, ass::Operation const& op) {
+	auto const& tag = tree.Tags()[op.node];
+	return op.binding == ass::Binding::Compatible && !tag.parent && tree.Slice(tag.name) == "r" &&
+		tag.name.start > tag.span.start + 1 && tag.argument == op.argument &&
+		tree.Slice(tag.argument).find_first_of("()") == std::string_view::npos;
 }
 
-// \frz and the bare \fr alias are two proto entries for the same z-axis
-// rotation (\fr30 parses to the name "\fr"), so both spellings feed the
-// inline base and both are dropped when the base is re-emitted.
-bool IsRotationZTag(std::string const& name) {
-	return name == "\\frz" || name == "\\fr";
-}
-
-PositionInfo ExtractPositionInfo(AssDialogue const& line) {
-	PositionInfo info;
-	auto blocks = line.ParseTags();
-	RawPositionState raw;
-	for (auto const& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE)
+std::optional<SimilarityBase> ReadSimilarityRun(ass::Run const& run, ass::Fields mask) {
+	using namespace ass::field;
+	if ((run.timed & mask) != 0) {
+		return {};
+	}
+	SimilarityBase base;
+	for (auto [key, value] : {std::pair{RotateZ, &base.angle}, {ScaleX, &base.scale_x}, {ScaleY, &base.scale_y},
+			{BorderX, &base.border_x}, {BorderY, &base.border_y},
+			{ShadowX, &base.shadow_x}, {ShadowY, &base.shadow_y}, {Blur, &base.blur}}) {
+		if ((key & mask) == 0) {
 			continue;
-		auto const *ov = static_cast<AssDialogueBlockOverride const *>(block.get());
-		// pos/move/alignment all come from the raw scan above: it is a
-		// superset of the parsed tag list and visits every instance in
-		// textual order, so first-wins resolves exactly like libass does.
-		// The parsed loop only collects the transform families, which are
-		// last-wins per family.
-		ScanRawPositions(ov->GetRawText(), raw, 0);
-		for (auto const& tag : ov->Tags) {
-			if (IsRotationZTag(tag.Name) && tag.Params.size() >= 1) {
-				info.has_frz = true;
-				info.frz = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\fscx" && tag.Params.size() >= 1) {
-				info.has_fscx = true;
-				info.fscx = tag.Params[0].Get<double>(100.0);
-			}
-			else if (tag.Name == "\\fscy" && tag.Params.size() >= 1) {
-				info.has_fscy = true;
-				info.fscy = tag.Params[0].Get<double>(100.0);
-			}
-			else if (tag.Name == "\\bord" && tag.Params.size() >= 1) {
-				info.has_bord = true;
-				info.bord = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\xbord" && tag.Params.size() >= 1) {
-				info.has_xbord = true;
-				info.xbord = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\ybord" && tag.Params.size() >= 1) {
-				info.has_ybord = true;
-				info.ybord = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\shad" && tag.Params.size() >= 1) {
-				info.has_shad = true;
-				info.shad = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\xshad" && tag.Params.size() >= 1) {
-				info.has_xshad = true;
-				info.xshad = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\yshad" && tag.Params.size() >= 1) {
-				info.has_yshad = true;
-				info.yshad = tag.Params[0].Get<double>(0.0);
-			}
-			else if (tag.Name == "\\blur" && tag.Params.size() >= 1) {
-				info.has_blur = true;
-				info.blur = tag.Params[0].Get<double>(0.0);
-			}
 		}
+		auto const& property = run.At(key);
+		if (property.state != ass::ValueState::Known || !property.number || !WithinGeometryRange(*property.number)) {
+			return {};
+		}
+		*value = *property.number;
 	}
-	info.has_pos = raw.has_pos;
-	info.pos_x = raw.pos_x;
-	info.pos_y = raw.pos_y;
-	info.has_move = raw.has_move;
-	info.move_x1 = raw.move_x1;
-	info.move_y1 = raw.move_y1;
-	info.move_x2 = raw.move_x2;
-	info.move_y2 = raw.move_y2;
-	info.move_t1 = raw.move_t1;
-	info.move_t2 = raw.move_t2;
-	info.has_move_window = raw.has_move_window;
-	if (raw.has_alignment) {
-		info.has_alignment = true;
-		info.alignment_override = raw.alignment_override;
-	}
-	info.has_org = raw.has_org;
-	info.has_clip = raw.has_clip;
-	return info;
+	return base;
 }
 
-// The info-consuming half of ResolveDialogueOrigin. BuildApplyPlan calls
-// this with the info it already extracted, so a planned line's tags are
-// parsed exactly once.
-bool ResolveDialogueOriginInfo(AssFile const& file, PositionInfo const& info,
+// One bundle replaces these fields on every visible run. Evaluate the original
+// line so aliases, resets and command order match each target's style lookup.
+std::optional<SimilarityBase> ResolveSimilarityBase(AssDialogue const& line,
+													ApplyPlanOptions const& options, ass::Fields& written,
+													ass::EventCapture& definitions) {
+	using namespace ass::field;
+	ass::Fields mask = RotateZ | Scale;
+	if (options.mode == ApplyMode::Exact) {
+		mask |= (options.scale_border ? Border : 0) | (options.scale_shadow ? Shadow : 0) | (options.scale_blur ? Blur : 0);
+	}
+	auto const tree = ass::ParseDialogueText(line.Text.get());
+	std::optional<SimilarityBase> base;
+	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
+		if (ass::HasUnmodeledMarkup(target, *tree)) {
+			return {};
+		}
+		auto const event = definitions.Capture(line, tree, target);
+		if (event.event_style < 0 || std::ranges::any_of(event.resets, [](auto const& entry) { return entry.second < 0; })) {
+			return {};
+		}
+		auto const evaluation = event.At({});
+		if (evaluation.runs.empty() || evaluation.damage || (evaluation.uncertain_line & mask) != 0) {
+			return {};
+		}
+		for (auto const& op : evaluation.operations) {
+			if ((op.writes & mask) != 0 && op.binding != ass::Binding::Exact && !IsPaddedReset(*tree, op)) {
+				return {};
+			}
+			written |= op.writes & mask;
+		}
+		for (auto const& run : evaluation.runs) {
+			auto const current = ReadSimilarityRun(run, mask);
+			if (!current || (base && *base != *current)) {
+				return {};
+			}
+			base = current;
+		}
+	}
+	return base;
+}
+
+bool ResolveDialogueOriginInfo(AssFile const& file, ass::LinePlacement const& placement,
 							   AssDialogue const& line, int seed_time_ms,
 							   int script_width, int script_height,
 							   double& out_x, double& out_y) {
-	if (info.has_pos) {
-		out_x = info.pos_x;
-		out_y = info.pos_y;
+	if (placement.start) {
+		// Sample the centisecond boundaries that the renderer receives in ASS.
+		double const start = static_cast<int>(line.Start);
+		auto const point = placement.At(seed_time_ms - start, static_cast<int>(line.End) - start);
+		out_x = point.x;
+		out_y = point.y;
 		return true;
 	}
 
-	if (info.has_move) {
-		// libass (ass_parse.c, complex_tag("move")): a 6-arg \move swaps
-		// t1 > t2 at parse time and falls back to the whole-event window
-		// only when BOTH bounds are non-positive, so a window with any
-		// positive bound -- including t1 = 0 -- is honored as written. The
-		// scanner applied the swap, so w1 <= w2 holds for explicit windows.
-		int const rel = seed_time_ms - int(line.Start);
-		int w1 = info.move_t1;
-		int w2 = info.move_t2;
-		if (!info.has_move_window || (w1 <= 0 && w2 <= 0)) {
-			w1 = 0;
-			w2 = int(line.End) - int(line.Start);
-		}
-		if (rel <= w1) {
-			out_x = info.move_x1;
-			out_y = info.move_y1;
-		}
-		else if (rel >= w2) {
-			out_x = info.move_x2;
-			out_y = info.move_y2;
-		}
-		else {
-			double const t = double(rel - w1) / double(w2 - w1);
-			out_x = info.move_x1 + (info.move_x2 - info.move_x1) * t;
-			out_y = info.move_y1 + (info.move_y2 - info.move_y1) * t;
-		}
-		return true;
-	}
-
-	// Style / margins / alignment fallback (mirrors VisualToolBase::
-	// GetLinePosition without the wx-bound context lookups).
-	auto margin = line.Margin;
-	int align = 2;
-	if (AssStyle const *style = const_cast<AssFile&>(file).GetStyle(line.Style)) {
-		align = style->alignment;
-		for (int i = 0; i < 3; ++i)
-			if (margin[i] == 0)
-				margin[i] = style->Margin[i];
-	}
-	if (info.alignment_override > 0 && info.alignment_override <= 9)
-		align = info.alignment_override;
-
-	int const hor = (align - 1) % 3;
-	int const vert = (align - 1) / 3;
-
-	if (hor == 0)
-		out_x = margin[0];
-	else if (hor == 1)
-		out_x = (script_width + margin[0] - margin[1]) / 2.0;
-	else
-		out_x = script_width - margin[1];
-
-	if (vert == 0)
-		out_y = script_height - margin[2];
-	else if (vert == 1)
-		out_y = script_height / 2.0;
-	else
-		out_y = margin[2];
-
+	auto const *style = const_cast<AssFile&>(file).GetStyle(line.Style);
+	auto const margins = style != nullptr ? ass::ResolveMargins(line.Margin, style->Margin) : line.Margin;
+	int const keypad = placement.alignment.value_or(0);
+	int const fallback = style != nullptr ? style->alignment : 2;
+	int const alignment = keypad != 0 ? keypad : fallback;
+	auto const point = ass::DefaultAnchor(script_width, script_height, alignment, margins);
+	out_x = point.x;
+	out_y = point.y;
 	return true;
 }
 
@@ -376,7 +146,7 @@ bool ResolveDialogueOriginInfo(AssFile const& file, PositionInfo const& info,
 bool ResolveDialogueOrigin(AssFile const& file, AssDialogue const& line,
 						   int seed_time_ms, int script_width,
 						   int script_height, double& out_x, double& out_y) {
-	return ResolveDialogueOriginInfo(file, ExtractPositionInfo(line), line,
+	return ResolveDialogueOriginInfo(file, ass::ReadSourcePlacement(line.Text.get()), line,
 									 seed_time_ms, script_width, script_height,
 									 out_x, out_y);
 }
@@ -394,24 +164,6 @@ AssStyle const *MotionTrackStyleReference::Resolve(AssFile const& file) const {
 }
 
 namespace {
-void CollectResetStyles(std::string_view body, std::set<MotionTrackStyleReference>& selection, int depth = 0) {
-	if (depth >= 32)
-		return;
-	ass_tag_scanner::ScanRawTags(body, [&](auto const& raw) {
-		AssOverrideTag tag("\\" + std::string(raw.name) +
-						   (raw.has_paren ? "(" + std::string(raw.args) + ")" : ""));
-		if (tag.Name == "\\r" && !tag.Params.empty()) {
-			auto name = tag.Params[0].Get<std::string>(std::string{});
-			if (name.empty()) return; // A bare reset reuses the event style already captured.
-			// The simple and full-geometry planners have different reset resolvers.
-			selection.insert({.name = name, .strict_reset = true});
-			selection.insert({.name = name});
-		}
-		if (raw.has_paren && ass_tag_scanner::NameHasPrefix(raw.name, "t"))
-			CollectResetStyles(raw.args, selection, depth + 1);
-	});
-}
-
 MotionTrackLineFingerprint FingerprintLine(AssDialogue const& line) {
 	MotionTrackLineFingerprint fp;
 	fp.identity = reinterpret_cast<std::uintptr_t>(&line);
@@ -420,8 +172,8 @@ MotionTrackLineFingerprint FingerprintLine(AssDialogue const& line) {
 	fp.comment = line.Comment;
 	fp.layer = line.Layer;
 	fp.margins = line.Margin;
-	fp.start_ms = int(line.Start);
-	fp.end_ms = int(line.End);
+	fp.start_ms = line.Start.GetMillisecond();
+	fp.end_ms = line.End.GetMillisecond();
 	fp.style = line.Style.get();
 	fp.actor = line.Actor.get();
 	fp.effect = line.Effect.get();
@@ -433,8 +185,8 @@ MotionTrackLineFingerprint FingerprintLine(AssDialogue const& line) {
 bool SameLineFingerprint(AssDialogue const& line, MotionTrackLineFingerprint const& expected) {
 	return reinterpret_cast<std::uintptr_t>(&line) == expected.identity && line.Id == expected.id
 		&& line.Row == expected.row && line.Comment == expected.comment && line.Layer == expected.layer
-		&& line.Margin == expected.margins && static_cast<int>(line.Start) == expected.start_ms
-		&& static_cast<int>(line.End) == expected.end_ms
+		&& line.Margin == expected.margins && line.Start.GetMillisecond() == expected.start_ms
+		&& line.End.GetMillisecond() == expected.end_ms
 		&& line.Style.get() == expected.style && line.Actor.get() == expected.actor && line.Effect.get() == expected.effect
 		&& line.ExtradataIds.get() == expected.extradata_ids && line.Text.get() == expected.text;
 }
@@ -476,10 +228,11 @@ std::set<MotionTrackStyleReference> MotionTrackStyleReferences(std::vector<AssDi
 	for (auto *line : lines) {
 		if (!line) continue;
 		refs.insert({.name = line->Style.get()});
-		if (line->Text.get().find('\\') == std::string::npos) continue;
-		for (auto const& block : line->ParseTags())
-			if (block->GetType() == AssBlockType::OVERRIDE)
-				CollectResetStyles(block->GetRawText(), refs);
+		ass::VisitGeometryResets(line->Text.get(), [&](std::string_view name) {
+			// Capture both resolvers used by the simple and full-geometry planners.
+			refs.insert({.name = std::string(name), .strict_reset = true});
+			refs.insert({.name = std::string(name)});
+		});
 	}
 	return refs;
 }
@@ -579,8 +332,8 @@ bool MotionTrackContinueTargetsMatch(
 		if (!line
 		    || reinterpret_cast<std::uintptr_t>(line) != fp.identity
 		    || line->Id != fp.id
-		    || int(line->Start) != fp.start_ms
-		    || int(line->End) != fp.end_ms)
+		    || line->Start.GetMillisecond() != fp.start_ms
+		    || line->End.GetMillisecond() != fp.end_ms)
 			return false;
 	}
 	return true;
@@ -595,168 +348,87 @@ bool MotionTrackTimecodesMatch(
 
 namespace {
 
-bool ShouldDropOverrideTag(std::string const& name, bool drop_transform_tags,
-						   std::vector<std::string_view> const& extra_drops) {
-	if (name == "\\pos" || name == "\\move")
-		return true;
-	// The whole inline rotation/scale family drops when the planner
-	// re-emits it: leaving any member behind would win last-wins over the
-	// appended compensation.
-	if (drop_transform_tags &&
-		(IsRotationZTag(name) || name == "\\fscx" || name == "\\fscy"))
-		return true;
-	for (auto extra : extra_drops)
-		if (name == extra)
-			return true;
-	return false;
+bool ContainsSimilarityAxis(std::string_view span) {
+	bool found = false;
+	ass::ScanRawTags(span, [&](auto const& raw) {
+		auto const *def = ass::RecognizeEditorPrefix(raw.name);
+		if (def && ass::IsPoseAxis(def->writes) && (def->writes & (ass::field::RotateZ | ass::field::Scale)) != 0) {
+			found = true;
+		}
+	});
+	return found;
 }
 
 // True when `kept` block bytes still contain a \pos/\move a renderer would
 // honor. Uses the raw scan, so the spellings the drop pass cannot classify
 // ("\ pos(...)" or an instance nested in \t) count too.
 bool KeptStillHasPosition(std::string const& kept) {
-	RawPositionState scan;
-	ScanRawPositions(kept, scan, 0);
-	return scan.has_pos || scan.has_move;
+	ass::LinePlacement scan;
+	scan.Consume(kept);
+	return scan.start.has_value() || scan.depth_limit;
 }
 
-// Drops matching top-level override tags and splices `tag` raw into the
-// first override block. Kept tags are copied from the original text
-// byte-for-byte: re-serializing through
-// AssDialogueBlockOverride::GetText() would normalize libass-compatible
-// input the planner never touches (extra \fad parameters beyond the two in
-// the proto table, style-name spacing after \r, ...), so Apply must not
-// round-trip through the parser.
-//
-// `insert_first` marks `tag` as position-sensitive (libass resolves pos/move
-// first-wins per event). The replacement then leads the kept bytes when —
-// and only when — the kept bytes of the insertion block still carry a
-// position the drop pass could not remove (a "\ pos(...)" spelling or one
-// nested in \t). Leading unconditionally would needlessly reorder clean
-// lines and let a surviving last-wins tag override appended transform
-// components — the drop pass removes the whole inline rotation/scale family
-// (\frz, its \fr alias, \fscx/\fscy) for exactly that reason — so the
-// common case keeps its historical byte layout.
-std::string ReplaceTagsDropping(std::string const& text,
-								std::string const& tag,
-								bool drop_transform_tags,
-								bool insert_first,
-								std::vector<std::string_view> extra_drops = {}) {
-	AssDialogue line;
-	line.Text = text;
-	auto blocks = line.ParseTags();
-
+// A position must precede any surviving first-wins placement. Similarity
+// compensation belongs after the retained bytes and after later style resets.
+std::string ReplaceTagsDropping(std::string_view text, std::string_view position,
+								std::optional<std::string_view> pose = {},
+								std::span<std::string_view const> extra_drops = {}) {
 	std::string out;
-	out.reserve(text.size() + tag.size() + 4);
+	out.reserve(text.size() + position.size() + 4);
 	bool inserted = false;
-	for (auto& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE) {
-			out += block->GetText();
-			continue;
-		}
-
-		// Same span split as AssDialogueBlockOverride::ParseTags, including
-		// its starting index of 1: the first body byte is never examined, so
-		// it can neither start a tag nor open a paren region — a body like
-		// "(\pos(10,20))\p1" splits into the junk span "(" plus the
-		// recognized \pos span, exactly the way the parser sees it. (A ')' at
-		// depth 0 is ignored, so the tracked depth never goes below zero.)
-		// Backslashes inside parentheses belong to a nested \t block and
-		// never start a top-level tag.
-		std::string const& body = block->GetRawText();
-		std::string kept;
-		kept.reserve(body.size());
-		int depth = 0;
-		size_t start = 0;
-		auto flush_span = [&](size_t end) {
-			std::string_view const span(
-				body.data() + start, end == std::string::npos ? body.size() - start : end - start);
-			if (span.empty())
-				return;
-			AssOverrideTag const parsed{std::string(span)};
-			bool drop = ShouldDropOverrideTag(parsed.Name, drop_transform_tags, extra_drops);
-			if (drop_transform_tags && !drop)
-				ass_tag_scanner::ScanRawTags(span, [&](auto const& raw) {
-					AssOverrideTag const canonical("\\" + std::string(raw.name));
-					drop = drop || IsRotationZTag(canonical.Name) || canonical.Name == "\\fscx" || canonical.Name == "\\fscy";
-				});
-			if (!drop)
-				kept += span;
-		};
-		for (size_t i = 1; i < body.size(); ++i) {
-			char const c = body[i];
-			if (depth > 0) {
-				if (c == '(')
-					++depth;
-				else if (c == ')')
-					--depth;
-			}
-			else if (c == '\\') {
-				if (i > start)
-					flush_span(i);
-				start = i;
-			}
-			else if (c == '(')
-				++depth;
-		}
-		flush_span(std::string::npos);
-
-		if (!inserted) {
-			// libass resolves pos/move first-wins per event: when the kept
-			// bytes still hold a position spelling the drop pass cannot see,
-			// the replacement must precede them to take effect.
-			bool const lead = insert_first && KeptStillHasPosition(kept);
+	size_t consumed = 0;
+	for (size_t cursor = 0;;) {
+		auto const [open, close] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Source);
+		if (close == text.npos) break;
+		cursor = close + 1;
+		auto body = text.substr(open + 1, close - open - 1);
+		if (!body.empty() && body.find('\\') == body.npos) continue;
+		// Placement is line-wide, but the pose must precede the first visible run.
+		if (!inserted && open != 0 && pose && !pose->empty()) {
 			out += '{';
-			if (lead)
-				out += tag;
-			out += kept;
-			if (!lead)
-				out += tag;
+			out += position;
+			out += *pose;
 			out += '}';
 			inserted = true;
 		}
-		else if (!kept.empty())
-			out += '{' + kept + '}';
-	}
-	if (!inserted)
-		return "{" + tag + "}" + out;
-	return out;
-}
-
-// Appends `tag` to the end of the first override block, keeping every
-// existing byte as-is. Used for the last-wins transform components after the
-// position pass has already dropped the tags it replaces, so nothing here
-// needs dropping -- not even \pos, which ReplaceTagsDropping always strips.
-std::string AppendTagToFirstBlock(std::string const& text,
-								  std::string const& tag,
-								  bool repeat_after_reset = false) {
-	AssDialogue line;
-	line.Text = text;
-	auto blocks = line.ParseTags();
-	std::string out;
-	bool appended = false;
-	for (auto& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE) {
-			out += block->GetText();
-			continue;
+		out.append(text.substr(consumed, open - consumed));
+		consumed = cursor;
+		std::string kept;
+		kept.reserve(body.size());
+		while (!body.empty()) {
+			auto const raw = ass::TakeOverrideTag(body);
+			if (raw.starts_with('\\')) {
+				auto const command = ass::Recognize(raw.substr(1));
+				auto const name = raw.substr(0, command.name.size() + 1);
+				if (!command.ambiguous && (name == "\\pos" || name == "\\move" || std::ranges::find(extra_drops, name) != extra_drops.end()))
+					continue;
+			}
+			if (pose && ContainsSimilarityAxis(raw)) continue;
+			kept += raw;
 		}
+		if (inserted && kept.empty()) continue;
 		out += '{';
-		out += block->GetRawText();
-		bool reset = false;
-		if (repeat_after_reset)
-			ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
-				// Reset style names are part of the raw name, so use the
-				// renderer's prefix rule rather than requiring a numeric suffix.
-				reset = reset || ass_tag_scanner::NameHasPrefix(raw.name, "r");
-			});
-		if (!appended || reset) {
-			out += tag;
-			appended = true;
+		bool const lead = !inserted && KeptStillHasPosition(kept);
+		if (lead) out += position;
+		out += kept;
+		if (!inserted && !lead) out += position;
+		if (pose && !pose->empty()) {
+			bool reset = false;
+			if (inserted) {
+				ass::ScanRawTags(kept, [&](auto const& raw) { reset |= ass::ResetArgument(raw.name).has_value(); });
+			}
+			if (!inserted || reset) out += *pose;
 		}
 		out += '}';
+		inserted = true;
 	}
-	if (!appended)
-		return "{" + tag + "}" + text;
+	if (!inserted) {
+		out += '{';
+		out += position;
+		if (pose) out += *pose;
+		out += '}';
+	}
+	out.append(text.substr(consumed));
 	return out;
 }
 }
@@ -764,7 +436,7 @@ std::string AppendTagToFirstBlock(std::string const& text,
 std::string ReplacePositionTag(std::string const& text, std::string const& tag) {
 	// pos/move are first-wins in libass: lead the kept bytes whenever a
 	// stale position survives the drop pass (see ReplaceTagsDropping).
-	return ReplaceTagsDropping(text, tag, false, true);
+	return ReplaceTagsDropping(text, tag);
 }
 
 namespace {
@@ -832,22 +504,22 @@ struct SourceTimeTag {
 };
 
 bool AnimationInteger(std::string_view text, std::int64_t& value) {
-	if (!text.empty() && text.front() == '+')
-		text.remove_prefix(1);
-	int parsed = 0;
-	auto const result = std::from_chars(text.data(), text.data() + text.size(), parsed);
-	value = parsed;
-	return result.ec == std::errc{} && result.ptr == text.data() + text.size();
+	auto const parsed = ass::ParseTagInteger(text);
+	if (!parsed) {
+		return false;
+	}
+	value = *parsed;
+	return true;
 }
 
 bool ColorAlphaTransform(std::string_view body) {
 	bool found = false, valid = true;
-	ass_tag_scanner::ScanRawTags(body, [&](auto const& tag) {
+	ass::ScanRawTags(body, [&](auto const& tag) {
 		found = true;
-		bool color = false;
-		for (auto const name : {"c", "1c", "2c", "3c", "4c", "alpha", "1a", "2a", "3a", "4a"})
-			color = color || ass_tag_scanner::NameIs(tag.name, name);
-		valid = valid && color && !tag.has_paren;
+		auto const *def = ass::RecognizeEditorPrefix(tag.name);
+		constexpr auto channels = ass::field::Colors | ass::field::Alpha;
+		valid = valid && def != nullptr && def->writes != 0 && (def->writes & ~channels) == 0
+			&& ass::NameIs(tag.name, def->name) && !tag.has_paren;
 	});
 	return found && valid;
 }
@@ -856,62 +528,64 @@ bool ColorAlphaTransform(std::string_view body) {
 // supported transform bundle is deliberate: arbitrary ASS geometry animation,
 // nested transforms and karaoke require more than a change of event origin.
 std::string CollectSourceTimeTags(AssDialogue const& line, std::vector<SourceTimeTag>& tags) {
-	using ass_tag_scanner::NameHasPrefix;
 	std::string error;
-	std::int64_t const duration = static_cast<int>(line.End) - static_cast<int>(line.Start);
-	for (auto const& block : line.ParseTags()) {
-		if (block->GetType() != AssBlockType::OVERRIDE)
-			continue;
-		ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
+	int const duration = static_cast<int>(line.End) - static_cast<int>(line.Start);
+	std::string_view const text = line.Text.get();
+	for (size_t cursor = 0;;) {
+		auto const [open, close] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Raw);
+		if (close == text.npos) break;
+		cursor = close + 1;
+		bool const escaped = agi::ass::LibassEscapesOpening(text, open);
+		ass::ScanRawTags(text.substr(open + 1, close - open - 1), [&](auto const& raw) {
 			if (!error.empty())
 				return;
-			if (NameHasPrefix(raw.name, "k") || NameHasPrefix(raw.name, "K")) {
+			if (escaped && (raw.name.starts_with("pos") || raw.name.starts_with("move") ||
+				raw.name.starts_with("fad") || raw.name.starts_with('t') || ass::ReadAlignment(raw.Command()))) {
+				error = "renderers disagree on escaped placement or animation";
+				return;
+			}
+			if (raw.name.starts_with("k") || raw.name.starts_with("K")) {
 				error = "make karaoke static before applying motion tracking";
 				return;
 			}
-			bool const fade = NameHasPrefix(raw.name, "fad");
-			bool const transform = NameHasPrefix(raw.name, "t");
-			bool const move = NameHasPrefix(raw.name, "move");
-			if (!fade && !transform && !move)
+			bool const fade = raw.name.starts_with("fad");
+			bool const transform = raw.name.starts_with("t");
+			bool const move = raw.name.starts_with("move");
+			bool const position = raw.name.starts_with("pos");
+			if (!fade && !transform && !move && !position)
 				return;
-			auto const args = ass_tag_scanner::SplitLibassArgs(raw.args);
+			auto const args = move || position ? ass::ExactPlacementArguments(raw.Command()) : ass::SplitLibassArgs(raw.args);
+			if ((move || position) && args.empty()) {
+				error = "motion tracking requires complete position or move arguments";
+				return;
+			}
+			if (position) return;
 			SourceTimeTag tag{.kind = SourceTimeTag::Kind::Fade, .bytes = std::string(raw.bytes)};
 			bool valid = raw.has_paren && raw.bytes.back() == ')';
 			if (fade) {
+				auto const envelope = ass::ResolveFade(args, duration);
+				tag.values = envelope.values;
+				valid = valid && envelope.status == ass::FadeStatus::Resolved;
 				if (args.size() == 2) {
-					tag.values = {255, 0, 255, 0, 0, 0, duration};
-					valid = valid && AnimationInteger(args[0], tag.values[4]) && AnimationInteger(args[1], tag.values[5]);
-					valid = valid && tag.values[4] >= 0 && tag.values[5] >= 0;
-					tag.values[5] = duration - tag.values[5];
+					valid = valid && tag.values[4] >= 0 && tag.values[5] <= duration;
 				}
-				else if (args.size() == 7) {
-					for (size_t i = 0; i < args.size(); ++i)
-						valid = AnimationInteger(args[i], tag.values[i]) && valid;
-					if (tag.values[3] == -1 && tag.values[6] == -1) {
-						tag.values[3] = 0;
-						tag.values[6] = duration;
-						tag.values[5] = duration - tag.values[5];
-					}
+				else {
 					valid = valid && tag.values[3] < tag.values[6];
-					for (size_t i = 0; i < 3; ++i)
-						valid = valid && tag.values[i] >= 0 && tag.values[i] <= 255;
 				}
-				else
-					valid = false;
 			}
 			else if (transform) {
 				tag.kind = SourceTimeTag::Kind::Transform;
-				valid = valid && !args.empty() && args.size() <= 4 && ColorAlphaTransform(args.back());
+				ass::TransformArguments const form{.count = args.size()};
+				valid = valid && form.Valid() && ColorAlphaTransform(args.back());
 				if (valid) {
 					tag.animated = args.back();
 					tag.values[0] = 0;
 					tag.values[1] = duration;
-					if (args.size() >= 3) {
+					if (form.HasTimes()) {
 						valid = AnimationInteger(args[0], tag.values[0]) && AnimationInteger(args[1], tag.values[1]);
-						if (tag.values[1] == 0)
-							tag.values[1] = duration;
+						tag.values[1] = ass::TransformEnd(tag.values[1], duration).value();
 					}
-					if (args.size() == 2 || args.size() == 4) {
+					if (form.HasAcceleration()) {
 						tag.acceleration = args[args.size() - 2];
 						double acceleration = 0;
 						auto const& value = tag.acceleration;
@@ -924,19 +598,15 @@ std::string CollectSourceTimeTags(AssDialogue const& line, std::vector<SourceTim
 			}
 			else {
 				tag.kind = SourceTimeTag::Kind::Move;
-				valid = valid && (args.size() == 4 || args.size() == 6);
 				if (valid) {
 					for (size_t i = 0; i < 4; ++i)
 						tag.coordinates[i] = args[i];
 					tag.values[1] = duration;
 					if (args.size() == 6) {
 						valid = AnimationInteger(args[4], tag.values[0]) && AnimationInteger(args[5], tag.values[1]);
-						if (tag.values[0] > tag.values[1])
-							std::swap(tag.values[0], tag.values[1]);
-						if (tag.values[0] <= 0 && tag.values[1] <= 0) {
-							tag.values[0] = 0;
-							tag.values[1] = duration;
-						}
+						auto const window = ass::ResolveMotionWindow(static_cast<double>(tag.values[0]), static_cast<double>(tag.values[1]), duration).value();
+						tag.values[0] = static_cast<std::int64_t>(window.start);
+						tag.values[1] = static_cast<std::int64_t>(window.end);
 					}
 				}
 			}
@@ -953,11 +623,12 @@ std::string RetimeSourceTags(std::string_view text, std::vector<SourceTimeTag> c
 							 std::int64_t offset, bool covered) {
 	std::string output;
 	size_t consumed = 0;
-	for (size_t open = 0; (open = text.find('{', open)) != std::string_view::npos;) {
-		size_t const end = text.find('}', ++open);
+	for (size_t cursor = 0;;) {
+		auto const [open, end] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Raw);
 		if (end == std::string_view::npos)
 			break;
-		ass_tag_scanner::ScanRawTags(text.substr(open, end - open), [&](auto const& raw) {
+		cursor = end + 1;
+		ass::ScanRawTags(text.substr(open + 1, end - open - 1), [&](auto const& raw) {
 			auto const found = std::ranges::find_if(tags, [&](auto const& tag) {
 				return tag.bytes == raw.bytes && (!covered || tag.kind != SourceTimeTag::Kind::Move);
 			});
@@ -996,61 +667,9 @@ std::string RetimeSourceTags(std::string_view text, std::vector<SourceTimeTag> c
 			output += replacement;
 			consumed = start + raw.bytes.size();
 		});
-		open = end + 1;
 	}
 	output.append(text.substr(consumed));
 	return output;
-}
-
-// Only the channels flattened by the simple Similarity writer need to agree
-// between visible runs. Font, size, weight and color runs retain their scope.
-std::string ResolveSimilarityBase(AssFile const& file, AssDialogue const& line,
-								  ApplyPlanInput const& input, PositionInfo& info) {
-	std::string geometry;
-	bool reset = false;
-	for (auto const& block : line.ParseTags()) {
-		if (block->GetType() != AssBlockType::OVERRIDE) {
-			if (block->GetType() != AssBlockType::COMMENT && !block->GetRawText().empty())
-				geometry += 'x';
-			continue;
-		}
-		std::string tags;
-		bool missing_style = false;
-		ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& raw) {
-			AssOverrideTag const tag("\\" + std::string(raw.name) + (raw.has_paren ? "(" + std::string(raw.args) + ")" : ""));
-			if (IsRotationZTag(tag.Name) || tag.Name == "\\fscx" || tag.Name == "\\fscy") {
-				tags += raw.bytes;
-				info.has_frz = info.has_frz || IsRotationZTag(tag.Name);
-				info.has_fscx = info.has_fscx || tag.Name == "\\fscx";
-				info.has_fscy = info.has_fscy || tag.Name == "\\fscy";
-			}
-			else if (tag.Name == "\\r") {
-				reset = true;
-				std::string const name = tag.Params.empty() ? line.Style.get() : tag.Params[0].Get<std::string>(line.Style.get());
-				auto const *style = const_cast<AssFile&>(file).GetStyle(name.empty() ? line.Style.get() : name);
-				if (!style)
-					missing_style = true;
-				else
-					tags += "\\frz" + FormatCoord(style->angle, 6) + "\\fscx" + FormatCoord(style->scalex, 6) + "\\fscy" + FormatCoord(style->scaley, 6);
-			}
-		});
-		if (missing_style)
-			return "Similarity cannot resolve a reset style";
-		if (!tags.empty())
-			geometry += "{" + tags + "}";
-	}
-	AssDialogue scoped(line);
-	scoped.Text = geometry;
-	auto const state = perspective::EvaluateEffectiveAssState({.file = &file, .line = &scoped, .play_resolution = {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}, .capture_time_ms = std::clamp(input.seed_time_ms, line.Start.GetMillisecond(), line.End.GetMillisecond() - 1)});
-	if (!state)
-		return "Similarity cannot flatten different rotation or scale between text runs";
-	info.has_frz = info.has_frz || reset;
-	info.has_fscx = info.has_fscx || reset;
-	info.has_fscy = info.has_fscy || reset;
-	info.frz = state.value.transform.rotation_z;
-	info.fscx = state.value.transform.scale_x;
-	info.fscy = state.value.transform.scale_y;
-	return {};
 }
 
 TrackSample const *FindOkAt(std::vector<TrackSample> const& samples, int frame) {
@@ -1436,8 +1055,8 @@ std::optional<SinglePoseFit> FitSinglePoseByGeometry(
 	AssDialogue emitted;
 	emitted.Start = event_start;
 	emitted.End = event_end;
-	emitted.Text = "{" + position_tag + "}x";
-	auto const position_info = ExtractPositionInfo(emitted);
+	ass::LinePlacement position_info;
+	position_info.Consume(position_tag);
 	auto sample_time = [&](ResolvedPoint const& point) {
 		return input.timecodes.TimeAtFrame(point.frame);
 	};
@@ -1963,7 +1582,7 @@ std::vector<FitPiece> FitRunPieces(std::vector<ResolvedPoint> const& points,
 MotionTrackApplyPlan BuildPositionApplyPlan(
 	AssFile const& file,
 	std::vector<AssDialogue *> const& targets,
-	ApplyPlanInput const& input, bool frame_parts) {
+	ApplyPlanInput const& input, bool frame_parts, ass::EventCapture *definitions) {
 	MotionTrackApplyPlan plan;
 
 	if (input.model != TrackModel::Translation && input.model != TrackModel::Similarity) {
@@ -2065,9 +1684,21 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 
 		std::vector<SourceTimeTag> source_time_tags;
 		std::string animation_error = CollectSourceTimeTags(*line, source_time_tags);
-		PositionInfo info = ExtractPositionInfo(*line);
-		if (animation_error.empty() && input.model == TrackModel::Similarity)
-			animation_error = ResolveSimilarityBase(file, *line, input, info);
+		auto const placement = ass::ReadSourcePlacement(line->Text.get());
+		SimilarityBase base;
+		ass::Fields written = 0;
+		if (animation_error.empty() && input.model == TrackModel::Similarity) {
+			if (definitions == nullptr) {
+				throw std::logic_error("missing similarity style index");
+			}
+			auto const resolved = ResolveSimilarityBase(*line, input.options, written, *definitions);
+			if (resolved) {
+				base = *resolved;
+			}
+			else {
+				animation_error = "Similarity requires exact, consistent rotation, scale and selected compensation values across runs and renderers";
+			}
+		}
 		if (!animation_error.empty()) {
 			plan.status = ApplyPlanStatus::InvalidInput;
 			plan.message = std::move(animation_error);
@@ -2077,7 +1708,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		// planner has resolved temporal coverage and per-frame boundaries.
 
 		double origin_x = 0.0, origin_y = 0.0;
-		if (!ResolveDialogueOriginInfo(file, info, *line, input.seed_time_ms,
+		if (!ResolveDialogueOriginInfo(file, placement, *line, input.seed_time_ms,
 									   input.script_width, input.script_height,
 									   origin_x, origin_y)) {
 			// Every \move spelling resolves (reversed windows are swapped
@@ -2095,14 +1726,10 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		// override the style and become the effective base, so user styling
 		// survives the apply.
 		double style_scale_x = 100.0, style_scale_y = 100.0, style_angle = 0.0;
-		double base_angle = 0.0, base_scale_x = 100.0, base_scale_y = 100.0;
-		bool inline_frz = false, inline_scale = false;
+		bool const inline_frz = (written & ass::field::RotateZ) != 0;
+		bool const inline_scale = (written & ass::field::Scale) != 0;
 		double style_outline_w = 0.0, style_shadow_w = 0.0;
-		PositionInfo pose_info;
 		if (input.model == TrackModel::Similarity) {
-			pose_info = info;
-			inline_frz = pose_info.has_frz;
-			inline_scale = pose_info.has_fscx || pose_info.has_fscy;
 			if (AssStyle const *st =
 					const_cast<AssFile&>(file).GetStyle(line->Style)) {
 				style_scale_x = st->scalex;
@@ -2111,9 +1738,6 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				style_outline_w = st->outline_w;
 				style_shadow_w = st->shadow_w;
 			}
-			base_angle = pose_info.has_frz ? pose_info.frz : style_angle;
-			base_scale_x = pose_info.has_fscx ? pose_info.fscx : style_scale_x;
-			base_scale_y = pose_info.has_fscy ? pose_info.fscy : style_scale_y;
 		}
 
 		// Resolves one sample into the line anchor's script-space position
@@ -2145,9 +1769,9 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			// \frz and the style Angle are counterclockwise-positive degrees;
 			// theta is clockwise-positive in the Y-down image space, so they
 			// compose with opposite signs.
-			p.rot_deg = base_angle - theta_cw * 180.0 / std::numbers::pi;
-			p.scale_pct_x = base_scale_x * scale;
-			p.scale_pct_y = base_scale_y * scale;
+			p.rot_deg = base.angle - (theta_cw * 180.0 / std::numbers::pi);
+			p.scale_pct_x = base.scale_x * scale;
+			p.scale_pct_y = base.scale_y * scale;
 			// Local stretch the transform applies along the script axes at
 			// the anchor: |M * e_x| and |M * e_y| of the seed-relative linear
 			// part. Uniform (== scale) for a similarity pose; carried per
@@ -2270,6 +1894,14 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		if (input.model == TrackModel::Similarity &&
 			input.options.mode == ApplyMode::Compact)
 			UnwrapCompactAngles(points);
+
+		if (input.model == TrackModel::Similarity && std::ranges::any_of(points, [](ResolvedPoint const& point) {
+				return !std::ranges::all_of(pose_channels, [&](auto channel) { return WithinGeometryRange(point.*channel); });
+			})) {
+			plan.status = ApplyPlanStatus::InvalidInput;
+			plan.message = "Similarity exceeds the supported rotation or scale range";
+			return plan;
+		}
 
 		std::vector<FitPiece> pieces;
 		if (input.options.mode == ApplyMode::Exact) {
@@ -2415,12 +2047,10 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 								   "," + std::to_string(t2) + ")";
 				}
 
-				part.text = ReplaceTagsDropping(line->Text, position_tag, true, true);
 				auto const pose_tags = CompactPoseTags(points, piece, input.timecodes,
 													   event_start_ms, event_end_ms, {style_angle, style_scale_x, style_scale_y}, inline_frz, inline_scale,
 													   file, input, compact_geometry, position_tag);
-				if (!pose_tags.empty())
-					part.text = AppendTagToFirstBlock(part.text, pose_tags, true);
+				part.text = ReplaceTagsDropping(line->Text.get(), position_tag, pose_tags);
 				part.covered = true;
 				part.x0 = ex0;
 				part.y0 = ey0;
@@ -2464,8 +2094,8 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				// Border/shadow/blur growth compensation: scale the composed
 				// base (style + inline override) with the transform's local
 				// stretch so outline width, shadow distance and blur radius
-				// follow the object as it zooms. Per-axis tags when the user
-				// styled the axes separately, the geometric mean otherwise.
+				// follow the object as it zooms. Negative shadow offsets need
+				// axis tags even when equal because scalar shadow clamps to zero.
 				// A family is emitted unless the rounded compensated value
 				// equals both the composed base and the style default:
 				// identity transforms and zero bases emit nothing (the
@@ -2482,85 +2112,34 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 										 double style_default) {
 					return FormatCoord(base * growth, 2) != FormatCoord(base, 2) || FormatCoord(base, 2) != FormatCoord(style_default, 2);
 				};
-				if (input.options.scale_border) {
-					double const base =
-						pose_info.has_bord ? pose_info.bord : style_outline_w;
-					if (pose_info.has_xbord || pose_info.has_ybord) {
-						double const bx =
-							pose_info.has_xbord ? pose_info.xbord : base;
-						double const by =
-							pose_info.has_ybord ? pose_info.ybord : base;
-						bool const emit_x =
-							scaled_differs(bx, pt.growth_x, style_outline_w);
-						bool const emit_y =
-							scaled_differs(by, pt.growth_y, style_outline_w);
-						if (emit_x || emit_y) {
-							if (emit_x) {
-								transforms += "\\xbord" + FormatCoord(bx * pt.growth_x, 2);
-								growth_drops.emplace_back("\\xbord");
-							}
-							if (emit_y) {
-								transforms += "\\ybord" + FormatCoord(by * pt.growth_y, 2);
-								growth_drops.emplace_back("\\ybord");
-							}
-							// A uniform inline \bord would override the
-							// per-axis values; it is absorbed into the base.
-							growth_drops.emplace_back("\\bord");
-						}
+				auto emit_pair = [&](double x, double y, double style, std::string_view both, std::string_view horizontal, std::string_view vertical) {
+					if (x == y && x >= 0) {
+						if (!scaled_differs(x, growth_geo, style)) return;
+						transforms += both;
+						transforms += FormatCoord(x * growth_geo, 2);
 					}
-					else if (scaled_differs(base, growth_geo,
-											style_outline_w)) {
-						transforms += "\\bord" + FormatCoord(base * growth_geo, 2);
-						growth_drops.emplace_back("\\bord");
+					else {
+						if (!scaled_differs(x, pt.growth_x, style) && !scaled_differs(y, pt.growth_y, style)) return;
+						transforms += horizontal;
+						transforms += FormatCoord(x * pt.growth_x, 2);
+						transforms += vertical;
+						transforms += FormatCoord(y * pt.growth_y, 2);
 					}
-				}
-				if (input.options.scale_shadow) {
-					double const base =
-						pose_info.has_shad ? pose_info.shad : style_shadow_w;
-					if (pose_info.has_xshad || pose_info.has_yshad) {
-						double const sx =
-							pose_info.has_xshad ? pose_info.xshad : base;
-						double const sy =
-							pose_info.has_yshad ? pose_info.yshad : base;
-						bool const emit_x =
-							scaled_differs(sx, pt.growth_x, style_shadow_w);
-						bool const emit_y =
-							scaled_differs(sy, pt.growth_y, style_shadow_w);
-						if (emit_x || emit_y) {
-							if (emit_x) {
-								transforms += "\\xshad" + FormatCoord(sx * pt.growth_x, 2);
-								growth_drops.emplace_back("\\xshad");
-							}
-							if (emit_y) {
-								transforms += "\\yshad" + FormatCoord(sy * pt.growth_y, 2);
-								growth_drops.emplace_back("\\yshad");
-							}
-							growth_drops.emplace_back("\\shad");
-						}
-					}
-					else if (scaled_differs(base, growth_geo,
-											style_shadow_w)) {
-						transforms += "\\shad" + FormatCoord(base * growth_geo, 2);
-						growth_drops.emplace_back("\\shad");
-					}
-				}
-				if (input.options.scale_blur) {
-					// \blur has no style counterpart; the base is the inline
-					// value or 0, and 0 never emits.
-					double const base = pose_info.has_blur ? pose_info.blur : 0.0;
-					if (scaled_differs(base, growth_geo, 0.0)) {
-						transforms += "\\blur" + FormatCoord(base * growth_geo, 2);
-						growth_drops.emplace_back("\\blur");
-					}
+					growth_drops.insert(growth_drops.end(), {both, horizontal, vertical});
+				};
+				if (input.options.scale_border)
+					emit_pair(base.border_x, base.border_y, style_outline_w, "\\bord", "\\xbord", "\\ybord");
+				if (input.options.scale_shadow)
+					emit_pair(base.shadow_x, base.shadow_y, style_shadow_w, "\\shad", "\\xshad", "\\yshad");
+				if (input.options.scale_blur && scaled_differs(base.blur, growth_geo, 0.0)) {
+					transforms += "\\blur" + FormatCoord(base.blur * growth_geo, 2);
+					growth_drops.emplace_back("\\blur");
 				}
 
 				// The position component goes in ahead of any surviving
 				// stale position (first-wins); the transform components
 				// append after the kept bytes so they stay last-wins.
-				part.text = ReplaceTagsDropping(line->Text, pos_tag, true,
-												true, growth_drops);
-				if (!transforms.empty())
-					part.text = AppendTagToFirstBlock(part.text, transforms, true);
+				part.text = ReplaceTagsDropping(line->Text.get(), pos_tag, transforms, growth_drops);
 				part.x0 = part.x1 = pt.x;
 				part.y0 = part.y1 = pt.y;
 				part.covered = true;
@@ -2801,7 +2380,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			size_t part_index = 0;
 			bool parsed_part = false;
 			AssDialogue emitted(*line);
-			PositionInfo emitted_info;
+			ass::LinePlacement emitted_info;
 			int const rendered_start = CentisecondRounded(dom_start_ms);
 			int const rendered_end = CentisecondRounded(dom_end_ms);
 			for (auto const& point : points) {
@@ -2822,8 +2401,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 					auto const& part = pl.parts[part_index];
 					emitted.Start = CentisecondRounded(part.start_ms);
 					emitted.End = CentisecondRounded(part.end_ms);
-					emitted.Text = part.text;
-					emitted_info = ExtractPositionInfo(emitted);
+					emitted_info = ass::ReadSourcePlacement(part.text);
 					parsed_part = true;
 				}
 				double x = 0, y = 0;
@@ -2887,6 +2465,7 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 		return invalid("Compact error must be finite and non-negative");
 	MotionTrackApplyPlan result;
 	result.status = ApplyPlanStatus::Ok;
+	std::optional<ass::EventCapture> definitions;
 	for (auto *line : targets) {
 		if (!line || line->Comment)
 			continue;
@@ -2902,9 +2481,12 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 					return invalid("Compact requires strictly increasing frame times in the applied range");
 			}
 		}
-		auto part = NeedsGeometryApply(*line, input.model)
-						? BuildGeometryApplyPlan(file, line, input)
-						: BuildPositionApplyPlan(file, {line}, input);
+		bool const geometry = NeedsGeometryApply(*line, input.model);
+		if (!geometry && input.model == TrackModel::Similarity && !definitions) {
+			definitions.emplace(const_cast<AssFile&>(file));
+		}
+		auto part = geometry ? BuildGeometryApplyPlan(file, line, input)
+							 : BuildPositionApplyPlan(file, {line}, input, false, definitions ? &*definitions : nullptr);
 		if (part.status == ApplyPlanStatus::IncompleteCoverage) {
 			result.uncovered.insert(result.uncovered.end(), part.uncovered.begin(), part.uncovered.end());
 			continue;

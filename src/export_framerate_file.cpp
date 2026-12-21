@@ -33,7 +33,7 @@
 #include "ass_file.h"
 #include "export_framerate_transform.h"
 
-#include <libaegisub/of_type_adaptor.h>
+#include <vector>
 
 namespace {
 struct LineTransformer {
@@ -43,41 +43,25 @@ struct LineTransformer {
 	int old_k = 0;
 	int new_k = 0;
 
-	void Transform(AssDialogueBlockOverride& block) {
-		for (auto& tag : block.Tags) {
-			// Only a pair of zero move times means the whole line. A zero
-			// transform end independently means the end of the line.
-			auto& params = tag.Params;
-			if (tag.Name == "\\move" && params.size() == 6 && params[4].Get<int>(1) == 0 && params[5].Get<int>(1) == 0)
-				continue;
-			bool const implicit_end = tag.Name == "\\t" && params.size() >= 2 && params[1].Get<int>(1) == 0;
-			for (auto& param : params) {
-				if (param.omitted || param.empty) continue;
-				if (param.GetType() == VariableDataType::BLOCK) {
-					Transform(*param.Get<AssDialogueBlockOverride*>());
-					continue;
-				}
-				switch (param.classification) {
-					case AssParameterClass::RELATIVE_TIME_START: {
-						int value = param.Get<int>();
-						if (!value && (tag.Name == "\\fad" || implicit_end))
-							break;
-						param.Set(TransformRelativeStartTagTimeForExport(source, destination, times, value));
-						break;
-					}
-					case AssParameterClass::RELATIVE_TIME_END:
-						if (int value = param.Get<int>())
-							param.Set(TransformRelativeEndTagTimeForExport(source, destination, times, value));
-						break;
-					case AssParameterClass::KARAOKE_START:
-						param.Set(TransformKaraokeStartForExport(source, destination, times, param.Get<int>(), old_k, new_k));
-						break;
-					case AssParameterClass::KARAOKE:
-						param.Set(TransformKaraokeDurationForExport(source, destination, times, param.Get<int>(), old_k, new_k));
-						break;
-					default: break;
-				}
+	void operator()(AssOverrideTag const&, AssOverrideParameter& param) {
+		switch (param.classification) {
+			case AssParameterClass::RELATIVE_TIME_START: {
+				int value = param.Get<int>();
+				param.Set(TransformRelativeStartTagTimeForExport(source, destination, times, value));
+				break;
 			}
+			case AssParameterClass::RELATIVE_TIME_END:
+				if (int value = param.Get<int>()) {
+					param.Set(TransformRelativeEndTagTimeForExport(source, destination, times, value));
+				}
+				break;
+			case AssParameterClass::KARAOKE_START:
+				param.Set(TransformKaraokeStartForExport(source, destination, times, param.Get<int>(), old_k, new_k));
+				break;
+			case AssParameterClass::KARAOKE:
+				param.Set(TransformKaraokeDurationForExport(source, destination, times, param.Get<int>(), old_k, new_k));
+				break;
+			default: break;
 		}
 	}
 };
@@ -86,17 +70,36 @@ struct LineTransformer {
 void TransformAssFileFramerateForExport(AssFile& subs,
                                        agi::vfr::Framerate const& source,
                                        agi::vfr::Framerate const& destination) {
-	if (!source.IsLoaded() || !destination.IsLoaded()) return;
+	if (!source.IsLoaded() || !destination.IsLoaded()) {
+		return;
+	}
+	struct EventEdit {
+		AssDialogue *line;
+		int start;
+		int end;
+		decltype(AssDialogue::Text) text;
+	};
+	std::vector<EventEdit> edits;
 	for (auto& line : subs.Events) {
 		LineTransformer transformer{
 			.source = source,
 			.destination = destination,
 			.times = BuildAssFramerateTransform(source, destination, line.Start, line.End)};
-		auto blocks = line.ParseTags();
-		for (auto block : blocks | agi::of_type<AssDialogueBlockOverride>())
-			transformer.Transform(*block);
-		line.Start = transformer.times.new_start_ms;
-		line.End = transformer.times.new_end_ms;
-		line.UpdateText(blocks);
+		std::string text;
+		for (auto const& block : line.ParseTags()) {
+			if (block->GetType() == AssBlockType::OVERRIDE) {
+				text += "{" + RewriteOverrideParameters(static_cast<AssDialogueBlockOverride&>(*block), std::ref(transformer)) + "}";
+			}
+			else {
+				text += block->GetRawText();
+			}
+		}
+		edits.emplace_back(&line, transformer.times.new_start_ms, transformer.times.new_end_ms, decltype(line.Text){std::move(text)});
+	}
+	// A late overflow must leave earlier rows at the source frame rate.
+	for (auto const& edit : edits) {
+		edit.line->Start = edit.start;
+		edit.line->End = edit.end;
+		edit.line->Text = edit.text;
 	}
 }

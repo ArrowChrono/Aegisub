@@ -16,6 +16,7 @@
 
 #include "resolution_resampler.h"
 
+#include "ass/tag_definition.h"
 #include "ass_compat.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -23,10 +24,8 @@
 #include "numeric_utils.h"
 #include "translation_service.h"
 
+#include <libaegisub/ass/drawing.h>
 #include <libaegisub/exception.h>
-#include <libaegisub/split.h>
-#include <libaegisub/string_utils.h>
-#include <libaegisub/util.h>
 #include <libaegisub/ycbcr_conv.h>
 
 #include <algorithm>
@@ -86,36 +85,36 @@ namespace {
 		return static_cast<int>(value);
 	}
 
-	std::string transform_drawing(std::string const& drawing, int shift_x, int shift_y, double scale_x, double scale_y) {
+	std::string transform_drawing(std::string const& drawing, double shift_x, double shift_y, double scale_x, double scale_y) {
 		if (shift_x == 0 && shift_y == 0 && scale_x == 1 && scale_y == 1) return drawing;
-		bool is_x = true;
-		std::string final;
-		final.reserve(drawing.size());
-
-		for (auto const& cur : agi::Split(drawing, ' ')) {
-			double val;
-			if (agi::util::try_parse(agi::str(cur), &val)) {
-				if (is_x)
-					val = (val + shift_x) * scale_x;
-				else
-					val = (val + shift_y) * scale_y;
-				final += float_to_string(checked(val));
-				final += ' ';
-				is_x = !is_x;
+		using enum agi::ass::drawing::LexemeType;
+		std::string result;
+		result.reserve(drawing.size());
+		std::string_view remaining(drawing);
+		bool adjacent = false;
+		for (auto const& token : agi::ass::drawing::LexDrawing(drawing)) {
+			auto raw = remaining.substr(0, token.length);
+			remaining.remove_prefix(token.length);
+			bool horizontal = token.type == X || token.type == EndpointX;
+			if (!horizontal && token.type != Y && token.type != EndpointY) {
+				// Preserve command spelling, separators and unpaired source coordinates.
+				result.append(raw);
+				adjacent = false;
+				continue;
 			}
-			else if (cur.size() == 1) {
-				char c = tolower(cur[0]);
-				if (c == 'm' || c == 'n' || c == 'l' || c == 'b' || c == 's' || c == 'p' || c == 'c') {
-					is_x = true;
-					final += c;
-					final += ' ';
-				}
+			double value = 0;
+			if (!AssCompat::ParseFloat(raw, value)) {
+				throw agi::InternalError("Invalid coordinate from ASS drawing lexer");
 			}
+			auto updated = horizontal ? (value + shift_x) * scale_x : (value + shift_y) * scale_y;
+			auto number = float_to_string(checked(updated));
+			agi::ass::drawing::AppendCoordinate(result, raw, number, adjacent);
+			// Highlighting includes the separator between the last two cubic coordinates in EndpointX.
+			auto end = raw.find_last_not_of(" \t\r\n\v\f") + 1;
+			result.append(raw.substr(end));
+			adjacent = end == raw.size();
 		}
-
-		if (final.size())
-			final.pop_back();
-		return final;
+		return result;
 	}
 
 	struct resample_state {
@@ -128,18 +127,7 @@ namespace {
 		bool convert_colors;
 	};
 
-	bool clamp_resampled_override_value(std::string const& name) {
-		return name == "\\bord"
-			|| name == "\\xbord"
-			|| name == "\\ybord"
-			|| name == "\\shad"
-			|| name == "\\be"
-			|| name == "\\blur"
-			|| name == "\\fscx"
-			|| name == "\\fscy";
-	}
-
-	void resample_tag(std::string const& name, AssOverrideParameter *cur, resample_state const& state) {
+	void resample_tag(AssOverrideTag const& tag, AssOverrideParameter *cur, resample_state const& state) {
 		double resizer = 1.0;
 		int shift = 0;
 
@@ -174,9 +162,18 @@ namespace {
 				break;
 
 			case AssParameterClass::DRAWING: {
-				cur->Set(transform_drawing(
-					cur->Get<std::string>(),
-					state.margin[LEFT], state.margin[TOP], state.rx, state.ry));
+				double unit = 1;
+				auto const& level = tag.Params.front();
+				if (!level.omitted && !level.empty && (state.margin[LEFT] != 0 || state.margin[TOP] != 0)) {
+					auto scale = aegisub::ass::ParseVectorClipScale(level.Get<std::string>());
+					if (!scale) {
+						throw agi::InvalidInputException(_("A resampled value is outside the supported range."));
+					}
+					// Margins are in script pixels. Only the clip path uses scaled coordinates.
+					unit = std::ldexp(1., *scale - 1);
+				}
+				cur->Set(transform_drawing(cur->Get<std::string>(), state.margin[LEFT] * unit,
+					state.margin[TOP] * unit, state.rx, state.ry));
 				return;
 			}
 
@@ -190,63 +187,35 @@ namespace {
 		}
 
 		if (resizer == 1 && shift == 0) return;
+		auto const nonnegative = [&tag] {
+			auto const *def = aegisub::ass::Lookup(std::string_view(tag.Name).substr(1));
+			return def != nullptr && aegisub::ass::IsNonnegativeMetric(def->writes);
+		};
 		VariableDataType curType = cur->GetType();
 		if (curType == VariableDataType::FLOAT) {
 			auto original = cur->Get<double>();
 			auto value = checked((original + shift) * resizer);
-			if (clamp_resampled_override_value(name))
-				value = std::max(value, 0.0);
+			if (value < 0 && nonnegative()) {
+				value = 0.0;
+			}
 			if (value != original) cur->Set(value);
 		}
 		else if (curType == VariableDataType::INT) {
 			auto original = cur->Get<int>();
 			auto value = checked_int(std::round((static_cast<double>(original) + shift) * resizer));
-			if (clamp_resampled_override_value(name))
-				value = std::max(value, 0);
+			if (value < 0 && nonnegative()) {
+				value = 0;
+			}
 			if (value != original) cur->Set<int>(value);
 		}
-	}
-
-	// The parser trims parameters. Splice only the changed values into the original
-	// bytes so whitespace, omitted arguments and unrelated tags survive, even in \t.
-	std::string resample_block(AssDialogueBlockOverride& block, resample_state const& state) {
-		std::string_view body = block.GetRawText();
-		std::string result;
-		for (auto& tag : block.Tags) {
-			auto raw = TakeOverrideTag(body);
-			// The general parser counts trailing bytes as an extra parameter.
-			// Ignore whitespace for argument binding only, keeping it in the output.
-			if (raw.ends_with(' ') || raw.ends_with('\t')) {
-				auto trimmed = agi::util::strings::trim_right_copy(raw);
-				if (trimmed.ends_with(')')) tag.SetText(trimmed);
-			}
-			result += tag.Name;
-			raw.remove_prefix(tag.Name.size());
-			for (auto& param : tag.Params) {
-				if (param.omitted || param.empty) continue;
-				auto value = param.Get<std::string>();
-				auto pos = raw.find(value);
-				if (pos == std::string_view::npos)
-					throw agi::InternalError("Parsed override does not match its source");
-				result.append(raw.substr(0, pos));
-				if (param.GetType() == VariableDataType::BLOCK)
-					result += resample_block(*param.Get<AssDialogueBlockOverride*>(), state);
-				else {
-					resample_tag(tag.Name, &param, state);
-					result += param.Get<std::string>();
-				}
-				raw.remove_prefix(pos + value.size());
-			}
-			result.append(raw);
-		}
-		return result;
 	}
 
 	std::string resample_text(AssDialogue const& line, resample_state const& state) {
 		std::string text;
 		for (auto const& block : line.ParseTags()) {
 			if (block->GetType() == AssBlockType::OVERRIDE)
-				text += "{" + resample_block(static_cast<AssDialogueBlockOverride&>(*block), state) + "}";
+				text += "{" + RewriteOverrideParameters(static_cast<AssDialogueBlockOverride&>(*block),
+					[&state](auto const& tag, auto& param) { resample_tag(tag, &param, state); }) + "}";
 			else if (block->GetType() == AssBlockType::DRAWING)
 				text += transform_drawing(block->GetRawText(), 0, 0, state.rx / state.ar, state.ry);
 			else

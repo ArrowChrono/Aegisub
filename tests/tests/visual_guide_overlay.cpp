@@ -98,6 +98,21 @@ TEST(visual_guide_overlay, maps_script_points_through_video_viewport) {
 	EXPECT_DOUBLE_EQ(50.0, round_trip->y);
 }
 
+TEST(visual_guide_overlay, picture_points_exclude_bars_and_right_bottom_edges) {
+	VisualGuideViewport view{.canvas_x = 20, .canvas_y = 40, .canvas_width = 1280, .canvas_height = 720, .script_width = 640, .script_height = 360};
+	auto at = [&](float x, float y) { return VisibleGuidePoint({x, y}, view, 1400, 800); };
+	EXPECT_EQ(VisualGuidePoint(80, 80), at(180, 200));
+	EXPECT_EQ(VisualGuidePoint(0, 0), at(20, 40));
+	EXPECT_FALSE(at(19, 100));
+	EXPECT_FALSE(at(1300, 100));
+	EXPECT_FALSE(at(100, 760));
+	view.canvas_x = -100;
+	EXPECT_FALSE(at(-1, 200));
+	EXPECT_EQ(VisualGuidePoint(50, 80), at(0, 200));
+	view.canvas_height = 0;
+	EXPECT_FALSE(at(0, 200));
+}
+
 TEST(visual_guide_overlay, refuses_invalid_dimensions_without_dividing_by_zero) {
 	auto viewport = MakeViewport();
 	viewport.script_height = 0.0;

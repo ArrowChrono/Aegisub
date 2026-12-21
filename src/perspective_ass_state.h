@@ -9,7 +9,16 @@
 #include <string>
 #include <string_view>
 
+namespace aegisub::ass {
+struct EventSnapshot;
+}
+
 namespace perspective {
+
+// Read-only comparison at one absolute video timestamp. Explicit placement
+// only. Clip masks and layout still require independent validation.
+[[nodiscard]] std::optional<EvaluatedTransformState> ReadLanguageTransform(
+	aegisub::ass::EventSnapshot const& event, int video_ms);
 
 // This evaluator is repository-local ASS host logic. It deliberately does not
 // copy the Legacy Perspective implementation or its source notice.
@@ -41,6 +50,7 @@ enum class AssApplyBlocker {
 	UnsupportedMove,
 	UnsupportedGeometryAnimation,
 	UnsupportedNamedReset,
+	RecoveredGeometry,
 };
 
 struct EffectiveAssState {
@@ -76,6 +86,8 @@ struct AssStateResult {
 	AssStateError error = AssStateError::None;
 	AssApplyBlocker apply_blocker = AssApplyBlocker::None;
 	EffectiveAssState value;
+	// Compact may measure a named reset, but never a recovered layout hidden by that diagnostic.
+	bool recovered_layout = false;
 
 	explicit operator bool() const { return error == AssStateError::None; }
 	bool CanApply() const {

@@ -378,6 +378,16 @@ TEST(ass_compat_format, formats_canonical_ass_values) {
 	EXPECT_EQ("&HFF&", AssCompat::FormatOverrideAlpha(300));
 }
 
+TEST(ass_compat_parse, float_prefix_allows_only_one_leading_sign) {
+	double value = 42;
+	for (auto text : {"+-50", "  ++50px", "--50", "-+50"}) {
+		EXPECT_FALSE(AssCompat::ParseFloat(text, value)) << text;
+		EXPECT_EQ(42, value);
+	}
+	ASSERT_TRUE(AssCompat::ParseFloat(" +5e-1px", value));
+	EXPECT_EQ(0.5, value);
+}
+
 TEST(ass_compat_parse, rejects_non_finite_floats) {
 	double value = 1.0;
 

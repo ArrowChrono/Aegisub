@@ -11,6 +11,10 @@
 #include "../../src/perspective_quad_edit_state.h"
 #include "../../src/perspective_tag_solver.h"
 
+#include "../../src/ass/output_optimization.h"
+#include "../../src/ass/semantics.h"
+#include "../../src/ass/structured_edit.h"
+#include "ass_event_render.h"
 #include "style_render_cases.h"
 
 #include <gtest/gtest.h>
@@ -19,7 +23,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -56,6 +63,7 @@ struct RenderedMask {
     int height = 0;
     std::vector<unsigned char> alpha;
     unsigned center_bgr = 0;
+    std::vector<unsigned> colors;
 
     unsigned char At(int x, int y) const {
         if (x < 0 || y < 0 || x >= width || y >= height)
@@ -119,9 +127,12 @@ std::string MakeTransformTags(
     return result;
 }
 
+using FrameTimes = std::array<long long, 3>;
 RenderedMask Render(
     ASS_Library* library, ASS_Renderer* renderer, std::string script,
-    long long now_ms = 0) {
+    long long now_ms = 0, FrameTimes *times = nullptr) {
+    using Clock = std::chrono::steady_clock;
+    auto start = Clock::now();
     auto const& api = libass::runtime::GetApi();
     auto *mutable_data = script.data();
     auto *track = api.ass_read_memory(
@@ -132,13 +143,16 @@ RenderedMask Render(
 
     api.ass_set_frame_size(renderer, RenderWidth, RenderHeight);
     api.ass_set_storage_size(renderer, RenderWidth, RenderHeight);
+    auto loaded = Clock::now();
     auto *images = api.ass_render_frame(renderer, track, now_ms, nullptr);
+    auto rendered = Clock::now();
 
     RenderedMask result;
     result.width = RenderWidth;
     result.height = RenderHeight;
     result.alpha.assign(static_cast<std::size_t>(RenderWidth) * RenderHeight, 0);
     for (auto *image = images; image; image = image->next) {
+        if (image->w && image->h) result.colors.push_back(image->color);
         for (int y = 0; y < image->h; ++y) {
             for (int x = 0; x < image->w; ++x) {
                 int const dst_x = image->dst_x + x;
@@ -158,6 +172,10 @@ RenderedMask Render(
                 destination = std::max(destination, source_alpha);
             }
         }
+    }
+    if (times) {
+        auto ns = [](auto delta) { return std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count(); };
+        *times = {ns(loaded - start), ns(rendered - loaded), ns(Clock::now() - rendered)};
     }
     api.ass_free_track(track);
     return result;
@@ -341,12 +359,26 @@ struct LibassSession {
     }
 };
 
-LibassSession StartLibass() {
+struct FontEvidence {
+    std::array<char, 512> selection{}, provider{};
+};
+
+LibassSession StartLibass(FontEvidence *evidence = nullptr) {
     LibassSession result;
     auto const& api = libass::runtime::GetApi();
     result.library = api.ass_library_init();
     if (!result.library)
         return result;
+    if (evidence) {
+        api.ass_set_message_cb(result.library, [](int, char const *format, va_list args, void *data) {
+            auto& log = *static_cast<FontEvidence *>(data);
+            std::array<char, 512> message{};
+            std::vsnprintf(message.data(), message.size(), format, args);
+            std::string_view text(message.data());
+            if (text.starts_with("fontselect:")) log.selection = message;
+            if (text.starts_with("Using font provider")) log.provider = message;
+        }, evidence);
+    }
     api.ass_set_extract_fonts(result.library, 0);
     result.renderer = api.ass_renderer_init(result.library);
     if (!result.renderer)
@@ -356,6 +388,215 @@ LibassSession StartLibass() {
     return result;
 }
 
+}
+
+TEST(perspective_libass_render, language_frames_match_static_controls) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const& api = libass::runtime::GetApi();
+	RecordProperty("library", libass::runtime::GetLoadedLibrary());
+	RecordProperty("version", api.ass_library_version());
+	if (api.ass_library_version() != 0x01705000) GTEST_SKIP() << "Requires libass 0.17.5";
+	FontEvidence font;
+	auto const session = StartLibass(&font);
+	ASSERT_NE(nullptr, session.renderer);
+	auto check = [&](ass_cases::FrameCase const& sample) {
+		SCOPED_TRACE(testing::Message() << sample.id << " at " << sample.ms << " ms: " << sample.input);
+		auto frame = [&](char const *text) { return Render(session.library, session.renderer, ass_cases::Script(text), sample.ms); };
+		auto actual = frame(sample.input);
+		auto reference = frame(sample.reference);
+		auto negative = frame(sample.negative);
+		ASSERT_GT(GetStats(reference).opaque_pixels, 0U);
+		ASSERT_GT(GetStats(negative).opaque_pixels, 0U);
+		ASSERT_FALSE(reference.colors.empty());
+		ASSERT_TRUE(reference.alpha != negative.alpha || reference.colors != negative.colors);
+		EXPECT_TRUE(actual.alpha == reference.alpha);
+		EXPECT_EQ(reference.colors, actual.colors);
+	};
+	for (auto const& sample : ass_cases::OverloadFrames) check(sample);
+	for (auto const& sample : ass_cases::CommonFrames) check(sample);
+	for (auto const& sample : ass_cases::LibassFrames) check(sample);
+	RecordProperty("font_provider", font.provider.data());
+	RecordProperty("font_selection", font.selection.data());
+#ifdef _WIN32
+	EXPECT_NE(std::string_view(font.provider.data()).find("directwrite"), std::string_view::npos);
+	EXPECT_NE(std::string_view(font.selection.data()).find("ArialMT, 0, ArialMT"), std::string_view::npos);
+#endif
+}
+
+TEST(perspective_libass_render, output_copies_match_independent_color_and_axes) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	if (libass::runtime::GetLoadedVersion() != 0x01705000) GTEST_SKIP() << "Requires libass 0.17.5";
+	using namespace aegisub::ass;
+	auto const session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	auto frame = [&](std::string const& text) { return Render(session.library, session.renderer, ass_cases::Script(text), 500); };
+	auto literal = frame(R"(A\\{\blur1.00}B)");
+	auto shortened = frame(R"(A\\{\blur1}B)");
+	ASSERT_GT(GetStats(shortened).opaque_pixels, 0u);
+	EXPECT_TRUE(literal.alpha != shortened.alpha);
+	auto rounded = frame(R"({\b0.99999999999999999}ABC)");
+	EXPECT_TRUE(rounded.alpha == frame(R"({\b0}ABC)").alpha);
+	EXPECT_TRUE(rounded.alpha != frame(R"({\b1}ABC)").alpha);
+	auto reset = frame(R"({\r(Alt)}ABC)");
+	EXPECT_TRUE(reset.alpha == frame(R"({\bord5}ABC)").alpha);
+	EXPECT_TRUE(reset.alpha != frame(R"({\bord8}ABC)").alpha);
+	auto spaced = frame(R"({\ rAlt}ABC)");
+	EXPECT_TRUE(spaced.alpha == frame(R"({\bord5}ABC)").alpha);
+	EXPECT_TRUE(spaced.alpha != frame("ABC").alpha);
+	auto timed = ParseDialogueText(R"({\blur0\t(0,900,1,\blur4)}ABC)");
+	PropertyGrant window{.source = timed, .allowed = timed->Tags()[1].span, .text = timed->Blocks().back().span, .name = "blur",
+		.action = StaticAction::BlurTransform, .protected_fields = field::All & ~field::Blur, .targets = {{.target = Target::Libass, .event = {.border = 2}, .styles_complete = true, .duration_ms = 2000}}};
+	auto tween = PreviewBlurTransform(window, window.version, timed, "100,900,2,8");
+	EXPECT_TRUE(frame(tween->Source()).alpha == frame(R"({\blur2}ABC)").alpha);
+	EXPECT_TRUE(frame(tween->Source()).alpha != frame(R"({\blur4}ABC)").alpha);
+	for (auto const& sample : ass_cases::Properties) {
+		SCOPED_TRACE(sample.name);
+		auto tree = ParseDialogueText("ABC");
+		StyleValues style{.border = 2, .size = 40, .scale_x = 100, .scale_y = 100, .alpha = {0, 0, 0, 0},
+			.attributes = {.weight = 0, .italic = 0, .underline = 0, .strike = 0, .colors = {0xffffff, 0xffff, 0xff00, 0}}, .family = "Arial"};
+		PropertyGrant access{.source = tree, .allowed = tree->Blocks().front().span, .text = tree->Blocks().front().span, .name = sample.name,
+			.protected_fields = field::All & ~Lookup(sample.name)->writes,
+			.targets = {{.target = Target::Libass, .event = style, .styles_complete = true, .duration_ms = 2000, .scaled_border_and_shadow = "yes"}}};
+		auto candidate = PreviewProperty(access, access.version, tree, sample.value).candidate;
+		std::string prefix = sample.probe;
+		auto expected = frame(prefix + sample.reference);
+		auto negative = frame(prefix + "ABC");
+		auto actual = frame(prefix + candidate->Source());
+		EXPECT_TRUE(expected.alpha != negative.alpha || expected.colors != negative.colors);
+		EXPECT_TRUE(expected.alpha == actual.alpha && expected.colors == actual.colors);
+	}
+	auto reference = frame(R"({\xbord3\ybord3\blur0.5\1c&H12ABEF&}ABC)");
+	ASSERT_GT(GetStats(reference).opaque_pixels, 0U);
+	ASSERT_FALSE(reference.colors.empty());
+	ASSERT_TRUE(reference.alpha != frame(R"({\xbord4\ybord3\blur0.5\1c&H12ABEF&}ABC)").alpha);
+	ASSERT_TRUE(reference.colors != frame(R"({\xbord3\ybord3\blur0.5\1c&H12ABEE&}ABC)").colors);
+	auto source = ParseDialogueText(ass_cases::Optimize);
+	OutputGrant grant{.version = {.document = 1, .revision = 2, .line = 3, .context = 4}, .source = source, .allowed = source->Blocks().front().span,
+		.targets = {{.target = Target::Libass, .event = {.border = 2}, .styles_complete = true, .relative_ms = 500, .duration_ms = 2000, .scaled_border_and_shadow = "yes"}}};
+	auto copies = PreviewOutput(grant, grant.version, source, {.order = {OutputRank::MeasuredCost}, .measure = [&](Snapshot const& tree) {
+		auto start = std::chrono::steady_clock::now();
+		auto actual = frame(tree->Source());
+		auto elapsed = std::chrono::steady_clock::now() - start;
+		EXPECT_TRUE(actual.alpha == reference.alpha) << tree->Source();
+		EXPECT_EQ(reference.colors, actual.colors) << tree->Source();
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+	}});
+	ASSERT_GT(copies.size(), 2U);
+	EXPECT_TRUE(std::ranges::is_sorted(copies, {}, &OutputCandidate::cost));
+	auto axes = ParseDialogueText(R"({\bord3\xbord5\ybord3.00}ABC)");
+	grant.source = axes;
+	grant.allowed = axes->Blocks().front().span;
+	auto unequal = frame(R"({\xbord5\ybord3}ABC)");
+	ASSERT_TRUE(unequal.alpha != frame(R"({\bord5}ABC)").alpha);
+	auto compact = PreviewOutput(grant, grant.version, axes, {.order = {OutputRank::Bytes}});
+	EXPECT_EQ(R"({\bord3\xbord5}ABC)", compact.front().tree->Source());
+	for (auto const& copy : compact) EXPECT_TRUE(unequal.alpha == frame(copy.tree->Source()).alpha);
+
+	grant.source = ParseDialogueText(R"({\blur1\blur2\bord3\xbord3\ybord3}ABC)");
+	grant.allowed = grant.source->Blocks().front().span;
+	auto combined = PreviewOutput(grant, grant.version, grant.source, {.order = {OutputRank::Bytes}});
+	auto expected = frame(R"({\xbord3\ybord3\blur2}ABC)");
+	ASSERT_TRUE(expected.alpha != frame(R"({\bord3\blur1}ABC)").alpha);
+	for (auto const& copy : combined) {
+		auto actual = frame(copy.tree->Source());
+		EXPECT_TRUE(expected.alpha == actual.alpha) << copy.tree->Source();
+		EXPECT_EQ(expected.colors, actual.colors);
+	}
+	EXPECT_EQ(R"({\blur2\bord3}ABC)", combined.front().tree->Source());
+
+	grant.source = ParseDialogueText(ass_cases::MultiOutput);
+	grant.allowed = {.start = 0, .length = grant.source->Source().size()};
+	grant.multiple_runs = true;
+	auto multi = PreviewOutput(grant, grant.version, grant.source, {.order = {OutputRank::Bytes, OutputRank::Editability}});
+	ASSERT_EQ(ass_cases::MultiExpected, multi.front().tree->Source());
+	auto control = frame(ass_cases::MultiExpected);
+	ASSERT_GT(GetStats(control).opaque_pixels, 0u);
+	ASSERT_NE(control.colors, frame(ass_cases::MultiNegative).colors);
+	for (auto const& copy : multi) {
+		auto actual = frame(copy.tree->Source()); // Warm this candidate in the same renderer.
+		EXPECT_TRUE(actual.alpha == control.alpha) << copy.tree->Source();
+		EXPECT_EQ(control.colors, actual.colors);
+		std::array<FrameTimes, 7> samples;
+		for (auto& times : samples) Render(session.library, session.renderer, ass_cases::Script(copy.tree->Source()), 500, &times);
+		std::printf("[MultiOutput] copies=%zu bytes=%zu error=%g load/render/mask ns", multi.size(), copy.tree->Source().size(), copy.error);
+		for (size_t i = 0; i < 3; ++i) {
+			std::ranges::sort(samples, {}, [i](auto const& times) { return times[i]; });
+			std::printf(" %lld/%lld/%lld", samples.front()[i], samples[3][i], samples.back()[i]);
+		}
+		std::puts("");
+	}
+}
+
+TEST(perspective_libass_render, output_timed_experiments_disagree_between_samples) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	auto mask = [&](std::string const& script, int time) { return Render(session.library, session.renderer, script, time).alpha; };
+	ass_cases::CheckEventBoundaries(mask);
+}
+
+TEST(perspective_libass_render, static_border_previews_match_independent_axes) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	using namespace aegisub::ass;
+	auto const session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	if (libass::runtime::GetLoadedVersion() != 0x01705000) GTEST_SKIP() << "Requires libass 0.17.5";
+	auto source = ParseDialogueText(ass_cases::StaticBorder);
+	auto mask = [&](std::string const& text) { return Render(session.library, session.renderer, ass_cases::Script(text), 500).alpha; };
+	auto check = [&](BorderIntent intent, char const *reference, char const *negative) {
+		BorderGrant grant{.version = {.document = 1, .revision = 1, .line = 1, .context = 1}, .source = source,
+			.allowed = source->Blocks().front().span, .text = source->Blocks().back().span, .intent = intent,
+			.targets = {{.target = Target::Libass, .event = {.border = 2}, .styles_complete = true, .relative_ms = 500, .duration_ms = 2000, .scaled_border_and_shadow = "yes"}}};
+		auto preview = PreviewBorder(grant, grant.version, source, intent, 3);
+		auto expected = mask(reference);
+		ASSERT_TRUE(std::ranges::any_of(expected, [](auto byte) { return byte != 0; }));
+		ASSERT_TRUE(expected != mask(negative));
+		EXPECT_TRUE(mask(preview.candidate->Source()) == expected);
+	};
+	check(BorderIntent::Source, R"({\xbord5\ybord3}ABC)", R"({\bord3}ABC)");
+	check(BorderIntent::Both, R"({\bord3}ABC)", R"({\xbord5\ybord3}ABC)");
+	check(BorderIntent::Horizontal, R"({\xbord3\ybord2}ABC)", R"({\bord3}ABC)");
+}
+
+TEST(perspective_libass_render, position_previews_match_independent_static_anchors) {
+	if (!libass::runtime::IsAvailable())
+		GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const session = StartLibass();
+	ASSERT_NE(nullptr, session.renderer);
+	RecordProperty("libass_version", libass::runtime::GetLoadedVersion());
+	using namespace aegisub::ass;
+	auto const source = ParseDialogueText(ass_cases::S03);
+	Context context{.target = Target::Libass, .event = {.border = 2, .alignment = 7}, .styles_complete = true, .relative_ms = 500, .duration_ms = 2000};
+	auto const preview = PreviewPosition(source, context, source->Source().rfind("pos"));
+	ASSERT_TRUE(preview);
+	auto mask = [&](std::string const& text) { return Render(session.library, session.renderer, ass_cases::Script(text), 500).alpha; };
+	auto const first = mask(R"({\an7\pos(80,80)}ABC)");
+	auto const second = mask(R"({\an7\pos(500,300)}ABC)");
+	ASSERT_TRUE(std::ranges::any_of(first, [](auto byte) { return byte != 0; }));
+	ASSERT_TRUE(std::ranges::any_of(second, [](auto byte) { return byte != 0; }));
+	ASSERT_TRUE(first != second);
+	EXPECT_TRUE(first == mask(source->Source()));
+	EXPECT_TRUE(first == mask(preview->keep));
+	EXPECT_TRUE(second == mask(preview->adopt));
+}
+
+TEST(perspective_libass_render, occupancy_and_order_match_static_references) {
+	if (!libass::runtime::IsAvailable())
+		GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const session = StartLibass();
+	ASSERT_NE(nullptr, session.renderer);
+	RecordProperty("libass_version", libass::runtime::GetLoadedVersion());
+	auto check = [&](std::string const& input, std::string const& reference) {
+		auto const observed = Render(session.library, session.renderer, MakeScript(input), 1000);
+		auto const expected = Render(session.library, session.renderer, MakeScript(reference), 1000);
+		ASSERT_GT(GetStats(expected).opaque_pixels, 0u);
+		EXPECT_TRUE(observed.alpha == expected.alpha) << input;
+	};
+	// The shared rendering fixture uses style alignment 7.
+	check(R"({\an0\an2}Align)", R"({\an7}Align)");
+	check(ass_cases::E02, R"({\pos(320,100)}Pos)");
+	check(ass_cases::E04, R"({\an7\pos(0,60)}Bad)");
+	check(ass_cases::O05, R"({\fs20}A{\fs50}B)");
 }
 
 TEST(perspective_libass_render, style_identity_colors) {

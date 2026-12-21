@@ -106,6 +106,9 @@ struct Lexeme {
 
 std::vector<Lexeme> LexDrawing(std::string_view text);
 
+// Preserve a leading plus and separate adjacent numbers when a sign changes.
+void AppendCoordinate(std::string& output, std::string_view raw, std::string_view number, bool adjacent);
+
 } // namespace drawing
 } // namespace ass
 } // namespace agi

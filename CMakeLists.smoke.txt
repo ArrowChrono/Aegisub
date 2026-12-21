@@ -257,6 +257,7 @@ add_executable(aegisub_core_smoke EXCLUDE_FROM_ALL
     tests/smoke/core_smoke.cpp
 )
 target_compile_features(aegisub_core_smoke PRIVATE cxx_std_20)
+target_include_directories(aegisub_core_smoke PRIVATE "${ass_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
 target_compile_definitions(aegisub_core_smoke PRIVATE CMAKE_BUILD)
 target_link_libraries(aegisub_core_smoke PRIVATE aegisub_core libaegisub luajit)
 aegisub_stage_libass_runtime(aegisub_core_smoke)
@@ -291,6 +292,7 @@ add_executable(aegisub_core_link_audit EXCLUDE_FROM_ALL
     tests/smoke/core_smoke.cpp
 )
 target_compile_features(aegisub_core_link_audit PRIVATE cxx_std_20)
+target_include_directories(aegisub_core_link_audit PRIVATE "${ass_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
 target_compile_definitions(aegisub_core_link_audit PRIVATE CMAKE_BUILD)
 target_link_libraries(aegisub_core_link_audit PRIVATE aegisub_core libaegisub luajit)
 aegisub_stage_libass_runtime(aegisub_core_link_audit)
@@ -534,6 +536,9 @@ if(WIN32)
         tests/smoke/scene_cache_subtitle_commit_smoke.cpp
         src/ass_dialogue.cpp
         src/ass_override.cpp
+        src/ass/tag_definition.cpp
+        src/ass/command_scan.cpp
+        src/ass/syntax_tree.cpp
         src/ass_time_projection.cpp
     )
     target_compile_definitions(scene-cache-subtitle-commit-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -778,6 +783,9 @@ if(WIN32 AND WITH_WXSTC)
     add_executable(subs-edit-stc-smoke EXCLUDE_FROM_ALL
         tests/smoke/subs_edit_stc_smoke.cpp
         src/subs_edit_ctrl_stc.cpp
+        src/ass_language_actions.cpp
+        src/ass_diagnostics.cpp
+        src/dialog_ass_problems.cpp
         src/compat.cpp
         src/perf_trace.cpp
         src/text_selection_controller.cpp

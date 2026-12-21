@@ -34,41 +34,16 @@
 /// @ingroup subs_storage
 ///
 
+#include "ass/override_parameter.h"
+
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 class AssDialogueBlockOverride;
-
-/// Consume one raw tag, keeping nested backslashes and trailing bytes with it.
-std::string_view TakeOverrideTag(std::string_view& remaining);
-
-/// Type of parameter
-enum class AssParameterClass {
-	NORMAL,
-	ABSOLUTE_SIZE_X,
-	ABSOLUTE_SIZE_Y,
-	ABSOLUTE_SIZE_XY,
-	ABSOLUTE_POS_X,
-	ABSOLUTE_POS_Y,
-	RELATIVE_SIZE_X,
-	RELATIVE_SIZE_Y,
-	RELATIVE_TIME_START,
-	RELATIVE_TIME_END,
-	KARAOKE_START,
-	KARAOKE,
-	DRAWING,
-	ALPHA,
-	COLOR
-};
-
-enum class VariableDataType {
-	INT,
-	FLOAT,
-	TEXT,
-	BOOL,
-	BLOCK
-};
 
 /// A single parameter to an override tag
 class AssOverrideParameter {
@@ -101,6 +76,8 @@ public:
 
 class AssOverrideTag {
 	bool valid = false;
+	// Most tags have no trailing text outside their editable slots.
+	std::unique_ptr<std::string> suffix;
 
 public:
 	AssOverrideTag() = default;
@@ -112,7 +89,13 @@ public:
 	std::vector<AssOverrideParameter> Params;
 
 	bool IsValid() const { return valid; }
+	/// Includes padded reset commands kept verbatim by the mutable parser.
+	[[nodiscard]] std::optional<std::string> ResetStyleName() const;
 	void Clear();
 	void SetText(const std::string &text);
 	operator std::string() const;
 };
+
+/// Rewrite present leaf parameters of a freshly parsed block, preserving all other source bytes.
+[[nodiscard]] std::string RewriteOverrideParameters(AssDialogueBlockOverride& block,
+	std::function<void(AssOverrideTag const&, AssOverrideParameter&)> const& rewrite);

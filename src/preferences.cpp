@@ -806,6 +806,10 @@ void BuildInterfacePage(OptionPage *p) {
 #ifdef WITH_WXSTC
 	binder->AddBool(_("Use styled edit box"), "Subtitle/Use STC");
 	binder->AddBool(_("Enable call tips"), "App/Call Tips");
+	binder->AddBool(_("Show ASS language hints and diagnostics"), "App/ASS Language Hints");
+	binder->AddBool(_("Check ASS for libass"), "App/ASS Language Targets/libass");
+	binder->AddBool(_("Check ASS for VSFilter"), "App/ASS Language Targets/VSFilter");
+	binder->AddBool(_("Check ASS for VSFilterMod"), "App/ASS Language Targets/VSFilterMod");
 #endif
 	binder->AddBool(_("Overwrite in time boxes"), "Subtitle/Time Edit/Insert Mode");
 #ifdef WITH_WXSTC

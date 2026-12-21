@@ -1,5 +1,6 @@
 #include <main.h>
 
+#include "../../src/ass/workspace.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
@@ -98,6 +99,83 @@ struct ApplyFixture {
 		return CapturePerspectiveSource(file, *line, context);
 	}
 };
+
+TEST(perspective_apply_plan, language_comparison_detects_wrong_frame_corner_and_source) {
+	using namespace aegisub::ass;
+	ApplyFixture fixture;
+	auto captured = fixture.Capture();
+	ASSERT_TRUE(captured);
+	auto source = *captured.source;
+	ASSERT_TRUE(source.current_quad);
+	for (auto family : LanguageTargets{}.Models()) {
+		auto event = InspectEvent(fixture.file, *fixture.line, ParseDialogueText(fixture.line->Text.get()), family);
+		auto error = CompareLanguageProjection(source, event);
+		ASSERT_TRUE(error);
+		EXPECT_NEAR(0.0, *error, 1e-9);
+		(*source.current_quad)[2].x += 1;
+		EXPECT_DOUBLE_EQ(2.0, CompareLanguageProjection(source, event).value());
+		(*source.current_quad)[2].x -= 1;
+		event.tree = ParseDialogueText(DrawingText(101, 100));
+		EXPECT_FALSE(CompareLanguageProjection(source, event));
+	}
+	fixture.line->Text = R"({\an7\move(100,100,200,100,0,2000)\p1}m 0 0 l 100 0 100 50 0 50)";
+	auto moving = fixture.Capture();
+	ASSERT_TRUE(moving);
+	auto event = InspectEvent(fixture.file, *fixture.line, ParseDialogueText(fixture.line->Text.get()), Target::Libass);
+	EXPECT_NEAR(0.0, CompareLanguageProjection(*moving.source, event).value(), 1e-9);
+	moving.source->fingerprint.context.capture_time_ms += 40;
+	EXPECT_NEAR(4.0, CompareLanguageProjection(*moving.source, event).value(), 1e-9);
+}
+
+TEST(perspective_apply_plan, language_projection_distinguishes_mod_storage_from_layout) {
+	using namespace aegisub::ass;
+	ApplyFixture fixture;
+	fixture.file.SetScriptInfo("PlayResX", "320");
+	fixture.file.SetScriptInfo("PlayResY", "360");
+	fixture.file.SetScriptInfo("LayoutResX", "320");
+	fixture.file.SetScriptInfo("LayoutResY", "360");
+	fixture.context.play_resolution = {.width = 320, .height = 360};
+	fixture.context.layout_resolution = Resolution{.width = 320, .height = 360};
+	fixture.context.video_storage_resolution = Resolution{.width = 640, .height = 360};
+	fixture.context.output_mapping = {.scale_x = 2, .scale_y = 1};
+	fixture.line->Text = R"({\an7\pos(100,250)\bord0\shad0\frz90\p1}m 0 0 l 80 0 80 40 0 40)";
+	auto captured = fixture.Capture();
+	ASSERT_TRUE(captured);
+	for (auto target : {Target::Libass, Target::VSFilter, Target::VSFilterMod}) {
+		auto event = InspectEvent(fixture.file, *fixture.line, ParseDialogueText(fixture.line->Text.get()), target);
+		auto error = CompareLanguageProjection(*captured.source, event);
+		ASSERT_TRUE(error);
+		// The opposite corner lands at (280,170) with LayoutRes and (240,90) with storage.
+		EXPECT_NEAR(target == Target::VSFilterMod ? std::hypot(40., 80.) : 0., *error, 1e-8);
+	}
+	fixture.context.video_storage_resolution.reset();
+	auto missing = fixture.Capture();
+	ASSERT_TRUE(missing);
+	auto event = InspectEvent(fixture.file, *fixture.line, ParseDialogueText(fixture.line->Text.get()), Target::VSFilterMod);
+	EXPECT_FALSE(CompareLanguageProjection(*missing.source, event));
+}
+
+TEST(perspective_apply_plan, language_comparison_uses_unrounded_live_event_boundaries) {
+	using namespace aegisub::ass;
+	ApplyFixture fixture;
+	fixture.line->Start = 18497;
+	fixture.line->End = 20499;
+	fixture.line->Text = R"({\an7\move(100,100,300,100)\p1}m 0 0 l 100 0 100 50 0 50)";
+	for (auto target : LanguageTargets{}.Models()) {
+		auto event = InspectEvent(fixture.file, *fixture.line, ParseDialogueText(fixture.line->Text.get()), target);
+		EXPECT_EQ(18497, event.start);
+		EXPECT_EQ(2002, event.context.duration_ms);
+		for (int time : {18497, 19000, 20498}) {
+			fixture.context.capture_time_ms = time;
+			auto captured = fixture.Capture();
+			ASSERT_TRUE(captured);
+			auto delta = CompareLanguageProjection(*captured.source, event);
+			ASSERT_TRUE(delta) << time;
+			EXPECT_NEAR(0, *delta, 1e-8);
+		}
+		EXPECT_FALSE(ReadLanguageTransform(event, 20499));
+	}
+}
 
 int FractionalDigits(std::string_view value) {
 	auto const dot = value.find('.');

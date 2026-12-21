@@ -16,12 +16,6 @@
 
 #include "include/aegisub/subtitles_provider.h"
 
-#include "ass_dialogue.h"
-#include "ass_time_projection.h"
-#include "ass_attachment.h"
-#include "ass_file.h"
-#include "ass_info.h"
-#include "ass_style.h"
 #include "options.h"
 #include "provider_catalog_builder.h"
 #include "provider_open_policy.h"
@@ -127,62 +121,6 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 }
 
 void SubtitlesProvider::LoadSubtitles(AssFile *subs, int time, agi::vfr::Framerate const* fps) {
-	buffer.clear();
-
-	auto push_header = [&](const char *str) {
-		buffer.insert(buffer.end(), str, str + strlen(str));
-	};
-	auto push_line = [&](std::string const& str) {
-		buffer.insert(buffer.end(), &str[0], &str[0] + str.size());
-		buffer.push_back('\n');
-	};
-
-	push_header("\xEF\xBB\xBF[Script Info]\n");
-	for (auto const& line : subs->Info)
-		push_line(line.GetEntryData());
-
-	// libass requires PlayRes for all coordinate mapping (\pos, \move, \fs,
-	// margins). If only LayoutRes is set, libass falls back to PlayRes=384x288
-	// (Gabest default), which causes a preview mismatch with Aegisub's visual
-	// tools that use LayoutRes as the effective resolution. Inject synthetic
-	// PlayRes headers so libass renders with the correct coordinate space.
-	// See libass ass_render.c: init_font_scale() — screen_scale always uses
-	// PlayRes; x2scr_pos/y2scr_pos always use PlayRes.
-	if (subs->GetScriptInfo("PlayResX").empty() && subs->GetScriptInfo("PlayResY").empty()) {
-		int w = 0, h = 0;
-		// Prefer LayoutRes if available, otherwise use effective resolution
-		if (subs->GetScriptInfoAsInt("LayoutResX") > 0 && subs->GetScriptInfoAsInt("LayoutResY") > 0) {
-			w = subs->GetScriptInfoAsInt("LayoutResX");
-			h = subs->GetScriptInfoAsInt("LayoutResY");
-		} else {
-			subs->GetResolution(ScriptResolutionType::PlayRes, w, h);
-		}
-		if (w > 0 && h > 0) {
-			push_line("PlayResX: " + std::to_string(w));
-			push_line("PlayResY: " + std::to_string(h));
-		}
-	}
-
-	push_header("[V4+ Styles]\n");
-	for (auto const& line : subs->Styles)
-		push_line(line.GetEntryData());
-
-	if (!subs->Attachments.empty()) {
-		// TODO: some scripts may have a lot of attachments, 
-		// so ideally we'd want to write only those actually used on the requested video frame,
-		// but this would require some pre-parsing of the attached font files with FreeType,
-		// which isn't probably trivial.
-		push_header("[Fonts]\n");
-		for (auto const& attachment : subs->Attachments)
-			if (attachment.Group() == AssEntryGroup::FONT)
-				push_line(attachment.GetEntryData());
-	}
-
-	push_header("[Events]\n");
-	for (auto const& line : subs->Events) {
-		if (!line.Comment && (time < 0 || IsAssDialogueVisibleAtTimeForOutput(line.Start, line.End, time, AssTimeOutputMode::LegacyRounding, fps)))
-			push_line(SerializeAssDialogueForOutput(line, AssTimeOutputMode::LegacyRounding, fps));
-	}
-
-	LoadSubtitles(&buffer[0], buffer.size());
+	auto const& buffer = SerializeInput(subs, time, fps);
+	LoadSubtitles(buffer.data(), buffer.size());
 }

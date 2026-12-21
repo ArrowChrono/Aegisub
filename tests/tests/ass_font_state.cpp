@@ -131,6 +131,51 @@ TEST(ass_font_state, evaluates_raw_bold_values_without_collapsing_numeric_weight
 	EXPECT_EQ("nope", request.raw_bold_tag);
 }
 
+TEST(ass_font_state, signed_sizes_use_the_current_height_and_keep_the_authored_argument) {
+	auto request = evaluate(R"({\fs50\fs+2\fs-5})");
+	EXPECT_DOUBLE_EQ(30, request.height);
+	EXPECT_EQ("-5", request.raw_height_tag);
+	EXPECT_TRUE(request.has_explicit_height);
+	EXPECT_DOUBLE_EQ(60, evaluate(R"({\fs50\fs+2})").height);
+	EXPECT_DOUBLE_EQ(42, evaluate(R"({\fs50\fs-10})").height);
+}
+
+TEST(ass_font_state, nested_font_arguments_are_not_reparsed) {
+	auto const request = evaluate(R"({\b((1))\i(0(1))\fs(42(25))})");
+	EXPECT_EQ(400, request.effective_weight);
+	EXPECT_FALSE(request.italic);
+	EXPECT_DOUBLE_EQ(42, request.height);
+	EXPECT_EQ("((1))", request.raw_bold_tag);
+	EXPECT_EQ("(42(25))", request.raw_height_tag);
+}
+
+TEST(ass_font_state, effective_switch_slots_preserve_the_original_request) {
+	auto const request = evaluate(R"({\b(,1)\i0(,1)note})");
+	EXPECT_EQ(700, request.effective_weight);
+	EXPECT_EQ(1, LegacyAssBoldArgument(request));
+	EXPECT_TRUE(request.italic);
+	EXPECT_EQ("(,1)", request.raw_bold_tag);
+	EXPECT_EQ("0(,1)note", request.raw_italic_tag);
+}
+
+TEST(ass_font_state, empty_first_slot_does_not_hide_a_size_delta) {
+	auto request = evaluate(R"({\fs50\fs( , +2)})");
+	EXPECT_DOUBLE_EQ(60, request.height);
+	EXPECT_TRUE(request.has_explicit_height);
+	EXPECT_DOUBLE_EQ(60, evaluate(R"({\fs50\fs25(+2)note})").height);
+}
+
+TEST(ass_font_state, signed_size_after_named_reset_uses_the_referenced_height) {
+	AssFontStateEvaluator evaluator(baseline());
+	evaluator.ApplyBlock(block(R"({\rAlt\fs+2})"), [](std::string_view name) {
+		EXPECT_EQ("Alt", name);
+		return baseline("Alt", 400, false, 128, 30);
+	});
+	EXPECT_DOUBLE_EQ(36, evaluator.Request().height);
+	evaluator.ApplyBlock(block(R"({\fs-10})"));
+	EXPECT_DOUBLE_EQ(42, evaluator.Request().height);
+}
+
 TEST(ass_font_state, explicit_empty_tags_are_distinct_from_absent_tags) {
 	auto request = evaluate("{\\b\\i\\fe\\fn\\fs}", baseline("Event", 700, true, 134, 36.0));
 	EXPECT_EQ(700, request.effective_weight);
@@ -154,12 +199,64 @@ TEST(ass_font_state, explicit_empty_tags_are_distinct_from_absent_tags) {
 	EXPECT_FALSE(request.has_explicit_height);
 }
 
+TEST(ass_font_state, family_slot_and_zero_are_resolved_before_trimming) {
+	for (auto const *text : {R"({\fnArial(@MS Gothic)})", R"({\fn @MS Gothic})", R"({\fn(,@MS Gothic)})"}) {
+		SCOPED_TRACE(text);
+		EXPECT_EQ("@MS Gothic", evaluate(text).family);
+	}
+	EXPECT_EQ("Arial", evaluate(R"({\fn@MS Gothic(Arial)})").family);
+	EXPECT_EQ("Event", evaluate(R"({\fnArial(0)})").family);
+	EXPECT_EQ("0", evaluate(R"({\fn 0})").family);
+}
+
+TEST(ass_font_state, family_round_trip_preserves_effective_slots_and_padding) {
+	for (auto const *text : {R"({\fn(,@MS Gothic) })", "{\\fn(,@MS Gothic)\t}"}) {
+		SCOPED_TRACE(text);
+		EXPECT_EQ("@MS Gothic", evaluate(text).family);
+		EXPECT_EQ(text, block(text).GetText());
+	}
+	for (auto const *text : {R"({\fn 0})", R"({\fn(,@MS Gothic)})", R"({\fnArial(0)})"}) {
+		EXPECT_EQ(text, block(text).GetText());
+	}
+}
+
+TEST(ass_font_state, zero_family_restores_event_font_without_losing_provenance) {
+	for (auto text : {R"({\fnOther\fn0})", "{\\fnOther\\fn0 \t}"}) {
+		auto request = evaluate(text);
+		EXPECT_EQ("Event", request.family);
+		EXPECT_TRUE(request.has_explicit_family);
+	}
+	EXPECT_EQ("0 Mono", evaluate(R"({\fn0 Mono})").family);
+}
+
 TEST(ass_font_state, italic_accepts_only_zero_and_one) {
 	EXPECT_FALSE(evaluate("{\\i0}", baseline("Event", 400, true)).italic);
 	EXPECT_TRUE(evaluate("{\\i1}").italic);
 	EXPECT_TRUE(evaluate("{\\i2}", baseline("Event", 400, true)).italic);
 	EXPECT_FALSE(evaluate("{\\i-1}").italic);
 	EXPECT_TRUE(evaluate("{\\ix}", baseline("Event", 400, true)).italic);
+}
+
+TEST(ass_font_state, charset_uses_the_effective_slot_without_losing_source) {
+	auto const first = evaluate(R"({\fe1(128)})", baseline("Event", 400, false, 134));
+	EXPECT_TRUE(first.has_explicit_charset);
+	EXPECT_EQ(128, first.charset);
+	EXPECT_EQ("1(128)", first.raw_charset_tag);
+	auto const next = evaluate(R"({\fe(,255)note})");
+	EXPECT_EQ(255, next.charset);
+	EXPECT_EQ("(,255)note", next.raw_charset_tag);
+	EXPECT_EQ(1, evaluate(R"({\fe128(-1)})").charset);
+}
+
+TEST(ass_font_state, charset_argument_survives_serialization) {
+	for (auto const *raw : {"128", "1(128)", "(,128)note", "(128)note", "(128,255)", "(128)", " 128 "}) {
+		SCOPED_TRACE(raw);
+		auto const command = std::string("\\fe") + raw;
+		auto const request = evaluate(command, baseline("Event", 400, false, 1));
+		EXPECT_EQ(128, request.charset);
+		EXPECT_EQ(raw, request.raw_charset_tag);
+		EXPECT_EQ("{" + command + "}", block(command).GetText());
+	}
 }
 
 TEST(ass_font_state, charset_empty_invalid_and_negative_follow_vsfilter_rules) {

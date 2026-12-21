@@ -497,6 +497,7 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 		con->videoController->AddFrameReadyListener(&VideoDisplay::UploadFrameData, this),
 		con->videoController->AddPrepareVisualSubtitleUpdateListener(&VideoDisplay::PrepareToolPresentation, this),
 		con->project->AddVideoProviderListener(&VideoDisplay::OnVideoProviderChanged, this),
+		con->project->AddTimecodesListener([this] { ForgetSubtitlePresentation(); }),
 		con->videoController->AddARChangeListener(&VideoDisplay::UpdateSize, this),
 		con->ass->AddCommitListener(&VideoDisplay::OnSubtitlesCommit, this),
 	});
@@ -585,6 +586,47 @@ VisualGuideViewport VideoDisplay::GetVisualGuideViewport() const {
 	viewport.script_width = script_width;
 	viewport.script_height = script_height;
 	return viewport;
+}
+
+void VideoDisplay::ForgetSubtitlePresentation() {
+	++presentation_generation;
+	subtitle_presented = false;
+	subtitle_geometry = {};
+}
+
+std::optional<SubtitlePresentation> VideoDisplay::PresentedSubtitle() const {
+	if (!subtitle_presented || !last_render_succeeded || !has_displayed_packet || con->GetUI().videoDisplay != this || !IsShownOnScreen()
+		|| !con->videoController->IsSubtitleFrameCurrent(displayed_packet)) return {};
+	auto viewport = GetVisualGuideViewport();
+	if (!IsVisualGuideViewportMappable(viewport)) return {};
+	return SubtitlePresentation{.packet = displayed_packet, .viewport = viewport, .canvas = GetClientSize(), .generation = presentation_generation, .fonts = con->ass->GetTransientFonts()};
+}
+
+bool VideoDisplay::PresentationUnchanged(SubtitlePresentation const& frame) const {
+	auto *provider = con->project->VideoProvider();
+	return provider && provider->IsCurrent(frame.packet.delivery_version) && frame.fonts == con->ass->GetTransientFonts()
+		&& subtitle_presented && last_render_succeeded && has_displayed_packet && frame.generation == presentation_generation
+		&& frame.canvas == GetClientSize() && con->GetUI().videoDisplay == this && IsShownOnScreen()
+		&& frame.packet.delivery_version == displayed_packet.delivery_version && frame.packet.frame_number == displayed_packet.frame_number
+		&& frame.packet.time == displayed_packet.time && frame.packet.subtitle_input == displayed_packet.subtitle_input;
+}
+
+bool VideoDisplay::StillPresented(SubtitlePresentation const& frame) const {
+	return PresentationUnchanged(frame) && con->videoController->IsSubtitleFrameCurrent(frame.packet);
+}
+
+uint64_t VideoDisplay::ShowSubtitleGeometry(SubtitlePresentation const& frame, std::function<void(VideoOverlayDrawContext&, VisualGuideViewport const&)> draw) {
+	if (!StillPresented(frame)) return 0;
+	subtitle_geometry = std::move(draw);
+	auto owner = ++overlay_owner;
+	Render();
+	return owner;
+}
+
+void VideoDisplay::ClearSubtitleGeometry(uint64_t owner) {
+	if (owner != overlay_owner || !subtitle_geometry) return;
+	subtitle_geometry = {};
+	Render();
 }
 
 double VideoDisplay::GetVideoScaleFactor() const {
@@ -844,6 +886,7 @@ bool VideoDisplay::EnsureSceneCache(int canvas_width, int canvas_height) {
 }
 
 void VideoDisplay::ResetRenderers() {
+	ForgetSubtitlePresentation();
 	ResetToolPresentation();
 	if (glContext)
 		ActivateGL();
@@ -918,6 +961,7 @@ void VideoDisplay::OnRendererBackendChanged(agi::OptionValue const&) {
 }
 
 void VideoDisplay::ApplyVideoProvider(AsyncVideoProvider *provider) {
+	if (point_selection && point_selection->subtitle_point) FinishPointSelection(true, true);
 	ResetToolPresentation();
 	CancelReleaseToolFeedback();
 	last_size_event_client_size = wxDefaultSize;
@@ -1586,22 +1630,22 @@ void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext& target) {
 		}
 	}
 
-	auto controller = con->GetUI().visualGuideController;
-	if (!controller)
-		return;
+	if (auto controller = con->GetUI().visualGuideController) {
+		VisualGuideOverlayStyle style;
+		style.line_colour = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
+		style.highlight_colour = OPT_GET("Colour/Visual Tools/Highlight Primary")->GetColor();
+		style.label_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
 
-	VisualGuideOverlayStyle style;
-	style.line_colour = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
-	style.highlight_colour = OPT_GET("Colour/Visual Tools/Highlight Primary")->GetColor();
-	style.label_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
-
-	// Hit testing uses the exact label bounds produced by this backend. It
-	// must never need to activate a graphics context during mouse dispatch.
-	auto const view = controller->CaptureView();
-	auto const viewport = GetVisualGuideViewport();
-	VisualGuideOverlay overlay;
-	overlay.Draw(target, viewport, view, style, &guide_labels);
-	guide_generation = view.generation;
+		// Hit testing uses the exact label bounds produced by this backend. It
+		// must never need to activate a graphics context during mouse dispatch.
+		auto const view = controller->CaptureView();
+		VisualGuideOverlay overlay;
+		overlay.Draw(target, GetVisualGuideViewport(), view, style, &guide_labels);
+		guide_generation = view.generation;
+	}
+	if (!viewport_capture && subtitle_geometry && subtitle_presented && con->GetUI().videoDisplay == this
+		&& con->videoController->IsSubtitleFrameCurrent(displayed_packet))
+		subtitle_geometry(target, GetVisualGuideViewport());
 }
 
 void VideoDisplay::DrawToolOverlay(VideoOverlayDrawContext& target) {
@@ -1814,6 +1858,7 @@ void VideoDisplay::DoRender() try {
 	render_in_progress = true;
 	render_scheduled = false;
 	auto finish_render = agi::make_scope_exit([&] {
+		if (!last_render_succeeded) ForgetSubtitlePresentation();
 		render_in_progress = false;
 		if (render_requested)
 			ScheduleRender();
@@ -1914,6 +1959,7 @@ void VideoDisplay::DoRender() try {
 				if (subtitleOverlayRenderer)
 					subtitleOverlayRenderer->UploadOverlay(nullptr);
 			}
+			ForgetSubtitlePresentation();
 			displayed_packet = pending_packet;
 			has_displayed_packet = true;
 			pending_packet = { };
@@ -2058,6 +2104,7 @@ void VideoDisplay::DoRender() try {
 		swap_trace.SetDetails(swapped ? 1 : 0, presented_new_frame ? 1 : 0);
 	}
 	last_render_succeeded = swapped;
+	subtitle_presented = swapped && has_displayed_packet;
 	if (viewport_capture)
 		viewport_capture->swapped = swapped;
 	if (swapped && tool_presentation.IsActive() && tool && !tool->IsInteracting()) {
@@ -2197,6 +2244,8 @@ void VideoDisplay::PositionVideo() {
 		canvas_height,
 		enable_content_transform,
 		{ freeSize ? 1.0 : contentZoomValue, pan_x, pan_y });
+	if (scale_factor != baseViewportScaleFactor || viewport_left != layout.viewport_left || viewport_top != layout.viewport_top
+		|| viewport_width != layout.viewport_width || viewport_height != layout.viewport_height) ForgetSubtitlePresentation();
 	ApplyViewportLayout(layout, viewport_left, viewport_width, viewport_bottom, viewport_top, viewport_height);
 	bool const base_viewport_changed = scale_factor != baseViewportScaleFactor
 		|| baseViewport.viewport_left != previous_base_viewport.viewport_left
@@ -2324,6 +2373,16 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 		zoom_preview->UpdateAt(MapClientToStoragePixel(event.GetPosition()), event.GetPosition());
 
 	if (point_selection && event.LeftDown()) {
+		if (point_selection->subtitle_point) {
+			auto frame = PresentedSubtitle();
+			if (!frame) return FinishPointSelection(true, true);
+			auto point = VisibleGuidePoint({event.GetX(), event.GetY()}, frame->viewport, frame->canvas.x, frame->canvas.y);
+			if (!point) return;
+			auto done = std::move(point_selection->subtitle_point);
+			FinishPointSelection(false, false);
+			done(std::pair{std::move(*frame), *point});
+			return;
+		}
 		SetFocus();
 		double target_width = 0.0;
 		double target_height = 0.0;
@@ -2475,6 +2534,13 @@ void VideoDisplay::OnCapturedKeyDown(wxKeyEvent& event) {
 	event.Skip();
 }
 
+bool VideoDisplay::TrySelectSubtitlePoint(std::string owner, std::function<void(std::optional<std::pair<SubtitlePresentation, VisualGuidePoint>>)> done) {
+	if (owner.empty() || !done || point_selection || wxWindow::GetCapture() || (tool && tool->IsInteracting()) || !PresentedSubtitle()) return false;
+	ArmPointSelection({.owner = std::move(owner), .point_count = 1, .cursor = wxCursor(wxCURSOR_CROSS),
+		.hint = _("Click a video point to find subtitle sources. Escape or right-click cancels."), .subtitle_point = std::move(done)});
+	return true;
+}
+
 void VideoDisplay::BeginPointSelection(
 	std::string owner,
 	int point_count,
@@ -2494,18 +2560,21 @@ void VideoDisplay::BeginPointSelection(
 			"Click a point in the video; Escape or right-click cancels.",
 			"Click %d points in the video; Escape or right-click cancels.",
 			point_count);
-	point_selection = PointSelectionSession{
-		std::move(owner), point_count, script_coordinates, {}, std::move(completed),
-		cursor.IsOk() ? cursor : wxCursor(wxCURSOR_CROSS), hint, live_zoom};
+	ArmPointSelection({.owner = std::move(owner), .point_count = point_count, .script_coordinates = script_coordinates,
+		.completed = std::move(completed), .cursor = cursor.IsOk() ? cursor : wxCursor(wxCURSOR_CROSS), .hint = hint, .live_zoom = live_zoom});
+}
+
+void VideoDisplay::ArmPointSelection(PointSelectionSession session) {
+	point_selection = std::move(session);
 	// The magnifier stays hidden until the pointer actually moves over the
 	// canvas: at arm time it is usually still over whatever control started
 	// the pick.
-	if (live_zoom)
+	if (point_selection->live_zoom)
 		zoom_preview = std::make_unique<VideoColorZoomPreview>(con, this);
 	RefreshCursor();
 	// The session answers Escape, so it needs the focus the click came from.
+	con->ShowStatus(from_wx(point_selection->hint));
 	SetFocus();
-	con->ShowStatus(from_wx(hint));
 }
 
 void VideoDisplay::CancelPointSelection(std::string const& owner, bool notify) {
@@ -2581,6 +2650,7 @@ void VideoDisplay::FinishPointSelection(bool cancelled, bool notify) {
 	// would strand a tool that hides the pointer to draw its own crosshair.
 	RefreshCursor();
 	if (notify) {
+		if (session.subtitle_point) return session.subtitle_point({});
 		int frame = 0;
 		if (con && con->videoController) {
 			// GetFrameN() is the last *requested* frame and can run ahead of
@@ -2812,6 +2882,7 @@ Vector2D VideoDisplay::GetMousePosition() const {
 }
 
 void VideoDisplay::Unload() {
+	if (point_selection && point_selection->subtitle_point) FinishPointSelection(true, true);
 	CancelReleaseToolFeedback();
 	ResetRenderers();
 	bool const context_active = glContext && glContext->IsOK() && ActivateGL();

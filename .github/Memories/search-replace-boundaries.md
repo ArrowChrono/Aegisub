@@ -15,6 +15,11 @@
 - Preserve the NFC offset map and the distinct plain and tag-skipping
   accessors. Original byte ranges can overlap or change order. Stable
   source ordering puts empty hits before consuming hits at the same start.
+- Map the normalized cursor through the hidden intervals for the complete
+  field. A prefix ending inside a closed block would expose its opening
+  brace and skip the next visible hit. Adjacent hidden blocks share a
+  searchable offset. An unfinished tail stays searchable. Skip Tags uses
+  raw brace pairs even after a backslash and retains drawing bytes.
 - Keep first-hit search lazy. A later regex complexity error must not
   defeat an earlier valid match. Report query errors at the search UI
   boundary and disarm failed live recomputation without interrupting other

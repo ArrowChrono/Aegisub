@@ -37,6 +37,7 @@
 
 class AssStyle final : public AssEntry, public AssEntryListHook {
 	std::string data;
+	void Serialize(bool capture_values);
 
 public:
 	static constexpr double DefaultFontSize = 48.;
@@ -82,6 +83,9 @@ public:
 	[[nodiscard]] bool HasSameProperties(AssStyle const& other) const;
 	/// Definition equality includes the exact name and unrounded in-memory fields.
 	bool operator==(AssStyle const& other) const { return name == other.name && HasSameProperties(other); }
+
+	/// Snapshot the values a renderer receives, including pending field edits.
+	[[nodiscard]] AssStyle RenderedDefinition() const;
 
 	/// Update the raw line data after one or more of the public members have been changed
 	void UpdateData();

@@ -1,16 +1,18 @@
 #include "perspective_ass_state.h"
 
+#include "ass/semantics.h"
+#include "ass/workspace.h"
 #include "ass_compat.h"
-#include "ass_dialogue.h"
+#include "ass_override_visit.h"
 #include "ass_font_state.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
-#include "ass_tag_scanner.h"
+#include "ass/command_scan.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -23,31 +25,33 @@ namespace {
 
 struct WorkingState {
 	EvaluatedTransformState transform;
-	AssStyle const* style = nullptr;
+	aegisub::ass::StyleValues defaults;
 	bool style_valid = true;
 	bool position_explicit = false;
 	int border_style = 1;
-	bool drawing_mode = false;
 	int drawing_scale = 0;
 	double drawing_baseline_offset = 0.0;
 	int event_wrap_style = 0;
-	std::string font_name;
-	double font_size = 0.0;
+	aegisub::ass::AssFontStateEvaluator font;
 	double spacing = 0.0;
-	int font_weight = 400;
-	bool italic = false;
 	bool underline = false;
 	bool strikeout = false;
-	int encoding = 1;
 	int wrap_style = 0;
 	double available_wrap_width = 0.0;
+};
+
+// Recovered layout only blocks otherwise writable lines. Preserve earlier
+// motion, animation and reset diagnostics in both preview and rewrite.
+struct Recovery {
+	bool geometry = false;
+	bool preview_only = false;
 };
 
 struct RawTag {
 	std::size_t begin = 0;
 	std::size_t end = 0;
 	std::string raw;
-	std::string name;
+	aegisub::ass::Fields writes = 0;
 	bool valid = false;
 	bool contains_move = false;
 	bool geometry_animation = false;
@@ -64,11 +68,9 @@ struct ParsedOverrideSpan {
 	std::vector<RawTag> tags;
 };
 
-bool IsEscapedBrace(std::string_view text, std::size_t position);
-
 bool GapHasVisibleText(std::string_view gap) {
 	for (std::size_t position = 0; position < gap.size(); ++position) {
-		if (gap[position] == '{' && !IsEscapedBrace(gap, position)) {
+		if (gap[position] == '{' && !agi::ass::IsEscapedOpening(gap, position)) {
 			auto const close = gap.find('}', position + 1);
 			if (close != std::string_view::npos) {
 				position = close;
@@ -123,17 +125,16 @@ bool SameTransform(EvaluatedTransformState const& left, EvaluatedTransformState 
 bool SameRunState(WorkingState const& left, WorkingState const& right) {
 	return SameTransform(left.transform, right.transform)
 		&& left.border_style == right.border_style
-		&& left.drawing_mode == right.drawing_mode
 		&& left.drawing_scale == right.drawing_scale
 		&& NearlyEqual(left.drawing_baseline_offset, right.drawing_baseline_offset)
-		&& left.font_name == right.font_name
-		&& NearlyEqual(left.font_size, right.font_size)
+		&& left.font.Request().family == right.font.Request().family
+		&& NearlyEqual(left.font.Request().height, right.font.Request().height)
 		&& NearlyEqual(left.spacing, right.spacing)
-		&& left.font_weight == right.font_weight
-		&& left.italic == right.italic
+		&& left.font.Request().effective_weight == right.font.Request().effective_weight
+		&& left.font.Request().italic == right.font.Request().italic
 		&& left.underline == right.underline
 		&& left.strikeout == right.strikeout
-		&& left.encoding == right.encoding
+		&& left.font.Request().charset == right.font.Request().charset
 		&& left.wrap_style == right.wrap_style
 		&& NearlyEqual(left.available_wrap_width, right.available_wrap_width);
 }
@@ -158,40 +159,27 @@ bool FiniteTransform(EvaluatedTransformState const& state) {
 		&& std::abs(state.origin->y) <= MaxAbsCoordinate);
 }
 
-std::array<int, 3> ResolvedMargins(
-	AssDialogue const& line,
-	AssStyle const& style) {
-	auto margins = line.Margin;
-	for (std::size_t index = 0; index < margins.size(); ++index) {
-		if (margins[index] == 0)
-			margins[index] = style.Margin[index];
-	}
-	return margins;
+Vec2 DefaultPosition(AssDialogue const& line, AssStyle const& style, Resolution resolution, int alignment) {
+	auto const margins = aegisub::ass::ResolveMargins(line.Margin, style.Margin);
+	auto const point = aegisub::ass::DefaultAnchor(resolution.width, resolution.height, alignment, margins);
+	return {.x = point.x, .y = point.y};
 }
 
-Vec2 DefaultPosition(
-	AssDialogue const& line,
-	AssStyle const& style,
-	Resolution play_resolution,
-	int alignment) {
-	auto const margins = ResolvedMargins(line, style);
-
-	double x = 0.0;
-	if (alignment % 3 == 1)
-		x = margins[0];
-	else if (alignment % 3 == 2)
-		x = (play_resolution.width + margins[0] - margins[1]) / 2.0;
-	else
-		x = play_resolution.width - margins[1];
-
-	double y = 0.0;
-	if (alignment <= 3)
-		y = play_resolution.height - margins[2];
-	else if (alignment <= 6)
-		y = play_resolution.height / 2.0;
-	else
-		y = margins[2];
-	return {x, y};
+void VisitGeometryChannels(WorkingState& state, auto const& apply) {
+	using namespace aegisub::ass;
+	auto& pose = state.transform;
+	apply(field::ScaleX, pose.scale_x);
+	apply(field::ScaleY, pose.scale_y);
+	apply(field::ShearX, pose.shear_x);
+	apply(field::ShearY, pose.shear_y);
+	apply(field::RotateX, pose.rotation_x);
+	apply(field::RotateY, pose.rotation_y);
+	apply(field::RotateZ, pose.rotation_z);
+	apply(field::BorderX, pose.outline_x);
+	apply(field::BorderY, pose.outline_y);
+	apply(field::ShadowX, pose.shadow_x);
+	apply(field::ShadowY, pose.shadow_y);
+	apply(field::Spacing, state.spacing);
 }
 
 AssStateError ResetToStyle(
@@ -217,18 +205,15 @@ AssStateError ResetToStyle(
 	auto const line_position = state.transform.position;
 	auto const line_origin = state.transform.origin;
 	bool const line_position_explicit = state.position_explicit;
-	state.style = &style;
+	state.defaults = aegisub::ass::ReadStyleValues(style);
 	state.style_valid = true;
 	state.position_explicit = false;
-	state.font_name = style.font;
-	state.font_size = style.fontsize;
-	state.spacing = style.spacing;
-	state.font_weight = style.bold ? 700 : 400;
-	state.italic = style.italic;
+	if (preserve_line_wide) {
+		state.font.SetCurrentStyle(aegisub::ass::MakeAssFontStyleBaseline(style));
+	}
 	state.underline = style.underline;
 	state.strikeout = style.strikeout;
-	state.encoding = style.encoding;
-	auto const margins = ResolvedMargins(line, style);
+	auto const margins = aegisub::ass::ResolveMargins(line.Margin, style.Margin);
 	state.available_wrap_width = play_resolution.width
 		- static_cast<double>(margins[0])
 		- static_cast<double>(margins[1]);
@@ -236,14 +221,15 @@ AssStateError ResetToStyle(
 	state.transform.event_time_ms = capture_time_ms;
 	state.transform.alignment = style.alignment;
 	state.transform.position = DefaultPosition(line, style, play_resolution, style.alignment);
-	state.transform.scale_x = style.scalex;
-	state.transform.scale_y = style.scaley;
-	state.transform.rotation_z = style.angle;
 	state.border_style = style.borderstyle;
-	state.transform.outline_x = std::max(0.0, style.outline_w);
-	state.transform.outline_y = std::max(0.0, style.outline_w);
-	state.transform.shadow_x = std::max(0.0, style.shadow_w);
-	state.transform.shadow_y = std::max(0.0, style.shadow_w);
+	VisitGeometryChannels(state, [&](aegisub::ass::Fields key, double& value) {
+		using namespace aegisub::ass;
+		value = state.defaults.Number(key).value();
+		// Style distances are unsigned. Explicit shadow axes can be signed.
+		if (key & (field::Border | field::Shadow)) {
+			value = std::max(0.0, value);
+		}
+	});
 	if (preserve_line_wide) {
 		state.transform.alignment = line_alignment;
 		state.transform.position = line_position;
@@ -272,21 +258,8 @@ std::optional<int> IntegerParameter(AssOverrideTag const& tag, std::size_t index
 	return value;
 }
 
-std::optional<int> AssAlignment(AssOverrideTag const& tag, int style_alignment) {
-	if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty)
-		return style_alignment;
-	int value = 0;
-	if (!AssCompat::ParseInteger(tag.Params.front().Get<std::string>(), value))
-		return std::nullopt;
-	if (tag.Name == "\\a")
-		return AssCompat::NormalizeLegacyAssAlignment(value, style_alignment);
-	return value >= 1 && value <= 9 ? std::optional<int>(value) : std::nullopt;
-}
-
-bool TagContainsGeometryAnimation(AssOverrideTag const& tag);
-
 // Re-splits an override block's body with the libass-faithful scanner
-// (aegisub::ass_tag_scanner) and re-parses every tag span through the
+// (aegisub::ass) and re-parses every tag span through the
 // prototype table. AssOverrideTag's own span cut classifies by prefix
 // without skipping spaces after the backslash, so "{\ frz30}" lands as
 // junk there while libass renders frz 30; the canonical form -- backslash,
@@ -302,28 +275,106 @@ bool TagContainsGeometryAnimation(AssOverrideTag const& tag);
 // static.
 std::string CanonicalizeTagRegion(std::string_view region, int depth);
 
-std::string CanonicalizeTagText(aegisub::ass_tag_scanner::RawTag const& scanned, int depth) {
-	// The scanner ends the name only at '(' or '\', so the bytes between the
-	// tag name and its argument region ride along: "\t (0,...)" scans as
-	// "t " and "\t1(0,...)" as "t1". libass matches the tag by prefix
-	// (mystrcmp) and renders both exactly like "\t(...)", so classification
-	// and recursion must use the same prefix rule and the canonical spelling
-	// must fold the junk away -- otherwise the nested body of "\t (0,4000,\
-	// frz30)" reaches the prototype table still space-blind.
-	bool const transform = aegisub::ass_tag_scanner::NameHasPrefix(scanned.name, "t");
+// A compatible scalar can supply a preview without becoming a safe write site.
+std::optional<std::string> CanonicalizeScalar(aegisub::ass::RawTag const& scanned, Recovery *recovery) {
+	using namespace aegisub::ass;
+	auto const *def = RecognizeEditorPrefix(scanned.name);
+	if (def == nullptr) {
+		return {};
+	}
+	auto const suffix = scanned.name.substr(def->name.size());
+	bool const numeric_font = IsNumericFontField(def->writes);
+	bool const cursor = def->writes == field::Drawing || def->writes == field::Baseline || def->writes == field::Wrap;
+	bool const displaced = !suffix.empty() || scanned.args.substr(CommandPadding(scanned.args)).starts_with(',');
+	if (def->name != "r" && !IsPoseAxis(def->writes) && !numeric_font && !(cursor && displaced)) {
+		return {};
+	}
+	auto const value = def->name == "r" ? ReadResetName(scanned.Command(), Target::Libass).value()
+	                                    : ScalarArgument(suffix, scanned.args);
+	// A padded bare reset and an empty list can select the same style with different write permissions.
+	bool const recovered = numeric_font ? displaced || (!value.empty() && !ParseTagNumber(value))
+	                                    : def->name != "r" || (suffix.empty() && value.empty());
+	if (recovery != nullptr && recovered) {
+		recovery->preview_only |= cursor;
+		recovery->geometry |= !cursor;
+	}
+	// Stripping an outer list can expose a second argument list to the font reader.
+	if (numeric_font && def->writes != field::Underline && def->writes != field::Strike && value.find('(') != std::string_view::npos) {
+		return "\\" + std::string(scanned.Command());
+	}
+	// Separate numbers from the name during longest-prefix lookup. A reset keeps literal spaces.
+	return "\\" + std::string(def->name) + (def->name == "r" ? "" : " ") + std::string(value);
+}
+
+// Inspect placement before canonicalization can supply a missing close.
+bool HasRecoveredGeometry(aegisub::ass::RawTag const& scanned) {
+	using namespace aegisub::ass;
+	if (scanned.name.starts_with("pos") || scanned.name.starts_with("org")) {
+		return ExactPlacementArguments(scanned.Command()).empty();
+	}
+	if (scanned.has_paren || !scanned.name.starts_with('f')) {
+		return false;
+	}
+	auto const *def = RecognizeEditorPrefix(scanned.name);
+	if (def == nullptr || !IsPoseAxis(def->writes)) {
+		return false;
+	}
+	// Only bare fsc is a standard two-axis reset.
+	auto const suffix = scanned.name.substr(def->name.size());
+	return CommandPadding(suffix) != suffix.size() && (def->writes == field::Scale || !ParseTagNumber(suffix));
+}
+
+bool HasCompleteCharset(aegisub::ass::RawTag const& scanned) {
+	using namespace aegisub::ass;
+	if (scanned.has_paren) {
+		return scanned.name == "fe" && scanned.bytes.ends_with(')') && ParseTagInteger(scanned.args);
+	}
+	auto const raw = scanned.name.substr(2);
+	return raw.empty() || ParseTagInteger(raw);
+}
+
+std::string CanonicalizeTagText(aegisub::ass::RawTag const& scanned, int depth, Recovery *recovery = nullptr) {
+	using namespace aegisub::ass;
+	// The font reader can recover an integer prefix. Require a complete
+	// integer or a bare reset before using its layout for a rewrite.
+	if (scanned.name.starts_with("fe")) {
+		if (recovery != nullptr && !HasCompleteCharset(scanned)) {
+			recovery->preview_only = true;
+		}
+		return "\\" + std::string(scanned.Command());
+	}
+	// A negative authored level can preview text but cannot authorize a write.
+	if (scanned.name.starts_with('p') && RecognizeEditorPrefix(scanned.name) == Lookup("p")) {
+		auto const level = agi::ass::ReadDrawingLevel(scanned.Command().substr(1));
+		if (level && level->authored < 0) {
+			if (recovery != nullptr) {
+				recovery->preview_only = true;
+			}
+			return "\\p" + std::to_string(level->Effective());
+		}
+	}
+	if (recovery != nullptr && HasRecoveredGeometry(scanned)) {
+		recovery->geometry = true;
+	}
+	if (scanned.has_paren) {
+		if (auto scalar = CanonicalizeScalar(scanned, recovery)) {
+			return std::move(*scalar);
+		}
+	}
+	// Libass accepts both padded and suffixed transform names by prefix.
+	auto const transform = scanned.has_paren && scanned.name.starts_with('t');
 	std::string canonical;
 	canonical.reserve(1 + scanned.name.size() + (scanned.has_paren ? scanned.args.size() + 2 : 0));
 	canonical += '\\';
-	if (transform && scanned.has_paren)
-		canonical += 't';
-	else
-		canonical += scanned.name;
+	canonical += transform ? std::string_view("t") : scanned.name;
 	if (scanned.has_paren) {
 		canonical += '(';
-		if (transform)
+		if (transform) {
 			canonical += CanonicalizeTagRegion(scanned.args, depth);
-		else
+		}
+		else {
 			canonical += scanned.args;
+		}
 		canonical += ')';
 	}
 	return canonical;
@@ -334,8 +385,8 @@ std::string CanonicalizeTagRegion(std::string_view region, int depth) {
 	result.reserve(region.size());
 	std::size_t cursor = 0;
 	if (depth < 32) {
-		aegisub::ass_tag_scanner::ScanRawTags(region,
-											  [&](aegisub::ass_tag_scanner::RawTag const& scanned) {
+		aegisub::ass::ScanRawTags(region,
+											  [&](aegisub::ass::RawTag const& scanned) {
 												  auto const begin = static_cast<std::size_t>(
 													  scanned.bytes.data() - region.data());
 												  auto const end = begin + scanned.bytes.size();
@@ -349,51 +400,58 @@ std::string CanonicalizeTagRegion(std::string_view region, int depth) {
 }
 
 void CanonicalOverrideTags(std::string_view body,
-						   std::vector<AssOverrideTag>& out) {
-	aegisub::ass_tag_scanner::ScanRawTags(body,
-										  [&](aegisub::ass_tag_scanner::RawTag const& scanned) {
-											  out.emplace_back(CanonicalizeTagText(scanned, 0));
+						   std::vector<AssOverrideTag>& out, Recovery& recovery) {
+	aegisub::ass::ScanRawTags(body,
+										  [&](aegisub::ass::RawTag const& scanned) {
+											  out.emplace_back(CanonicalizeTagText(scanned, 0, &recovery));
 										  });
 }
 
-bool TransformContainsMove(AssDialogueBlockOverride const& block, int depth = 0) {
-	if (depth >= 32)
-		return false;
-	for (auto const& tag : block.Tags) {
-		if (tag.Name == "\\move")
-			return true;
-		if (tag.Name != "\\t" || tag.Params.empty())
-			continue;
-		auto const& parameter = tag.Params.back();
-		if (parameter.omitted || parameter.empty
-			|| parameter.GetType() != VariableDataType::BLOCK)
-			continue;
-		if (TransformContainsMove(
-			*parameter.Get<AssDialogueBlockOverride*>(), depth + 1))
-			return true;
+aegisub::ass::Fields EditorFields(AssOverrideTag const& tag) {
+	if (!tag.IsValid()) {
+		return 0;
 	}
-	return false;
+	auto const *def = aegisub::ass::Lookup(std::string_view(tag.Name).substr(1));
+	return def != nullptr ? def->writes : 0;
 }
 
-bool TagContainsMove(AssOverrideTag const& tag) {
-	if (tag.Name == "\\move")
-		return true;
-	if (tag.Name != "\\t" || tag.Params.empty())
-		return false;
-	auto const& parameter = tag.Params.back();
-	return !parameter.omitted && !parameter.empty
-		&& parameter.GetType() == VariableDataType::BLOCK
-		&& TransformContainsMove(
-			*parameter.Get<AssDialogueBlockOverride*>(), 0);
-}
-
-struct LineWideTags {
-	AssOverrideTag const* position = nullptr;
-	bool position_is_move = false;
-	AssOverrideTag const* origin = nullptr;
-	AssOverrideTag const* alignment = nullptr;
+struct GeometryAnimation {
+	bool move = false;
+	bool geometry = false;
 };
 
+// Selection of protected channels belongs to the tool. Alias and axis
+// dispatch come from the same definitions as semantic evaluation.
+GeometryAnimation InspectGeometryAnimation(AssOverrideTag const& tag, unsigned depth = 0) {
+	using namespace aegisub::ass;
+	GeometryAnimation result;
+	if (!tag.IsValid()) {
+		return result;
+	}
+	if (auto const *block = TransformBlock(tag)) {
+		if (depth == 32) {
+			result.geometry = true;
+			return result;
+		}
+		for (auto const& child : block->Tags) {
+			auto const nested = InspectGeometryAnimation(child, depth + 1);
+			result.move |= nested.move;
+			result.geometry |= nested.geometry;
+			if (result.move) {
+				break;
+			}
+		}
+	}
+	else if (depth != 0 || tag.Name == "\\move") {
+		auto const writes = EditorFields(tag);
+		constexpr auto protected_fields = field::Position | field::Origin | field::Alignment |
+			field::Font | field::Size | field::Weight | field::Italic | field::Underline |
+			field::Strike | field::Encoding | field::Drawing | field::Baseline | field::Wrap;
+		result.move = tag.Name == "\\move";
+		result.geometry = depth != 0 && (IsGeometryScalar(writes) || (writes & protected_fields) != 0);
+	}
+	return result;
+}
 void MarkApplyBlocker(AssApplyBlocker& blocker, AssApplyBlocker value) {
 	auto const priority = [](AssApplyBlocker candidate) {
 		switch (candidate) {
@@ -401,6 +459,7 @@ void MarkApplyBlocker(AssApplyBlocker& blocker, AssApplyBlocker value) {
 			case AssApplyBlocker::UnsupportedNamedReset: return 1;
 			case AssApplyBlocker::UnsupportedGeometryAnimation: return 2;
 			case AssApplyBlocker::UnsupportedMove: return 3;
+			case AssApplyBlocker::RecoveredGeometry: return 4;
 		}
 		return 0;
 	};
@@ -415,52 +474,6 @@ bool IsNamedReset(AssOverrideTag const& tag) {
 	return !parameter.omitted && !parameter.empty
 		&& parameter.GetType() == VariableDataType::TEXT
 		&& !parameter.Get<std::string>().empty();
-}
-
-void ScanLineWideTags(
-	std::vector<AssOverrideTag> const& tags,
-	LineWideTags& line_wide,
-	AssApplyBlocker& blocker,
-	int depth = 0) {
-	if (depth >= 32) {
-		MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedGeometryAnimation);
-		return;
-	}
-	for (auto const& tag : tags) {
-		if (tag.Name == "\\move") {
-			MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedMove);
-			if (!line_wide.position) {
-				line_wide.position = &tag;
-				line_wide.position_is_move = true;
-			}
-		}
-		else if (tag.Name == "\\pos") {
-			if (!line_wide.position) {
-				line_wide.position = &tag;
-				line_wide.position_is_move = false;
-			}
-		}
-		else if (tag.Name == "\\org") {
-			if (!line_wide.origin)
-				line_wide.origin = &tag;
-		}
-		else if (tag.Name == "\\an" || tag.Name == "\\a") {
-			if (!line_wide.alignment)
-				line_wide.alignment = &tag;
-		}
-		else if (tag.Name == "\\t") {
-			if (TagContainsGeometryAnimation(tag))
-				MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedGeometryAnimation);
-			if (!tag.Params.empty()) {
-				auto const& parameter = tag.Params.back();
-				if (!parameter.omitted && !parameter.empty
-					&& parameter.GetType() == VariableDataType::BLOCK)
-					ScanLineWideTags(
-						parameter.Get<AssDialogueBlockOverride*>()->Tags,
-						line_wide, blocker, depth + 1);
-			}
-		}
-	}
 }
 
 std::optional<double> TransformPower(
@@ -480,186 +493,82 @@ std::optional<double> TransformPower(
 			return std::nullopt;
 		start = *first;
 		end = *last;
-		if (params.size() >= 3 && !params[2].omitted && !params[2].empty) {
-			auto const value = NumberParameter(tag, 2);
-			if (!value)
-				return std::nullopt;
-			acceleration = *value;
-		}
 	}
-	else if (params.size() >= 3 && !params[2].omitted && !params[2].empty) {
+	if (params.size() >= 3 && !params[2].omitted && !params[2].empty) {
 		auto const value = NumberParameter(tag, 2);
-		if (!value)
+		if (!value || *value < 0.0) {
 			return std::nullopt;
+		}
 		acceleration = *value;
 	}
-	if (!std::isfinite(acceleration) || acceleration < 0.0)
-		return std::nullopt;
-	if (end == 0)
-		end = event_duration_ms;
-	double progress = 0.0;
-	if (event_time_ms < start)
-		progress = 0.0;
-	else if (event_time_ms >= end)
-		progress = 1.0;
-	else if (end != start)
-		progress = static_cast<double>(event_time_ms - start)
-			/ static_cast<double>(end - start);
-	progress = std::pow(progress, acceleration);
-	return std::isfinite(progress) ? std::optional<double>(progress) : std::nullopt;
-}
-
-std::optional<Vec2> MovePosition(
-	AssOverrideTag const& tag,
-	std::int64_t event_time_ms,
-	std::int64_t event_duration_ms) {
-	auto const x1 = NumberParameter(tag, 0);
-	auto const y1 = NumberParameter(tag, 1);
-	auto const x2 = NumberParameter(tag, 2);
-	auto const y2 = NumberParameter(tag, 3);
-	if (!x1 || !y1 || !x2 || !y2)
-		return std::nullopt;
-	std::int64_t start = 0;
-	std::int64_t end = event_duration_ms;
-	if (tag.Params.size() >= 6
-		&& !tag.Params[4].omitted && !tag.Params[5].omitted) {
-		auto const first = IntegerParameter(tag, 4);
-		auto const last = IntegerParameter(tag, 5);
-		if (!first || !last)
-			return std::nullopt;
-		start = *first;
-		end = *last;
-		if (start > end)
-			std::swap(start, end);
+	// The legacy preview accepts zero power, including before the start.
+	// Geometry animation remains ineligible for a rewrite.
+	if (acceleration == 0) {
+		return 1.;
 	}
-	else if (tag.Params.size() >= 6
-		&& (!tag.Params[4].omitted || !tag.Params[5].omitted)) {
-		return std::nullopt;
-	}
-	if (start <= 0 && end <= 0) {
-		start = 0;
-		end = event_duration_ms;
-	}
-	double progress = 0.0;
-	if (event_time_ms <= start)
-		progress = 0.0;
-	else if (event_time_ms >= end)
-		progress = 1.0;
-	else if (end != start)
-		progress = static_cast<double>(event_time_ms - start)
-			/ static_cast<double>(end - start);
-	return Vec2 {
-		*x1 + progress * (*x2 - *x1),
-		*y1 + progress * (*y2 - *y1),
-	};
+	auto const finish = aegisub::ass::TransformEnd(end, event_duration_ms).value();
+	return aegisub::ass::TransformProgress(static_cast<double>(event_time_ms), static_cast<double>(start), static_cast<double>(finish), acceleration);
 }
 
 AssStateError ApplyLineWideTags(
 	WorkingState& state,
-	std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks,
 	AssDialogue const& line,
 	AssStyle const& event_style,
 	Resolution play_resolution,
 	std::int64_t event_time_ms,
 	std::int64_t event_duration_ms,
 	AssApplyBlocker& blocker) {
-	LineWideTags line_wide;
-	// One combined canonical list across all override blocks: the scan is
-	// textual-order first-wins, and line_wide holds pointers into it.
-	std::vector<AssOverrideTag> canonical;
-	for (auto const& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE)
-			continue;
-		CanonicalOverrideTags(
-			static_cast<AssDialogueBlockOverride const&>(*block).GetRawText(),
-			canonical);
-	}
-	ScanLineWideTags(canonical, line_wide, blocker);
-
-	if (line_wide.alignment) {
-		auto const value = AssAlignment(*line_wide.alignment, event_style.alignment);
-		if (!value)
-			return AssStateError::InvalidAlignment;
-		state.transform.alignment = *value;
-	}
-	if (line_wide.position) {
-		std::optional<Vec2> position;
-		if (line_wide.position_is_move)
-			position = MovePosition(*line_wide.position, event_time_ms, event_duration_ms);
-		else
-			position = [&]() -> std::optional<Vec2> {
-				auto const x = NumberParameter(*line_wide.position, 0);
-				auto const y = NumberParameter(*line_wide.position, 1);
-				return x && y ? std::optional<Vec2>(Vec2 {*x, *y}) : std::nullopt;
-			}();
-		if (!position)
+	auto const placement = aegisub::ass::ReadSourcePlacement(line.Text.get());
+	// Even a rejected move must block a rewrite that could expose it later.
+	if (placement.saw_move) MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedMove);
+	if (placement.depth_limit) MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedGeometryAnimation);
+	if (placement.invalid_alignment) return AssStateError::InvalidAlignment;
+	if (placement.invalid_number || (placement.invalid_arity && !placement.saw_move))
+		return AssStateError::InvalidGeometryParameter;
+	if (int const keypad = placement.alignment.value_or(0); keypad != 0) state.transform.alignment = keypad;
+	if (placement.start) {
+		auto outside = [](auto p) { return std::abs(p.x) > MaxAbsCoordinate || std::abs(p.y) > MaxAbsCoordinate; };
+		if (outside(*placement.start) || (placement.motion && outside(placement.motion->end)))
 			return AssStateError::InvalidGeometryParameter;
-		state.transform.position = *position;
+		auto const point = placement.At(static_cast<double>(event_time_ms), static_cast<double>(event_duration_ms));
+		state.transform.position = {.x = point.x, .y = point.y};
 		state.position_explicit = true;
 	}
 	else {
-		state.transform.position = DefaultPosition(
-			line, event_style, play_resolution, state.transform.alignment);
+		state.transform.position = DefaultPosition(line, event_style, play_resolution, state.transform.alignment);
 	}
-	if (line_wide.origin) {
-		auto const x = NumberParameter(*line_wide.origin, 0);
-		auto const y = NumberParameter(*line_wide.origin, 1);
-		if (!x || !y)
-			return AssStateError::InvalidGeometryParameter;
-		state.transform.origin = Vec2 {*x, *y};
+	if (placement.origin) {
+		state.transform.origin = Vec2{.x = placement.origin->x, .y = placement.origin->y};
 	}
 	return FiniteTransform(state.transform)
 		? AssStateError::None : AssStateError::InvalidGeometryParameter;
 }
 
-int NormalizeFontWeight(int value, int baseline) {
-	return aegisub::ass::NormalizeVsfilterAssWeight(value, baseline);
-}
-
-bool IsGeometryAnimationTag(std::string const& name) {
-	return name == "\\pos" || name == "\\move" || name == "\\org"
-		|| name == "\\an" || name == "\\a" || name == "\\r"
-		|| name == "\\fsc" || name == "\\fscx" || name == "\\fscy"
-		|| name == "\\fax" || name == "\\fay"
-		|| name == "\\fr" || name == "\\frz" || name == "\\frx" || name == "\\fry"
-		|| name == "\\bord" || name == "\\xbord" || name == "\\ybord"
-		|| name == "\\shad" || name == "\\xshad" || name == "\\yshad"
-		|| name == "\\fs" || name == "\\fsp" || name == "\\fn"
-		|| name == "\\b" || name == "\\i" || name == "\\u" || name == "\\s"
-		|| name == "\\fe" || name == "\\q"
-		|| name == "\\p" || name == "\\pbo";
-}
-
-bool TransformContainsGeometry(AssDialogueBlockOverride const& block, int depth = 0) {
-	if (depth >= 32)
-		return true;
-	for (auto const& tag : block.Tags) {
-		if (IsGeometryAnimationTag(tag.Name))
-			return true;
-		if (tag.Name != "\\t" || tag.Params.empty())
-			continue;
-		auto const& parameter = tag.Params.back();
-		if (parameter.omitted || parameter.empty || parameter.GetType() != VariableDataType::BLOCK)
-			continue;
-		if (TransformContainsGeometry(*parameter.Get<AssDialogueBlockOverride*>(), depth + 1))
-			return true;
+// The preview uses the current style for geometry resets. Font switches
+// have a separate event baseline. Only the tool owns mapping to solver fields.
+AssStateError ApplyGeometryChannels(WorkingState& state, AssOverrideTag const& tag,
+	aegisub::ass::Fields writes, double progress) {
+	using namespace aegisub::ass;
+	auto const reset = CombinedScaleReset(writes, Target::Libass) ||
+		(!tag.Params.empty() && !tag.Params.front().omitted && tag.Params.front().empty);
+	auto const argument = reset ? std::optional<double>{} : NumberParameter(tag, 0);
+	if (!reset && !argument) {
+		return AssStateError::InvalidGeometryParameter;
 	}
-	return false;
+	VisitGeometryChannels(state, [&](Fields key, double& value) {
+		if ((writes & key) == 0) {
+			return;
+		}
+		auto const target = reset ? state.defaults.Number(key).value() : *argument;
+		value = SampleNumericChannel(key, value, target, reset ? 1.0 : progress);
+		// The compatibility preview clamps combined shadows after blending.
+		// An explicit axis is signed. Animated geometry cannot be rewritten.
+		if (writes == field::Shadow) {
+			value = std::max(0.0, value);
+		}
+	});
+	return FiniteTransform(state.transform) ? AssStateError::None : AssStateError::InvalidGeometryParameter;
 }
-
-bool TagContainsGeometryAnimation(AssOverrideTag const& tag) {
-	if (tag.Name != "\\t" || tag.Params.empty())
-		return false;
-	auto const& parameter = tag.Params.back();
-	return !parameter.omitted && !parameter.empty
-		&& parameter.GetType() == VariableDataType::BLOCK
-		&& TransformContainsGeometry(*parameter.Get<AssDialogueBlockOverride*>(), 0);
-}
-
-double Blend(double current, double target, double power) {
-	return current * (1.0 - power) + target * power;
-}
-
 AssStateError ApplyTag(
 	WorkingState& state,
 	AssOverrideTag const& tag,
@@ -681,15 +590,13 @@ AssStateError ApplyTag(
 		return AssStateError::None;
 	}
 	if (tag.Name == "\\t") {
-		bool const geometry_animation = TagContainsGeometryAnimation(tag);
+		bool const geometry_animation = InspectGeometryAnimation(tag).geometry;
 		if (geometry_animation)
 			MarkApplyBlocker(blocker, AssApplyBlocker::UnsupportedGeometryAnimation);
-		if (tag.Params.empty())
+		auto const *block = aegisub::ass::TransformBlock(tag);
+		if (block == nullptr) {
 			return AssStateError::None;
-		auto const& parameter = tag.Params.back();
-		if (parameter.omitted || parameter.empty
-			|| parameter.GetType() != VariableDataType::BLOCK)
-			return AssStateError::None;
+		}
 		if (depth >= 32)
 			return geometry_animation
 				? AssStateError::InvalidGeometryParameter : AssStateError::None;
@@ -697,7 +604,7 @@ AssStateError ApplyTag(
 		if (!power)
 			return geometry_animation
 				? AssStateError::InvalidGeometryParameter : AssStateError::None;
-		for (auto const& nested : parameter.Get<AssDialogueBlockOverride*>()->Tags) {
+		for (auto const& nested : block->Tags) {
 			auto const error = ApplyTag(
 				state, nested, file, line, event_style, play_resolution,
 				event_time_ms, event_duration_ms, *power, blocker, depth + 1);
@@ -727,82 +634,9 @@ AssStateError ApplyTag(
 			state, *reset_style, line, play_resolution, event_time_ms, true);
 	}
 
-	auto number_or_style = [&](std::size_t index, double style_default) -> std::optional<double> {
-		if (index >= tag.Params.size() || tag.Params[index].omitted)
-			return std::nullopt;
-		if (tag.Params[index].empty)
-			return style_default;
-		return NumberParameter(tag, index);
-	};
-	auto number = [&](std::size_t index) { return NumberParameter(tag, index); };
-	auto has_explicit_number = [&](std::size_t index) {
-		return index < tag.Params.size() && !tag.Params[index].omitted
-			&& !tag.Params[index].empty;
-	};
-
-	if (tag.Name == "\\fsc") {
-		state.transform.scale_x = std::max(0.0, state.style->scalex);
-		state.transform.scale_y = std::max(0.0, state.style->scaley);
-	}
-	else if (tag.Name == "\\fscx") {
-		auto const value = number_or_style(0, state.style->scalex);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		state.transform.scale_x = std::max(0.0, has_explicit_number(0)
-			? Blend(state.transform.scale_x, *value, animation_power) : *value);
-	}
-	else if (tag.Name == "\\fscy") {
-		auto const value = number_or_style(0, state.style->scaley);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		state.transform.scale_y = std::max(0.0, has_explicit_number(0)
-			? Blend(state.transform.scale_y, *value, animation_power) : *value);
-	}
-	else if (tag.Name == "\\fax" || tag.Name == "\\fay") {
-		auto const value = number_or_style(0, 0.0);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		auto& current = tag.Name == "\\fax"
-			? state.transform.shear_x : state.transform.shear_y;
-		current = has_explicit_number(0)
-			? Blend(current, *value, animation_power) : *value;
-	}
-	else if (tag.Name == "\\frx" || tag.Name == "\\fry"
-		|| tag.Name == "\\frz" || tag.Name == "\\fr") {
-		double const style_default = tag.Name == "\\frz" || tag.Name == "\\fr"
-			? state.style->angle : 0.0;
-		auto const value = number_or_style(0, style_default);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		auto& current = tag.Name == "\\frx" ? state.transform.rotation_x
-			: tag.Name == "\\fry" ? state.transform.rotation_y
-			: state.transform.rotation_z;
-		current = has_explicit_number(0)
-			? Blend(current, *value, animation_power) : *value;
-	}
-	else if (tag.Name == "\\bord" || tag.Name == "\\xbord" || tag.Name == "\\ybord") {
-		auto const value = number_or_style(0, state.style->outline_w);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		if (tag.Name != "\\ybord") {
-			state.transform.outline_x = std::max(0.0, has_explicit_number(0)
-				? Blend(state.transform.outline_x, *value, animation_power) : *value);
-		}
-		if (tag.Name != "\\xbord") {
-			state.transform.outline_y = std::max(0.0, has_explicit_number(0)
-				? Blend(state.transform.outline_y, *value, animation_power) : *value);
-		}
-	}
-	else if (tag.Name == "\\shad" || tag.Name == "\\xshad" || tag.Name == "\\yshad") {
-		auto const value = number_or_style(0, state.style->shadow_w);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		if (tag.Name != "\\yshad") {
-			double const animated = has_explicit_number(0)
-				? Blend(state.transform.shadow_x, *value, animation_power) : *value;
-			state.transform.shadow_x = tag.Name == "\\shad"
-				? std::max(0.0, animated) : animated;
-		}
-		if (tag.Name != "\\xshad") {
-			double const animated = has_explicit_number(0)
-				? Blend(state.transform.shadow_y, *value, animation_power) : *value;
-			state.transform.shadow_y = tag.Name == "\\shad"
-				? std::max(0.0, animated) : animated;
-		}
+	auto const writes = EditorFields(tag);
+	if (aegisub::ass::IsGeometryScalar(writes)) {
+		return ApplyGeometryChannels(state, tag, writes, animation_power);
 	}
 	else if (tag.Name == "\\p") {
 		auto value = IntegerParameter(tag, 0);
@@ -811,7 +645,6 @@ AssStateError ApplyTag(
 		if (!value || *value < 0 || *value > 16)
 			return AssStateError::InvalidGeometryParameter;
 		state.drawing_scale = *value;
-		state.drawing_mode = *value != 0;
 	}
 	else if (tag.Name == "\\pbo") {
 		auto value = IntegerParameter(tag, 0);
@@ -820,125 +653,35 @@ AssStateError ApplyTag(
 		if (!value) return AssStateError::InvalidGeometryParameter;
 		state.drawing_baseline_offset = *value;
 	}
-	else if (tag.Name == "\\fn") {
-		state.font_name = tag.Params.empty() || tag.Params.front().omitted
-			|| tag.Params.front().empty
-			? event_style.font : tag.Params.front().Get<std::string>();
-	}
-	else if (tag.Name == "\\fs") {
-		if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty) {
-			state.font_size = event_style.fontsize;
+	else if (tag.Name == "\\u" || tag.Name == "\\s") {
+		auto const value = IntegerParameter(tag, 0);
+		if (tag.Name == "\\u") {
+			state.underline = value ? *value != 0 : event_style.underline;
 		}
 		else {
-			auto const value = number(0);
-			auto const raw = tag.Params.front().Get<std::string>();
-			bool const relative = !raw.empty()
-				&& (raw.front() == '+' || raw.front() == '-');
-			if (!value || (!relative && *value <= 0.0)) {
-				state.font_size = event_style.fontsize;
-			}
-			else {
-				if (relative)
-					state.font_size *= 1.0 + animation_power * *value / 10.0;
-				else
-					state.font_size = Blend(
-						state.font_size, *value, animation_power);
-				if (state.font_size <= 0.0)
-					state.font_size = event_style.fontsize;
-			}
-		}
-		if (!std::isfinite(state.font_size) || state.font_size <= 0.0
-			|| state.font_size > MaxAbsCoordinate)
-			return AssStateError::InvalidGeometryParameter;
-	}
-	else if (tag.Name == "\\fsp") {
-		auto const value = number_or_style(0, state.style->spacing);
-		if (!value) return AssStateError::InvalidGeometryParameter;
-		state.spacing = has_explicit_number(0)
-			? Blend(state.spacing, *value, animation_power) : *value;
-	}
-	else if (tag.Name == "\\b") {
-		if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty) {
-			state.font_weight = event_style.bold
-				? aegisub::ass::BoldFontWeight : aegisub::ass::DefaultFontWeight;
-		}
-		else {
-			auto const value = IntegerParameter(tag, 0);
-			if (!value) {
-				state.font_weight = event_style.bold
-					? aegisub::ass::BoldFontWeight : aegisub::ass::DefaultFontWeight;
-			}
-			else {
-				state.font_weight = NormalizeFontWeight(
-					*value, event_style.bold
-						? aegisub::ass::BoldFontWeight : aegisub::ass::DefaultFontWeight);
-			}
-		}
-	}
-	else if (tag.Name == "\\i" || tag.Name == "\\u" || tag.Name == "\\s") {
-		if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty) {
-			if (tag.Name == "\\i") state.italic = event_style.italic;
-			else if (tag.Name == "\\u") state.underline = event_style.underline;
-			else state.strikeout = event_style.strikeout;
-		}
-		else {
-			auto const value = IntegerParameter(tag, 0);
-			if (!value) {
-				if (tag.Name == "\\i") state.italic = event_style.italic;
-				else if (tag.Name == "\\u") state.underline = event_style.underline;
-				else state.strikeout = event_style.strikeout;
-			}
-			else if (tag.Name == "\\i") state.italic = aegisub::ass::NormalizeVsfilterAssItalic(
-				*value, event_style.italic);
-			else if (tag.Name == "\\u") state.underline = *value != 0;
-			else state.strikeout = *value != 0;
-		}
-	}
-	else if (tag.Name == "\\fe") {
-		if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty) {
-			state.encoding = event_style.encoding;
-		}
-		else {
-			auto const value = IntegerParameter(tag, 0);
-			state.encoding = value
-				? aegisub::ass::NormalizeVsfilterAssCharset(*value, event_style.encoding)
-				: event_style.encoding;
+			state.strikeout = value ? *value != 0 : event_style.strikeout;
 		}
 	}
 	else if (tag.Name == "\\q") {
 		auto const value = IntegerParameter(tag, 0);
-		state.wrap_style = value && *value >= 0 && *value <= 3
-			? *value : state.event_wrap_style;
+		state.wrap_style = agi::ass::ResolveWrapMode(value.value_or(state.event_wrap_style), state.event_wrap_style);
+	}
+	else if (aegisub::ass::IsFontAffectingTag(tag)) {
+		state.font.ApplyLeaf(tag, animation_power, MaxAbsCoordinate);
+		auto const height = state.font.Request().height;
+		if (!std::isfinite(height) || height <= 0.0 || height > MaxAbsCoordinate) {
+			return AssStateError::InvalidGeometryParameter;
+		}
 	}
 
 	return FiniteTransform(state.transform)
 		? AssStateError::None : AssStateError::InvalidGeometryParameter;
 }
 
-bool IsVisibleGeometryBlock(AssDialogueBlock const& block) {
-	if (block.GetType() != AssBlockType::PLAIN && block.GetType() != AssBlockType::DRAWING)
-		return false;
-	return !const_cast<AssDialogueBlock&>(block).GetText().empty();
-}
-
-bool IsEscapedBrace(std::string_view text, std::size_t position) {
-	std::size_t slash_count = 0;
-	while (position > slash_count && text[position - slash_count - 1] == '\\')
-		++slash_count;
-	return (slash_count & 1U) != 0;
-}
-
 std::vector<OverrideSpan> FindOverrideSpans(std::string_view text) {
 	std::vector<OverrideSpan> spans;
 	for (std::size_t position = 0; position < text.size();) {
-		auto const open = text.find('{', position);
-		if (open == std::string_view::npos)
-			break;
-		if (IsEscapedBrace(text, open)) {
-			position = open + 1;
-			continue;
-		}
-		auto const close = text.find('}', open + 1);
+		auto [open, close] = agi::ass::NextBraceBlock(text, position, agi::ass::BraceMode::Source);
 		if (close == std::string_view::npos)
 			break;
 		auto const content = text.substr(open + 1, close - open - 1);
@@ -949,28 +692,27 @@ std::vector<OverrideSpan> FindOverrideSpans(std::string_view text) {
 	return spans;
 }
 
-std::vector<RawTag> ParseRawTags(std::string_view content) {
+std::vector<RawTag> ParseRawTags(std::string_view content, Recovery& recovery) {
 	std::vector<RawTag> tags;
 	// The libass-faithful cut replaces the old depth-tracking span walk:
 	// for everything but a backslash swallowing through an early ')', the
 	// two agree byte for byte, and the scanner also restores the spaced
 	// spellings ("{\ frz30}") the prototype table alone cannot classify.
-	aegisub::ass_tag_scanner::ScanRawTags(content,
-										  [&](aegisub::ass_tag_scanner::RawTag const& scanned) {
+	aegisub::ass::ScanRawTags(content,
+										  [&](aegisub::ass::RawTag const& scanned) {
 											  RawTag raw;
 											  raw.begin = static_cast<std::size_t>(
 												  scanned.bytes.data() - content.data());
 											  raw.end = raw.begin + scanned.bytes.size();
 											  raw.raw.assign(scanned.bytes);
-											  AssOverrideTag parsed(CanonicalizeTagText(scanned, 0));
-											  raw.name = parsed.Name;
+											  AssOverrideTag parsed(CanonicalizeTagText(scanned, 0, &recovery));
+											  raw.writes = EditorFields(parsed);
 											  raw.valid = parsed.IsValid();
-											  raw.contains_move = raw.valid && TagContainsMove(parsed);
-											  raw.geometry_animation = raw.valid && TagContainsGeometryAnimation(parsed);
-											  if (raw.valid && raw.name == "\\r" && !parsed.Params.empty()) {
-												  auto const& parameter = parsed.Params.front();
-												  raw.named_reset = !parameter.omitted && !parameter.empty && parameter.GetType() == VariableDataType::TEXT && !parameter.Get<std::string>().empty();
-											  }
+											  auto const animation = InspectGeometryAnimation(parsed);
+											  raw.contains_move = animation.move || (scanned.name.starts_with('t') &&
+												  aegisub::ass::ContainsAuthoredMove(scanned.args));
+											  raw.geometry_animation = animation.geometry;
+											  raw.named_reset = raw.valid && IsNamedReset(parsed);
 											  tags.push_back(std::move(raw));
 										  });
 	return tags;
@@ -987,14 +729,15 @@ std::vector<std::vector<bool>> BuildResetInsertionMap(
 	for (std::size_t span_index = 0; span_index < spans.size(); ++span_index) {
 		auto const& current = spans[span_index];
 		for (std::size_t tag_index = 0; tag_index < current.tags.size(); ++tag_index) {
-			if (current.tags[tag_index].name != "\\r")
+			if (current.tags[tag_index].writes != aegisub::ass::field::Style) {
 				continue;
+			}
 
 			bool visible_before_next_reset = false;
 			bool superseded_by_reset = false;
 			for (std::size_t next_tag = tag_index + 1;
 				next_tag < current.tags.size(); ++next_tag) {
-				if (current.tags[next_tag].name == "\\r") {
+				if (current.tags[next_tag].writes == aegisub::ass::field::Style) {
 					superseded_by_reset = true;
 					break;
 				}
@@ -1010,7 +753,7 @@ std::vector<std::vector<bool>> BuildResetInsertionMap(
 						break;
 					}
 					for (auto const& tag : spans[next_span].tags) {
-						if (tag.name == "\\r") {
+						if (tag.writes == aegisub::ass::field::Style) {
 							superseded_by_reset = true;
 							break;
 						}
@@ -1052,21 +795,24 @@ bool HasChanges(RewriteDelta const& delta) {
 }
 
 bool RemoveTag(
-	std::string const& name,
+	aegisub::ass::Fields writes,
 	PerspectiveScalePolicy scale_policy,
 	bool keep_restricted_tags,
 	bool keep_shear_x_tags,
 	bool keep_shear_y_tags,
 	bool keep_rotation_z_tags) {
-	if (scale_policy == PerspectiveScalePolicy::Preserve && (name == "\\fsc" || name == "\\fscx" || name == "\\fscy"))
+	using namespace aegisub::ass;
+	if (scale_policy == PerspectiveScalePolicy::Preserve && (writes & field::Scale) != 0) {
 		return false;
-	if (keep_restricted_tags && (name == "\\org" || name == "\\fay" || name == "\\frx" || name == "\\fry"))
+	}
+	if (keep_restricted_tags && (writes & (field::Origin | field::ShearY | field::RotateX | field::RotateY)) != 0) {
 		return false;
-	if ((keep_shear_x_tags && name == "\\fax") || (keep_shear_y_tags && name == "\\fay"))
+	}
+	if ((keep_shear_x_tags && writes == field::ShearX) || (keep_shear_y_tags && writes == field::ShearY) ||
+		(keep_rotation_z_tags && writes == field::RotateZ)) {
 		return false;
-	if (keep_rotation_z_tags && (name == "\\fr" || name == "\\frz"))
-		return false;
-	return name == "\\an" || name == "\\a" || name == "\\pos" || name == "\\move" || name == "\\org" || name == "\\fsc" || name == "\\fscx" || name == "\\fscy" || name == "\\fax" || name == "\\fay" || name == "\\fr" || name == "\\frz" || name == "\\frx" || name == "\\fry";
+	}
+	return IsPoseAxis(writes) || writes == field::Alignment || writes == field::Position || writes == field::Origin;
 }
 
 bool AppendTag(std::string& bundle, std::string_view name, std::string const& value) {
@@ -1200,7 +946,7 @@ std::string RewriteOverrideContent(
 	std::size_t cursor = 0;
 	bool line_inserted = !insert_line_initial || delta.line_bundle.empty();
 	bool const initial_run_superseded = insert_run_initial && std::any_of(
-		tags.begin(), tags.end(), [](RawTag const& tag) { return tag.name == "\\r"; });
+		tags.begin(), tags.end(), [](RawTag const& tag) { return tag.writes == aegisub::ass::field::Style; });
 	bool run_inserted = !insert_run_initial || delta.run_bundle.empty()
 		|| initial_run_superseded;
 
@@ -1211,17 +957,18 @@ std::string RewriteOverrideContent(
 			append_bundle(delta.line_bundle);
 			line_inserted = true;
 		}
-		if (!run_inserted && tag.name != "\\r") {
+		if (!run_inserted && tag.writes != aegisub::ass::field::Style) {
 			append_bundle(delta.run_bundle);
 			run_inserted = true;
 		}
-		if (!RemoveTag(tag.name, scale_policy, delta.keep_restricted_tags,
+		if (!RemoveTag(tag.writes, scale_policy, delta.keep_restricted_tags,
 					   delta.keep_shear_x_tags, delta.keep_shear_y_tags, delta.keep_rotation_z_tags)) {
 			output.append(tag.raw);
-			if (RemoveTag(tag.name, PerspectiveScalePolicy::Fit, false, false, false, false))
+			if (RemoveTag(tag.writes, PerspectiveScalePolicy::Fit, false, false, false, false)) {
 				++tag_count;
+			}
 		}
-		if (tag.name == "\\r" && reset_needs[index]) {
+		if (tag.writes == aegisub::ass::field::Style && reset_needs[index]) {
 			append_bundle(delta.run_bundle);
 			run_inserted = true;
 		}
@@ -1255,11 +1002,44 @@ char const* DescribeAssStateError(AssStateError error) {
 char const* DescribeAssApplyBlocker(AssApplyBlocker blocker) {
 	switch (blocker) {
 		case AssApplyBlocker::None: return "Perspective Apply is supported";
+		case AssApplyBlocker::RecoveredGeometry: return "Normalize noncanonical geometry parameters before applying Perspective.";
 		case AssApplyBlocker::UnsupportedMove: return "Perspective Apply does not support \\move";
 		case AssApplyBlocker::UnsupportedGeometryAnimation: return "Perspective Apply does not support animated geometry";
 		case AssApplyBlocker::UnsupportedNamedReset: return "Perspective Apply does not support named style resets";
 	}
 	return "unknown Perspective Apply blocker";
+}
+
+std::optional<EvaluatedTransformState> ReadLanguageTransform(aegisub::ass::EventSnapshot const& event, int video_ms) {
+	using namespace aegisub::ass;
+	auto elapsed = static_cast<std::int64_t>(video_ms) - event.start;
+	auto const& context = event.context;
+	if (!context.duration_ms || elapsed < 0 || elapsed >= *context.duration_ms || event.event_style < 0 ||
+		!context.effect.empty() || !event.tree || !event.tree->Diagnostics().empty() || HasUnmodeledMarkup(context.target, *event.tree)) return {};
+	auto const line = event.At(video_ms);
+	if (!line.position || !line.alignment.number || line.runs.size() != 1 || !line.issues.empty() || line.uncertain_line ||
+		std::ranges::any_of(line.operations, [](auto const& op) { return op.binding != Binding::Exact; })) return {};
+	auto const& run = line.runs.front();
+	auto const& a = run.attributes;
+	for (auto value : {&line.alignment, &run.scale_x, &run.scale_y, &a.shear_x, &a.shear_y, &a.angle_x, &a.angle_y, &a.angle_z,
+					   &run.x, &run.y, &a.shadow_x, &a.shadow_y}) {
+		if (value->state != ValueState::Known || !value->number || !std::isfinite(*value->number)) return {};
+	}
+	if (*line.alignment.number < 1 || *line.alignment.number > 9) return {};
+	std::optional<Vec2> origin;
+	if (line.origin) {
+		auto point = line.OriginPoint();
+		if (!point) return {};
+		origin = Vec2{point->x, point->y};
+	}
+	return EvaluatedTransformState{
+		.event_time_ms = elapsed, .alignment = static_cast<int>(*line.alignment.number),
+		.position = {line.position->x, line.position->y}, .origin = origin,
+		.scale_x = *run.scale_x.number, .scale_y = *run.scale_y.number,
+		.shear_x = *a.shear_x.number, .shear_y = *a.shear_y.number,
+		.rotation_x = *a.angle_x.number, .rotation_y = *a.angle_y.number, .rotation_z = *a.angle_z.number,
+		.outline_x = *run.x.number, .outline_y = *run.y.number,
+		.shadow_x = *a.shadow_x.number, .shadow_y = *a.shadow_y.number};
 }
 
 AssStateResult EvaluateEffectiveAssState(AssStateInput const& input) {
@@ -1287,10 +1067,8 @@ AssStateResult EvaluateEffectiveAssState(AssStateInput const& input) {
 		return result;
 	}
 
-	WorkingState current;
-	current.event_wrap_style = input.file->GetScriptInfoAsInt("WrapStyle");
-	if (current.event_wrap_style < 0 || current.event_wrap_style > 3)
-		current.event_wrap_style = 0;
+	WorkingState current{.font = aegisub::ass::AssFontStateEvaluator(aegisub::ass::MakeAssFontStyleBaseline(*event_style))};
+	current.event_wrap_style = agi::ass::ResolveWrapMode(input.file->GetScriptInfoAsInt("WrapStyle"), 0);
 	current.wrap_style = current.event_wrap_style;
 	auto const event_time_ms = input.capture_time_ms - start;
 	auto const event_duration_ms = end - start;
@@ -1301,17 +1079,21 @@ AssStateResult EvaluateEffectiveAssState(AssStateInput const& input) {
 	result.value.event_style_transform = current.transform;
 
 	std::optional<WorkingState> first_run;
-	auto blocks = input.line->ParseTags();
 	result.error = ApplyLineWideTags(
-		current, blocks, *input.line, *event_style, input.play_resolution,
+		current, *input.line, *event_style, input.play_resolution,
 		event_time_ms, event_duration_ms, result.apply_blocker);
 	if (result.error != AssStateError::None)
 		return result;
-	for (auto const& block : blocks) {
-		if (block->GetType() == AssBlockType::OVERRIDE) {
-			auto const& override_block = static_cast<AssDialogueBlockOverride const&>(*block);
+	std::string_view remaining = input.line->Text.get();
+	Recovery recovery{.preview_only = agi::ass::HasDisputedBraceBlock(remaining)};
+	while (!remaining.empty()) {
+		auto [kind, body] = aegisub::ass::TakeSourceBlock(remaining);
+		if (kind == aegisub::ass::BlockKind::Override) {
 			std::vector<AssOverrideTag> tags;
-			CanonicalOverrideTags(override_block.GetRawText(), tags);
+			CanonicalOverrideTags(body, tags, recovery);
+			if (recovery.geometry) {
+				MarkApplyBlocker(result.apply_blocker, AssApplyBlocker::RecoveredGeometry);
+			}
 			for (auto const& tag : tags) {
 				result.error = ApplyTag(
 					current, tag, *input.file, *input.line, *event_style,
@@ -1322,8 +1104,9 @@ AssStateResult EvaluateEffectiveAssState(AssStateInput const& input) {
 			}
 			continue;
 		}
-		if (!IsVisibleGeometryBlock(*block))
+		if (kind == aegisub::ass::BlockKind::Comment) {
 			continue;
+		}
 		if (!current.style_valid) {
 			result.error = AssStateError::MissingResetStyle;
 			return result;
@@ -1337,19 +1120,23 @@ AssStateResult EvaluateEffectiveAssState(AssStateInput const& input) {
 		}
 	}
 
+	result.recovered_layout = recovery.preview_only;
+	if (recovery.preview_only && result.apply_blocker == AssApplyBlocker::None) {
+		result.apply_blocker = AssApplyBlocker::RecoveredGeometry;
+	}
 	auto const& effective = first_run ? *first_run : current;
 	result.value.transform = effective.transform;
-	result.value.text_style.font_name = effective.font_name;
-	result.value.text_style.font_size = effective.font_size;
+	result.value.text_style.font_name = effective.font.Request().family;
+	result.value.text_style.font_size = effective.font.Request().height;
 	result.value.text_style.spacing = effective.spacing;
-	result.value.text_style.font_weight = effective.font_weight;
-	result.value.text_style.italic = effective.italic;
+	result.value.text_style.font_weight = effective.font.Request().effective_weight;
+	result.value.text_style.italic = effective.font.Request().italic;
 	result.value.text_style.underline = effective.underline;
 	result.value.text_style.strikeout = effective.strikeout;
-	result.value.text_style.encoding = effective.encoding;
+	result.value.text_style.encoding = effective.font.Request().charset;
 	result.value.text_style.wrap_style = effective.wrap_style;
 	result.value.text_style.available_wrap_width = effective.available_wrap_width;
-	result.value.drawing_mode = effective.drawing_mode;
+	result.value.drawing_mode = effective.drawing_scale != 0;
 	result.value.drawing_scale = effective.drawing_scale;
 	result.value.drawing_baseline_offset = effective.drawing_baseline_offset;
 	return result;
@@ -1391,9 +1178,14 @@ PerspectiveTagRewriter::PerspectiveTagRewriter(
 	prepared->source_text.assign(source_text);
 	prepared->source_state = source_state;
 	prepared->event_style_state = event_style_state;
+	Recovery recovery{.preview_only = agi::ass::HasDisputedBraceBlock(source_text)};
 	for (auto const& span : FindOverrideSpans(source_text)) {
 		auto const content = source_text.substr(span.begin + 1, span.end - span.begin - 2);
-		prepared->parsed_spans.push_back({.span = span, .tags = ParseRawTags(content)});
+		prepared->parsed_spans.push_back({.span = span, .tags = ParseRawTags(content, recovery)});
+	}
+	if (recovery.geometry) {
+		prepared->error = RewriteError::InvalidGeometryParameter;
+		return;
 	}
 	prepared->reset_needs = BuildResetInsertionMap(source_text, prepared->parsed_spans);
 	for (auto const& parsed : prepared->parsed_spans) {
@@ -1405,9 +1197,13 @@ PerspectiveTagRewriter::PerspectiveTagRewriter(
 		else if (validation == RewriteError::UnsupportedNamedReset && prepared->error == RewriteError::None)
 			prepared->error = validation;
 		for (auto const& tag : parsed.tags) {
-			if (RemoveTag(tag.name, PerspectiveScalePolicy::Fit, false, false, false, false))
+			if (RemoveTag(tag.writes, PerspectiveScalePolicy::Fit, false, false, false, false)) {
 				++prepared->source_tag_count;
+			}
 		}
+	}
+	if (recovery.preview_only && prepared->error == RewriteError::None) {
+		prepared->error = RewriteError::InvalidGeometryParameter;
 	}
 }
 

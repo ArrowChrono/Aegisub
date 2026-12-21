@@ -347,6 +347,36 @@ TEST(align_video_fade, preserves_order_when_fades_would_overlap) {
 	EXPECT_LE(timing.fade_in_ms + timing.fade_out_ms, timing.end_ms - timing.start_ms);
 }
 
+TEST(align_video_fade, alpha_animation_uses_the_rendered_hex_prefix) {
+	auto const update = aegisub::align_video_fade::ApplyAssFade(
+		R"({\alpha&HFF&\t(0,400,\alpha&h80&)}X)", 1000, 200, 0);
+	EXPECT_EQ(R"({\alpha&HFF&\t(0,200,\alpha&H00&)}X)", update.text);
+}
+
+TEST(align_video_fade, replaces_only_fade_source_ranges) {
+	auto const *const text = R"({\fn Test \fad(10,20)\move(1, 2,3,4)}X{\i1\fad(2,3)}Y{}Z)";
+	auto const update = aegisub::align_video_fade::ApplyAssFade(text, 1000, 200, 300);
+	EXPECT_EQ(R"({\fad(200,300)\fn Test \move(1, 2,3,4)}X{\i1}Y{}Z)", update.text);
+	EXPECT_EQ(R"({\fn Test \move(1, 2,3,4)}X{\i1}Y{}Z)", aegisub::align_video_fade::StripClaimableFade(text));
+}
+
+TEST(align_video_fade, strips_only_overall_alpha_from_a_mixed_transform) {
+	auto const *const text = R"({\alpha&HFF&\t(0, 400,\alpha&H40&\bord02)\t(500, 900,\alpha&HFF&)}X{\1a&H80&}Y)";
+	EXPECT_EQ(R"({\t(0, 400,\bord02)}X{\1a&H80&}Y)", aegisub::align_video_fade::StripClaimableFade(text));
+	auto const update = aegisub::align_video_fade::ApplyAssFade(text, 1000, 200, 0);
+	EXPECT_EQ(R"({\alpha&HFF&\t(0,200,\alpha&H40&)\t(0, 400,\bord02)}X{\1a&H80&}Y)", update.text);
+}
+
+TEST(align_video_fade, later_alpha_animation_protects_both_blocks_when_stripping_fad) {
+	auto const *const text = R"({\fad(30,40)\t(0, 100,\alpha&H80&)}X{\t(50, 300,\alpha&HFF&)}Y)";
+	EXPECT_EQ(R"({\t(0, 100,\alpha&H80&)}X{\t(50, 300,\alpha&HFF&)}Y)", aegisub::align_video_fade::StripClaimableFade(text));
+}
+
+TEST(align_video_fade, stripping_never_claims_a_padded_transform_or_fade) {
+	auto const *const text = R"({\fad(10,20)\ t(0,200,\alpha&H40&)\ fad(30,40)}X)";
+	EXPECT_EQ(R"({\ t(0,200,\alpha&H40&)\ fad(30,40)}X)", aegisub::align_video_fade::StripClaimableFade(text));
+}
+
 TEST(align_video_fade, inserts_fad_for_an_unstyled_line) {
 	auto const update = aegisub::align_video_fade::ApplyAssFade("hello", 1000, 200, 300);
 	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::Fad, update.encoding);

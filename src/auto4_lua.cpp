@@ -49,6 +49,7 @@
 #include "automation/automation_invocation_observer.h"
 #include "automation/automation_lua_debug_backend.h"
 #include "automation/automation_lua_runtime.h"
+#include "automation/lua_ass.h"
 #include "automation/lua_workspace_run.h"
 #include "automation/lua_source_tools.h"
 #include "automation/karaoke_line_classifier.h"
@@ -819,6 +820,7 @@ namespace {
 
 		// register standard libs
 		preload_modules(L);
+		PreloadAss(L);
 		debug_backend->InstallSetHookGuard();
 		lua_getglobal(L, "jit");
 		lua_getfield(L, -1, "status");

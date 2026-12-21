@@ -18,16 +18,19 @@
 
 #include "perspective_ass_bounds.h"
 
+#include "ass/syntax_tree.h"
 #include "ass_dialogue.h"
 #include "ass_style.h"
 #include "perspective_ass_state.h"
 
 #include <libaegisub/ass/drawing.h>
+#include <libaegisub/ass/text.h>
 #include <libaegisub/character_count.h>
 
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -110,20 +113,23 @@ AssBoundsResult UnsupportedFont(std::string font) {
 	return result;
 }
 
-std::vector<std::string> SplitTextLines(std::string const& text, int wrap_style) {
-	std::vector<std::string> lines(1);
+// Decode escapes within each source block, then measure contiguous text together.
+void AppendTextLines(std::vector<std::string>& lines, std::string_view text, int wrap_style) {
+	if (lines.empty()) {
+		lines.emplace_back();
+	}
 	for (std::size_t index = 0; index < text.size(); ++index) {
 		if (text[index] != '\\' || index + 1 >= text.size()) {
 			lines.back().push_back(text[index]);
 			continue;
 		}
 
-		char const escaped = text[index + 1];
-		if (escaped == 'N' || (escaped == 'n' && wrap_style == 2)) {
+		auto const escaped = agi::ass::ClassifyTextEscape(text[index + 1]);
+		if (agi::ass::IsLineBreak(escaped, wrap_style)) {
 			lines.emplace_back();
 			++index;
 		}
-		else if (escaped == 'h' || escaped == 'n') {
+		else if (escaped != agi::ass::TextEscape::Unrecognized) {
 			lines.back().push_back(' ');
 			++index;
 		}
@@ -131,7 +137,6 @@ std::vector<std::string> SplitTextLines(std::string const& text, int wrap_style)
 			lines.back().push_back(text[index]);
 		}
 	}
-	return lines;
 }
 
 AssStyle MakeTextMeasurementStyle(EffectiveAssState::TextStyle const& effective) {
@@ -155,7 +160,7 @@ bool ValidMetric(double value) {
 }
 
 AssBoundsResult EvaluateTextBounds(
-	std::string const& text,
+	std::vector<std::string> const& lines,
 	EffectiveAssState const& state,
 	AssTextExtentsProvider provider,
 	double layout_aspect) {
@@ -170,7 +175,6 @@ AssBoundsResult EvaluateTextBounds(
 
 	double width = 0.0;
 	double height = 0.0;
-	auto const lines = SplitTextLines(text, text_style.wrap_style);
 	for (auto const& line : lines) {
 		// CalculateTextExtents historically assumes a non-empty string. Measure
 		// one space for line height, but keep a genuinely empty line at zero width.
@@ -252,50 +256,45 @@ AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input) {
 		return {AssBoundsError::InvalidInput};
 
 	auto const& state = *input.state;
-	auto blocks = input.line->ParseTags();
+	std::string_view remaining = input.line->Text.get();
+	int drawing_level = 0;
 	std::string drawing;
-	std::string plain_text;
+	std::vector<std::string> lines;
 	std::size_t visible_runs = 0;
 	std::size_t drawing_runs = 0;
-	bool has_text = false;
 	bool has_drawing = false;
 	bool drawing_state_mismatch = false;
 
-	for (auto const& block : blocks) {
-		auto const type = block->GetType();
-		if (type != AssBlockType::PLAIN && type != AssBlockType::DRAWING)
+	while (!remaining.empty()) {
+		auto [kind, text] = aegisub::ass::TakeSourceBlock(remaining, &drawing_level);
+		if (kind != aegisub::ass::BlockKind::Text && kind != aegisub::ass::BlockKind::Drawing) {
 			continue;
-
-		auto const& text = type == AssBlockType::PLAIN
-			? static_cast<AssDialogueBlockPlain const&>(*block).text
-			: static_cast<AssDialogueBlockDrawing const&>(*block).text;
-		if (text.empty())
-			continue;
+		}
 		++visible_runs;
 
-		if (type == AssBlockType::PLAIN) {
-			has_text = true;
-			plain_text += text;
+		if (kind == aegisub::ass::BlockKind::Text) {
+			AppendTextLines(lines, text, state.text_style.wrap_style);
 			continue;
 		}
 
 		has_drawing = true;
 		++drawing_runs;
-		auto const& drawing_block = static_cast<AssDialogueBlockDrawing const&>(*block);
-		if (drawing_block.Scale != state.drawing_scale)
+		if (drawing_level != state.drawing_scale) {
 			drawing_state_mismatch = true;
+		}
 		if (drawing_runs == 1)
 			drawing = text;
 	}
 
 	if (!visible_runs)
 		return {AssBoundsError::EmptyGeometry};
-	if (has_text && has_drawing)
+	if (!lines.empty() && has_drawing) {
 		return Unsupported(AssBoundsError::MixedGeometryRuns, BoundsKind::MixedRuns);
-	if (has_text) {
+	}
+	if (!lines.empty()) {
 		if (state.drawing_mode || visible_runs != state.geometry_run_count)
 			return {AssBoundsError::DrawingStateMismatch};
-		return EvaluateTextBounds(plain_text, state, input.text_extents, input.layout_aspect);
+		return EvaluateTextBounds(lines, state, input.text_extents, input.layout_aspect);
 	}
 	if (!has_drawing)
 		return {AssBoundsError::EmptyGeometry};

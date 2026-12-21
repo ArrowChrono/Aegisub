@@ -16,6 +16,8 @@
 
 #include "visual_tool_vector_clip.h"
 
+#include "visual_ass_edit.h"
+
 #include "ass_dialogue.h"
 #include "compat.h"
 #include "include/aegisub/context.h"
@@ -165,9 +167,7 @@ bool VisualToolVectorClip::Save(std::string const& value) {
 	auto core = c->GetCore();
 	bool changed = false;
 	for (auto line : core.selectionController->GetSelectedSet()) {
-		// This check is technically not correct as it could be outside of an
-		// override block... but that's rather unlikely
-		bool has_iclip = line->Text.get().find("\\iclip") != std::string::npos;
+		bool const has_iclip = aegisub::visual_edit::ReadLine(*line, nullptr, script_res).vector_clip.inverse;
 		std::string const previous_text = line->Text.get();
 		SetOverride(line, has_iclip ? "\\iclip" : "\\clip", value);
 		changed |= previous_text != line->Text.get();
@@ -210,6 +210,7 @@ void VisualToolVectorClip::UpdateDrag(Feature *feature) {
 }
 
 bool VisualToolVectorClip::InitializeDrag(Feature *feature) {
+	if (!CanEditSelectedClips(true)) return false;
 	if (mode != 5) return true;
 	aegisub::visual_vector_clip::RemovePoint(spline, feature->idx, feature->point);
 	active_feature = nullptr;
@@ -219,6 +220,7 @@ bool VisualToolVectorClip::InitializeDrag(Feature *feature) {
 }
 
 bool VisualToolVectorClip::InitializeHold() {
+	if (!CanEditSelectedClips(true)) return false;
 	using namespace aegisub::visual_vector_clip;
 	auto const submode = static_cast<Mode>(mode);
 	if (submode == Mode::Drag) {

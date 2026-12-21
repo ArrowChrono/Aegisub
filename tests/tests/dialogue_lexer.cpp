@@ -15,6 +15,9 @@
 #include <libaegisub/ass/dialogue_parser.h>
 
 #include <main.h>
+#include "ass_language_cases.h"
+#include <algorithm>
+#include <future>
 #include <util.h>
 
 class lagi_dialogue_lexer : public libagi {
@@ -42,6 +45,28 @@ TEST(lagi_dialogue_lexer, empty) {
 		++token_index; \
 	} \
 } while(false)
+
+TEST(lagi_dialogue_lexer, concurrent_scans_keep_independent_parenthesis_depth) {
+	std::vector<std::string> const inputs{ass_cases::O12, ass_cases::E13, R"({\t(\clip(1,2,3,4))tail}A)", R"({\t((((\a1))!expr!$var})", R"({\a))x\fnArial})"};
+	for (bool templater : {false, true}) {
+		std::vector<std::vector<DialogueToken>> reference;
+		reference.reserve(inputs.size());
+		for (auto const& input : inputs) reference.push_back(TokenizeDialogueBody(input, templater));
+		std::vector<std::future<bool>> workers;
+		workers.reserve(4);
+		for (size_t thread = 0; thread < 4; ++thread) {
+			workers.push_back(std::async(std::launch::async, [&, thread] {
+				for (size_t i = 0; i < 1000; ++i) {
+					auto index = (i + thread) % inputs.size();
+					auto actual = TokenizeDialogueBody(inputs[index], templater);
+					if (!std::ranges::equal(actual, reference[index], [](auto const& a, auto const& b) { return a.type == b.type && a.length == b.length; })) return false;
+				}
+				return true;
+			}));
+		}
+		for (auto& worker : workers) EXPECT_TRUE(worker.get()) << templater;
+	}
+}
 
 TEST(lagi_dialogue_lexer, plain_text) {
 	tok_str("hello there", false,

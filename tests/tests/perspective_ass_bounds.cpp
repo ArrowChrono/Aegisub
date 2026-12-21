@@ -367,6 +367,19 @@ TEST(perspective_ass_bounds, evaluates_uniform_multiline_text_with_effective_fon
 	ExpectRect(split_bounds.value.rectangle, 0.0, 0.0, 20.0, 20.0);
 }
 
+TEST(perspective_ass_bounds, text_escapes_cannot_span_source_blocks) {
+	AssFile file;
+	file.SetScriptInfo("WrapStyle", "2");
+	AddDefaultStyle(file);
+	for (auto const *text : {R"(A\\{comment}NB)", R"(A\\{comment}nB)", R"(A\\{comment}hB)"}) {
+		SCOPED_TRACE(text);
+		auto const evaluated = Evaluate(file, text);
+		auto const bounds = Bounds(evaluated, FixedTextExtents);
+		ASSERT_TRUE(bounds);
+		ExpectRect(bounds.value.rectangle, 0.0, 0.0, 50.0, 20.0);
+	}
+}
+
 TEST(perspective_ass_bounds, soft_line_break_follows_wrap_style) {
 	AssFile normal_wrap;
 	AddDefaultStyle(normal_wrap);

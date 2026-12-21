@@ -1045,9 +1045,9 @@ public:
 			note->Wrap(FromDIP(490));
 			geometry_box->Add(note, wxSizerFlags().Expand().Border(wxTOP, FromDIP(4)));
 		};
-		warn_animated(scale_x, animated.scale_x, _("Horizontal scale cannot be edited for %d selected line(s) because it is animated in an earlier block. Edit it in the block with the animation."));
-		warn_animated(scale_y, animated.scale_y, _("Vertical scale cannot be edited for %d selected line(s) because it is animated in an earlier block. Edit it in the block with the animation."));
-		warn_animated(spacing, animated.spacing, _("Character spacing cannot be edited for %d selected line(s) because it is animated in an earlier block. Edit it in the block with the animation."));
+		warn_animated(scale_x, animated.scale_x, _("Horizontal scale cannot be edited here. Check the animation on %d selected line(s)."));
+		warn_animated(scale_y, animated.scale_y, _("Vertical scale cannot be edited here. Check the animation on %d selected line(s)."));
+		warn_animated(spacing, animated.spacing, _("Character spacing cannot be edited here. Check the animation on %d selected line(s)."));
 
 		auto *quick_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Quick Font Selection"));
 		wxString const pages[] = {_("Recent Fonts"), _("Favorite Fonts")};

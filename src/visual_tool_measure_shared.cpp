@@ -75,6 +75,8 @@ std::string LocalizedAssApplyBlocker(perspective::AssApplyBlocker blocker) {
 			return _("Perspective Apply does not support \\move");
 		case AssApplyBlocker::UnsupportedGeometryAnimation:
 			return _("Perspective Apply does not support animated geometry");
+		case AssApplyBlocker::RecoveredGeometry:
+			return _("Normalize noncanonical geometry parameters before applying Perspective.");
 		case AssApplyBlocker::UnsupportedNamedReset:
 			return _("Perspective Apply does not support named style resets");
 	}

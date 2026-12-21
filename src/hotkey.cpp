@@ -204,6 +204,21 @@ void init() {
 
 	auto migrations = OPT_GET("App/Hotkey Migrations")->GetListString();
 
+#ifdef WITH_WXSTC
+	// These commands are optional. Leave existing assignments in any context intact.
+	if (std::ranges::find(migrations, "tool/ass/problems") == migrations.end()) {
+		auto bindings = inst->GetHotkeyMap();
+		auto add = [&](char const *command, char const *key) {
+			if (!bindings.contains(command) && std::ranges::none_of(bindings, [key](auto const& entry) { return entry.second.Str() == key; }))
+				bindings.emplace(command, agi::hotkey::Combo("Default", command, key));
+		};
+		add("tool/ass/problems/next", "F4");
+		add("tool/ass/problems/prev", "Shift-F4");
+		if (bindings.size() != inst->GetHotkeyMap().size()) inst->SetHotkeyMap(std::move(bindings));
+		migrations.emplace_back("tool/ass/problems");
+	}
+#endif
+
 	if (std::find(begin(migrations), end(migrations), "cj") == end(migrations)) {
 		migrate_hotkeys(added_hotkeys_cj);
 		migrations.emplace_back("cj");

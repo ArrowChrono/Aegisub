@@ -400,6 +400,164 @@ TEST(host_boundary_policy, ui_service_contract_stays_split_from_wx_adapter) {
 	EXPECT_FALSE(std::filesystem::exists(legacy_wx_ui_services_h));
 }
 
+TEST(host_boundary_policy, ass_consumers_use_the_core_scanner_and_text_projection) {
+	auto const src = ProjectRoot() / "src";
+	ASSERT_TRUE(std::filesystem::is_directory(src / "ass"));
+	for (auto const *legacy : {"ass_tag_scanner.h", "TokenizeDialogueBody("}) {
+		auto const hits = FindLiteralHitsRecursive(src, legacy);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+	auto const legacy_blocks = FindLiteralHitsRecursive(src / "ass", "ass_override.h");
+	EXPECT_TRUE(legacy_blocks.empty()) << JoinLines(legacy_blocks);
+	std::set<std::string> headers;
+	for (auto const& entry : std::filesystem::directory_iterator(src / "ass")) {
+		if (entry.path().extension() == ".h") headers.insert("src/ass/" + entry.path().filename().string());
+	}
+	ASSERT_FALSE(headers.empty());
+	auto const closure = BuildSrcLocalIncludeClosure(ProjectRoot(), headers);
+	EXPECT_FALSE(closure.contains(src / "ass_override.h"));
+	auto const video = BuildSrcLocalIncludeClosure(ProjectRoot(), {"src/async_video_provider.cpp"});
+	EXPECT_FALSE(video.contains(src / "ass" / "workspace.h"));
+}
+
+TEST(host_boundary_policy, ass_readers_do_not_own_edit_policy_or_candidates) {
+	auto const root = ProjectRoot();
+	std::set<std::string> const readers{
+		"src/ass/semantics.cpp", "src/ass/workspace.cpp", "src/ass/binder.cpp",
+		"src/ass/syntax_tree.cpp", "src/ass/command_scan.cpp", "src/ass/tag_definition.cpp",
+		"src/ass/font_geometry.cpp", "src/ass/geometry_source.cpp"};
+	auto const closure = BuildSrcLocalIncludeClosure(root, readers);
+	ASSERT_GE(closure.size(), readers.size());
+	for (auto const *header : {"rewrite_policy.h", "structured_edit.h", "document_edit.h", "output_optimization.h", "output_export.h"}) {
+		EXPECT_FALSE(closure.contains(root / "src" / "ass" / header)) << header;
+	}
+	for (auto const *name : {"semantics.h", "semantics.cpp", "workspace.h", "workspace.cpp"}) {
+		auto const path = root / "src" / "ass" / name;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		for (auto const *symbol : {"StaticCapability(", "CheckTargets(", "PositionPreview", "PreservesFontReferences(", "TargetFailure"}) {
+			auto const hits = FindLiteralHits(path, symbol);
+			EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+		}
+	}
+}
+TEST(host_boundary_policy, ass_output_and_document_edits_are_independent) {
+	auto const root = ProjectRoot();
+	auto const output = BuildSrcLocalIncludeClosure(root, {"src/ass/output_optimization.cpp", "src/ass/output_export.cpp"});
+	auto const edits = BuildSrcLocalIncludeClosure(root, {"src/ass/structured_edit.cpp", "src/ass/document_edit.cpp"});
+	auto const policy = BuildSrcLocalIncludeClosure(root, {"src/ass/rewrite_policy.cpp"});
+	auto const ass = root / "src" / "ass";
+	ASSERT_TRUE(policy.contains(ass / "rewrite_policy.h"));
+	for (auto const *header : {"structured_edit.h", "document_edit.h", "output_optimization.h", "output_export.h"})
+		EXPECT_FALSE(policy.contains(ass / header)) << header;
+	ASSERT_TRUE(output.contains(ass / "output_export.h"));
+	ASSERT_TRUE(output.contains(ass / "output_optimization.h"));
+	ASSERT_TRUE(edits.contains(ass / "document_edit.h"));
+	ASSERT_TRUE(edits.contains(ass / "structured_edit.h"));
+	for (auto const *header : {"structured_edit.h", "document_edit.h"})
+		EXPECT_FALSE(output.contains(ass / header)) << header;
+	for (auto const *header : {"output_optimization.h", "output_export.h"})
+		EXPECT_FALSE(edits.contains(ass / header)) << header;
+}
+
+TEST(host_boundary_policy, ass_measurement_reads_targets_without_edit_transactions) {
+	auto const root = ProjectRoot();
+	auto const closure = BuildSrcLocalIncludeClosure(root, {"src/visual_tool_measure.cpp"});
+	auto const ass = root / "src" / "ass";
+	ASSERT_TRUE(closure.contains(ass / "workspace.h"));
+	for (auto const *header : {"document_edit.h", "structured_edit.h", "rewrite_policy.h", "output_export.h", "output_optimization.h"}) {
+		EXPECT_FALSE(closure.contains(ass / header)) << header;
+	}
+}
+
+TEST(host_boundary_policy, font_consumers_share_transform_traversal) {
+	auto const src = ProjectRoot() / "src";
+	for (auto const *file : {"font_file_lister.cpp", "font_variant_audit.cpp", "font_name_normalization.cpp", "ass_font_state.cpp"}) {
+		for (auto const *literal : {"Get<AssDialogueBlockOverride", "VariableDataType::BLOCK", "TransformContainsFontTag("}) {
+			auto const hits = FindLiteralHits(src / file, literal);
+			EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+		}
+	}
+}
+
+TEST(host_boundary_policy, linked_geometry_consumes_source_facts_and_evaluated_font_direction) {
+	auto const src = ProjectRoot() / "src";
+	for (auto const *dependency : {"visual_geometry_link.h", "visual_ass_edit.h", "subtitle_provider.h"}) {
+		auto const hits = FindLiteralHitsRecursive(src / "ass", dependency);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+	auto const path = src / "visual_geometry_link.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	for (auto const *literal : {R"("fn")", R"("@")", "FontFamilyArgument(", "ScanRawTags(", "RecognizeEditorPrefix(", "ParseTags("}) {
+		auto const hits = FindLiteralHits(path, literal);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+}
+
+TEST(host_boundary_policy, geometry_reads_borrow_source_blocks_without_mutable_dialogue_parsing) {
+	for (auto const *file : {"perspective_ass_state.cpp", "perspective_ass_bounds.cpp", "visual_ass_edit.cpp", "visual_tool_shear_policy.cpp", "motion_track/apply_plan.cpp"}) {
+		auto const path = ProjectRoot() / "src" / file;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		for (auto const *literal : {".ParseTags(", "->ParseTags("}) {
+			auto const hits = FindLiteralHits(path, literal);
+			EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+		}
+	}
+}
+
+TEST(host_boundary_policy, transform_argument_roles_are_shared_by_readers_and_editor) {
+	auto const src = ProjectRoot() / "src";
+	for (auto const *name : {"ass/tag_definition.cpp", "ass/binder.cpp", "ass/semantics.cpp", "motion_track/apply_plan.cpp"}) {
+		auto const path = src / name;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		EXPECT_FALSE(FindLiteralHits(path, "TransformArguments").empty()) << name;
+	}
+}
+
+TEST(host_boundary_policy, perspective_and_geometry_share_target_reset_names) {
+	auto const src = ProjectRoot() / "src";
+	for (auto const *name : {"perspective_ass_state.cpp", "ass/geometry_source.cpp", "ass/font_geometry.cpp"}) {
+		auto const path = src / name;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		EXPECT_FALSE(FindLiteralHits(path, "ReadResetName(").empty()) << name;
+	}
+}
+
+TEST(host_boundary_policy, perspective_consumes_shared_font_requests) {
+	auto const path = ProjectRoot() / "src" / "perspective_ass_state.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	for (auto const *literal : {"NormalizeVsfilterAss", "ResolveFontFamily(", "RelativeFontSize(", "FontNumberArgument("}) {
+		auto const hits = FindLiteralHits(path, literal);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+}
+
+TEST(host_boundary_policy, perspective_uses_channels_for_sampling_and_rewrite) {
+	auto const path = ProjectRoot() / "src" / "perspective_ass_state.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	for (auto const *literal : {R"(== "\\fr")", R"(== "\\fscx")", R"(== "\\xbord")", R"(== "\\yshad")"}) {
+		auto const hits = FindLiteralHits(path, literal);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+}
+
+TEST(host_boundary_policy, geometry_transformers_consume_attachment_facts) {
+	auto const path = ProjectRoot() / "src" / "motion_track" / "geometry_tags.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	for (auto const *literal : {"ScanRawTags(", "SplitLibassArgs(", "ParseVectorClipScale(", "NextBraceBlock("}) {
+		auto const hits = FindLiteralHits(path, literal);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+}
+
+TEST(host_boundary_policy, shear_admission_consumes_geometry_facts) {
+	auto const path = ProjectRoot() / "src" / "visual_tool_shear_policy.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	for (auto const *literal : {"ScanRawTags(", "ArgToDouble(", R"("fax")", R"("fay")"}) {
+		auto const hits = FindLiteralHits(path, literal);
+		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	}
+}
+
 TEST(host_boundary_policy, presentation_contract_sources_stay_gui_framework_neutral) {
 	auto const root = ProjectRoot();
 	auto const presentation_root = root / "src" / "presentation";
@@ -1394,6 +1552,7 @@ TEST(host_boundary_policy, aegisub_core_sources_keep_host_coupled_clusters_out) 
 		"src/subtitle_format_txt.cpp",
 		"src/subtitle_overlay_blend.cpp",
 		"src/subtitles_provider.cpp",
+		"src/subtitles_provider_input.cpp",
 		"src/subtitles_provider_libass.cpp",
 		"src/libass_runtime.cpp",
 		"src/secondary_subtitle_decoder.cpp",
@@ -1662,6 +1821,7 @@ TEST(host_boundary_policy, concrete_subtitle_provider_cluster_is_core_owned_and_
 	std::vector<std::filesystem::path> const expected_provider_paths = {
 		root / "src" / "include" / "aegisub" / "subtitles_provider.h",
 		root / "src" / "subtitles_provider.cpp",
+		root / "src" / "subtitles_provider_input.cpp",
 		root / "src" / "subtitles_provider_libass.cpp",
 		root / "src" / "libass_runtime.h",
 		root / "src" / "libass_runtime.cpp",
@@ -1675,6 +1835,7 @@ TEST(host_boundary_policy, concrete_subtitle_provider_cluster_is_core_owned_and_
 
 	for (auto const& source : {
 		"src/subtitles_provider.cpp",
+		"src/subtitles_provider_input.cpp",
 		"src/subtitles_provider_libass.cpp",
 		"src/libass_runtime.cpp",
 		"src/secondary_subtitle_decoder.cpp",
@@ -1853,6 +2014,7 @@ TEST(host_boundary_policy, resolution_resampler_is_core_owned_and_uses_translati
 	EXPECT_TRUE(FindLiteralHits(resampler_cpp, "#include <wx/intl.h>").empty());
 	EXPECT_FALSE(FindLiteralHits(resampler_cpp, "#include \"translation_service.h\"").empty());
 
+	EXPECT_FALSE(FindLiteralHits(resampler_cpp, "IsNonnegativeMetric(").empty());
 	auto hits = FindWxMarkers(resampler_cpp);
 	EXPECT_TRUE(hits.empty()) << JoinLines(hits);
 }

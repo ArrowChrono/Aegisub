@@ -5477,7 +5477,7 @@ msgstr ""
 
 #: ../src/dialog_log.cpp:459
 msgid "Warning"
-msgstr ""
+msgstr "警告"
 
 #: ../src/dialog_log.cpp:460
 msgid "Assert"
@@ -6047,7 +6047,7 @@ msgstr "替換全部(&A)"
 
 #: ../src/dialog_search_results.cpp:225
 msgid "Line number"
-msgstr ""
+msgstr "行號"
 
 #: ../src/dialog_search_results.cpp:227 ../src/grid_column.cpp:194
 msgid "Start"
@@ -8621,7 +8621,7 @@ msgstr "編輯方塊"
 
 #: ../src/preferences.cpp:803
 msgid "Use styled edit box"
-msgstr ""
+msgstr "使用帶樣式的編輯方塊"
 
 #: ../src/preferences.cpp:804
 msgid "Enable call tips"
@@ -11384,3 +11384,901 @@ msgstr "自動更新："
 
 #~ msgid "Avisynth memory limit"
 #~ msgstr "Avisynth 記憶體限額"
+
+msgid "\nThe effect is only partially known."
+msgstr "\n僅能確定部分影響。"
+
+msgid " (sample only)"
+msgstr " （僅限取樣時刻）"
+
+msgid " (unresolved)"
+msgstr " （無法確定）"
+
+#, c-format
+msgid "\nEffective anchor (%.12g, %.12g) from [%zu, %zu)"
+msgstr "\n生效錨點 (%.12g, %.12g)，來自 [%zu, %zu)"
+
+msgid "\nNo reliable anchor."
+msgstr "\n無法確定錨點。"
+
+#, c-format
+msgid "\nKeep outside (%.12g, %.12g, %.12g, %.12g)"
+msgstr "\n保留矩形外部 (%.12g, %.12g, %.12g, %.12g)"
+
+#, c-format
+msgid "\nKeep inside (%.12g, %.12g, %.12g, %.12g)"
+msgstr "\n保留矩形內部 (%.12g, %.12g, %.12g, %.12g)"
+
+#, c-format
+msgid "%zu changed pixels"
+msgstr "%zu 個像素發生變化"
+
+msgid "Model only. No matching frame sampled."
+msgstr "僅顯示模型。尚未取得相符影格的樣本。"
+
+msgid "The source or frame changed. Open a new preview."
+msgstr "來源或畫面已變更，請重新開啟預覽。"
+
+msgid "The two sampled frames have identical BGR pixels."
+msgstr "兩張取樣圖的 BGR 像素完全相同。"
+
+msgid "The sampled pixels differ despite an unchanged model anchor."
+msgstr "模型錨點未變，但取樣圖的像素有差異。"
+
+#, c-format
+msgid "Independent libass sample at %d ms. Original  %s"
+msgstr "libass 在 %d 毫秒獨立取樣。原稿  %s"
+
+msgid "Candidate"
+msgstr "候選"
+
+msgid "Sampling the paused frame..."
+msgstr "正在取樣暫停的影格…"
+
+msgid "No isolated sample is available for this frame or renderer."
+msgstr "此影格或算繪器不支援獨立取樣。"
+
+msgid "Sample paused frame"
+msgstr "取樣暫停的影格"
+
+msgid "Jump to event start"
+msgstr "跳至事件起點"
+
+#, c-format
+msgid "Style %s   Event [%d, %d) ms   Output [%d, %d) ms"
+msgstr "樣式 %s   事件 [%d, %d) 毫秒   輸出 [%d, %d) 毫秒"
+
+msgid "\nUncommitted buffer. Source model only."
+msgstr "\n緩衝區有尚未提交的變更，僅顯示原始碼模型。"
+
+msgid "\nNo verified presentation. Showing static sources only."
+msgstr "\n無法核實目前畫面，僅顯示靜態來源。"
+
+msgid "\nThe presented frame is outside this event."
+msgstr "\n目前畫面不在此事件時段內。"
+
+#, c-format
+msgid "\nFrame %d at %d ms. Cross = original, circle = candidate."
+msgstr "\n第 %d 影格，%d 毫秒。十字為原稿，圓圈為候選。"
+
+msgid "\nSelect an analysis target for geometry."
+msgstr "\n請選擇分析目標以檢視幾何資訊。"
+
+msgid "keep outside"
+msgstr "保留外部"
+
+msgid "keep inside"
+msgstr "保留內部"
+
+#, c-format
+msgid "Near anchor (%.2f px)"
+msgstr "錨點附近（%.2f 像素）"
+
+#, c-format
+msgid "Clip edge (%.2f px), %s"
+msgstr "裁剪邊緣（%.2f 像素），%s"
+
+msgid "Clip allows point"
+msgstr "此點在裁剪保留區"
+
+msgid "Point clipped out"
+msgstr "此點已裁掉"
+
+msgid "All channels transparent"
+msgstr "所有通道均透明"
+
+msgid "Vector clip unresolved"
+msgstr "無法確定向量裁剪"
+
+msgid "Geometry unresolved"
+msgstr "無法確定幾何資訊"
+
+msgid "Scrolling effect"
+msgstr "捲動特效"
+
+msgid "Time only"
+msgstr "僅時段相符"
+
+msgid "Target"
+msgstr "目標"
+
+msgid "Evidence"
+msgstr "依據"
+
+msgid "The source or frame changed. Select a point again."
+msgstr "來源或畫面已變更，請重新選點。"
+
+msgid "Select an analysis target for geometry."
+msgstr "請選擇分析目標以檢視幾何資訊。"
+
+msgid "No verified video frame is available."
+msgstr "沒有可核實的影片影格。"
+
+msgid "Click in the video. Escape or right-click cancels."
+msgstr "請在影片中按一下。按 Esc 或滑鼠右鍵取消。"
+
+msgid "The video is busy. Finish the current interaction first."
+msgstr "影片忙碌中，請先結束目前操作。"
+
+msgid "Enter a point in the visible video area."
+msgstr "請輸入影片可見區域內的座標。"
+
+#, c-format
+msgid "Frame %d at %d ms   (%.12g, %.12g)   %zu candidates   %s"
+msgstr "第 %d 影格，%d 毫秒   (%.12g, %.12g)   %zu 個候選   %s"
+
+msgid "Scan complete"
+msgstr "掃描完成"
+
+msgid "Finish editing the active line before jumping."
+msgstr "跳轉前請先完成目前行的編輯。"
+
+msgid "Find subtitle sources"
+msgstr "尋找字幕來源"
+
+msgid "Pick in video"
+msgstr "在影片中選點"
+
+msgid "Script X"
+msgstr "腳本 X"
+
+msgid "Script Y"
+msgstr "腳本 Y"
+
+msgid "Go to source"
+msgstr "前往來源"
+
+msgid "Pick in video or enter script coordinates."
+msgstr "請在影片中選點或輸入腳本座標。"
+
+msgid "Timing and geometry cannot confirm glyph coverage or rule out occlusion."
+msgstr "時段和幾何資訊無法確認字形是否覆蓋此點，也無法排除遮擋。"
+
+msgid "View in video"
+msgstr "在影片中檢視"
+
+msgid "Quick fix..."
+msgstr "快速修復…"
+
+msgid "View in video..."
+msgstr "在影片中檢視…"
+
+msgid "Find subtitle sources..."
+msgstr "尋找字幕來源…"
+
+msgid "The source changed. Refreshing problems..."
+msgstr "來源已變更，正在重新整理問題…"
+
+msgid "Use Go to problem first, then review the active line."
+msgstr "請先「前往問題」，再檢查目前行。"
+
+msgid "The selected subtitles changed. Open a new preview."
+msgstr "所選字幕已變更，請重新開啟預覽。"
+
+msgid "Select libass, VSFilter or both without other targets."
+msgstr "請只選 libass、VSFilter 或同時選取兩者。"
+
+msgid "A complete style and a known alignment are required."
+msgstr "需要完整的樣式和已知的對齊方式。"
+
+msgid "The event must have positive duration."
+msgstr "事件時長必須大於零。"
+
+msgid "The Effect field must be empty."
+msgstr "特效欄位必須為空白。"
+
+msgid "Both positions need two complete decimal coordinates."
+msgstr "兩處定位都需要兩個完整的十進位座標。"
+
+msgid "Only two static positions and single-digit alignments are supported."
+msgstr "僅支援兩個靜態定位及個位數的對齊標籤。"
+
+msgid "Check the override syntax and other diagnostics first."
+msgstr "請先檢查覆寫標籤語法及其他診斷。"
+
+msgid "The effective position could not be determined."
+msgstr "無法確定生效的定位。"
+
+msgid "The candidate failed the whole-line position check."
+msgstr "候選未通過整行定位檢查。"
+
+msgid "Quick fix unavailable"
+msgstr "無法快速修復"
+
+msgid "Only a second static position has a quick fix."
+msgstr "只有第二個靜態定位可快速修復。"
+
+msgid "Select just the active dialogue line first."
+msgstr "請先單獨選取目前對話行。"
+
+msgid "Place the caret inside the second position or select that whole command."
+msgstr "請將游標放在第二個定位內，或完整選取這條命令。"
+
+msgid "Finish editing and composition in a writable dialogue line first."
+msgstr "請先在可寫入的對話行中完成編輯和輸入法組字。"
+
+msgid "Select at least one analysis target."
+msgstr "請至少選擇一個分析目標。"
+
+msgid "Remove ignored position and keep current anchor"
+msgstr "刪除被忽略的定位並保留目前錨點"
+
+msgid "Use the second position for the whole line"
+msgstr "整行採用第二個定位"
+
+msgid "Review whole-line position"
+msgstr "預覽整行定位"
+
+#, c-format
+msgid "Whole-line position for %s. Anchor changes from %s to %s. Alignment is preserved. A frame sample only describes its renderer and time."
+msgstr "%s 的整行定位。錨點從 %s 改為 %s，對齊方式不變。取樣結果僅適用於所示的算繪器和時刻。"
+
+#, c-format
+msgid "\nOriginal  %s\nCandidate  %s\nUTF-8 [%zu, %zu)   Related [%zu, %zu)"
+msgstr "\n原稿  %s\n候選  %s\nUTF-8 [%zu, %zu)   關聯來源 [%zu, %zu)"
+
+#, c-format
+msgid "\n%s   (%.12g, %.12g) to (%.12g, %.12g)   alignment %.0f\n%s   [%d, %d) ms"
+msgstr "\n%s   (%.12g, %.12g) 到 (%.12g, %.12g)   對齊 %.0f\n%s   [%d, %d) 毫秒"
+
+msgid "List possible subtitle sources at a point in the presented frame"
+msgstr "列出目前畫面中所選點可能的字幕來源"
+
+msgid "Click a video point to find subtitle sources. Escape or right-click cancels."
+msgstr "按一下影片中的點以尋找字幕來源。按 Esc 或滑鼠右鍵取消。"
+
+msgid "Return to original position"
+msgstr "返回原位置"
+
+#, c-format
+msgid "%s may interpret markup or escaped braces differently. This operation requires plain text."
+msgstr "%s 對標記或跳脫大括號的解釋可能不同。此操作需要純文字。"
+
+#, c-format
+msgid "%s could not verify %s. Original %s, candidate %s. Check the style, duration and effect."
+msgstr "%s 無法核實%s。原稿 %s，候選 %s。請檢查樣式、時長和特效。"
+
+msgid "Incomplete"
+msgstr "未完成"
+
+msgid "Information"
+msgstr "資訊"
+
+msgid "Missing tag name"
+msgstr "缺少標籤名稱"
+
+msgid "Invalid alignment value"
+msgstr "對齊值無效"
+
+msgid "An earlier tag already sets this line property."
+msgstr "先前的標籤已設定此行屬性。"
+
+msgid "Incomplete or damaged text limits evaluation."
+msgstr "文字不完整或已損毀，無法完整求值。"
+
+msgid "The drawing mode cannot be determined."
+msgstr "無法判斷繪圖模式。"
+
+msgid "Players may interpret this drawing mode differently."
+msgstr "各播放器對繪圖模式的解讀可能不同。"
+
+msgid "Players may handle whitespace before a tag differently."
+msgstr "各播放器處理標籤前空白的方式可能不同。"
+
+msgid "Tag nesting exceeds the analysis limit."
+msgstr "標籤巢狀層數超過分析上限。"
+
+msgid "Unexpected closing parenthesis"
+msgstr "多餘的右括號"
+
+msgid "Unexpected opening brace inside a block"
+msgstr "區塊內出現多餘的左大括號"
+
+msgid "Embedded null character"
+msgstr "文字中含有空字元"
+
+msgid "Invalid UTF-8 sequence"
+msgstr "UTF-8 序列無效"
+
+msgid "The reset style is ambiguous."
+msgstr "重設標籤參照的樣式不明確。"
+
+msgid "The style table is incomplete."
+msgstr "樣式表不完整。"
+
+msgid "Evaluation needs timing information."
+msgstr "求值需要時間資訊。"
+
+msgid "This value is unsupported."
+msgstr "不支援此值。"
+
+msgid "A renderer script may change this result."
+msgstr "渲染器的指令碼可能改變此結果。"
+
+msgid "This transform cannot be evaluated for this target."
+msgstr "無法為此目標求出變換結果。"
+
+msgid "This tag cannot be evaluated for this target."
+msgstr "無法為此目標求出標籤值。"
+
+msgid "Invalid timing parameters"
+msgstr "時間參數無效"
+
+msgid "The position cannot be determined."
+msgstr "無法判斷位置。"
+
+msgid "Evaluation needs the script resolution."
+msgstr "求值需要腳本解析度。"
+
+#, c-format
+msgid "ASS %s (%s)"
+msgstr "ASS %s（%s）"
+
+msgid "Cannot return because the source changed"
+msgstr "原始內容已變更，無法返回"
+
+msgid "Next style reference"
+msgstr "下一處樣式參照"
+
+msgid "\nPlacement rules change for the entire line. Check positioning in the black bars."
+msgstr "\n整行的定位規則將變更。請檢查黑邊區域內的字幕位置。"
+
+msgid "Invalid subtitle sample image."
+msgstr "字幕取樣圖無效。"
+
+msgid "Enable the styled edit box and ASS language hints in Preferences > Interface > Edit Box."
+msgstr "請在「偏好 → 介面 → 編輯方塊」中啟用「使用帶樣式的編輯方塊」和「顯示 ASS 語言提示和診斷」。"
+
+msgid "ASS Problems"
+msgstr "ASS 問題"
+
+msgid "ASS Problems..."
+msgstr "ASS 問題…"
+
+msgid "Show ASS diagnostics for the document or current line"
+msgstr "顯示整份文件或目前行的 ASS 診斷"
+
+msgid "Next ASS Problem"
+msgstr "下一個 ASS 問題"
+
+msgid "Go to the next matching ASS problem"
+msgstr "前往下一個符合篩選條件的 ASS 問題"
+
+msgid "Previous ASS Problem"
+msgstr "上一個 ASS 問題"
+
+msgid "Go to the previous matching ASS problem"
+msgstr "前往上一個符合篩選條件的 ASS 問題"
+
+msgid "Severity"
+msgstr "嚴重程度"
+
+msgid "Problem"
+msgstr "問題"
+
+msgid "Whole document"
+msgstr "整份文件"
+
+msgid "All severities"
+msgstr "所有嚴重程度"
+
+msgid "All targets"
+msgstr "所有目標"
+
+msgid "Refresh"
+msgstr "重新整理"
+
+msgid "Cancel scan"
+msgstr "取消掃描"
+
+msgid "Previous problem"
+msgstr "上一項"
+
+msgid "Next problem"
+msgstr "下一項"
+
+msgid "Go to problem"
+msgstr "前往問題"
+
+msgid "Related source"
+msgstr "相關來源"
+
+#, c-format
+msgid "Scanning... %zu lines checked"
+msgstr "正在掃描，已檢查 %zu 行"
+
+msgid "Scan cancelled"
+msgstr "已取消掃描"
+
+msgid "Scan failed. See the log for details."
+msgstr "掃描失敗。請查看記錄檔以取得詳細資訊。"
+
+msgid "No matching problems"
+msgstr "沒有符合篩選條件的問題"
+
+msgid "No problems found"
+msgstr "未發現問題"
+
+#, c-format
+msgid "%ld matches   %s"
+msgstr "符合 %ld 項   %s"
+
+#, c-format
+msgid "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
+msgstr "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
+
+#, c-format
+msgid "   Related [%zu, %zu)"
+msgstr "   相關位置 [%zu, %zu)"
+
+#, c-format
+msgid "   Consumed [%zu, %zu)"
+msgstr "   讀取範圍 [%zu, %zu)"
+
+#, c-format
+msgid "Horizontal scale cannot be edited here. Check the animation on %d selected line(s)."
+msgstr "無法在此編輯水平縮放。請檢查所選字幕中 %d 行的動畫。"
+
+#, c-format
+msgid "Vertical scale cannot be edited here. Check the animation on %d selected line(s)."
+msgstr "無法在此編輯垂直縮放。請檢查所選字幕中 %d 行的動畫。"
+
+#, c-format
+msgid "Character spacing cannot be edited here. Check the animation on %d selected line(s)."
+msgstr "無法在此編輯字距。請檢查所選字幕中 %d 行的動畫。"
+
+msgid "Tag"
+msgstr "標籤"
+
+msgid "Snippet"
+msgstr "片段"
+
+msgid "Parameter"
+msgstr "參數"
+
+msgid "\nStyle not found. Using the event style."
+msgstr "\n找不到樣式，使用本行樣式。"
+
+msgid "\nThe style list is incomplete. The reset cannot be resolved."
+msgstr "\n樣式清單不完整，無法解析重設標籤。"
+
+msgid "\nThe style name is ambiguous. The reset cannot be resolved."
+msgstr "\n樣式名稱有歧義，無法解析重設標籤。"
+
+msgid "Fade-in duration (ms)"
+msgstr "淡入持續時間（毫秒）"
+
+msgid "Fade-out duration (ms)"
+msgstr "淡出持續時間（毫秒）"
+
+msgid "Start Alpha"
+msgstr "起始透明度"
+
+msgid "Middle Alpha"
+msgstr "中間透明度"
+
+msgid "End Alpha"
+msgstr "結束透明度"
+
+msgid "Start In"
+msgstr "淡入開始時間"
+
+msgid "End In"
+msgstr "淡入結束時間"
+
+msgid "Start Out"
+msgstr "淡出開始時間"
+
+msgid "End Out"
+msgstr "淡出結束時間"
+
+msgid "Acceleration"
+msgstr "加速度"
+
+#, c-format
+msgid "  Consumed bytes [%zu, %zu)"
+msgstr "  實際讀取位元組 [%zu, %zu)"
+
+#, c-format
+msgid "  Event time %d ms"
+msgstr "  行內時間 %d 毫秒"
+
+msgid "  Static"
+msgstr "  靜態"
+
+msgid "Complete ASS tag or parameter (Ctrl+Space)"
+msgstr "補全 ASS 標籤或參數（Ctrl+Space）"
+
+msgid "The text orientation could not be determined for the linked clip."
+msgstr "無法判斷關聯裁剪區域的文字方向。"
+
+msgid "Normalize noncanonical geometry parameters before applying Perspective."
+msgstr "請先將幾何參數正規化，再套用透視。"
+
+msgid "Show ASS language hints and diagnostics"
+msgstr "顯示 ASS 語言提示和診斷"
+
+msgid "Check ASS for libass"
+msgstr "依 libass 檢查 ASS"
+
+msgid "Check ASS for VSFilter"
+msgstr "依 VSFilter 檢查 ASS"
+
+msgid "Check ASS for VSFilterMod"
+msgstr "依 VSFilterMod 檢查 ASS"
+
+msgid "Unexpected characters after the number. Use a number without a unit, for example 8 instead of 8px."
+msgstr "數字後有多餘的字元。請勿加上單位，例如使用 8 而非 8px。"
+
+msgid "Check the coordinates or vector clip scale."
+msgstr "請檢查座標或向量裁剪的縮放比例。"
+
+msgid "The value does not match the parameter format for this tag."
+msgstr "此值不符合標籤的參數格式。"
+
+msgid "Use two hexadecimal digits, for example &H80&."
+msgstr "請使用兩位十六進位數字，例如 &H80&。"
+
+msgid "Expected a finite non-negative decimal number."
+msgstr "請輸入有限的非負十進位數。"
+
+msgid "Missing closing brace"
+msgstr "缺少右大括號"
+
+msgid "Missing closing parenthesis"
+msgstr "缺少右括號"
+
+msgid "Players disagree on where this transform ends."
+msgstr "各播放器對此變換結束位置的判斷不同。"
+
+msgid "This extension can be read as a different tag by another player."
+msgstr "其他播放器可能將此擴充功能解析為不同的標籤。"
+
+msgid "The earlier position applies for the whole line. Editing this position will not move it."
+msgstr "前一個定位已對整行生效。修改此處的定位不會移動字幕。"
+
+msgid "An earlier alignment already applies to the entire line."
+msgstr "前一個對齊方式已對整行生效。"
+
+msgid "Check the number and order of the parameters."
+msgstr "請檢查參數的數量與順序。"
+
+msgid "Check the empty timing parameters in this transform."
+msgstr "請檢查此變換中空白的時間參數。"
+
+msgid "Expected optional timing parameters followed by a list of tags."
+msgstr "請輸入選用的時間參數，後接標籤清單。"
+
+msgid "Value"
+msgstr "值"
+
+msgid "Open referenced style..."
+msgstr "開啟參照的樣式…"
+
+msgid "Select all lines referencing this style"
+msgstr "選取所有參照此樣式的行"
+
+msgid "unavailable"
+msgstr "無法使用"
+
+msgid "the event context"
+msgstr "該行的上下文"
+
+#, c-format
+msgid "Line %d, %s. %s changed. Preview value %s, current value %s. Open a new preview."
+msgstr "第 %d 行，%s。%s 已變更。預覽值為 %s，目前值為 %s。請重新開啟預覽。"
+
+msgid "Style index"
+msgstr "樣式索引"
+
+msgid "Duration"
+msgstr "持續時間"
+
+#, c-format
+msgid "Line %d, %s. The event context changed. Open a new preview."
+msgstr "第 %d 行，%s。該行的上下文已變更，請重新開啟預覽。"
+
+#, c-format
+msgid "%s from %s"
+msgstr "%s 來自 %s"
+
+msgid "Compare optimized output copies"
+msgstr "比較最佳化的輸出副本"
+
+msgid "Cannot verify this line. Use one static leading block with decimal \\bord, \\xbord, \\ybord, \\blur or six-digit \\c and \\1c colors, one text run, a resolved style, positive duration and no effect."
+msgstr "無法驗證此行。請使用單一起始靜態標籤區塊，僅含十進位的 \\bord、\\xbord、\\ybord、\\blur 或六位色碼的 \\c、\\1c。內文須為單一片段，樣式可解析，時長為正且無特效。"
+
+#, c-format
+msgid "Read-only comparison for %s. Static values and text were checked against each original. Pixels and playback cost were not measured. Select text to copy it."
+msgstr "%s 的唯讀比較。已逐項對照原稿檢查靜態值和內文。未測量像素和播放成本。可選取文字複製。"
+
+#, c-format
+msgid "\n\n%s (%zu UTF-8 bytes)\n%s"
+msgstr "\n\n%s（%zu 個 UTF-8 位元組）\n%s"
+
+msgid "Editability first"
+msgstr "優先保留可編輯性"
+
+msgid "Smallest verified copy"
+msgstr "已驗證的最小副本"
+
+msgid "Export optimized ASS copy"
+msgstr "匯出最佳化的 ASS 副本"
+
+msgid "Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)"
+msgstr "每行各段模糊半徑變化絕對值總和的上限（像素，依目標分別計算）"
+
+msgid "Enter a finite non-negative blur budget."
+msgstr "請輸入有限的非負模糊誤差上限。"
+
+#, c-format
+msgid "%s. Export all events to a new file. Only the rows below may change. Static values checked per target, no pixel or speed comparison. Blur budget per line: %g px."
+msgstr "%s。將所有事件匯出至新檔案。只有下列行可能變更。已依目標檢查靜態值，未比較像素或速度。每行模糊誤差上限為 %g 像素。"
+
+msgid "\nAllow repeated static values to be removed and isolated adjacent events to merge. This may reduce the event count."
+msgstr "\n允許移除重複靜態值並合併孤立的相鄰事件。事件數可能減少。"
+
+#, c-format
+msgid "Merged into #%zu"
+msgstr "已合併至第 %zu 項"
+
+msgid "Changed"
+msgstr "已變更"
+
+msgid "Unchanged"
+msgstr "未變更"
+
+msgid "Skipped comment"
+msgstr "已略過註解"
+
+msgid "Skipped effect"
+msgstr "已略過特效"
+
+msgid "Skipped animation"
+msgstr "已略過動畫"
+
+msgid "Skipped karaoke"
+msgstr "已略過卡拉 OK"
+
+msgid "Skipped drawing"
+msgstr "已略過繪圖"
+
+msgid "Cannot verify static values for all targets"
+msgstr "無法驗證所有目標的靜態值"
+
+#, c-format
+msgid " (%d-%d ms -> %d-%d ms)"
+msgstr " （%d–%d 毫秒 → %d–%d 毫秒）"
+
+#, c-format
+msgid "\n\n#%zu %s (%zu candidates, %zu -> %zu bytes, blur error %g px)\n%s"
+msgstr "\n\n#%zu %s（%zu 個候選，%zu → %zu 位元組，模糊誤差 %g 像素）\n%s"
+
+msgid "Choose a new ASS file"
+msgstr "選擇新的 ASS 檔案"
+
+msgid "ASS subtitles (*.ass)|*.ass"
+msgstr "ASS 字幕 (*.ass)|*.ass"
+
+#, c-format
+msgid "Could not export the ASS copy. Choose a new path and check that the script survives saving and reloading.\n%s"
+msgstr "無法匯出 ASS 副本。請選擇新路徑，並檢查腳本儲存後能否正確重新載入。\n%s"
+
+msgid "Keep all tag sources"
+msgstr "保留所有標籤來源"
+
+msgid "Compact with a blur budget"
+msgstr "依模糊誤差上限精簡"
+
+msgid "Reuse static values and merge isolated events"
+msgstr "重用靜態值並合併孤立事件"
+
+msgid "Change shared style font"
+msgstr "變更共用樣式的字型"
+
+msgid "Enter the font family for the active line's shared style. To override only selected lines, use Set final property with \\fn instead."
+msgstr "請輸入目前行共用樣式的字型家族名稱。若只想覆寫所選行，請用「設定最終屬性」指定 \\fn。"
+
+msgid "The style cannot preserve this font name exactly."
+msgstr "樣式無法原樣保留此字型名稱。"
+
+msgid "This font would redirect style references. Use a line override instead."
+msgstr "此字型會改變樣式參照的對象。請改用行內覆寫標籤。"
+
+msgid "Check the font name and style references. All targets must resolve the same style and all resets must be known."
+msgstr "請檢查字型名稱和樣式參照。所有目標必須解析到相同樣式，且所有重設標籤的對象都必須明確。"
+
+#, c-format
+msgid "Style %s, font %s to %s. Dialogue bytes and all other style fields are protected."
+msgstr "樣式 %s，字型從 %s 改為 %s。將保留對白原始位元組和所有其他樣式欄位。"
+
+#, c-format
+msgid "\nLine %d (%s) %s"
+msgstr "\n第 %d 行（%s）%s"
+
+#, c-format
+msgid " (reset at byte %zu)"
+msgstr " （在位元組 %zu 處重設）"
+
+msgid " (outside authorization)"
+msgstr " （超出授權範圍）"
+
+msgid "\n\nSelect every referenced dialogue or use a line override. Comment references prevent shared edits."
+msgstr "\n\n請選取所有參照此樣式的對白行，或使用行內覆寫標籤。註解中的參照會阻止編輯共用樣式。"
+
+msgid "The shared style or its references changed. Open a new preview."
+msgstr "共用樣式或其參照已變更，請重新開啟預覽。"
+
+msgid "Edit blur transform"
+msgstr "編輯模糊變換"
+
+msgid "Enter start ms, end ms, acceleration and final blur, e.g. 200,1000,2,8."
+msgstr "請輸入開始時間（毫秒）、結束時間（毫秒）、加速度和最終模糊值，例如 200,1000,2,8。"
+
+#, c-format
+msgid "%s\n%s\nBlur may vary across the entire event. Only one explicit blur transform with increasing integer times inside the event can be edited. Nested or overlapping transforms require manual review."
+msgstr "%s\n%s\n模糊值可能在整行內變化。只能編輯單一明確指定的模糊變換，起訖時間須為行內遞增的整數。巢狀或重疊的變換需手動檢查。"
+
+#, c-format
+msgid "%s\nOriginal\n%s\nProposed text\n%s\nOnly blur may change, from 0 to %d ms. The endpoint persists after the window. Other properties are protected."
+msgstr "%s\n原文\n%s\n建議內文\n%s\n僅允許在 0 到 %d 毫秒內變更模糊值，之後保持終值。其他屬性不變。"
+
+msgid "Set final property in selection"
+msgstr "設定選取範圍內的最終屬性"
+
+msgid "Set final property on selected lines"
+msgstr "設定所選行的最終屬性"
+
+msgid "Enter one absolute ASS tag, e.g. \\1c&H0000FF&, \\alpha&H80&, \\blur2, \\xbord3, \\fs40 or \\i1."
+msgstr "請輸入一個指定絕對值的 ASS 標籤，例如 \\1c&H0000FF&、\\alpha&H80&、\\blur2、\\xbord3、\\fs40 或 \\i1。"
+
+msgid "Enter a supported absolute property."
+msgstr "請輸入支援的絕對屬性值。"
+
+msgid "Only the requested property changes. Other fields and text outside the range are protected. Layout and glyph shapes may change."
+msgstr "僅變更指定屬性。其他欄位和範圍外的文字受到保護。版面和字形可能改變。"
+
+#, c-format
+msgid "\n\nLine %d\n%s\nProposed text\n%s"
+msgstr "\n\n第 %d 行\n%s\n建議內文\n%s"
+
+#, c-format
+msgid "\n%s (%s = %s from %s)"
+msgstr "\n%s（%s = %s，來自 %s）"
+
+#, c-format
+msgid "Line %d. %s No lines were changed."
+msgstr "第 %d 行。%s 未修改任何行。"
+
+#, c-format
+msgid "Line %d cannot be verified. Check the absolute value, selection boundaries and static tags."
+msgstr "無法驗證第 %d 行。請檢查絕對值、選取範圍邊界和靜態標籤。"
+
+msgid "Border previews in script pixels require ScaledBorderAndShadow=yes. No lines were changed."
+msgstr "以腳本像素預覽外框需要設定 ScaledBorderAndShadow=yes。未修改任何行。"
+
+msgid "Enter a non-negative border width in script pixels for all selected lines."
+msgstr "請為所有選取行輸入非負的外框寬度（腳本像素）。"
+
+#, c-format
+msgid "Whole-line static borders for %s. Values were checked by reparsing for each target. Actual pixels have not been verified for these lines."
+msgstr "%s 的整行靜態外框。已依各目標重新解析並檢查數值。尚未驗證這些行的實際像素。"
+
+#, c-format
+msgid "\n\nLine %d\n%s\n%s\nProposed text\n%s\n%s"
+msgstr "\n\n第 %d 行\n%s\n%s\n建議內文\n%s\n%s"
+
+#, c-format
+msgid "Line %d cannot be verified. Each selected dialogue must have a single static \\bord followed by \\xbord, one text run, a resolved style and no effect. No lines were changed."
+msgstr "無法驗證第 %d 行。每條選取的對白須有一個靜態 \\bord，後接 \\xbord，內文為單一片段，樣式可解析且無特效。未修改任何行。"
+
+msgid "Change only the source \\bord value"
+msgstr "只修改來源標籤 \\bord 的值"
+
+msgid "Set both border axes"
+msgstr "設定水平與垂直外框"
+
+msgid "Set only the horizontal border"
+msgstr "僅設定水平外框"
+
+#, c-format
+msgid "\nPosition (%.12g, %.12g) from %s"
+msgstr "\n位置 (%.12g, %.12g)，來自 %s"
+
+#, c-format
+msgid "\nOrigin (%.12g, %.12g) from %s"
+msgstr "\n原點 (%.12g, %.12g)，來自 %s"
+
+#, c-format
+msgid "\nInverse rectangle (%.12g, %.12g, %.12g, %.12g)"
+msgstr "\n反向矩形裁剪 (%.12g, %.12g, %.12g, %.12g)"
+
+#, c-format
+msgid "\nRectangle (%.12g, %.12g, %.12g, %.12g)"
+msgstr "\n矩形裁剪 (%.12g, %.12g, %.12g, %.12g)"
+
+#, c-format
+msgid "\nInverse vector clip, scale %d"
+msgstr "\n反向向量裁剪，縮放 %d"
+
+#, c-format
+msgid "\nVector clip, scale %d"
+msgstr "\n向量裁剪，縮放 %d"
+
+#, c-format
+msgid "\nReset from %s"
+msgstr "\n重設來源為 %s"
+
+#, c-format
+msgid "Writes %s = %s"
+msgstr "寫入 %s = %s"
+
+msgid "Negative encoding values depend on the VSFilter build."
+msgstr "負編碼值的解讀取決於 VSFilter 版本。"
+
+#, c-format
+msgid "Interpolation for %s is unsupported."
+msgstr "不支援對 %s 進行插值。"
+
+#, c-format
+msgid "%s needs a resolved style."
+msgstr "%s 需要可解析的樣式。"
+
+#, c-format
+msgid "%s needs a video time."
+msgstr "%s 需要視訊時間。"
+
+#, c-format
+msgid "%s could not be evaluated."
+msgstr "無法求出 %s 的值。"
+
+#, c-format
+msgid " from %s"
+msgstr " 來自 %s"
+
+msgid " from the event style"
+msgstr " 來自本行樣式"
+
+#, c-format
+msgid " (previous source %s)"
+msgstr " （先前來源為 %s）"
+
+msgid " (event style)"
+msgstr " （本行樣式）"
+
+#, c-format
+msgid " previous value %s"
+msgstr " 先前的值為 %s"
+
+msgid " (overridden before use)"
+msgstr " （使用前已被覆寫）"
+
+msgid "Some affected values need more context or a video time."
+msgstr "某些受影響的值需要更多上下文或視訊時間。"
+
+msgid "Some affected values could not be evaluated."
+msgstr "部分受影響的值無法求出。"
+
+#, c-format
+msgid "\nAffected bytes [%zu, %zu)"
+msgstr "\n受影響的位元組 [%zu, %zu)"

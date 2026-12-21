@@ -711,6 +711,13 @@ PathData TransformPath(PathData path, Matrix3x2 const& matrix) {
 	return path;
 }
 
+void AppendCoordinate(std::string& output, std::string_view raw, std::string_view number, bool adjacent) {
+	if (!number.starts_with('-') && (adjacent || raw.starts_with('+'))) {
+		output += '+';
+	}
+	output += number;
+}
+
 std::vector<Lexeme> LexDrawing(std::string_view text) {
 	std::vector<Lexeme> lexemes;
 	HighlightState state;

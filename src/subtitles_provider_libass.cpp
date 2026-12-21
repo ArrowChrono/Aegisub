@@ -39,7 +39,6 @@
 #include "ready_flag.h"
 #include "subtitle_overlay_blend.h"
 #include "transient_font_set.h"
-#include "ui_dispatch.h"
 #include "video_frame.h"
 
 #include <libaegisub/background_runner.h>
@@ -54,7 +53,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
+#include <cstdint>
 #include <mutex>
+#include <utility>
 
 namespace {
 std::unique_ptr<agi::dispatch::Queue> cache_queue;
@@ -130,24 +131,18 @@ class LibassSubtitlesProvider final : public SubtitlesProvider {
 
 	void WaitUntilReady() const {
 		if (!shared->ready.IsReady()) {
-			auto wait_for_ready = [&] {
-				if (shared->ready.WaitFor(std::chrono::milliseconds(250)))
-					return;
-
-				if (!br) {
-					shared->ready.Wait();
-					return;
-				}
-
-				br->Run([=](agi::ProgressSink *ps) {
+			// The UI may be synchronously updating timecodes on this video worker.
+			// Font setup runs on its own queue and needs no UI dispatch to finish.
+			if (!br || !agi::dispatch::IsMainThread())
+				shared->ready.Wait();
+			else if (!shared->ready.WaitFor(std::chrono::milliseconds(250))) {
+				br->Run([this](agi::ProgressSink *ps) {
 					ps->SetTitle(_("Updating font index"));
 					ps->SetMessage(_("This may take several minutes"));
 					ps->SetIndeterminate();
 					shared->ready.Wait();
 				});
-			};
-
-			agi::ui::MainInvoke(wait_for_ready);
+			}
 		}
 
 		std::lock_guard<std::mutex> lock(shared->mutex);
@@ -170,10 +165,19 @@ class LibassSubtitlesProvider final : public SubtitlesProvider {
 	}
 
 public:
-	LibassSubtitlesProvider(SubtitleRenderEnvironment const& env);
+	enum class FontSetup : std::uint8_t { Queued, Inline };
+	LibassSubtitlesProvider(SubtitleRenderEnvironment const& env, FontSetup setup = FontSetup::Queued);
 	~LibassSubtitlesProvider();
 
 	std::string GetDebugName() const override { return "libass"; }
+	[[nodiscard]] IsolatedFactory GetIsolatedLibassFactory(std::shared_ptr<const TransientFontSet> const& fonts) const override {
+		if (transient_fonts != fonts) return nullptr;
+		return [](std::shared_ptr<const TransientFontSet> resources) -> std::unique_ptr<SubtitlesProvider> {
+			// The sampling thread can initialize its private renderer directly.
+			return std::make_unique<LibassSubtitlesProvider>(
+				SubtitleRenderEnvironment{.transient_fonts = std::move(resources)}, FontSetup::Inline);
+		};
+	}
 	void LoadSubtitles(const char *data, size_t len) override {
 		auto const& api = libass::runtime::GetApi();
 		auto *ass_library = library();
@@ -209,7 +213,7 @@ public:
 	}
 };
 
-LibassSubtitlesProvider::LibassSubtitlesProvider(SubtitleRenderEnvironment const& env)
+LibassSubtitlesProvider::LibassSubtitlesProvider(SubtitleRenderEnvironment const& env, FontSetup setup)
 : br(env.background_runner)
 , transient_fonts(env.transient_fonts)
 , shared(std::make_shared<cache_thread_shared>())
@@ -220,7 +224,7 @@ LibassSubtitlesProvider::LibassSubtitlesProvider(SubtitleRenderEnvironment const
 
 	auto state = shared;
 	auto fonts = transient_fonts;
-	GetCacheQueue().Async([state, fonts] {
+	auto initialize = [state, fonts] {
 		auto const& api = libass::runtime::GetApi();
 		ASS_Library *library = nullptr;
 		ASS_Renderer *renderer = nullptr;
@@ -268,7 +272,9 @@ LibassSubtitlesProvider::LibassSubtitlesProvider(SubtitleRenderEnvironment const
 			state->error = std::move(error);
 		}
 		state->ready.Signal();
-	});
+	};
+	if (setup == FontSetup::Inline) initialize();
+	else GetCacheQueue().Async(std::move(initialize));
 }
 
 LibassSubtitlesProvider::~LibassSubtitlesProvider() {

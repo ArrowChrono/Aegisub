@@ -31,7 +31,7 @@
 
 #include "async_video_provider_host.h"
 #include "deadline_pacing_policy.h"
-#include "video_render_packet.h"
+#include "video_subtitle_sample_queue.h"
 #include "video_subtitle_update_policy.h"
 
 #include <libaegisub/signal.h>
@@ -39,10 +39,13 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
-#include <string>
 #include <span>
+#include <stop_token>
+#include <string>
 
 #include "ui_dispatch.h"
 
@@ -85,6 +88,10 @@ class VideoController final {
 	/// The video provider owned by the threaded frame source, or nullptr if no
 	/// video is open
 	AsyncVideoProvider *provider = nullptr;
+	VideoSubtitleSampleQueue subtitle_samples;
+	[[nodiscard]] bool CanSampleSubtitles(VideoRenderPacket const& packet) const;
+	void StartSubtitleSample(std::function<VideoSubtitleSample()> work);
+
 	// Both attached and detached displays negotiate with this same provider.
 	bool use_fallback_renderer = false;
 	bool device_rebuild_attempted = false;
@@ -231,6 +238,16 @@ public:
 	int GetFrameN() const { return frame_n; }
 	/// Get the last presented frame number, or -1 if nothing has been presented yet
 	int GetPresentedFrameN() const { return presented_frame_n; }
+
+	/// The display must capture packet only after a successful swap, and
+	/// recheck its own presentation and viewport before showing the result.
+	[[nodiscard]] bool IsSubtitleFrameCurrent(VideoRenderPacket const& packet) const;
+	/// Explicit paused samples only. Frame numbers start at zero, packet.time
+	/// is EXACT milliseconds. Completion runs on the UI thread. A rejected,
+	/// canceled or superseded request has no callback. Missing sides are null.
+	[[nodiscard]] bool RequestSubtitleSample(VideoRenderPacket const& packet,
+		std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop,
+		std::function<void(VideoSubtitleSample)> complete);
 
 	/// Notify the controller that the display presented a new frame
 	void NotifyFramePresented(int frame_number);

@@ -1,8 +1,31 @@
+#include "../support/ass_language_cases.h"
 #include "options.h"
+#include "ass/workspace.h"
+#include "ass_diagnostics.h"
+#include "dialog_ass_problems.h"
+#include <wx/listctrl.h>
+#include <wx/button.h>
+#include <wx/choice.h>
+#include <deque>
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ass_style.h"
+#include "selection_controller.h"
+#include "subtitle_history.h"
+#include "subtitle_grid_folding.h"
+#include <algorithm>
+#include <wx/menu.h>
+#include <wx/modalhook.h>
+#include <wx/msgdlg.h>
+#include <wx/filedlg.h>
+#include "../../src/ass_io_core.h"
+#include <wx/textctrl.h>
+#include <wx/textdlg.h>
 #include "perf_trace.h"
 #include "subs_edit_ctrl_stc.h"
 #include "text_selection_controller.h"
 #include "command/command.h"
+#include "include/aegisub/context.h"
 
 #include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/dispatch.h>
@@ -19,6 +42,7 @@
 #include <wx/init.h>
 #include <wx/utils.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -41,6 +65,10 @@ wxIMPLEMENT_APP_NO_MAIN(SubsEditSmokeApp);
 
 // Null-context SetTextTo must never invoke application commands. Keep this
 // boundary fail-fast instead of hosting the unrelated application controllers.
+agi::fs::path agi::Context::RequestSaveFile(agi::SaveFileDialogRequest const&) const {
+	throw std::runtime_error("unexpected application save dialog in null-context STC smoke");
+}
+
 namespace cmd {
 void call(std::string const&, agi::Context *) {
 	throw std::runtime_error("unexpected application command in null-context STC smoke");
@@ -352,6 +380,1665 @@ void FirstPaintAfterSplice() {
 	splice(0, control.GetTextLength(), "");
 }
 
+void LanguageWrites() {
+	using namespace aegisub::ass;
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Start = 500;
+	line.End = 2500;
+	line.Text = ass_cases::SplitBorder;
+	auto event = InspectEvent(file, line, ParseDialogueText(line.Text.get()), Target::Libass);
+	auto writes = [](Evaluation const& evaluation, size_t node) {
+		return FormatLanguageWrites(HoverAt(evaluation, evaluation.tree->Tags().at(node).name.start).value());
+	};
+	auto const reset = ParseDialogueText(R"({\rAbsent}A)");
+	Require(writes(InspectEvent(file, line, reset, Target::Libass).At(1000), 0).Contains(wxS("event style")), "missing reset fallback not explained");
+	Require(writes(Evaluate(reset, {.target = Target::Libass}), 0).Contains(wxS("incomplete")), "partial table treated as a missing style");
+	Require(writes(Evaluate(reset, {.target = Target::Libass, .unknown_styles = {"Absent"}}), 0).Contains(wxS("ambiguous")), "ambiguous reset not explained");
+	auto border = writes(event.At(1000), 3);
+	Require(border.Contains(wxS("X = 8")) && border.Contains(wxS("Y = 6")) && border.Contains(wxS("\\xbord6")) && border.Contains(wxS("\\bord2")),
+		"missing separate border writes or sources: " + std::string(border.utf8_str()));
+	Require(writes(event.At({}), 3).Contains(wxS("video time")), "missing animation time not explained");
+	line.Text = R"({\alpha&H80&\1a&H20&\alpha&H40&}A)";
+	auto alpha = InspectEvent(file, line, ParseDialogueText(line.Text.get()), Target::Libass).At(1000);
+	auto tip = writes(alpha, 2);
+	Require(tip.Contains(wxS("1a = 64")) && tip.Contains(wxS("2a = 64")) && tip.Contains(wxS("3a = 64")) && tip.Contains(wxS("4a = 64"))
+		&& tip.Contains(wxS("32")) && tip.Contains(wxS("128")) && tip.Contains(wxS("\\1a&H20&")) && tip.Contains(wxS("\\alpha&H80&")), "alpha sources missing");
+	Require(writes(alpha, 0).Contains(wxS("overridden")), "superseded write presented as final");
+	auto same = Evaluate(ParseDialogueText(R"({\bord2\xbord2\bord4}A)"), {.target = Target::Libass});
+	auto equal = writes(same, 2);
+	Require(equal.Contains(wxS("X = 4")) && equal.Contains(wxS("Y = 4")) && equal.Contains(wxS("\\xbord2"))
+		&& equal.Contains(wxS("\\bord2")), "equal values concealed different sources");
+	auto colors = Evaluate(ParseDialogueText(R"({\1c&HFFFFFF&\1c&HFFFFFE&}A)"), {.target = Target::Libass});
+	auto color = writes(colors, 1);
+	Require(color.Contains(wxS("= &HFFFFFE&")) && color.Contains(wxS("previous value &HFFFFFF&")), "adjacent colors lost precision");
+	auto recovered = Evaluate(ParseDialogueText(R"({\bord(8)}A)"), {.target = Target::Libass});
+	auto axes = writes(recovered, 0);
+	Require(axes.Contains(wxS("X = 8")) && axes.Contains(wxS("Y = 8")), "parenthesized border lost its recovered axes");
+	auto unknown = Evaluate(ParseDialogueText(R"({\bord((8))}A)"), {.target = Target::Libass});
+	Require(writes(unknown, 0).Contains(wxS("could not be evaluated")), "unsupported border presented as known");
+}
+
+void TemplateCallTip() {
+	AssFile file;
+	file.LoadDefault();
+	auto first = &file.Events.front();
+	first->Text = R"({\pos(1,2)})";
+	auto other = new AssDialogue;
+	other->Text = first->Text;
+	other->Comment = true;
+	other->Effect = "template line";
+	file.Events.push_back(*other);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first}, first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	OPT_SET("App/Call Tips")->SetBool(true);
+	wxIdleEvent idle;
+	for (auto line : {first, other, first}) {
+		selection.SetSelectionAndActive({line}, line);
+		control.SetTextTo(line->Text.get(), line->Effect.get());
+		control.GotoPos(6);
+		control.GetEventHandler()->ProcessEvent(idle);
+		Require(control.CallTipActive() == (line == first), line == first ? "legacy tip missing" : "template retained legacy tip");
+	}
+}
+
+void SignatureHints() {
+	using namespace aegisub::ass;
+	Fixture fixture;
+	auto& control = *fixture.control;
+	OPT_SET("App/Call Tips")->SetBool(true);
+	std::string const source = R"({\fade(,1000,0)}A)";
+	control.SetTextTo(source);
+	control.GotoPos(9);
+	auto const edits = fixture.text_modifications;
+	wxIdleEvent idle;
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "legacy fade tip missing");
+	control.CallTipCancel();
+	Require(!control.CallTipActive() && Text(control) == source && !control.CanUndo(), "legacy cancel edited text");
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetReadOnly(true);
+	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
+	hover.SetPosition(9);
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive(), "read-only fade hover missing");
+	wxStyledTextEvent leave(wxEVT_STC_DWELLEND, control.GetId());
+	control.GetEventHandler()->ProcessEvent(leave);
+	Require(!control.CallTipActive() && Text(control) == source && control.GetCurrentPos() == 9
+		&& fixture.text_modifications == edits && !control.CanUndo(), "hover cancel changed the buffer");
+
+	auto check = [](std::string const& text, size_t pos, wxString const& signature) {
+		auto tree = ParseDialogueText(text);
+		for (auto target : LanguageTargets{.mod = true}.Models()) {
+			std::vector<TextSpan> scope;
+			auto result = FormatLanguageHints({Evaluate(tree, {.target = target})}, pos, &scope);
+			Require(result.Contains(signature), "wrong signature at " + std::to_string(pos) + ": " + std::string(result.utf8_str()));
+		}
+	};
+	check(source, 9, wxS("\\fade(Fade-in duration (ms),Fade-out duration (ms)) [Fade-in duration (ms)]"));
+	check(R"({\fad(10,20)})", 9, wxS("\\fad(Fade-in duration (ms),Fade-out duration (ms)) [Fade-out duration (ms)]"));
+	check(R"({\fad(255,0,128,0,100,200,300)})", 10, wxS("\\fad(Start Alpha,Middle Alpha,End Alpha,Start In,End In,Start Out,End Out) [Middle Alpha]"));
+	check(R"({\fade(255,0,128,0,100,200,300)})", 11, wxS("\\fade(Start Alpha,Middle Alpha,End Alpha,Start In,End In,Start Out,End Out) [Middle Alpha]"));
+	check(R"({\t(,2,,\bord3)}A)", 5, wxS("\\t(Acceleration,Tags) [Acceleration]"));
+	std::string const nested = R"({\t(0,1000,\clip(0,0,80,80))}ABC)";
+	for (auto pos : {6, 7, 8, 9, 10})
+		check(nested, pos, wxS("\\t(Start Time,End Time,Tags) [End Time]"));
+	check(nested, 11, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
+	check(nested, 5, wxS("\\t(Start Time,End Time,Tags) [Start Time]"));
+	check(nested, 18, wxS("\\clip(X1,Y1,X2,Y2) [X1]"));
+	check(nested, 19, wxS("\\clip(X1,Y1,X2,Y2) [Y1]"));
+	check(nested, 20, wxS("\\clip(X1,Y1,X2,Y2) [Y1]"));
+	check(nested, 21, wxS("\\clip(X1,Y1,X2,Y2) [X2]"));
+	check(nested, 23, wxS("\\clip(X1,Y1,X2,Y2) [X2]"));
+	check(nested, 24, wxS("\\clip(X1,Y1,X2,Y2) [Y2]"));
+	check(R"({\fad(1,2,3)})", 10, wxS("\\fad(Start Alpha,Middle Alpha,End Alpha,Start In,End In,Start Out,End Out) [End Alpha]"));
+	check(R"({\fade(1,2,3)})", 11, wxS("\\fade(Start Alpha,Middle Alpha,End Alpha,Start In,End In,Start Out,End Out) [End Alpha]"));
+	check(R"({\clip(1,2,3)})", 11, wxS("\\clip(X1,Y1,X2,Y2) [X2]"));
+	check(R"({\fad(1,2,3})", 10, wxS("\\fad(Start Alpha,Middle Alpha,End Alpha,Start In,End In,Start Out,End Out) [End Alpha]"));
+	check(R"({\fade(1)})", 7, wxS("\\fade(Fade-in duration (ms),Fade-out duration (ms)) [Fade-in duration (ms)]"));
+	check(nested, 12, wxS("\\clip(X1,Y1,X2,Y2) [X1]"));
+	check(nested, 26, wxS("[Y2]"));
+	check(R"({\move(1,2,3,4,5,6)})", 17, wxS("[End Time]  ms"));
+	check(R"({\kt20})", 4, wxS("start  cs"));
+	check(nested, 27, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
+	check(R"({\t(0,1000, \clip(0,0,80,80))})", 12, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
+}
+
+void LanguageComparison() {
+	using namespace aegisub::ass;
+	auto compare = [](std::string_view source, std::string_view tag, int time, bool mod = false) {
+		auto tree = ParseDialogueText(std::string(source));
+		std::vector<Evaluation> models;
+		for (auto target : LanguageTargets{.mod = mod}.Models())
+			models.push_back(Evaluate(tree, {.target = target, .event = {.border = 2, .scale_x = 100},
+				.styles = {{"Alt", {.border = 5}}}, .relative_ms = time, .duration_ms = 2000}));
+		std::vector<TextSpan> spans;
+		auto result = FormatLanguageHints(models, source.rfind(tag), &spans);
+		if (source == ass_cases::E14) Require(!spans.empty(), "compatible scale lost its scope");
+		std::ranges::reverse(models);
+		spans.clear();
+		auto reversed = FormatLanguageHints(models, source.rfind(tag), &spans);
+		Require(reversed.Contains(wxS("VSFilter")) && reversed.Contains(wxS("libass")), "reordering lost a target");
+		return result;
+	};
+	auto check = [](wxString const& tip, wxString const& a, wxString const& b) {
+		Require(tip.Contains(a) && tip.Contains(b), "wrong comparison: " + std::string(tip.utf8_str()));
+	};
+	check(compare(R"({\org(-1,2)}A)", "org", 0), wxS("Origin (-1, 2)"), wxS("libass / VSFilter"));
+	check(compare(R"({\iclip(-1,2,30,40)}A)", "iclip", 0), wxS("Inverse rectangle"), wxS("(-1, 2, 30, 40)"));
+	check(compare(R"({\clip(2,m 0 0 l 16 0 16 80 0 80)}A)", "clip", 0), wxS("Vector clip"), wxS("scale 2"));
+	check(compare(R"({\org(1,no)}A)", "org", 0), wxS("coordinates"), wxS("libass / VSFilter"));
+	auto motion = compare(R"({\move(80,80,400,80,999.9,1000.9)}A)", "move", 1000, true);
+	auto origin = compare(ass_cases::R02, "rAlt", 500);
+	auto outer = compare(ass_cases::O12, "t(", 1000, true);
+	auto compatible = compare(ass_cases::E14, "fsc", 500, true);
+	auto zero = compare(R"({\fe-0}A)", "fe", 0);
+	auto bad = compare(R"({\fe-bad}A)", "fe", 0);
+	Require(!zero.Contains(wxS("depend on")) && !bad.Contains(wxS("depend on")), "invalid or zero encoding treated as negative");
+	check(motion, wxS("(400, 80)"), wxS("libass / VSFilter / VSFilterMod"));
+	check(origin, wxS("libass  "), wxS("VSFilter  "));
+	auto split = origin.find(wxS("VSFilter  "));
+	check(origin.substr(0, split), wxS("xbord = 5"), wxS("ybord = 5"));
+	Require(!origin.substr(split).Contains(wxS("xbord")), "VSFilter retained the reset as border source");
+	check(outer, wxS("VSFilterMod  "), wxS("fscx"));
+	Require(!outer.substr(0, outer.find(wxS("VSFilterMod  "))).Contains(wxS("fscx")), "transform crossed the first closing parenthesis");
+	check(compatible, wxS("X = 100"), wxS("X = 150"));
+	check(zero, wxS("libass / VSFilter  "), wxS("fe = 0"));
+	check(bad, wxS("libass / VSFilter  "), wxS("parameter format"));
+	auto reset = compare(ass_cases::ResetBorder, "bord", 500);
+	check(reset, wxS("X = 5"), wxS("X = 2 from the event style"));
+	check(reset, wxS("\\rAlt"), wxS("\\bord9"));
+	auto constant = compare(ass_cases::ConstantRed, "1c", 3, true);
+	check(constant, wxS("= &H0000FE&"), wxS("= &H0000FF&"));
+	Require(constant.Contains(wxS("VSFilter / VSFilterMod")), "equal channel models did not agree");
+	check(compare(ass_cases::ConstantRed, "1c", 3), wxS("= &H0000FE&"), wxS("= &H0000FF&"));
+	check(compare(R"(A{\fad(1000,0)}B)", "fad", 500), wxS("libass  "), wxS("VSFilter  "));
+	auto scope = compare(ass_cases::O12, "fscx", 1000, true);
+	check(scope, wxS("libass / VSFilter  "), wxS("VSFilterMod  "));
+	check(scope, wxS("X = 200"), wxS("X = 150"));
+	check(compare(ass_cases::SplitBorder, "bord", 500), wxS("libass / VSFilter  "), wxS("Y = 6"));
+	check(compare(ass_cases::S03, "pos", 500), wxS("libass / VSFilter  "), wxS("earlier position"));
+	check(compare(R"({\fe-1\bord3}A)", "fe", 0), wxS("VSFilter  "), wxS("depend on the VSFilter build"));
+}
+
+void ReferenceNavigation() {
+	AssFile file;
+	file.LoadDefault();
+	auto style = new AssStyle;
+	style->name = "中文 样式";
+	file.Styles.push_back(*style);
+	auto first = &file.Events.front();
+	first->Text = R"(甲😀{\r中文 样式\bord2}乙{\r中文 样式}丙)";
+	auto second = new AssDialogue;
+	second->Style = style->name;
+	second->Text = first->Text.get().substr(0, 7);
+	file.Events.push_back(*second);
+	auto third = new AssDialogue;
+	third->Text = second->Text;
+	file.Events.push_back(*third);
+	file.Folding().Rebuild(file);
+	Require(file.Folding().Create(file, 0, 2) && file.Folding().SourceToDisplay(1) == -1, "hidden reference setup");
+	uint64_t document = 1;
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first, third}, first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = document, .revision = 1}; });
+	agi::signal::Connection active = selection.AddActiveLineListener([&](AssDialogue *line) {
+		// Exercise both the host Lua lexer and a code row excluded by the ASS analyzer alone.
+		control.SetCodeMode(line->Comment && line->Effect.get() == "code once");
+		control.SetTextTo(line->Text.get(), line->Effect.get());
+	});
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(first->Text.get());
+	control.SetAnchor(23);
+	control.SetCurrentPos(10);
+	Require(control.GetAnchor() == 23 && control.GetCurrentPos() == 10, "reverse selection setup");
+	auto run = [](wxMenu& menu, wxString const& label) {
+		for (auto item : menu.GetMenuItems()) {
+			if (!item->GetItemLabelText().StartsWith(label)) continue;
+			wxCommandEvent event(wxEVT_MENU, item->GetId());
+			menu.ProcessEvent(event);
+			return true;
+		}
+		return false;
+	};
+	auto invoke = [&](wxString const& label) {
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		Require(run(menu, label), "missing navigation action " + std::string(label.utf8_str()));
+	};
+	auto find = wxS("Select all lines referencing");
+	auto next = wxS("Next style reference");
+	auto back = wxS("Return to original position");
+	invoke(find);
+	Require(selection.GetSelectedSet() == Selection{first, second}, "reference group lost event style");
+	invoke(next);
+	Require(control.GetAnchor() == 10 && control.GetCurrentPos() == 23, "first reset range");
+	invoke(next);
+	Require(control.GetAnchor() == static_cast<int>(first->Text.get().rfind(style->name)), "second reset range");
+	invoke(next);
+	Require(selection.GetActiveLine() == second && control.GetAnchor() == control.GetCurrentPos(), "style column acquired text");
+	wxMenu stale;
+	control.Language().AppendLanguageActions(stale);
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(false);
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(true);
+	Require(run(stale, next) && selection.GetActiveLine() == second, "target change revived stale results");
+	invoke(back);
+	Require(selection.GetActiveLine() == first && selection.GetSelectedSet() == Selection{first, third}, "lost original grid selection");
+	Require(control.GetAnchor() == 23 && control.GetCurrentPos() == 10 && !control.CanUndo(), "lost selection direction");
+	auto jump = [&] { control.Language().NavigateVideoSource(second->Id, second->Text.get(), {}, &control); };
+	jump();
+	Require(selection.GetActiveLine() == second && control.GetCurrentPos() == 0, "video row jump did not collapse selection");
+	invoke(find);
+	invoke(next);
+	invoke(back);
+	Require(selection.GetSelectedSet() == Selection{first, third} && control.GetAnchor() == 23 && control.GetCurrentPos() == 10, "style lookup replaced video origin");
+	invoke(find);
+	jump();
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(false);
+	invoke(back);
+	Require(selection.GetSelectedSet() == Selection{first, third} && control.GetAnchor() == 23 && control.GetCurrentPos() == 10, "video lookup replaced style origin");
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(true);
+	for (auto effect : {"template line", "code once", "code line"}) {
+		second->Comment = true;
+		second->Effect = effect;
+		file.Commit("karaoke", AssFile::COMMIT_DIAG_META, -1, second);
+		invoke(find);
+		invoke(next);
+		invoke(next);
+		invoke(next);
+		Require(selection.GetActiveLine() == second, "missed karaoke reference");
+		invoke(next);
+		Require(selection.GetActiveLine() == first && control.GetAnchor() == 10, "could not leave karaoke reference");
+		invoke(next);
+		invoke(next);
+		invoke(back);
+		Require(selection.GetActiveLine() == first && control.GetAnchor() == 23 && control.GetCurrentPos() == 10,
+			"could not return from karaoke reference");
+	}
+	second->Comment = false;
+	second->Effect = "";
+	file.Commit("restore", AssFile::COMMIT_DIAG_META, -1, second);
+	invoke(find);
+	invoke(next);
+	invoke(next);
+	invoke(next);
+	wxMenu expired;
+	control.Language().AppendLanguageActions(expired);
+	file.Commit("metadata", AssFile::COMMIT_DIAG_META, -1, second);
+	Require(run(expired, next) && run(expired, back) && selection.GetActiveLine() == second, "commit revived stale navigation");
+	control.GotoPos(0);
+	invoke(find);
+	wxMenu replaced;
+	control.Language().AppendLanguageActions(replaced);
+	++document;
+	Require(run(replaced, next) && selection.GetActiveLine() == second, "document change reused reference ids");
+
+	// The third row has identical text but must not replace a deleted origin.
+	control.SetTextTo(second->Text.get());
+	control.GotoPos(0);
+	invoke(find);
+	invoke(next);
+	Require(selection.GetActiveLine() == first, "failed to leave the origin before deletion");
+	wxMenu removed;
+	control.Language().AppendLanguageActions(removed);
+	file.Events.erase_and_dispose(file.Events.iterator_to(*second), [](AssDialogue *row) { delete row; });
+	file.Commit("remove origin", AssFile::COMMIT_DIAG_ADDREM);
+	Require(run(removed, back) && run(removed, next) && selection.GetActiveLine() == first,
+		"deleted origin reused a row with identical text");
+
+	wxMenu detached;
+	{
+		Fixture temporary;
+		auto& editor = *temporary.control;
+		editor.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = document, .revision = 2}; });
+		editor.SetTextTo(first->Text.get());
+		editor.GotoPos(10);
+		wxMenu lookup;
+		editor.Language().AppendLanguageActions(lookup);
+		Require(run(lookup, find), "missing lookup for detached control");
+		editor.Language().AppendLanguageActions(detached);
+	}
+	selection.SetSelectionAndActive({third}, third);
+	Require(run(detached, next) && run(detached, back) && selection.GetActiveLine() == third,
+		"navigation outlived its editor");
+}
+
+void LanguageResetAlias() {
+	AssFile file;
+	file.LoadDefault();
+	for (int width : {3, 7}) {
+		auto *style = new AssStyle;
+		style->name = "Foo";
+		style->outline_w = width;
+		style->UpdateData();
+		file.Styles.push_back(*style);
+	}
+	auto *first = &file.Events.front();
+	first->Text = R"({\rFoo2}A{\rFoo2}B)";
+	auto *second = new AssDialogue;
+	second->Style = "Foo2";
+	file.Events.push_back(*second);
+	file.Events.push_back(*new AssDialogue);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first}, first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1, .video_ms = 0}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	OPT_SET("App/ASS Language Targets/libass")->SetBool(true);
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(false);
+	OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(false);
+	control.SetTextTo(first->Text.get());
+	control.GotoPos(3);
+	int opened = -1;
+	control.Language().SetStyleOpener([&](int index) { opened = index; });
+	wxMenu missing;
+	control.Language().AppendLanguageActions(missing);
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(true);
+	wxMenu both;
+	control.Language().AppendLanguageActions(both);
+	Require(both.GetMenuItemCount() == missing.GetMenuItemCount() + 3, "expected only VSFilter to resolve Foo2");
+	for (size_t offset : {2U, 1U}) {
+		auto *item = both.FindItemByPosition(both.GetMenuItemCount() - offset);
+		wxCommandEvent event(wxEVT_MENU, item->GetId());
+		both.ProcessEvent(event);
+	}
+	Require(opened == 1, "Foo2 did not open the displaced Foo definition");
+	Require(selection.GetSelectedSet() == Selection{first, second}, "Foo2 references did not match the target index");
+}
+
+void LanguageCompletion() {
+	AssFile file;
+	file.LoadDefault();
+	auto first = &file.Events.front();
+	auto second = new AssDialogue;
+	file.Events.push_back(*second);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first}, first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	auto key = [&](int code) {
+		wxKeyEvent event(wxEVT_CHAR_HOOK);
+		event.m_keyCode = code;
+		event.SetControlDown(code == WXK_SPACE);
+		control.GetEventHandler()->ProcessEvent(event);
+	};
+	auto request = [&](std::string const& text, int caret) {
+		first->Text = text;
+		control.SetTextTo(text);
+		control.GotoPos(caret);
+		key(WXK_SPACE);
+	};
+	std::string const source = R"(甲😀{\bo\an7}乙)";
+	request(source, 11);
+	Require(control.AutoCompActive(), "no tag candidates at byte 11 of " + source);
+	key(WXK_ESCAPE);
+	Require(!control.AutoCompActive() && Text(control) == source && !fixture.text_modifications, "cancel edited prefix");
+	key(WXK_SPACE);
+	key(WXK_RETURN);
+	Require(Text(control) == R"(甲😀{\bord\an7}乙)" && fixture.text_modifications == 1, "tag completion was not one edit");
+	RequireCaret(control, 13);
+	request(R"(甲😀{\po}乙)", 11);
+	control.AutoCompSelect(wxS("pos()"));
+	key(WXK_NUMPAD_ENTER);
+	Require(Text(control) == R"(甲😀{\pos()}乙)", "snippet duplicated delimiters");
+	RequireCaret(control, 13);
+	request(R"(甲😀{\an}乙)", 11);
+	control.AutoCompSelect(wxS("7"));
+	control.AutoCompComplete();
+	Require(Text(control) == R"(甲😀{\an7}乙)", "list selection did not insert alignment");
+	request(Text(control), 11);
+	Require(!control.AutoCompActive(), "offered a second alignment");
+	auto style = new AssStyle;
+	style->name = "中文 样式";
+	file.Styles.push_back(*style);
+	request(R"(甲😀{\r中\bord2}乙)", 13);
+	Require(control.AutoCompActive(), "Unicode style candidate missing");
+	control.AutoCompComplete();
+	Require(Text(control) == R"(甲😀{\r中文 样式\bord2}乙)", "style split or swallowed following tag");
+	RequireCaret(control, 23);
+	for (Selection const& invalid : {Selection{}, Selection{second}, Selection{first, second}}) {
+		selection.SetSelectedSet(invalid);
+		request(source, 11);
+		Require(!control.AutoCompActive(), "completion ignored grid selection");
+	}
+	selection.SetSelectedSet({first});
+	request(source, 11);
+	selection.SetSelectedSet({second});
+	selection.SetSelectedSet({first});
+	key(WXK_RETURN);
+	Require(!control.AutoCompActive() && Text(control) == source && second->Text.get().empty(), "stale Enter changed rows");
+	auto unchanged = fixture.text_modifications;
+	int list_type = 0;
+	wxString selection_text;
+	// Hold the actual Scintilla notification, then replay it against a newer request.
+	control.Bind(wxEVT_STC_USERLISTSELECTION, [&](wxStyledTextEvent& event) {
+		if (event.GetListCompletionMethod() == wxSTC_AC_COMMAND) {
+			list_type = event.GetListType();
+			selection_text = event.GetText();
+		}
+		else event.Skip();
+	});
+	request(source, 11);
+	control.AutoCompComplete();
+	Require(list_type > 0 && !selection_text.empty() && Text(control) == source, "user list inserted a display string");
+	for (int change = 0; change < 5; ++change) {
+		request(source, 11);
+		Require(control.AutoCompActive(), "completion did not reopen for change " + std::to_string(change));
+		wxStyledTextEvent late(wxEVT_STC_USERLISTSELECTION, control.GetId());
+		late.SetListType(list_type);
+		late.SetText(selection_text);
+		late.SetListCompletionMethod(wxSTC_AC_DOUBLECLICK);
+		control.GetEventHandler()->ProcessEvent(late);
+		Require(control.AutoCompActive() && Text(control) == source, "old double click accepted a new list");
+		if (change == 0) {
+			control.GotoPos(10);
+			wxStyledTextEvent update(wxEVT_STC_UPDATEUI);
+			control.GetEventHandler()->ProcessEvent(update);
+			control.GotoPos(11);
+		}
+		else if (change == 1) {
+			selection.SetSelectionAndActive({second}, second);
+			selection.SetSelectionAndActive({first}, first);
+		}
+		else if (change == 2) {
+			style->name = "Renamed";
+			file.Commit("style", AssFile::COMMIT_STYLES);
+		}
+		else if (change == 3) {
+			first->Effect = "Banner";
+			file.Commit("effect", AssFile::COMMIT_DIAG_META, -1, first);
+			first->Effect = "";
+			file.Commit("restore", AssFile::COMMIT_DIAG_META, -1, first);
+		}
+		else {
+			file.SetScriptInfo("Lua", "unknown.lua");
+			file.Commit("script", AssFile::COMMIT_SCRIPTINFO);
+		}
+		control.GetEventHandler()->ProcessEvent(late);
+		Require(!control.AutoCompActive() && fixture.text_modifications == unchanged && Text(control) == source,
+			"stale list event edited text after change " + std::to_string(change));
+	}
+}
+
+void LanguageActions() {
+	AssFile file;
+	SubtitleHistory history;
+	agi::signal::Connection commits = file.AddUndoManager([&](AssFileCommit commit) { history.Record(file, commit, {}, 10); });
+	file.LoadDefault();
+	auto alt = new AssStyle;
+	alt->name = "Alt";
+	file.Styles.push_back(*alt);
+	auto first = &file.Events.front();
+	first->Text = R"({\rAlt}A)";
+	auto second = new AssDialogue;
+	second->Style = "Alt";
+	file.Events.push_back(*second);
+	file.Events.push_back(*new AssDialogue);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first}, first);
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	int time = 500;
+	control.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = 1, .revision = history.CurrentRevision(), .video_ms = time}; });
+	OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(false);
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	first->Text = R"({\an})";
+	control.SetTextTo(first->Text.get());
+	control.GotoPos(4);
+	wxKeyEvent completion(wxEVT_CHAR_HOOK);
+	completion.m_keyCode = WXK_SPACE;
+	completion.SetControlDown(true);
+	control.GetEventHandler()->ProcessEvent(completion);
+	OPT_SET("App/ASS Language Targets/libass")->SetBool(false);
+	Require(!control.AutoCompActive(), "target change kept pending completion");
+	control.GetEventHandler()->ProcessEvent(completion);
+	Require(control.AutoCompActive(), "syntax-only mode lost parameter completion");
+	OPT_SET("App/ASS Language Targets/libass")->SetBool(true);
+	control.GetEventHandler()->ProcessEvent(completion);
+	Require(control.AutoCompActive(), "completion did not open before selection change");
+	selection.SetSelectedSet({first, second});
+	Require(!control.AutoCompActive(), "selection retained a pending completion");
+	selection.SetSelectedSet({first});
+	first->Text = R"({\rAlt}A)";
+	std::string const overlay = R"({\bord2\t(0,1000,\bord10)}A)";
+	control.SetTextTo(overlay);
+	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
+	hover.SetPosition(3);
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive() && control.IndicatorValueAt(13, overlay.find('A')), "temporary text lost its 500 ms input");
+	time = 1000;
+	control.RefreshLanguageTime();
+	Require(!control.CallTipActive() && !control.IndicatorValueAt(13, overlay.find('A')), "seek retained previous hover");
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive() && !control.IndicatorValueAt(13, overlay.find('A')), "hover reused the previous time");
+	wxMenu pending;
+	control.Language().AppendLanguageActions(pending);
+	Require(!pending.GetMenuItemCount() && first->Text.get() == R"({\rAlt}A)", "buffer overlay granted committed actions");
+	control.SetTextTo(first->Text.get());
+	control.GotoPos(3);
+	int opened = -1;
+	control.Language().SetStyleOpener([&](int index) { opened = index; });
+	auto invoke = [](wxMenu& menu, size_t offset) {
+		auto item = menu.FindItemByPosition(menu.GetMenuItemCount() - offset);
+		wxCommandEvent event(wxEVT_MENU, item->GetId());
+		menu.ProcessEvent(event);
+	};
+	wxMenu actions;
+	control.Language().AppendLanguageActions(actions);
+	Require(actions.GetMenuItemCount() == 4, "style actions unavailable");
+	++time;
+	control.RefreshLanguageTime();
+	invoke(actions, 2);
+	Require(opened == 1, "seek cancelled a static style command");
+	invoke(actions, 1);
+	Require(selection.GetSelectedSet() == Selection{first, second}, "wrong style references");
+	selection.SetSelectedSet({first});
+	invoke(actions, 1);
+	Require(selection.GetSelectedSet() == Selection{first}, "stale selection action ran");
+	control.SetReadOnly(true);
+	wxMenu readonly;
+	control.Language().AppendLanguageActions(readonly);
+	Require(readonly.GetMenuItemCount() == 6 && readonly.FindItem(wxS("Open referenced style...")) == wxNOT_FOUND,
+		"read-only menu should keep navigation and exclude editing");
+	control.SetReadOnly(false);
+	first->Text = "changed";
+	file.Commit("edit", AssFile::COMMIT_DIAG_TEXT, -1, first);
+	Require(history.Undo(file, [&](SubtitleHistoryBookmark const&) {
+		auto line = &file.Events.front();
+		selection.SetSelectionAndActive({line}, line);
+	}), "history did not undo text edit");
+	invoke(readonly, 1);
+	Require(selection.GetSelectedSet().size() == 1, "undo revived a stale action");
+	auto restored = selection.GetActiveLine();
+	Require(restored && restored->Text.get() == R"({\rAlt}A)", "undo did not restore the active row");
+	restored->Comment = true;
+	restored->Effect = "template line";
+	control.SetTextTo(R"({\bord8px}A)", restored->Effect.get());
+	Require(!control.IndicatorValueAt(11, 7), "template line retained ASS diagnostics");
+}
+
+struct PreviewDialogs final : wxModalDialogHook {
+	wxString value = wxS("3"), preview, warning;
+	int answer = wxID_OK;
+	int warnings = 0;
+	std::function<void()> on_confirm;
+	std::function<void(wxDialog&)> before_close;
+	wxString destination;
+	int Enter(wxDialog *dialog) override {
+		if (auto file = dynamic_cast<wxFileDialog *>(dialog)) {
+			if (destination.empty()) return wxID_CANCEL;
+			file->SetPath(destination);
+			return wxID_OK;
+		}
+		if (auto input = dynamic_cast<wxTextEntryDialog *>(dialog)) {
+			input->SetValue(value);
+			return wxID_OK;
+		}
+		if (auto message = dynamic_cast<wxMessageDialog *>(dialog)) {
+			warning = message->GetMessage();
+			++warnings;
+			return wxID_OK;
+		}
+		Require(!dialog->GetChildren().empty(), "unexpected empty modal dialog");
+		auto text = dynamic_cast<wxTextCtrl *>(dialog->GetChildren().front());
+		Require(text && !text->IsEditable(), "preview must be read-only");
+		preview = text->GetValue();
+		if (before_close) before_close(*dialog);
+		if (on_confirm) on_confirm();
+		return answer;
+	}
+};
+
+void BorderActions() {
+	AssFile file;
+	file.LoadDefault({.set_resolution = true, .resolution_width = 640, .resolution_height = 360});
+	auto first = &file.Events.front();
+	first->Text = ass_cases::StaticBorder;
+	auto second = new AssDialogue;
+	second->Text = R"({note}{\bord4\xbord6}B)";
+	file.Events.push_back(*second);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first, second}, first);
+	SubtitleHistory history;
+	bool fail = false;
+	agi::signal::Connection commits = file.AddUndoManager([&](AssFileCommit commit) {
+		history.Record(file, commit, [&] {
+			if (fail) throw std::bad_alloc();
+			SubtitleHistoryBookmark bookmark;
+			bookmark.active_line_id = selection.GetActiveLine()->Id;
+			for (auto row : selection.GetSortedSelection()) bookmark.selected_line_ids.push_back(row->Id);
+			return bookmark;
+		}, 10);
+	});
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	uint64_t document = 1;
+	control.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = document, .revision = history.CurrentRevision()}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	PreviewDialogs dialogs;
+	dialogs.Register();
+	auto invoke = [&](size_t action, int caret = 3) {
+		control.SetTextTo(first->Text.get());
+		control.GotoPos(caret);
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		Require(menu.GetMenuItemCount() > action, "missing semantic command");
+		dialogs.preview.clear();
+		wxCommandEvent event(wxEVT_MENU, menu.FindItemByPosition(action)->GetId());
+		menu.ProcessEvent(event);
+	};
+	control.SetTextTo(first->Text.get());
+	control.GotoPos(3);
+	selection.SetSelectedSet({first});
+	for (int mask : {1, 5, 7, 6, 4, 2, 0, 3}) {
+		OPT_SET("App/ASS Language Targets/libass")->SetBool(mask & 1);
+		OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(mask & 2);
+		OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(mask & 4);
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		int references = 0, previews = 0;
+		for (auto item : menu.GetMenuItems()) {
+			if (item->IsSeparator()) continue;
+			if (item->GetItemLabelText().StartsWith(wxS("Select all lines referencing this style"))) ++references;
+			else ++previews;
+		}
+		Require(previews == (mask >= 1 && mask <= 3 ? 5 : 0), "wrong static operation permissions");
+		Require(references == !!(mask & 1) + !!(mask & 2) + !!(mask & 4), "missing target references");
+	}
+	selection.SetSelectedSet({first, second});
+	auto original = second->Text;
+	auto unchanged = [&] {
+		Require(first->Text.get() == ass_cases::StaticBorder && second->Text == original && !history.CanUndo(), "partial or unexpected edit");
+	};
+	dialogs.answer = wxID_CANCEL;
+	invoke(2);
+	Require(dialogs.preview.Contains(wxS("libass")) && dialogs.preview.Contains(wxS("VSFilter")), "missing target names");
+	Require(dialogs.preview.Contains(wxS("X = 3")) && dialogs.preview.Contains(wxS("Y = 3")) &&
+		dialogs.preview.Contains(wxS("{note}{\\bord3\\xbord3}B")), "incomplete batch preview");
+	unchanged();
+	dialogs.answer = wxID_OK;
+	second->Text = ass_cases::TimedBorder;
+	invoke(2);
+	Require(dialogs.warnings == 1 && dialogs.preview.empty() && second->Text.get() == ass_cases::TimedBorder, "invalid batch reached confirmation");
+	second->Text = original;
+	unchanged();
+	dialogs.on_confirm = [&] { control.SetReadOnly(true); };
+	invoke(2);
+	control.SetReadOnly(false);
+	unchanged();
+	second->Comment = true;
+	second->Effect = "template line";
+	invoke(2);
+	Require(dialogs.warnings == 2 && dialogs.preview.empty(), "template row reached confirmation");
+	second->Comment = false;
+	second->Effect = "";
+	unchanged();
+	dialogs.on_confirm = [&] {
+		OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(false);
+		OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(true);
+	};
+	invoke(2);
+	unchanged();
+	dialogs.on_confirm = [&] { ++document; };
+	invoke(2);
+	--document;
+	unchanged();
+	dialogs.on_confirm = [&] { ++file.Styles.front().fontsize; };
+	invoke(2);
+	--file.Styles.front().fontsize;
+	Require(dialogs.warnings == 3, "stale style not detected");
+	unchanged();
+	dialogs.on_confirm = [&] { file.Styles.front().borderstyle = 3; };
+	invoke(2);
+	file.Styles.front().borderstyle = 1;
+	Require(dialogs.warnings == 4, "stale border style accepted");
+	unchanged();
+	dialogs.on_confirm = [&] {
+		file.SetScriptInfo("LayoutResX", "1920");
+		file.SetScriptInfo("LayoutResY", "1080");
+	};
+	invoke(2);
+	file.SetScriptInfo("LayoutResX", "640");
+	file.SetScriptInfo("LayoutResY", "360");
+	Require(dialogs.warnings == 5, "stale layout resolution accepted");
+	unchanged();
+	dialogs.on_confirm = [&] { file.SetScriptInfo("ScaledBorderAndShadow", "no"); };
+	invoke(2);
+	Require(dialogs.warnings == 6, "stale border scale accepted");
+	unchanged();
+	invoke(2);
+	Require(dialogs.warnings == 7 && dialogs.preview.empty(), "unscaled border offered script pixels");
+	file.SetScriptInfo("ScaledBorderAndShadow", "yes");
+	unchanged();
+	// Only VSFilter resolves the displaced style through its numbered alias.
+	auto displaced = new AssStyle;
+	displaced->name = "Outline";
+	displaced->fontsize = 42;
+	file.Styles.push_back(*displaced);
+	auto winner = new AssStyle;
+	winner->name = "Outline";
+	winner->fontsize = displaced->fontsize + 10;
+	file.Styles.push_back(*winner);
+	second->Style = "Outline2";
+	dialogs.on_confirm = [&] { ++displaced->fontsize; };
+	invoke(2);
+	Require(dialogs.warnings == 8 && !dialogs.preview.empty(), "changed VSFilter-only style was not rechecked");
+	Require(dialogs.warning.Contains(wxS("VSFilter")) && dialogs.warning.Contains(wxS("fs")) &&
+		dialogs.warning.Contains(wxS("42")) && dialogs.warning.Contains(wxS("43")), "missing style difference: " + std::string(dialogs.warning.utf8_str()));
+	second->Style = "Default";
+	delete winner;
+	delete displaced;
+	unchanged();
+	dialogs.on_confirm = [&] { second->Text = "manual"; };
+	invoke(2);
+	Require(second->Text.get() == "manual", "manual edit overwritten");
+	second->Text = original;
+	unchanged();
+	dialogs.on_confirm = [&] { selection.SetSelectedSet({first}); };
+	invoke(2);
+	unchanged();
+	selection.SetSelectedSet({first, second});
+	dialogs.on_confirm = {};
+	fail = true;
+	try {
+		invoke(2);
+		Require(false, "history failure not exercised");
+	}
+	catch (std::bad_alloc const&) { fail = false; }
+	unchanged();
+	invoke(2);
+	auto edited = [&] {
+		Require(first->Text.get() == R"({\bord3\xbord3}ABC)" && second->Text.get() == R"({note}{\bord3\xbord3}B)", "wrong batch result");
+	};
+	edited();
+	auto restore = [&](SubtitleHistoryBookmark const& bookmark) {
+		first = &file.Events.front();
+		second = &file.Events.back();
+		Require(bookmark.active_line_id == first->Id && bookmark.selected_line_ids == std::vector<int>{first->Id, second->Id}, "lost selection");
+		selection.SetSelectionAndActive({first, second}, first);
+	};
+	Require(history.Undo(file, restore), "batch undo failed");
+	unchanged();
+	Require(history.Redo(file, restore), "batch redo failed");
+	edited();
+	auto revision = history.CurrentRevision();
+	invoke(2);
+	Require(dialogs.preview.empty() && history.CurrentRevision() == revision, "no-op recorded");
+	selection.SetSelectedSet({first});
+	dialogs.value = wxS("4");
+	invoke(1);
+	Require(first->Text.get() == R"({\bord4\xbord3}ABC)", "source intent changed X");
+	dialogs.value = wxS("7");
+	invoke(3);
+	Require(first->Text.get() == R"({\bord4\xbord7}ABC)", "X intent changed Y");
+	for (size_t choice : {1, 2}) {
+		first->Text = ass_cases::S03;
+		file.Commit("position", AssFile::COMMIT_DIAG_TEXT);
+		invoke(choice, static_cast<int>(first->Text.get().rfind("pos")));
+		Require(dialogs.preview.Contains(wxS("libass")) && dialogs.preview.Contains(wxS("VSFilter")), "missing position targets");
+		Require(dialogs.preview.Contains(choice == 1 ? wxS("to \\pos(80,80)") : wxS("to \\pos(500,300)")), "wrong anchor preview");
+		Require(first->Text.get() == (choice == 1 ? R"(A{\an7\pos(80,80)}B{\an3}C)" : R"(A{\an7\pos(500,300)}B{\an3}C)"), "wrong position result");
+	}
+	first->Text = ass_cases::Optimize;
+	file.Commit("output", AssFile::COMMIT_DIAG_TEXT);
+	revision = history.CurrentRevision();
+	invoke(4);
+	Require(dialogs.preview.Contains(wxS("libass")) && dialogs.preview.Contains(wxS("VSFilter")), "missing output targets");
+	Require(dialogs.preview.Contains(wxS("{\\bord3\\blur0.5\\c&H12ABEF&}ABC")) &&
+		dialogs.preview.Contains(wxS("{\\bord3\\xbord3\\blur0.5\\c&H12ABEF&}ABC")), "missing output alternatives");
+	Require(first->Text.get() == ass_cases::Optimize && history.CurrentRevision() == revision, "output preview published a change");
+	selection.SetSelectedSet({first, second});
+	auto destination = std::filesystem::temp_directory_path() / agi::fs::UniquePath("output-%%%%%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove(destination); });
+	dialogs.destination = wxString::FromUTF8(agi::fs::PathToString(destination));
+	auto export_copy = [&](size_t preset = 1) {
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		for (auto item : menu.GetMenuItems()) {
+			if (!item->IsSubMenu() || !item->GetItemLabelText().StartsWith(wxS("Export optimized"))) continue;
+			auto group = item->GetSubMenu();
+			wxCommandEvent event(wxEVT_MENU, group->FindItemByPosition(preset)->GetId());
+			group->ProcessEvent(event);
+			return;
+		}
+		Require(false, "missing export command");
+	};
+	dialogs.answer = wxID_CANCEL;
+	auto saved_text = second->Text;
+	auto saved_end = first->End;
+	second->Text = first->Text;
+	first->End = second->Start = 1000;
+	export_copy(4);
+	Require(!std::filesystem::exists(destination) && dialogs.preview.Contains(wxS("merge")), "missing merge authorization");
+	Require(dialogs.preview.Contains(wxS("0-1000 ms -> 0-5000 ms")) && dialogs.preview.Contains(wxS("Merged into #1")), "missing merged timing");
+	Require(first->End.GetMillisecond() == 1000 && history.CurrentRevision() == revision, "cancel changed timing");
+	first->End = saved_end;
+	second->Start = 0;
+	second->Text = saved_text;
+	export_copy();
+	Require(!std::filesystem::exists(destination) && dialogs.preview.Contains(wxS("#2")), "cancelled selection export");
+	dialogs.answer = wxID_OK;
+	export_copy();
+	Require(std::filesystem::exists(destination), "missing exported file");
+	auto exported = ReadAssFileForCore(destination, "UTF-8");
+	Require(exported.Events.size() == file.Events.size() && exported.Events.front().Text.get() == R"({\bord3\blur0.5\c&H12ABEF&}ABC)", "wrong exported copy");
+	Require(first->Text.get() == ass_cases::Optimize && history.CurrentRevision() == revision, "export changed history");
+	selection.SetSelectedSet({first});
+
+	first->Text = "ABC";
+	file.Commit("local", AssFile::COMMIT_DIAG_TEXT);
+	auto property = [&](int start, int end, wxString const& label) {
+		control.SetTextTo(first->Text.get());
+		control.SetSelection(start, end);
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		for (auto item : menu.GetMenuItems()) {
+			if (item->IsSeparator() || !item->GetItemLabelText().StartsWith(label)) continue;
+			dialogs.preview.clear();
+			wxCommandEvent event(wxEVT_MENU, item->GetId());
+			menu.ProcessEvent(event);
+			return;
+		}
+		Require(false, "missing property preview");
+	};
+	auto edit = [&] { property(1, 2, wxS("Set final property")); };
+	dialogs.value = wxS("\\blur3");
+	dialogs.answer = wxID_CANCEL;
+	edit();
+	Require(first->Text.get() == "ABC" && dialogs.preview.Contains(wxS("VSFilter")) && dialogs.preview.Contains(wxS("libass")), "cancelled property");
+	Require(!dialogs.preview.Contains(wxS("black bars")), "blur changed placement classification");
+	dialogs.answer = wxID_OK;
+	dialogs.on_confirm = [&] { control.SetSelection(0, 1); };
+	edit();
+	Require(first->Text.get() == "ABC", "selection changed during confirmation");
+	dialogs.on_confirm = {};
+	edit();
+	Require(first->Text.get() == R"(A{\blur3}B{\blur0}C)", "lost local restoration");
+	auto restore_one = [&](SubtitleHistoryBookmark const& bookmark) {
+		first = &file.Events.front();
+		second = &file.Events.back();
+		Require(bookmark.active_line_id == first->Id && bookmark.selected_line_ids == std::vector<int>{first->Id}, "lost single selection");
+		selection.SetSelectionAndActive({first}, first);
+	};
+	Require(history.Undo(file, restore_one) && first->Text.get() == "ABC", "property undo");
+	Require(history.Redo(file, restore_one) && first->Text.get() == R"(A{\blur3}B{\blur0}C)", "property redo");
+	Require(history.Undo(file, restore_one), "restore local property source");
+	dialogs.value = wxS("\\4c&H112233&");
+	edit();
+	Require(first->Text.get() == R"(A{\4c&H112233&}B{\4c&H000000&}C)", "local shadow color restoration");
+	Require(history.Undo(file, restore_one) && first->Text.get() == "ABC", "shadow color undo");
+	first->Text = R"({\blur0\t(100,900,1,\blur4)}ABC)";
+	file.Commit("timed", AssFile::COMMIT_DIAG_TEXT);
+	dialogs.value = wxS("200,1000,2,8");
+	property(10, 10, wxS("Edit blur transform"));
+	Require(first->Text.get() == R"({\blur0\t(200,1000,2,\blur8)}ABC)", "transform edit");
+	first->Text = "ABC";
+	second->Text = R"({\rDefault}DEF)";
+	file.Commit("style references", AssFile::COMMIT_DIAG_TEXT);
+	dialogs.value = wxS("Courier New");
+	auto font = [&] { property(1, 1, wxS("Change shared style font")); };
+	font();
+	Require(file.Styles.front().font == "Arial" && dialogs.preview.Contains(wxS("DEF")), "unselected reset reference changed or omitted");
+	selection.SetSelectedSet({first, second});
+	dialogs.on_confirm = [&] { second->Text = "changed"; };
+	font();
+	Require(file.Styles.front().font == "Arial", "stale reference accepted");
+	second->Text = R"({\rDefault}DEF)";
+	dialogs.on_confirm = {};
+	fail = true;
+	auto serialized = file.Styles.front().GetEntryData();
+	try {
+		font();
+		Require(false, "shared font history failure not exercised");
+	}
+	catch (std::bad_alloc const&) { fail = false; }
+	Require(file.Styles.front().font == "Arial" && file.Styles.front().GetEntryData() == serialized, "partial shared style update");
+	font();
+	Require(file.Styles.front().font == "Courier New" && first->Text.get() == "ABC", "shared font not applied");
+	Require(history.Undo(file, restore_one) && file.Styles.front().font == "Arial", "shared font undo");
+	Require(history.Redo(file, restore) && file.Styles.front().font == "Courier New", "shared font redo");
+	auto batch = [&] { property(1, 1, wxS("Set final property")); };
+	dialogs.value = wxS("\\fs60");
+	second->Text = ass_cases::TimedBorder;
+	batch();
+	Require(first->Text.get() == "ABC" && dialogs.preview.empty(), "invalid row allowed partial batch");
+	second->Text = R"({\rDefault}DEF)";
+	batch();
+	Require(first->Text.get() == R"({\fs60}ABC)" && second->Text.get() == R"({\rDefault}{\fs60}DEF)", "batch reset source");
+	Require(dialogs.preview.Contains(wxS("black bars")), "missing VSFilter placement warning");
+	revision = history.CurrentRevision();
+	property(static_cast<int>(first->Text.get().size()), static_cast<int>(first->Text.get().size()), wxS("Set final property"));
+	Require(history.CurrentRevision() == revision && dialogs.preview.empty(), "empty property edit reached confirmation");
+	// Making the two Foo definitions identical removes the displaced Foo2 alias.
+	file.Styles.front().font = "Arial";
+	file.Styles.front().UpdateData();
+	auto displaced_font = new AssStyle;
+	displaced_font->name = "Foo";
+	displaced_font->font = "Courier New";
+	displaced_font->UpdateData();
+	file.Styles.push_back(*displaced_font);
+	auto current_font = new AssStyle;
+	current_font->name = "Foo";
+	current_font->UpdateData();
+	file.Styles.push_back(*current_font);
+	first->Style = "Foo";
+	first->Text = "ABC";
+	second->Style = "Foo2";
+	second->Text = "DEF";
+	selection.SetSelectedSet({first});
+	file.Commit("alias", AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL);
+	auto alias_font = [&] {
+		return aegisub::ass::InspectEvent(file, *second, aegisub::ass::ParseDialogueText(second->Text.get()), aegisub::ass::Target::VSFilter).context.event.family;
+	};
+	Require(alias_font() == "Courier New", "missing displaced alias");
+	dialogs.value = wxS("Courier New");
+	revision = history.CurrentRevision();
+	font();
+	Require(alias_font() == "Courier New" && current_font->font == "Arial" && history.CurrentRevision() == revision, "shared font redirected Foo2");
+	displaced_font->font = "Times New Roman";
+	displaced_font->UpdateData();
+	dialogs.on_confirm = [&] {
+		displaced_font->font = "Courier New";
+		displaced_font->UpdateData();
+	};
+	font();
+	Require(!dialogs.preview.empty() && alias_font() == "Courier New" && current_font->font == "Arial" && history.CurrentRevision() == revision,
+		"shared font did not recheck aliases after confirmation");
+}
+
+void StaticMotionDiagnostics() {
+	using namespace aegisub::ass;
+	Fixture fixture;
+	auto& control = *fixture.control;
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(R"({\move(1,2,30,40)}ABC)");
+	Require(control.Language().Diagnostics().empty() && !control.IndicatorValueAt(11, 2), "static motion reported a missing playback sample");
+	Require(Issue{.code = "missing_time"}.Severity() == "info" && Issue{.code = "missing_resolution"}.Severity() == "info",
+		"missing query context is not a source error");
+	Require(Issue{.code = "occupied_line_property"}.Severity() == "warning", "line property conflict has the wrong severity");
+	control.SetTextTo(R"({\move(1,2,30,40)\pos(3,4)}ABC)");
+	Require(control.Language().Diagnostics().size() == 1 && control.Language().Diagnostics().front().issue.code == "occupied_position",
+		"static motion lost the genuine position conflict");
+}
+
+void DiagnosticSources() {
+	using namespace aegisub::ass;
+	auto source = ParseDialogueText(R"(甲😀{\pos(1,2)\pos(3,4)}A)");
+	for (int mask = 0; mask < 8; ++mask) {
+		auto targets = LanguageTargets{.libass = (mask & 1) != 0, .vsfilter = (mask & 2) != 0, .mod = (mask & 4) != 0}.Models();
+		std::vector<Evaluation> models;
+		models.reserve(targets.size());
+		for (auto target : targets) models.push_back(Evaluate(source, {.target = target}));
+		auto problems = CollectDiagnostics(models);
+		if (!mask) {
+			Require(problems.empty(), "syntax-only analysis emitted a missing target");
+			continue;
+		}
+		Require(problems.size() == 1 && problems.front().targets == targets, "duplicate position lost target membership");
+		auto const& problem = problems.front();
+		Require(!problem.syntax && problem.issue.code == "occupied_position" && problem.issue.Severity() == "warning"
+			&& problem.Marker() == TextSpan{.start = 17, .length = 9} && problem.issue.related == TextSpan{.start = 8, .length = 9}, "wrong primary or related bytes");
+		if (mask == 3) {
+			models.back().issues.front().related.reset();
+			Require(CollectDiagnostics(models).size() == 2, "merged different origins");
+			models.back().issues.front().related = TextSpan{.start = 8, .length = 9};
+			--models.back().operations.back().consumed.length;
+			Require(CollectDiagnostics(models).size() == 2, "merged different consumption boundaries");
+		}
+	}
+	Fixture fixture;
+	auto& control = *fixture.control;
+	AssFile file;
+	file.LoadDefault();
+	auto *row = &file.Events.front();
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({row}, row);
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(true);
+	agi::signal::Connection sync = file.AddCommitListener([&](int type, AssDialogue const *) {
+		control.SyncCommit(type, [&] {
+			if (type & AssFile::COMMIT_DIAG_TEXT) control.SetTextTo(row->Text.get(), row->Effect.get());
+			else if (type & AssFile::COMMIT_DIAG_META) control.RefreshEventMode(row->Effect.get());
+			return true;
+		});
+	});
+	control.SetTextTo(R"({\movevc(80,80,400,80)\pos(320,100)}ABC)");
+	Require(std::ranges::any_of(control.Language().Diagnostics(), [](Diagnostic const& d) {
+		return d.issue.code == "occupied_position" && d.targets == std::vector{Target::Libass, Target::VSFilter};
+	}), "Mod incorrectly inherited the standard motion conflict");
+	row->Text = R"({\rAlt}ABC)";
+	control.SetTextTo(row->Text.get());
+	SubtitleHistory history;
+	agi::signal::Connection commits = file.AddUndoManager([&](AssFileCommit commit) { history.Record(file, commit, {}, 10); });
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	control.SetTextTo(row->Text.get());
+	file.SetScriptInfo("Lua", "unresolved.lua");
+	file.Commit("script", AssFile::COMMIT_SCRIPTINFO);
+	Require(std::ranges::any_of(control.Language().Diagnostics(), [](Diagnostic const& d) {
+		return d.issue.code == "unsupported_renderer_script" && d.targets == std::vector{Target::VSFilterMod};
+	}) && control.IndicatorValueAt(11, 2), "unchanged reset ignored the Mod script header");
+	{
+		int updates = 0;
+		agi::signal::Connection observed = control.Language().AddDiagnosticsListener([&] { ++updates; });
+		auto restore = [&](SubtitleHistoryBookmark const&) {
+			Require(updates == 0, "history published diagnostics before restoring the active row");
+			row = &file.Events.front();
+			selection.SetSelectionAndActive({row}, row);
+			control.SetTextTo(row->Text.get());
+		};
+		Require(history.Undo(file, restore) && updates == 1 && control.Language().Diagnostics().empty()
+			&& !control.IndicatorValueAt(11, 2), "undo retained the script diagnostic on unchanged text");
+		updates = 0;
+		Require(history.Redo(file, restore) && updates == 1 && !control.Language().Diagnostics().empty()
+			&& control.IndicatorValueAt(11, 2), "redo lost the script diagnostic on unchanged text");
+	}
+	file.SetScriptInfo("Lua", "");
+	file.Commit("remove script", AssFile::COMMIT_SCRIPTINFO);
+	Require(control.Language().Diagnostics().empty() && !control.IndicatorValueAt(11, 2), "stale script diagnostic survived removal");
+	std::string const clip = R"(A{\clip(0,m 0 0 l 1 1)\bord3}B)";
+	control.SetTextTo(clip);
+	Require(std::ranges::any_of(control.Language().Diagnostics(), [&](Diagnostic const& d) {
+		return d.issue.code == "invalid_coordinate" && clip.substr(d.Marker().start, d.Marker().length) == R"(\clip(0,m 0 0 l 1 1))";
+	}), "vector clip acquired a fabricated inner range");
+	control.SetTextTo(source->Source());
+	Require(control.Language().Diagnostics().size() == 1, "live text was replaced by committed text");
+	row->Effect = "Banner;10";
+	file.Commit("effect", AssFile::COMMIT_DIAG_META, -1, row);
+	Require(control.Language().Diagnostics().empty() && !control.IndicatorValueAt(11, 17), "effect commit retained stale markers");
+	row->Comment = true;
+	row->Effect = "";
+	control.SetTextTo(R"(甲😀{\bord2)");
+	auto const& problems = control.Language().Diagnostics();
+	Require(problems.size() == 1 && problems.front().targets == std::vector{Target::Unspecified}
+		&& problems.front().issue.span == TextSpan{.start = 14, .length = 0} && problems.front().Marker() == TextSpan{.start = 7, .length = 1}, "wrong comment diagnostics");
+	row->Effect = "code once";
+	file.Commit("code", AssFile::COMMIT_DIAG_META, -1, row);
+	Require(control.Language().Diagnostics().empty(), "code comment was analyzed");
+
+	row->Comment = false;
+	row->Effect = "";
+	row->Text = clip;
+	control.SetTextTo(clip);
+	std::vector<std::string> published;
+	agi::signal::Connection diagnostics = control.Language().AddDiagnosticsListener([&] { published.push_back(control.Language().Text()); });
+	row->Text = "replaced";
+	file.Commit("replace", AssFile::COMMIT_DIAG_FULL, -1, row);
+	Require(published == std::vector<std::string>{"replaced"}, "compound commit published diagnostics before the buffer was synchronized");
+	published.clear();
+	control.SyncCommit(AssFile::COMMIT_DIAG_FULL, [] { return false; });
+	Require(published.empty(), "visual tool published before deferred text sync");
+	control.SyncCommit(AssFile::COMMIT_DIAG_TEXT, [&] {
+		control.SetTextTo(clip);
+		return true;
+	});
+	Require(published == std::vector<std::string>{clip}, "deferred text did not publish once");
+
+	auto const marker = static_cast<int>(clip.find(R"(\clip)"));
+	Require(!control.Language().Diagnostics().empty() && control.IndicatorValueAt(11, marker), "missing clip diagnostic before document replacement");
+	published.clear();
+	AssFile displaced;
+	displaced.Events.swap(file.Events);
+	file.Commit("", AssFile::COMMIT_NEW);
+	Require(published.empty(), "document replacement published before selection restoration");
+	selection.SetSelectionAndActive({}, nullptr);
+	Require(published.size() == 1 && control.Language().Models().empty() && control.Language().Diagnostics().empty()
+		&& !control.IndicatorValueAt(11, marker), "empty selection retained the previous document's diagnostics");
+}
+
+// Intercept the real wx CallAfter events and deliver them in a controlled order.
+class PausedProblems final : public AssProblemsDialog {
+public:
+	using AssProblemsDialog::AssProblemsDialog;
+	std::deque<std::unique_ptr<wxAsyncMethodCallEvent>> queued;
+	void QueueEvent(wxEvent *event) override {
+		if (event->GetEventType() == wxEVT_ASYNC_METHOD_CALL)
+			queued.emplace_back(static_cast<wxAsyncMethodCallEvent *>(event));
+		else wxDialog::QueueEvent(event);
+	}
+	auto Take() {
+		Require(!queued.empty(), "missing scheduled scan");
+		auto event = std::move(queued.front());
+		queued.pop_front();
+		return event;
+	}
+	void Drain() {
+		for (int i = 0; i < 200; ++i) {
+			if (!queued.empty()) Take()->Execute();
+			wxIdleEvent idle;
+			GetEventHandler()->ProcessEvent(idle);
+			if (!idle.MoreRequested() && queued.empty()) return;
+		}
+		throw std::runtime_error("scan did not finish");
+	}
+};
+
+void PositionActions() {
+	AssFile file;
+	file.LoadDefault({.set_resolution = true, .resolution_width = 640, .resolution_height = 360});
+	auto& row = file.Events.front();
+	std::string const source = std::string("甲😀") + ass_cases::S03;
+	row.Text = source;
+	row.End = 2000;
+	SubtitleHistory history;
+	agi::signal::Connection commits = file.AddUndoManager([&](AssFileCommit c) { history.Record(file, c, {}, 10); });
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({&row}, &row);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	TextSelectionController text;
+	text.SetControl(&control);
+	auto detach = agi::make_scope_exit([&] { text.SetControl(static_cast<wxTextCtrl *>(nullptr)); });
+	control.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = 1, .revision = history.CurrentRevision()}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(source);
+	PreviewDialogs dialogs;
+	dialogs.Register();
+	auto unregister = agi::make_scope_exit([&] { dialogs.Unregister(); });
+	dialogs.answer = wxID_CANCEL;
+	int start = static_cast<int>(source.rfind("\\pos")), end = static_cast<int>(source.rfind('}'));
+	auto preview = [&](int anchor, int caret, bool allowed) {
+		control.SetAnchor(anchor);
+		control.SetCurrentPos(caret);
+		wxMenu menu;
+		control.Language().AppendLanguageActions(menu);
+		int id = menu.FindItem(wxS("Use the second position for the whole line..."));
+		Require((id != wxNOT_FOUND) == allowed, "position authority disagrees with selection or targets");
+		if (!allowed) return;
+		dialogs.preview.clear();
+		wxCommandEvent event(wxEVT_MENU, id);
+		menu.ProcessEvent(event);
+		Require(dialogs.preview.Contains(wxS("occupied_alignment")) && dialogs.preview.Contains(wxS("ABC"))
+			&& dialogs.preview.Contains(wxS("500,300")), "position review omitted remaining issue, affected text or anchor");
+		Require(control.GetAnchor() == anchor && control.GetCurrentPos() == caret && !history.CanUndo() && row.Text.get() == source, "preview changed selection or history");
+	};
+	for (int mask : {1, 2, 4, 5, 6, 7, 0, 3}) {
+		OPT_SET("App/ASS Language Targets/libass")->SetBool(mask & 1);
+		OPT_SET("App/ASS Language Targets/VSFilter")->SetBool(mask & 2);
+		OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(mask & 4);
+		preview(start, end, mask >= 1 && mask <= 3);
+		PausedProblems problems(control.GetParent(), file, selection, text, control.Language());
+		problems.Reload();
+		problems.Drain();
+		auto button = wxWindow::FindWindowByLabel(wxS("Quick fix..."), &problems);
+		Require(button, "missing list quick fix");
+		if (!mask) {
+			Require(!button->IsEnabled(), "syntax-only analysis enabled a position fix");
+			continue;
+		}
+		// Hide the Mod target in the list whenever a standard model is also active.
+		auto filter = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName(wxS("All targets"), &problems));
+		Require(filter, "missing target filter");
+		filter->SetSelection(mask & 1 ? 1 : mask & 2 ? 2 : 3);
+		wxCommandEvent change(wxEVT_CHOICE, filter->GetId());
+		filter->GetEventHandler()->ProcessEvent(change);
+		control.GotoPos(start - 1);
+		problems.Step(1);
+		problems.Drain();
+		Require(button->IsEnabled() && control.GetSelectionStart() == start && control.GetSelectionEnd() == end, "filtered list lost position source");
+		dialogs.preview.clear();
+		wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+		button->GetEventHandler()->ProcessEvent(click);
+		if (mask & 4)
+			Require(dialogs.preview.Contains(wxS("without other targets")) && !dialogs.preview.Contains(wxS("Candidate")), "filter authorized a Mod edit");
+		else {
+			Require(dialogs.preview.Contains(wxS("occupied_alignment")), "filtered list omitted the preview");
+			if (mask == 3) Require(dialogs.preview.Contains(wxS("libass / VSFilter")), "filter narrowed preview targets");
+		}
+		Require(!history.CanUndo() && row.Text.get() == source, "list review modified history");
+	}
+	preview(end, start, true);
+	std::optional<size_t> inspected;
+	control.Language().SetVideoInspector([&](wxWindow&, std::optional<size_t> byte) { inspected = byte; });
+	control.SetSelection(start, end);
+	wxMenu video;
+	control.Language().AppendLanguageActions(video);
+	wxCommandEvent view(wxEVT_MENU, video.FindItem(wxS("View in video...")));
+	video.ProcessEvent(view);
+	Require(inspected == static_cast<size_t>(start), "forward selection queried the insertion point after the command");
+	control.Language().SetVideoInspector({});
+	preview(start, start, true);
+	preview(end, end, false);
+	preview(start + 1, end, false);
+	preview(0, start, false);
+	control.SetReadOnly(true);
+	preview(start, end, false);
+	control.SetReadOnly(false);
+	control.SetTextTo(source + "pending");
+	preview(start, end, false);
+	control.SetTextTo(source);
+	dialogs.answer = wxID_OK;
+	dialogs.on_confirm = [&] {
+		OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(true);
+		OPT_SET("App/ASS Language Targets/VSFilterMod")->SetBool(false);
+	};
+	preview(start, end, true);
+	dialogs.on_confirm = {};
+	// A native selection change without a choice event has no reviewed text.
+	dialogs.before_close = [](wxDialog& review) {
+		for (auto child : review.GetChildren()) {
+			if (auto choice = dynamic_cast<wxChoice *>(child)) {
+				Require(choice->GetSelection() == 1, "adopt intent was not selected");
+				choice->SetSelection(0);
+				return;
+			}
+		}
+		throw std::runtime_error("missing position choice");
+	};
+	preview(start, end, true);
+	dialogs.before_close = {};
+	dialogs.answer = wxID_CANCEL;
+	PausedProblems dialog(control.GetParent(), file, selection, text, control.Language());
+	dialog.Reload();
+	dialog.Drain();
+	control.GotoPos(start - 1);
+	dialog.Step(1);
+	dialog.Drain();
+	auto button = wxWindow::FindWindowByLabel(wxS("Quick fix..."), &dialog);
+	Require(button && button->IsEnabled(), "missing problem quick fix");
+	auto click = [&] {
+		wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+		button->GetEventHandler()->ProcessEvent(event);
+	};
+	dialogs.preview.clear();
+	click();
+	Require(dialogs.preview.Contains(wxS("occupied_alignment")) && row.Text.get() == source && !history.CanUndo(), "list preview changed the document");
+	dialogs.answer = wxID_OK;
+	click();
+	Require(row.Text.get() == R"(甲😀A{\an7\pos(80,80)}B{\an3}C)" && history.CanUndo(), "list confirmation did not keep first anchor");
+}
+
+void ProblemNavigation() {
+	AssFile file;
+	file.LoadDefault();
+	auto *first = &file.Events.front();
+	first->Text = R"(甲😀{\pos(1,2)\pos(3,4)}A)";
+	auto *second = new AssDialogue;
+	second->Text = first->Text;
+	file.Events.push_back(*second);
+	auto *third = new AssDialogue;
+	third->Text = R"(甲😀{\bord2)";
+	file.Events.push_back(*third);
+	for (auto effect : {"template line", "code once"}) {
+		auto *excluded = new AssDialogue;
+		excluded->Text = third->Text;
+		excluded->Effect = effect;
+		excluded->Comment = true;
+		file.Events.push_back(*excluded);
+	}
+	SubtitleHistory history;
+	agi::signal::Connection commits = file.AddUndoManager([&](AssFileCommit c) { history.Record(file, c, {}, 10); });
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	auto baseline = history.CurrentRevision();
+	uint64_t document = 1;
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({first, second}, first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	TextSelectionController text;
+	text.SetControl(&control);
+	auto detach = agi::make_scope_exit([&] { text.SetControl(static_cast<wxTextCtrl *>(nullptr)); });
+	control.Language().BindLanguageDocument(file, selection, [&] { return LanguageViewState{.document = document, .revision = history.CurrentRevision()}; });
+	agi::signal::Connection active = selection.AddActiveLineListener([&](AssDialogue *line) { control.SetTextTo(line->Text.get()); });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(first->Text.get());
+	text.SetSelection(0, 0);
+	PausedProblems dialog(control.GetParent(), file, selection, text, control.Language());
+	wxListCtrl *list = nullptr;
+	std::vector<wxChoice *> filters;
+	for (auto child : dialog.GetChildren()) {
+		if (auto choice = dynamic_cast<wxChoice *>(child)) filters.push_back(choice);
+		if (auto view = dynamic_cast<wxListCtrl *>(child)) list = view;
+	}
+	Require(list && filters.size() == 3, "missing problem controls");
+	auto filter = [&](int which, int value) {
+		auto box = filters.at(which);
+		box->SetSelection(value);
+		wxCommandEvent event(wxEVT_CHOICE, box->GetId());
+		box->GetEventHandler()->ProcessEvent(event);
+	};
+	auto click = [&](wxString const& name) {
+		auto button = wxWindow::FindWindowByLabel(name, &dialog);
+		Require(button && button->IsEnabled(), "missing or disabled problem action");
+		wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+		button->GetEventHandler()->ProcessEvent(event);
+	};
+	dialog.Reload();
+	dialog.Step(1);
+	dialog.Drain();
+	Require(list->GetItemCount() == 4 && control.GetSelectionStart() == 17 && control.GetSelectionEnd() == 26,
+		"first scan did not navigate to the rejected position");
+	Require(selection.GetSelectedSet().size() == 2, "same-row navigation changed the grid selection");
+	click(wxS("Related source"));
+	Require(control.GetSelectionStart() == 8 && control.GetSelectionEnd() == 17, "wrong related position");
+	filter(1, 2);
+	Require(list->GetItemCount() == 2, "warning filter did not retain both events");
+	list->SetItemState(1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+	click(wxS("Quick fix..."));
+	Require(selection.GetActiveLine() == first && selection.GetSelectedSet() == Selection{first, second}
+		&& control.GetSelectionStart() == 8 && control.GetSelectionEnd() == 17 && history.CurrentRevision() == baseline,
+		"reviewing an inactive problem navigated or edited the selection");
+	list->SetItemState(0, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+	dialog.Step(1);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == second && control.GetSelectionStart() == 17, "identical text hid a different event");
+	dialog.Step(1);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == first, "filtered navigation did not wrap");
+	filter(1, 3);
+	Require(list->GetItemCount() == 1 && selection.GetActiveLine() == first, "filter navigated without activation");
+	dialog.Step(-1);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == third && control.GetSelectionStart() == 14 && control.GetSelectionEnd() == 14,
+		"zero-width navigation selected a character");
+	click(wxS("Related source"));
+	Require(control.GetSelectionStart() == 7 && control.GetSelectionEnd() == 8, "opening delimiter not selected");
+	filter(2, 3);
+	Require(!list->GetItemCount() && control.IndicatorValueAt(11, 7), "target filter changed the active model");
+	filter(2, 0);
+	filter(0, 1);
+	control.SetTextTo(third->Text.get() + "}");
+	dialog.Drain();
+	Require(!list->GetItemCount() && !control.IndicatorValueAt(11, 7), "stale committed issue covered the live buffer");
+	selection.SetSelectionAndActive({first}, first);
+	dialog.Drain();
+	filter(0, 0);
+	Require(list->GetItemCount() == 1, "leaving an overlay did not restore committed text");
+	Require(history.CurrentRevision() == baseline && first->Text == second->Text && third->Text.get() == R"(甲😀{\bord2)", "navigation edited subtitles");
+
+	dialog.Reload();
+	auto old_targets = dialog.Take();
+	dialog.Step(1);
+	auto mod = OPT_SET("App/ASS Language Targets/VSFilterMod");
+	mod->SetBool(true);
+	mod->SetBool(false);
+	dialog.Drain();
+	dialog.Reload();
+	auto old_document = dialog.Take();
+	++document;
+	control.SetTextTo(first->Text.get());
+	dialog.Reload();
+	dialog.Drain();
+	dialog.Reload();
+	auto old_revision = dialog.Take();
+	file.Events.erase_and_dispose(file.Events.iterator_to(*third), [](auto p) { delete p; });
+	file.Commit("remove", AssFile::COMMIT_DIAG_ADDREM);
+	dialog.Reload();
+	dialog.Drain();
+	text.SetSelection(0, 0);
+	old_revision->Execute();
+	old_document->Execute();
+	old_targets->Execute();
+	Require(!list->GetItemCount() && control.IndicatorValueAt(11, 17) && control.GetSelectionEnd() == 0
+		&& selection.GetActiveLine() == first && dialog.queued.empty(), "late result replaced the current view");
+	filter(1, 0);
+	dialog.Reload();
+	dialog.Step(1);
+	control.SetTextTo("temporary");
+	dialog.Drain();
+	Require(list->GetItemCount() == 1 && selection.GetActiveLine() == first, "typing did not cancel the queued jump");
+	dialog.Reload();
+	dialog.Step(1);
+	selection.SetSelectionAndActive({second}, second);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == second && control.GetSelectionEnd() != 26, "line switch did not cancel the queued jump");
+	file.Events.splice(file.Events.begin(), file.Events, file.Events.iterator_to(*second));
+	file.Commit("reorder", AssFile::COMMIT_ORDER);
+	dialog.Reload();
+	dialog.Drain();
+	Require(list->GetItemCount() == 2 && second->Row == 0, "reordered rows not republished");
+	wxListEvent activate(wxEVT_LIST_ITEM_ACTIVATED, list->GetId());
+	activate.SetIndex(1);
+	list->GetEventHandler()->ProcessEvent(activate);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == first && control.GetSelectionStart() == 17, "activation followed a stale row number");
+	dialog.Reload();
+	auto cancelled = dialog.Take();
+	click(wxS("Cancel scan"));
+	cancelled->Execute();
+	Require(!list->GetItemCount() && dialog.queued.empty(), "cancelled scan resumed");
+	control.SetTextTo(std::string("A\x80" "B"));
+	filter(0, 1);
+	dialog.Reload();
+	dialog.Drain();
+	Require(list->GetItemCount() == 1 && list->GetItemText(0, 5) == wxS("Invalid UTF-8 sequence"), "missing malformed byte diagnostic");
+	dialog.Step(1);
+	Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 2 && dialog.queued.empty(),
+		"isolated continuation byte triggered a stale-source refresh");
+	control.SetTextTo(std::string("A\xC0\xAF"));
+	dialog.Drain();
+	Require(list->GetItemCount() == 2, "adjacent malformed bytes merged");
+	dialog.Step(1);
+	Require(control.GetSelectionStart() == 2 && control.GetSelectionEnd() == 3 && dialog.queued.empty(), "could not select second malformed byte");
+	dialog.Step(-1);
+	Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 2 && dialog.queued.empty(), "could not select malformed prefix");
+	dialog.Reload();
+	auto disabled = dialog.Take();
+	OPT_SET("App/ASS Language Hints")->SetBool(false);
+	disabled->Execute();
+	Require(!list->GetItemCount() && control.Language().Diagnostics().empty(), "disabled view accepted an old result");
+}
+
+void MissingDelimiterHints() {
+	using namespace aegisub::ass;
+	Fixture fixture;
+	auto& control = *fixture.control;
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	auto check = [&](std::string const& text, size_t opening, size_t insertion) {
+		control.SetTextTo(text);
+		auto line = Evaluate(ParseDialogueText(text), {.target = Target::Libass});
+		auto tip = FormatLanguageHints({line}, insertion, nullptr);
+		Require(!tip.empty() && FormatLanguageHints({line}, opening, nullptr) == tip, "marked delimiter lost its insertion hint");
+		Require(control.IndicatorValueAt(11, opening) != 0, "missing delimiter not marked");
+		wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
+		hover.SetPosition(static_cast<int>(opening));
+		control.GetEventHandler()->ProcessEvent(hover);
+		Require(control.CallTipActive(), "marked delimiter has no hover");
+		control.CallTipCancel();
+	};
+	std::string const unfinished = R"(甲😀{\bord2)";
+	check(unfinished, unfinished.find('{'), unfinished.size());
+	control.SetTextTo(unfinished + "}");
+	Require(control.IndicatorValueAt(11, unfinished.find('{')) == 0, "completed block retained its marker");
+	std::string const position = R"({\pos(1,2}A)";
+	check(position, position.find('('), position.find('}'));
+	auto *libass = OPT_SET("App/ASS Language Targets/libass");
+	auto *vsfilter = OPT_SET("App/ASS Language Targets/VSFilter");
+	libass->SetBool(false);
+	std::string const single = R"(\{\bord2)";
+	control.SetTextTo(single);
+	Require(std::ranges::any_of(control.Language().Diagnostics(), [](Diagnostic const& d) {
+		return d.issue.code == "missing_close_brace" && d.targets == std::vector{Target::VSFilter} && d.Marker().start == 1;
+	}), "the VSFilter delimiter did not reach the problem list source");
+	auto vs = Evaluate(ParseDialogueText(single), {.target = Target::VSFilter});
+	Require(!FormatLanguageHints({vs}, 1, nullptr).empty(), "VSFilter lost its opening delimiter hint");
+	bool const vs_marked = control.IndicatorValueAt(11, 1) != 0;
+	libass->SetBool(true);
+	vsfilter->SetBool(false);
+	std::string const doubled = R"(\\{\bord2)";
+	control.SetTextTo(doubled);
+	Require(control.Language().Diagnostics().empty(), "libass produced a problem for an escaped brace");
+	auto lib = Evaluate(ParseDialogueText(doubled), {.target = Target::Libass});
+	Require(FormatLanguageHints({lib}, 2, nullptr).empty(), "libass treated an escaped brace as a delimiter");
+	bool const lib_marked = control.IndicatorValueAt(11, 2) != 0;
+	vsfilter->SetBool(true);
+	Require(vs_marked && !lib_marked, "delimiter markers disagree with selected target hints");
+	auto duplicate = Evaluate(ParseDialogueText(ass_cases::S03), {.target = Target::Libass});
+	Require(FormatLanguageHints({duplicate}, duplicate.tree->Source().find("pos"), nullptr).empty(), "winning position inherited a conflict");
+	OPT_SET("App/ASS Language Hints")->SetBool(false);
+}
+
+void LanguageHints() {
+	AssFile file;
+	file.LoadDefault();
+	SelectionController selection(&file);
+	auto row = &file.Events.front();
+	selection.SetSelectionAndActive({row}, row);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	auto hints = OPT_SET("App/ASS Language Hints");
+	Require(!hints->GetBool(), "language hints must be opt-in");
+	auto libass = OPT_SET("App/ASS Language Targets/libass");
+	auto vsfilter = OPT_SET("App/ASS Language Targets/VSFilter");
+	auto mod = OPT_SET("App/ASS Language Targets/VSFilterMod");
+	Require(libass->GetBool() && vsfilter->GetBool() && !mod->GetBool(), "wrong analysis defaults");
+	control.SetTextTo(R"({\pos()");
+	Require(!control.IndicatorValueAt(11, 0), "disabled diagnostic");
+	hints->SetBool(true);
+	Require(control.IndicatorValueAt(11, 0), "unfinished block has no diagnostic");
+	control.GotoPos(control.GetTextLength());
+	for (auto c : std::string("1,2)}")) control.AddText(wxString(c));
+	fixture.DrainPaintWithoutRefresh();
+	Require(!control.IndicatorValueAt(11, 0), "completed input retains diagnostic");
+	control.SelectAll();
+	std::string const line = R"(A{\an7\pos(80,80)}B{\an3\pos(500,300)}C)";
+	control.PasteText(line);
+	auto check = [&] {
+		Require(Text(control) == line, "language hints changed source");
+		Require(control.IndicatorValueAt(11, line.rfind("pos")), "missing ignored position");
+		Require(control.IndicatorValueAt(11, line.rfind("an")), "missing ignored alignment");
+		Require(!control.IndicatorValueAt(11, line.find("an")), "effective alignment marked as a problem");
+		Require(control.IndicatorValueAt(12, line.find("pos")), "missing effective position");
+		for (int index : {0, 18, 38}) Require(control.IndicatorValueAt(12, index), "incomplete line scope");
+	};
+	check();
+	libass->SetBool(false);
+	check();
+	vsfilter->SetBool(false);
+	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "syntax-only mode retained a semantic diagnostic");
+	control.SetTextTo(R"({\bord8px}A)");
+	Require(control.IndicatorValueAt(11, 7), "syntax-only mode lost malformed arguments");
+	control.SetTextTo(line);
+	mod->SetBool(true);
+	check();
+	libass->SetBool(true);
+	vsfilter->SetBool(true);
+	check();
+	mod->SetBool(false);
+	auto const prefixed = "Banner;10" + line;
+	control.SetTextTo(prefixed, "Banner;10");
+	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) != 0, "file prefix did not clear the effect");
+	control.RefreshEventMode("Banner;10", true);
+	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) == 0, "extradata prefix did not restore scrolling");
+	control.SetTextTo(prefixed, "Banner;10", false);
+	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) != 0, "removing extradata retained scrolling");
+	control.SetCodeMode(true);
+	control.RefreshEventMode("Banner;10", true);
+	control.SetCodeMode(false);
+	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) == 0, "leaving code mode lost the extradata prefix");
+	control.SetTextTo(line, "Banner,20,1");
+	Require(control.IndicatorValueAt(11, line.rfind("pos")) == 0, "serialized effect retained a position conflict");
+	control.SetTextTo(line, "Banner;20;1");
+	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "same text retained the previous event effect");
+	control.RefreshEventMode("");
+	check();
+	control.RefreshEventMode("Scroll up;0;100;20");
+	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "effect edit retained a position conflict");
+	control.SetTextTo(line);
+	check();
+	control.SetSelection(29, 30);
+	control.PasteText("5");
+	Require(!control.CallTipActive(), "native popup created synchronously during paste");
+	wxIdleEvent idle;
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "position explanation missing after idle");
+	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
+	check();
+	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+	hints->SetBool(false);
+	Require(!control.IndicatorValueAt(11, line.rfind("pos")) && !control.IndicatorValueAt(12, 0), "disabled service retains hints");
+	hints->SetBool(true);
+	control.SetTextTo(R"({\bord8px}A)");
+	Require(!control.IndicatorValueAt(11, 6) && control.IndicatorValueAt(11, 7) && control.IndicatorValueAt(11, 8)
+		&& !control.IndicatorValueAt(11, 9), "diagnostic should cover only px");
+	control.GotoPos(7);
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "trailing units need an explanation");
+	control.SetTextTo(R"({\bord2}A{\bord4}B)");
+	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
+	hover.SetPosition(3);
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive() && control.IndicatorValueAt(13, 8) && !control.IndicatorValueAt(13, 17), "hover crossed an overriding border");
+	wxStyledTextEvent leave(wxEVT_STC_DWELLEND, control.GetId());
+	control.GetEventHandler()->ProcessEvent(leave);
+	Require(!control.IndicatorValueAt(13, 8), "hover scope remained after leaving");
+	std::string const song = ass_cases::Cumulative;
+	control.SetTextTo(song);
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive() && control.IndicatorValueAt(13, song.find('A')) && control.IndicatorValueAt(13, song.find('B'))
+		&& !control.IndicatorValueAt(13, song.find('C')), "karaoke hover lost cumulative scope or crossed kt");
+	control.GetEventHandler()->ProcessEvent(leave);
+	std::string const timed = ass_cases::TimedBorder;
+	control.SetTextTo(timed);
+	control.GetEventHandler()->ProcessEvent(hover);
+	Require(control.CallTipActive() && control.IndicatorValueAt(13, timed.find('A')), "missing time hid a possible input");
+	control.GetEventHandler()->ProcessEvent(leave);
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	row->Text = R"({\an})";
+	control.SetTextTo(row->Text.get());
+	control.GotoPos(4);
+	wxKeyEvent completion(wxEVT_CHAR_HOOK);
+	completion.m_keyCode = WXK_SPACE;
+	completion.SetControlDown(true);
+	// The host installs its shortcut dispatcher after the control constructor.
+	control.Bind(wxEVT_CHAR_HOOK, [](wxKeyEvent& event) {
+		if (!event.CmdDown() || event.GetKeyCode() != WXK_SPACE) event.Skip();
+	});
+	control.GetEventHandler()->ProcessEvent(completion);
+	Require(control.AutoCompActive(), "alignment parameters missing");
+	hints->SetBool(false);
+	Require(!control.AutoCompActive(), "disabled service retained completion");
+	hints->SetBool(true);
+	control.SetReadOnly(true);
+	control.GetEventHandler()->ProcessEvent(completion);
+	Require(!control.AutoCompActive(), "read-only completion offered");
+	control.SetReadOnly(false);
+	control.SetTextTo("another line");
+	Require(Text(control) == "another line", "stale text after switching rows");
+	fixture.DrainPaintWithoutRefresh();
+	Require(!control.IndicatorValueAt(12, 0), "stale position scope after row change");
+	// Timings compare the same synchronous edits without a machine-specific pass threshold.
+	for (int count : {0, 1, 2, 3}) {
+		bool enabled = count != 0;
+		vsfilter->SetBool(count >= 2);
+		mod->SetBool(count == 3);
+		hints->SetBool(enabled);
+		control.SetTextTo(line);
+		auto start = std::chrono::steady_clock::now();
+		for (int i = 0; i < 200; ++i) {
+			auto digit = static_cast<int>(line.find("500"));
+			control.SetSelection(digit, digit + 1);
+			control.PasteText(i % 2 ? "5" : "6");
+		}
+		auto elapsed = std::chrono::steady_clock::now() - start;
+		std::cout << "STC single-byte replacement, models=" << count << " us/edit="
+			<< std::chrono::duration<double, std::micro>(elapsed).count() / 200 << '\n';
+		Require(Text(control) == line, "single-byte updates changed other text");
+		if (enabled) check();
+		hover.SetPosition(static_cast<int>(line.rfind("pos")));
+		start = std::chrono::steady_clock::now();
+		control.GetEventHandler()->ProcessEvent(hover);
+		std::cout << "STC native hover us=" << std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() << '\n';
+		control.GetEventHandler()->ProcessEvent(leave);
+		start = std::chrono::steady_clock::now();
+		for (int i = 0; i < 40; ++i) mod->SetBool(i % 2 != 0);
+		std::cout << "STC target switch us=" << std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 40 << '\n';
+	}
+	hints->SetBool(false);
+}
+
 void PasteAndImmediateLineSwitch() {
 	Fixture fixture;
 	auto& control = *fixture.control;
@@ -583,6 +2270,21 @@ int main(int argc, char **argv) {
 								 std::pair{"FirstPaintAfterSplice", FirstPaintAfterSplice},
 								 std::pair{"NumericAndStructuralStyles", NumericAndStructuralStyles},
 								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
+								 std::pair{"LanguageWrites", LanguageWrites},
+								 std::pair{"SignatureHints", SignatureHints},
+								 std::pair{"TemplateCallTip", TemplateCallTip},
+								 std::pair{"LanguageComparison", LanguageComparison},
+								 std::pair{"DiagnosticSources", DiagnosticSources},
+								 std::pair{"ProblemNavigation", ProblemNavigation},
+								 std::pair{"PositionActions", PositionActions},
+								 std::pair{"StaticMotionDiagnostics", StaticMotionDiagnostics},
+								 std::pair{"MissingDelimiterHints", MissingDelimiterHints},
+								 std::pair{"LanguageHints", LanguageHints},
+								 std::pair{"LanguageResetAlias", LanguageResetAlias},
+								 std::pair{"ReferenceNavigation", ReferenceNavigation},
+								 std::pair{"LanguageCompletion", LanguageCompletion},
+								 std::pair{"LanguageActions", LanguageActions},
+								 std::pair{"BorderActions", BorderActions},
 								 std::pair{"PasteAndImmediateLineSwitch", PasteAndImmediateLineSwitch},
 								 std::pair{"DeferredStylingAndWordSelection", DeferredStylingAndWordSelection},
 								 std::pair{"EventAndUndoState", EventAndUndoState},

@@ -33,6 +33,14 @@
 
 #include "../compat.h"
 #include "../dialog_manager.h"
+#ifdef WITH_WXSTC
+#include "../ass_video_inspector.h"
+#include "../dialog_ass_problems.h"
+#include "../subs_controller.h"
+#include "../subs_edit_box.h"
+#include "../ass_language_actions.h"
+#include <wx/msgdlg.h>
+#endif
 #include "../dialog_font_usage_inventory.h"
 #include "../dialog_styling_assistant.h"
 #include "../dialog_translation.h"
@@ -53,6 +61,74 @@
 
 namespace {
 	using cmd::Command;
+
+#ifdef WITH_WXSTC
+class DialogAssProblems final : public AssProblemsDialog {
+	agi::signal::Connection opened;
+public:
+	explicit DialogAssProblems(agi::Context *c)
+	: AssProblemsDialog(c->GetUI().parent, *c->GetCore().ass, *c->GetCore().selectionController,
+		*c->GetCore().textSelectionController, *c->GetUI().subsEditBox->LanguageActions())
+	, opened(c->GetCore().subsController->AddFileOpenListener([this] { Reload(); })) {
+		PlaceAssDialogBesideVideo(*this, *c);
+	}
+};
+
+void ShowAssProblems(agi::Context *c, int direction) {
+	auto ui = c->GetUI();
+	auto editor = ui.subsEditBox->LanguageActions();
+	if (!editor || !OPT_GET("App/ASS Language Hints")->GetBool()) {
+		wxMessageBox(_("Enable the styled edit box and ASS language hints in Preferences > Interface > Edit Box."),
+			_("ASS Problems"), wxOK | wxICON_INFORMATION, ui.parent);
+		return;
+	}
+	if (editor->IsComposing()) return;
+	auto dialog = direction ? ui.dialog->Get<DialogAssProblems>() : nullptr;
+	if (!dialog) dialog = ui.dialog->ShowOnce<DialogAssProblems>(c);
+	if (dialog && direction) dialog->Step(direction);
+}
+
+struct tool_ass_problems final : public Command {
+	CMD_NAME("tool/ass/problems")
+	STR_MENU("ASS Problems...")
+	STR_DISP("ASS Problems")
+	STR_HELP("Show ASS diagnostics for the document or current line")
+	void operator()(agi::Context *c) override { ShowAssProblems(c, 0); }
+};
+
+struct tool_ass_sources final : public Command {
+	CMD_NAME("tool/ass/sources")
+	STR_MENU("Find subtitle sources...")
+	STR_DISP("Find subtitle sources")
+	STR_HELP("List possible subtitle sources at a point in the presented frame")
+	CMD_TYPE(COMMAND_VALIDATE)
+	bool Validate(const agi::Context *c) override {
+		auto box = c->GetUI().subsEditBox;
+		return box && box->LanguageActions() && OPT_GET("App/ASS Language Hints")->GetBool();
+	}
+	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
+		auto editor = c->GetUI().subsEditBox->LanguageActions();
+		editor->InspectVideo(*c->GetUI().parent, {});
+	}
+};
+
+struct tool_ass_problems_next final : public Command {
+	CMD_NAME("tool/ass/problems/next")
+	STR_MENU("Next ASS Problem")
+	STR_DISP("Next ASS Problem")
+	STR_HELP("Go to the next matching ASS problem")
+	void operator()(agi::Context *c) override { ShowAssProblems(c, 1); }
+};
+
+struct tool_ass_problems_prev final : public Command {
+	CMD_NAME("tool/ass/problems/prev")
+	STR_MENU("Previous ASS Problem")
+	STR_DISP("Previous ASS Problem")
+	STR_HELP("Go to the previous matching ASS problem")
+	void operator()(agi::Context *c) override { ShowAssProblems(c, -1); }
+};
+#endif
 
 struct tool_assdraw final : public Command {
 	CMD_NAME("tool/assdraw")
@@ -338,6 +414,12 @@ struct tool_translation_assistant_insert final : public tool_translation_assista
 
 namespace cmd {
 	void init_tool() {
+#ifdef WITH_WXSTC
+		reg(agi::make_unique<tool_ass_problems>());
+		reg(agi::make_unique<tool_ass_sources>());
+		reg(agi::make_unique<tool_ass_problems_next>());
+		reg(agi::make_unique<tool_ass_problems_prev>());
+#endif
 		reg(agi::make_unique<tool_export>());
 		reg(agi::make_unique<tool_font_collector>());
 		reg(agi::make_unique<tool_font_name_normalization>());

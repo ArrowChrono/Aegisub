@@ -87,6 +87,121 @@ TEST(font_face_selection, unchanged_fields_keep_original_bytes_across_heterogene
 			  first.Apply({{Face, "Arial"}, {ScaleX, "110"}}).text);
 }
 
+TEST(font_face_selection, leading_space_in_a_reset_name_does_not_select_alt) {
+	EXPECT_EQ(145., FontCase(R"({\ rAlt |}B)").Read().scale_x);
+	EXPECT_EQ(120., FontCase(R"({\r Alt|}B)").Read().scale_x);
+}
+TEST(font_face_selection, editor_style_and_field_lookup_share_the_reset_boundary) {
+	for (auto const *text : {R"({\b1\ rAlt |}A)", R"({\b1\r Alt|}A)"}) {
+		FontCase fixture(text);
+		ParsedLine parsed(&fixture.line);
+		auto resolve = [&](auto name) { return fixture.Reset(name); };
+		auto const *expected = std::string_view(text).find("r Alt") == std::string_view::npos ? &fixture.alternate : &fixture.style;
+		EXPECT_EQ(expected, parsed.base_style_at(0, fixture.style, resolve));
+		auto lookup = parsed.find_tag_with_reset(0, "\\b", fixture.style, resolve);
+		EXPECT_EQ(nullptr, lookup.tag);
+		EXPECT_EQ(expected, lookup.base);
+	}
+}
+
+TEST(font_face_selection, parenthesized_reset_queries_preserve_raw_names) {
+	EXPECT_EQ(R"({\r(,Alt)\fscx135}A)", FontCase(R"({\r(,Alt)\fscx|150}A)").Apply({{ScaleX, "135"}}).text);
+	for (auto const *input : {R"({\rMissing(Alt)|}A)", R"({\rAlt()|}A)", R"({\ rMissing(Alt)|}A)", R"({\r(,Alt)|}A)"}) {
+		FontCase fixture(input);
+		EXPECT_EQ(145., fixture.Read().scale_x);
+		ParsedLine parsed(&fixture.line);
+		auto resolve = [&](auto name) { return fixture.Reset(name); };
+		EXPECT_EQ(&fixture.alternate, parsed.base_style_at(0, fixture.style, resolve));
+	}
+	EXPECT_EQ(120., FontCase(R"({\rAlt(Missing)|}A)").Read().scale_x);
+	EXPECT_EQ(120., FontCase(R"({\r Alt()|}A)").Read().scale_x);
+}
+
+TEST(font_face_selection, font_geometry_prefers_parentheses_to_the_numeric_suffix) {
+	auto geometry = FontCase(R"({\fscx80(,150,2)\fscy90(130)\fsp1(7)|}A)").Read();
+	EXPECT_EQ(150., geometry.scale_x);
+	EXPECT_EQ(130., geometry.scale_y);
+	EXPECT_EQ(7., geometry.spacing);
+	EXPECT_EQ(80., FontCase(R"({\fscx80()|}A)").Read().scale_x);
+}
+
+class font_combined_scale : public testing::TestWithParam<char const *> {};
+
+TEST_P(font_combined_scale, resets_both_axes_before_later_writes) {
+	auto const prefix = std::string(R"({\fscx80\fscy70\fsp-3\fsc)") + GetParam();
+	FontCase fixture(prefix + "|}A");
+	auto const geometry = fixture.Read();
+	EXPECT_EQ(120, geometry.scale_x);
+	EXPECT_EQ(95, geometry.scale_y);
+	EXPECT_EQ(-3, geometry.spacing);
+	EXPECT_EQ(120, fixture.Edit().geometry.scale_x);
+	EXPECT_EQ(prefix + R"(\fscx135}A)", fixture.Apply({{ScaleX, "135"}}).text);
+	EXPECT_EQ(prefix + "}A", fixture.Apply({}).text);
+}
+
+INSTANTIATE_TEST_SUITE_P(font_face_selection, font_combined_scale,
+						 testing::Values("150", " 150", "-25", "+140", ".5", "(150)", "junk", "150junk"));
+
+TEST(font_face_selection, combined_scale_restores_the_active_style_at_the_caret) {
+	FontCase named(R"({\rAlt\fscx80\fsc150.5}A{\fscy125|}B)");
+	EXPECT_EQ(145, named.Edit().geometry.scale_x);
+	EXPECT_EQ(125, named.Read().scale_y);
+}
+
+TEST(font_face_selection, combined_scale_inside_a_transform_resets_before_the_next_write) {
+	for (auto const *command : {R"(\fsc)", R"(\fsc150)"}) {
+		auto const prefix = std::string(R"({\fscx80\fscy70\t(1000,1500,)") + command + ")";
+		FontCase fixture(prefix + "|}ABC");
+		EXPECT_EQ(120, fixture.Read().scale_x);
+		EXPECT_EQ(95, fixture.Edit().geometry.scale_y);
+		EXPECT_EQ(prefix + R"(\fscx135}ABC)", fixture.Apply({{ScaleX, "135"}}).text);
+		EXPECT_FALSE(FontCase(prefix + "}A{\\b1|}B").Edit().InheritsAnimation(ScaleX));
+	}
+}
+
+TEST(font_face_selection, a_reset_and_later_animation_in_one_transform_have_no_insertion_slot) {
+	FontCase fixture(R"({\t(\fsc150\fscx200)|}A)");
+	EXPECT_TRUE(fixture.Edit().InheritsAnimation(ScaleX));
+	EXPECT_FALSE(fixture.Edit().InheritsAnimation(ScaleY));
+	EXPECT_EQ(R"({\t(\fsc150\fscx200)\fscy125}A)", fixture.Apply({{ScaleX, "135"}, {ScaleY, "125"}}).text);
+}
+
+TEST(font_face_selection, excess_transform_arguments_do_not_cancel_inherited_animation) {
+	FontCase fixture(R"({\t(0,1000,\fscx200)}A{\t(0,1,2,3,\fsc150)|}B)");
+	EXPECT_TRUE(fixture.Edit().InheritsAnimation(ScaleX));
+	EXPECT_FALSE(fixture.Edit().InheritsAnimation(ScaleY));
+	EXPECT_EQ(fixture.line.Text.get(), fixture.Apply({{ScaleX, "135"}}).text);
+	FontCase unchanged(R"({\fscx80\t(0,1,2,3,\fscx)|}A)");
+	EXPECT_EQ(80, unchanged.Read().scale_x);
+}
+
+TEST(font_face_selection, empty_axis_in_a_transform_resets_only_its_own_channel) {
+	FontCase both(R"({\fscx80\t(\fsc150)\t(\fscx)|}AB)");
+	EXPECT_EQ(R"({\fscx80\t(\fsc150)\t(\fscx)\fscx135}AB)", both.Apply({{ScaleX, "135"}}).text);
+	FontCase axis(R"({\fscx80\fscy70\t(0,1000,2,\fscy)|}AB)");
+	EXPECT_EQ(80, axis.Read().scale_x);
+	EXPECT_EQ(95, axis.Read().scale_y);
+	EXPECT_EQ(R"({\fscx80\fscy70\t(0,1000,2,\fscy)\fscy125}AB)", axis.Apply({{ScaleY, "125"}}).text);
+}
+
+TEST(font_face_selection, empty_axis_and_animation_respect_modifier_order) {
+	FontCase inherited(R"({\t(\fscx160\fscy160)}A{\t(\fscx)|}B)");
+	EXPECT_FALSE(inherited.Edit().InheritsAnimation(ScaleX));
+	EXPECT_TRUE(inherited.Edit().InheritsAnimation(ScaleY));
+	EXPECT_TRUE(FontCase(R"({\t(\fscx\fscx200)|}B)").Edit().InheritsAnimation(ScaleX));
+	EXPECT_FALSE(FontCase(R"({\t(\fscx200\fscx)|}B)").Edit().InheritsAnimation(ScaleX));
+}
+
+TEST(font_face_selection, transform_reset_requires_a_slot_after_the_reset) {
+	FontCase incomplete(R"({\fscx80\t(\fsc150|}A)");
+	EXPECT_EQ(incomplete.line.Text.get(), incomplete.Apply({{ScaleX, "135"}, {ScaleY, "120"}}).text);
+	FontCase cleared(R"({\t(\fscx200\fsc150)|}A)");
+	EXPECT_EQ(R"({\t(\fscx200\fsc150)\fscx135}A)", cleared.Apply({{ScaleX, "135"}}).text);
+	FontCase nested(R"({\t(\t(\fsc150\fscx200))|}A)");
+	EXPECT_TRUE(nested.Edit().InheritsAnimation(ScaleX));
+	EXPECT_FALSE(nested.Edit().InheritsAnimation(ScaleY));
+}
+
 TEST(font_face_selection, static_values_use_style_resets_and_libass_numeric_prefixes) {
 	auto const empty = FontCase(R"({\fscx\fsp|}B)").Read();
 	EXPECT_EQ(120.0, empty.scale_x);

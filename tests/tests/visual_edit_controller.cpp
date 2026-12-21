@@ -401,7 +401,7 @@ TEST(visual_edit_controller, toggle_uses_per_line_frame_times_and_keeps_unrelate
 	EXPECT_EQ("{\\pos(100,120)}B", controller.DraftChanges()[1].text);
 }
 
-TEST(visual_edit_controller, toggle_preserves_position_precedence_from_retained_later_override_block) {
+TEST(visual_edit_controller, toggle_keeps_both_handles_on_the_winning_move_before_a_later_position) {
 	auto line = MakeLine(1, 0, R"({\pos(20,30)\b1}A{\pos(8,9)})", {20, 30});
 	line.position_to_move_start_ms = -5;
 	line.position_to_move_end_ms = 36;
@@ -414,9 +414,11 @@ TEST(visual_edit_controller, toggle_preserves_position_precedence_from_retained_
 	auto snapshot = std::dynamic_pointer_cast<VisualToolDragSnapshot const>(controller.CaptureSnapshot(std::make_shared<VisualToolRenderContext>(), {}));
 	ASSERT_TRUE(snapshot);
 	ASSERT_EQ(2u, snapshot->features.size());
-	EXPECT_EQ(Vector2D(8, 9), snapshot->features[0].pos);
+	EXPECT_EQ(Vector2D(20, 30), snapshot->features[0].pos);
 	EXPECT_EQ(Vector2D(20, 30), snapshot->features[1].pos);
-	auto hit = snapshot->HitTest({8, 9});
+	EXPECT_FALSE(snapshot->HitTest({8, 9}));
+	// The start square extends beyond the overlapping end circle at its corners.
+	auto hit = snapshot->HitTest({25, 35});
 	ASSERT_TRUE(hit);
 	EXPECT_EQ(std::optional<int>(1), hit->line_id);
 	EXPECT_EQ(DRAG_BIG_SQUARE, hit->type);
@@ -762,6 +764,35 @@ TEST(visual_ass_edit, override_in_place_preserves_first_block_replacement_rules)
 	}
 }
 
+TEST(visual_ass_edit, writing_one_override_keeps_unrelated_source_bytes) {
+	auto const *original = R"({\fn Test\pos(10, 20)\t( 0, 500,\bord3)}A{}{\move(1, 2, 3, 4)}B)";
+	auto const *expected = R"({\fn Test\t( 0, 500,\bord3)\pos(30,40)}A{}{\move(1, 2, 3, 4)}B)";
+	EXPECT_EQ(expected, SetOverride(original, "\\pos", "(30,40)"));
+	EXPECT_EQ(expected, SetOverride(expected, "\\pos", "(30,40)"));
+}
+
+TEST(visual_ass_edit, explicit_position_precedes_preserved_nested_and_padded_commands) {
+	for (auto const *text : {R"({\t(\pos(10,20))}ABC)", R"({\ pos(10,20)}ABC)", R"({\movevc(10,20,30,40)}ABC)"}) {
+		SCOPED_TRACE(text);
+		AssDialogue line{AssDialogueBase{}};
+		line.Text = text;
+		SetOverride(line, "\\pos", "(30,40)");
+		EXPECT_EQ(std::string(R"({\pos(30,40))") + (text + 1), line.Text.get());
+		EXPECT_EQ(Vector2D(30, 40), ReadLine(line, nullptr, {640, 360}).position);
+	}
+}
+
+TEST(visual_ass_edit, excess_transform_arguments_leave_placement_slots_free) {
+	AssDialogue dialogue{AssDialogueBase{}};
+	dialogue.Text = R"({\t(0,1,2,3,\move(10,20,40,50))\pos(300,100)\t(0,1,2,3,\org(5,6))\org(70,80)}A)";
+	auto const line = ReadLine(dialogue, nullptr, {640, 360});
+	EXPECT_EQ(Vector2D(300, 100), line.position);
+	EXPECT_FALSE(line.move);
+	EXPECT_EQ(Vector2D(70, 80), line.origin);
+	EXPECT_EQ(R"({\t(0,1,2,3,\pos(10,20))\pos(30,40)}A)",
+	          SetOverride(R"({\t(0,1,2,3,\pos(10,20))}A)", "\\pos", "(30,40)"));
+}
+
 TEST(visual_ass_edit, override_in_place_keeps_dialogue_identity_and_metadata) {
 	AssDialogue dialogue{AssDialogueBase{}};
 	dialogue.Id = 42;
@@ -817,7 +848,40 @@ TEST(visual_ass_edit, geometry_read_preserves_style_margins_alignment_and_owned_
 	EXPECT_EQ(29.f, line.rotation_z);
 	dialogue.Text = R"({\a5\an2}Modern)";
 	line = ReadLine(dialogue, &style, {640, 480});
-	EXPECT_EQ(Vector2D(305, 447), line.position);
+	EXPECT_EQ(Vector2D(11, 33), line.position);
+	dialogue.Text = R"({\an2\a5}Modern)";
+	EXPECT_EQ(Vector2D(305, 447), ReadLine(dialogue, &style, {640, 480}).position);
+	dialogue.Text = R"({\anbad\an2}Fallback)";
+	EXPECT_EQ(Vector2D(600, 33), ReadLine(dialogue, &style, {640, 480}).position);
+	dialogue.Text = R"({\ abad(6)\an2}Legacy)";
+	EXPECT_EQ(Vector2D(305, 33), ReadLine(dialogue, &style, {640, 480}).position);
+}
+
+TEST(visual_ass_edit, first_valid_placement_controls_both_position_and_motion_handles) {
+	AssDialogue dialogue{AssDialogueBase{}};
+	for (auto const *text : {R"({\move(50,80,150,80,100,900)\pos(250,80)}ABC)",
+					  R"({\pos(1)\move(50,80,150,80,900,100)}ABC)"}) {
+		SCOPED_TRACE(text);
+		dialogue.Text = text;
+		auto line = ReadLine(dialogue, nullptr, {640, 360});
+		EXPECT_EQ(Vector2D(50, 80), line.position);
+		ASSERT_TRUE(line.move);
+		EXPECT_EQ(Vector2D(50, 80), line.move->start);
+		EXPECT_EQ(Vector2D(150, 80), line.move->end);
+		EXPECT_EQ(100, line.move->start_ms);
+		EXPECT_EQ(900, line.move->end_ms);
+	}
+	for (auto const *text : {R"({\pos(250,80)\move(50,80,150,80,100,900)}ABC)",
+					  R"({\ pos(250,80)}A{\move(50,80,150,80)}BC)",
+					  R"({\t(\pos(250,80))\move(50,80,150,80)}ABC)",
+					  R"({\move(50,80,150,80,100)\pos(250,80)}ABC)"}) {
+		SCOPED_TRACE(text);
+		dialogue.Text = text;
+		auto line = ReadLine(dialogue, nullptr, {640, 360});
+		EXPECT_EQ(Vector2D(250, 80), line.position);
+		EXPECT_FALSE(line.move);
+		EXPECT_EQ(text, line.text);
+	}
 }
 
 TEST(visual_ass_edit, geometry_read_preserves_move_fallback_and_explicit_pose) {
@@ -2182,6 +2246,42 @@ Line ReadShearLine(int id, int row, std::string text, bool comment = false, int 
 }
 }
 
+TEST(visual_edit_controller, static_pose_uses_last_axis_and_rendered_scalar_arguments) {
+	auto const line = ReadShearLine(1, 0, R"({\frz20\fr45\frx10(50)\ fry65\fscx80\fscx150\fscy80(160)\fax0.1\fax0.5\ fay0.5}ABC)");
+	EXPECT_FLOAT_EQ(45, line.rotation_z);
+	EXPECT_FLOAT_EQ(50, line.rotation_x);
+	EXPECT_FLOAT_EQ(65, line.rotation_y);
+	EXPECT_EQ(Vector2D(150, 160), line.scale);
+	EXPECT_FLOAT_EQ(0.5F, line.fax);
+	EXPECT_FLOAT_EQ(0.5F, line.fay);
+	EXPECT_FALSE(line.static_shear);
+}
+
+
+TEST(visual_edit_controller, static_pose_stops_at_first_run_and_skips_transforms) {
+	auto const line = ReadShearLine(1, 0, R"({\frz20\r\fax0.5\t(\fax0.8)}A{\frz45\fscx150\fax0.1}BC)");
+	EXPECT_EQ(0.f, line.rotation_z);
+	EXPECT_EQ(Vector2D(100, 100), line.scale);
+	EXPECT_EQ(0.5f, line.fax);
+	EXPECT_FALSE(line.static_shear);
+}
+
+TEST(visual_ass_edit, empty_pose_axes_restore_the_event_style) {
+	AssStyle style;
+	style.angle = 17;
+	style.scalex = 140;
+	style.scaley = 80;
+	AssDialogue dialogue{AssDialogueBase{}};
+	dialogue.Text = R"({\fr45\frz\frx50\frx\fry65\fry\fscx150\fscx\fscy160\fscy\fax0.5\fax\fay0.5\fay}ABC)";
+	auto const line = ReadLine(dialogue, &style, {640, 480});
+	EXPECT_EQ(17.f, line.rotation_z);
+	EXPECT_EQ(0.f, line.rotation_x);
+	EXPECT_EQ(0.f, line.rotation_y);
+	EXPECT_EQ(Vector2D(140, 80), line.scale);
+	EXPECT_EQ(0.f, line.fax);
+	EXPECT_EQ(0.f, line.fay);
+}
+
 TEST(visual_edit_controller, shear_read_line_carries_whole_source_admission_and_refreshes_on_rebinding) {
 	auto active = ReadShearLine(1, 0, R"({\pos(320,240)\fax0.25\fay-0.5}Active)");
 	auto rejected = ReadShearLine(2, 5, R"({\fax0.125\t(0,500,\fay0.5)}Hidden)", true);
@@ -2623,11 +2723,74 @@ TEST(visual_edit_controller, vector_mode_selection_rejects_wrong_tool_invalid_va
 	EXPECT_EQ(VectorMode::Line, controller.VectorClipMode());
 }
 
-TEST(visual_edit_controller, vector_read_line_uses_first_inverse_tag_rectangle_conversion_and_original_source_bytes) {
+TEST(visual_edit_controller, rectangular_and_vector_masks_keep_separate_order_and_direction) {
+	auto const vector = VectorLine(1, 0, R"({\iclip(210,85,280,170)\clip(m 110 90 l 155 90 155 160 110 160)\clip(110,90,155,160)}ABC)");
+	EXPECT_FALSE(vector.clip.inverse);
+	EXPECT_EQ(Vector2D(110, 90), vector.clip.first);
+	EXPECT_EQ(Vector2D(155, 160), vector.clip.second);
+	EXPECT_FALSE(vector.vector_clip.inverse);
+	EXPECT_EQ("m 110 90 l 155 90 155 160 110 160", vector.vector_clip.drawing);
+	auto const mixed = VectorLine(2, 1, R"({\clip(m 110 90 l 155 90 155 160 110 160)\iclip(210,85,280,170)}ABC)");
+	EXPECT_TRUE(mixed.clip.inverse);
+	EXPECT_EQ(Vector2D(210, 85), mixed.clip.first);
+	EXPECT_EQ(Vector2D(280, 170), mixed.clip.second);
+	EXPECT_FALSE(mixed.vector_clip.inverse);
+	EXPECT_EQ(vector.vector_clip.drawing, mixed.vector_clip.drawing);
+}
+
+TEST(visual_ass_edit, unsafe_mask_sources_block_direct_and_selected_edits) {
+	auto active = VectorLine(1, 0, R"({\clip(10,10,90,90)}Active)");
+	for (auto const *source : {R"({\clip(0,m 10 20 l 30 40 30 50)}A)", R"({\iclip(-1,m 10 20 l 30 40 30 50)}A)",
+			R"({\clip(2junk,m 10 20 l 30 40 30 50)}A)", R"({\clip(1.99999999999999999,2,30,40)}A)",
+			R"(A\{\clip(1,2,30,40)}B)", R"(A\\{\clip(1,2,30,40)}B)"}) {
+		SCOPED_TRACE(source);
+		auto line = VectorLine(2, 1, source);
+		EXPECT_FALSE(line.vector_clip.editable);
+		EXPECT_EQ(source, SetOverride(source, "\\clip", "(11,12,40,50)"));
+		EXPECT_EQ(source, SetOverride(source, "\\clip", "(m 11 12 l 40 12 40 50)"));
+		Controller controller(Mode::RectClip);
+		controller.Reset({active, line}, {1, 2}, 1, {}, Canvas());
+		EXPECT_FALSE(controller.Pointer(Input(PointerPhase::Press, {10, 10}, true)).interaction_began);
+		controller.Pointer(Input(PointerPhase::Release, {20, 20}));
+		EXPECT_TRUE(controller.DraftChanges().empty());
+		EXPECT_TRUE(controller.IncrementalChanges().empty());
+	}
+}
+
+TEST(visual_ass_edit, writing_one_mask_preserves_the_other_mask_in_the_same_block) {
+	auto const *text = R"({\iclip(130,85,140,170)\clip(m 110 90 l 155 90 155 160 110 160)}ABC)";
+	EXPECT_EQ(R"({\iclip(130,85,140,170)\clip(m 120 90 l 155 90 155 160 120 160)}ABC)",
+		SetOverride(text, "\\clip", "(m 120 90 l 155 90 155 160 120 160)"));
+	EXPECT_EQ(R"({\iclip(135,85,145,170)\clip(m 110 90 l 155 90 155 160 110 160)}ABC)",
+		SetOverride(text, "\\iclip", "(135,85,145,170)"));
+}
+
+TEST(visual_ass_edit, clip_writes_respect_later_blocks_and_preserve_recovered_commands) {
+	auto const *source = R"({\clip(1,2,3,4)\t(\clip(5,6,7,8))}A{\iclip(11,12,13,14)}B)";
+	EXPECT_EQ(R"({\clip(1,2,3,4)\t(\clip(5,6,7,8))}A{\clip(21,22,23,24)}B)",
+		SetOverride(source, "\\clip", "(21,22,23,24)"));
+	auto const *recovered = R"({\clip(1,2,,3,4)}A)";
+	EXPECT_FALSE(VectorLine(1, 0, recovered).vector_clip.editable);
+	EXPECT_EQ(recovered, SetOverride(recovered, "\\clip", "(21,22,23,24)"));
+	auto const *path = R"({\clip(m 1 2 l 3 4)}A)";
+	auto const both = SetOverride(path, "\\iclip", "(21,22,23,24)");
+	auto const reread = VectorLine(1, 0, both);
+	EXPECT_EQ("m 1 2 l 3 4", reread.vector_clip.drawing);
+	EXPECT_FALSE(reread.vector_clip.inverse);
+	EXPECT_TRUE(reread.clip.inverse);
+	EXPECT_EQ(Vector2D(21, 22), reread.clip.first);
+}
+
+TEST(visual_edit_controller, vector_read_line_uses_first_path_rectangle_conversion_and_original_source_bytes) {
 	auto vector = VectorLine(1, 0, R"({\clip(m 1 2 l 3 4)\b1}A{\iclip(3,m -8 16 l 32 48)\clip(m 8 9)}B)");
-	EXPECT_EQ("m -8 16 l 32 48", vector.vector_clip.drawing);
-	EXPECT_EQ(3, vector.vector_clip.scale);
-	EXPECT_TRUE(vector.vector_clip.inverse);
+	EXPECT_EQ("m 1 2 l 3 4", vector.vector_clip.drawing);
+	EXPECT_EQ(1, vector.vector_clip.scale);
+	EXPECT_FALSE(vector.vector_clip.inverse);
+	auto const reversed = VectorLine(1, 0, R"({\iclip(3,m -8 16 l 32 48)}A{\clip(m 1 2 l 3 4)}B)");
+	EXPECT_EQ("m -8 16 l 32 48", reversed.vector_clip.drawing);
+	EXPECT_EQ(3, reversed.vector_clip.scale);
+	EXPECT_TRUE(reversed.vector_clip.inverse);
+	EXPECT_TRUE(reversed.vector_clip.editable);
 	EXPECT_TRUE(vector.vector_clip.editable);
 	EXPECT_EQ(R"({\clip(m 1 2 l 3 4)\b1}A{\iclip(3,m -8 16 l 32 48)\clip(m 8 9)}B)", vector.text);
 	auto rectangle = VectorLine(2, 0, R"({\iclip(-10,20,30,40)}A)");
@@ -2644,7 +2807,7 @@ TEST(visual_edit_controller, vector_read_line_uses_first_inverse_tag_rectangle_c
 	EXPECT_TRUE(absent.vector_clip.editable);
 	auto low = VectorLine(5, 0, R"({\clip(0,m 10 20 l 30 40)}A)");
 	EXPECT_EQ(1, low.vector_clip.scale);
-	EXPECT_TRUE(low.vector_clip.editable);
+	EXPECT_FALSE(low.vector_clip.editable);
 }
 
 TEST(visual_edit_controller, vector_invalid_selected_or_active_geometry_blocks_the_entire_batch_and_rebind_recovers) {
@@ -2666,6 +2829,7 @@ TEST(visual_edit_controller, vector_invalid_selected_or_active_geometry_blocks_t
 		SCOPED_TRACE(index);
 		auto invalid = VectorLine(2, 5, rejected[index], true, 8000);
 		ASSERT_FALSE(invalid.vector_clip.editable);
+		EXPECT_EQ(rejected[index], SetOverride(rejected[index], "\\clip", "(m 10 10 l 20 20)"));
 		Controller controller(Mode::VectorClip);
 		controller.Reset({active, invalid}, {1, 2}, 1, {}, Canvas());
 		EXPECT_FALSE(controller.Pointer(Input(PointerPhase::Press, {90, 10}, true)).interaction_began);

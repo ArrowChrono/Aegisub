@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "ass/tag_definition.h"
+
 #include <libaegisub/color.h>
 #include <libaegisub/string_utils.h>
 
@@ -10,9 +12,26 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace AssCompat {
+
+// Dialogue columns and Text must match the bytes sent to the subtitle provider.
+inline void AppendDialogueField(std::string& out, std::string_view value) {
+	for (char c : value) {
+		out.push_back(c == ',' ? ';' : c);
+	}
+}
+
+inline void AppendDialogueText(std::string& out, std::string_view text) {
+	for (char c : text) {
+		if (c != '\n' && c != '\r') {
+			out.push_back(c);
+		}
+	}
+}
 
 /// ASS has no escaping for the field delimiter in style and font names.
 inline void NormalizeStyleField(std::string& value) {
@@ -85,7 +104,9 @@ inline bool digit_value(char c, unsigned base, std::uint32_t& value) {
 	return value < base;
 }
 
-inline bool ParseInteger(agi::util::strings::view text, int& out) {
+enum class IntegerOverflow : std::uint8_t { Wrap, Reject };
+
+inline bool ParseInteger(agi::util::strings::view text, int& out, IntegerOverflow overflow = IntegerOverflow::Wrap) {
 	auto p = text.data();
 	auto end = p + text.size();
 
@@ -109,10 +130,15 @@ inline bool ParseInteger(agi::util::strings::view text, int& out) {
 	if (p != end && (*p == '+' || *p == '-'))
 		negative = *p++ == '-';
 
+	// Packed colors rely on wrapping. Signed time fields must keep the authored magnitude.
+	auto const limit = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) + (negative ? 1U : 0U);
 	std::uint32_t value = 0;
 	std::uint32_t digit = 0;
 	bool any = false;
 	while (p != end && digit_value(*p, base, digit)) {
+		if (overflow == IntegerOverflow::Reject && value > (limit - digit) / base) {
+			throw std::overflow_error("ASS integer is outside the signed 32-bit range");
+		}
 		value = value * base + digit;
 		any = true;
 		++p;
@@ -137,8 +163,11 @@ inline bool ParseFloat(agi::util::strings::view text, double& out) {
 
 	while (p != end && agi::util::strings::is_space(*p))
 		++p;
-	if (p != end && *p == '+')
+	if (p != end && *p == '+') {
 		++p;
+		if (p != end && *p == '-')
+			return false;
+	}
 
 	double parsed = 0.0;
 	auto result = std::from_chars(p, end, parsed);
@@ -279,26 +308,7 @@ inline bool ParseOverrideAlpha(agi::util::strings::view text, int& out) {
 	return true;
 }
 
-// Tag-level SSA \a → ASS \an, matching libass ass_parse.c (VSFilter quirk):
-// values 1..11 are accepted, and illegal \a4 / \a8 are treated like \a5
-// (top-left, \an7). Out-of-range values keep `fallback` (typically the
-// event style alignment, or 0 meaning "no override").
-inline int NormalizeLegacyAssAlignment(int ssa, int fallback) noexcept {
-	switch (ssa) {
-		case 1: return 1;
-		case 2: return 2;
-		case 3: return 3;
-		case 4: return 7;
-		case 5: return 7;
-		case 6: return 8;
-		case 7: return 9;
-		case 8: return 7;
-		case 9: return 4;
-		case 10: return 5;
-		case 11: return 6;
-		default: return fallback;
-	}
-}
+using aegisub::ass::NormalizeLegacyAssAlignment;
 
 inline std::string FormatInteger(int value) {
 	return std::to_string(value);

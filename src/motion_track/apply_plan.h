@@ -139,8 +139,9 @@ struct ApplyPlanOptions {
 	/// Scale \bord (and \xbord/\ybord), \shad (and \xshad/\yshad) and \blur
 	/// with the tracked transform's local stretch in similarity Exact
 	/// applies, so outline width, shadow distance and blur radius follow the
-	/// object as it zooms. Fields whose composed base value is zero are never
-	/// emitted, and an identity (translation-only) transform emits nothing.
+	/// object as it zooms. The enabled fields must have one effective base
+	/// across all visible runs and both standard targets. An identity pose
+	/// needs no extra tags when those fields already match the event style.
 	/// Off by default: compensation rewrites styling values the user chose,
 	/// so it is an explicit opt-in (the apply dialog's "Scale
 	/// border/shadow/blur" checkbox, enabled for similarity Exact applies).

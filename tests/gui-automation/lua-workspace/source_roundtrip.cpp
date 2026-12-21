@@ -409,6 +409,10 @@ package.preload["aegisub.util"] = function()
   end }
 end
 package.preload["aegisub.unicode"] = function() return {} end
+-- karaskel includes aegisub.ass at load time; template parsing does not need its host.
+package.preload["aegisub.ass"] = function()
+  return { parse = function() error("parser classifier test has no ASS host") end }
+end
 include = function(name)
   local chunk = assert(loadfile('automation/include/' .. name))
   return chunk()

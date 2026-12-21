@@ -1,0 +1,44 @@
+# ASS verification index
+
+Use the [language contract](ass-language.md) and [style identity rules](ass-style-identity.md) for current behavior. The [archive](ass-archive.md) preserves candidate-specific results and reproduction details. Paths under build directories refer to local evidence. Historical timings do not establish performance changes in the current tree.
+
+**Desktop acceptance (7D) remains blocked.** See the [current checks](#candidate-b3c5d2f3c) and [earlier desktop run](ass-archive.md#ass-desktop-acceptance-20-december-2026). Try the [five-line walkthrough](ass-video-actions-verification.md#try-the-editor-and-video-together) to check completion, navigation, preview cancellation, explicit confirmation and undo.
+
+| Question | Historical record |
+| --- | --- |
+| Which consumers shared a rule at migration? | [Inventory](ass-archive.md#consumer-migration-baseline) and [ownership audit](ass-archive.md#ass-language-core-ownership-audit) |
+| Which inputs and controls were exercised? | [6G candidate](ass-archive.md#ass-language-core-6g-candidate-acceptance), [versioned frames](ass-archive.md#table-3--version-real-frames) and [pixel experiments](ass-renderer-experiments.md) |
+| Which Windows interactions were checked? | [Problems](ass-archive.md#ass-problems-verification-on-windows), [completion and navigation](ass-archive.md#ass-completion-and-navigation-verification), [quick fixes and video](ass-archive.md#ass-quick-fixes-and-video-sources-on-windows) |
+| Which comparisons were measured or rolled back? | [Paired experiments](ass-archive.md#ass-performance-experiments-20-december-2026) and [earlier measurements](ass-archive.md#earlier-local-measurements) |
+
+## Candidate b3c5d2f3c
+
+Windows x64 RelWithDebInfo, 21 December 2026. The binaries identify production revision `b3c5d2f3c`. The Chinese catalogs were compiled separately from `e5ae86a76`. Evidence paths below are relative to `build-dir/7d/r2/` in the test worktree. The [6G tables](ass-archive.md#table-1--consumers) describe the supported scope. VSFilterMod `lua/*` and `pos/3` remain unknown and read-only.
+
+| Check | Observation | Evidence |
+| --- | --- | --- |
+| Full C++ suite | The repeat of `test-aegisub` ran `gtest-run` in 318 suites. Of 3,871 tests, 3,854 passed, 17 skipped and none failed. The skips match the previous desktop run by name. | `gtest-serial.log`, `load-at-test.txt` |
+| Host and consumers | STC on and off builds succeeded. The off build had no Problems or source search command, saved a native edit and exited normally in offline Windows Sandbox. | `builds.txt`, `host.log`, `off.log`, `off-host.log` |
+| API and editor | All 13 named CTests passed on a private desktop, including 27 STC checks. The link audit exited 0 and all six scene-cache checks passed separately. | `suite2/registered.log`, `suite2/ctest.log`, `audit.log`, `scene.log` |
+| Operations | All eight Motion Apply cases passed in offline Windows Sandbox with the native editor in the STC build, including second-file and style rebinding, native input, commit, undo and exit 0. | `motion2/results.json` |
+| Macro and target forms | 35 cases and 245 checks passed, including reset completion, save/reopen and single undo. Each of 16 roots contained 110 forms, 314 frame records and 48 documents. All negative controls were rejected. | `artifacts/6g-macro1/`, `frames.patch`, `verify.log` |
+| Loaded renderers | Four fresh restore runs each for pinterf 3.2.0.810 and VSFilterMod 2.5.2.7, each paired with libass 0.17.5. The form and frame tables matched byte for byte across repeats for each configuration and backend. | `modules.txt`, `restore-*.log`, `6g-restore-*/`, `exits.txt` |
+| Localization | Both catalogs passed `msgfmt --check --check-format`. Verified 283 message keys in each compiled catalog. The five-line fixture returned four localized results in each UI Automation tree. Several controls showed boxes in place of Chinese glyphs, so the visual check failed. | `all-checked.json`, `zh_CN-uia.txt`, `zh_TW-uia.txt`, `screenshots/007-final-CN.png`, `screenshots/008-final-TW.png` |
+
+The first private desktop launcher exited before starting CTest. The system PowerShell run completed all 13 tests, then stopped during the audit step. The two standalone checks above ran directly. All eight private desktop Motion attempts stopped at canvas discovery (`motion/results.json`). The separate guest run exercised the full workflow.
+
+The first `test-aegisub` run under concurrent load executed 3,871 tests in 318 suites. It passed 3,849 and skipped the same 17 cases as the previous desktop run. Five failed (`gtest.log`). The two perspective wall times exceeded 8 ms, the directory watcher delivered a duplicate notification and reported an unavailable retry, and the RAM audio cache reported zero decoded samples at its deadline. All five passed on the full rerun. Other compilations were still active at its start. The cause of each failure remains open.
+
+The clang-tidy review covers the 31 C++ files changed since `8787f89e5`. The compilation database lacked five entries. Four used matching host flags, and the STC test used its recorded smoke command. After `ass_semantics.cpp` timed out in the parallel pass, all four outstanding files completed serially with exit code 0. The 31 logs contain no errors. Deduplicating diagnostics on lines changed between `8787f89e5` and `b3c5d2f3c` by file, line and check yielded 441 readability warnings and one `performance-unnecessary-value-param` warning on the [sample queue caller token](../src/video_subtitle_sample_queue.h#L24). See `tidy/`, `tidy-serial/status.txt` and `changed-warnings-final.txt`. Both cancellation tests passed.
+
+The uninterrupted keyboard and mouse workflows, style/video round trips, target and fallback combinations, IME, screen reader, high contrast, detached video and cancellation races still lack full desktop evidence. Visible latency, hover tails and working set after closing a document remain unmeasured on this build. The backend timings below cover different operations.
+
+## Fresh verification ledger
+
+The [6G ledger](ass-archive.md#fresh-verification-ledger) identifies the 13 CTest entries, unit-test skips and build configuration. Check the candidate and environment before comparing runs.
+
+See the [second review](ass-archive.md#second-ass-review-21-december-2026) for planning, diagnostics and snapshot measurements. See the [21 December review measurements](ass-archive.md#ass-review-measurements-21-december-2026) for paired core timings and the independent source window check.
+
+## Evidence replay
+
+Follow the [saved evidence procedure](ass-archive.md#evidence-replay) and [later replay](ass-archive.md#independent-replay). A replay checks saved artifacts. Record fresh application and renderer runs separately.

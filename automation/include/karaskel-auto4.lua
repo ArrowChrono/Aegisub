@@ -29,6 +29,7 @@
 
 include("utils.lua")
 include("unicode.lua")
+local ass = require("aegisub.ass")
 
 -- Make sure karaskel table exists
 if not karaskel then
@@ -136,10 +137,14 @@ function karaskel.preproc_line_text(meta, styles, line)
 	for i = 0, #kara do
 		local syl = kara[i]
 		
-		-- Detect any inline-fx tags
-		local inline_fx = syl.text:match("%{.*\\%-([^}\\]+)")
-		if inline_fx then
-			cur_inline_fx = inline_fx
+		-- Only top-level markers select a template. The last one carries forward.
+		if syl.text:find("\\-", 1, true) then
+			for _, command in ipairs(ass.parse(syl.text):tags()) do
+				local raw = command.raw
+				if raw:sub(1, 2) == "\\-" and #raw > 2 then
+					cur_inline_fx = raw:sub(3)
+				end
+			end
 		end
 		
 		-- Strip spaces (only basic ones, no fullwidth etc.)

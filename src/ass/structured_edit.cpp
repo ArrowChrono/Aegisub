@@ -1,0 +1,508 @@
+#include "structured_edit.h"
+#include "command_scan.h"
+
+#include <libaegisub/string_utils.h>
+#include <algorithm>
+#include <bit>
+#include <stdexcept>
+
+namespace aegisub::ass {
+static std::optional<PositionPreview> VerifyPosition(Evaluation const& evaluation, Context const& context, size_t caret, PositionRefusal refusal = PositionRefusal::Empty) {
+	auto target = evaluation.target;
+	auto reject = [&](char const *reason) -> std::optional<PositionPreview> {
+		if (refusal == PositionRefusal::Explain) throw TargetFailure(reason, target, field::Position);
+		return {};
+	};
+	if (StaticCapability(target, StaticAction::Position) < Capability::Preview || !evaluation.position || !evaluation.tree || evaluation.runs.empty()) return reject("unresolved_position");
+	auto const& tree = *evaluation.tree;
+	if (HasUnmodeledMarkup(target, tree)) return reject("unmodeled_markup");
+	if (!tree.Diagnostics().empty()) return reject("invalid_syntax");
+	auto const& tags = tree.Tags();
+	size_t positions = 0;
+	for (auto const& tag : tags) {
+		auto name = tree.Slice(tag.name);
+		if (name == "pos") {
+			// Ignored positions bypass coordinate evaluation, but adopting one would
+			// make both of its coordinates effective.
+			if (tag.slots.size() != 2 || !ParseTagDecimal(tree.Slice(tag.slots[0])) || !ParseTagDecimal(tree.Slice(tag.slots[1]))) return reject("invalid_coordinates");
+			++positions;
+		}
+		else if (name != "an" || tree.Slice(tag.argument).size() != 1 || tree.Slice(tag.argument).find_first_not_of("123456789") != std::string_view::npos)
+			return reject("unsupported_command");
+	}
+	if (positions != 2) return reject("position_count");
+	if (std::ranges::any_of(evaluation.operations, [](Operation const& op) { return op.binding != Binding::Exact; })) return reject("inexact_binding");
+	// Retain comments and refuse mixed blocks where removing a tag could expose
+	// additional slash-prefixed text or change a block's interpretation.
+	for (auto const& block : tree.Blocks()) {
+		if (block.kind == BlockKind::Text && tree.Slice(block.span).find('{') != std::string_view::npos) return reject("mixed_block");
+		if (block.kind == BlockKind::Override && block.span.length > 2 && tree.Source()[block.span.start + 1] != '\\') return reject("mixed_block");
+	}
+	Issue const *duplicate = nullptr;
+	for (auto const& issue : evaluation.issues) {
+		if (issue.code == "occupied_position")
+			duplicate = &issue;
+		else if (issue.code != "occupied_alignment")
+			return reject("other_diagnostics");
+	}
+	if (!duplicate || !duplicate->related || caret < duplicate->span.start || caret >= duplicate->span.End()) return reject("stale_source");
+	auto ignored = duplicate->span;
+	auto effective = *duplicate->related;
+	auto keep = tree.Source();
+	keep.erase(ignored.start, ignored.length);
+	auto adopt = keep;
+	adopt.replace(effective.start, effective.length, tree.Slice(ignored));
+	auto verified = [&](std::string const& candidate, TextSpan expected) {
+		auto after = Evaluate(ParseDialogueText(candidate), context);
+		if (!after.tree->Diagnostics().empty() || !after.position || after.alignment.number != evaluation.alignment.number || after.runs.size() != evaluation.runs.size()) return false;
+		if (std::ranges::any_of(after.issues, [](Issue const& issue) { return issue.code != "occupied_alignment"; })) return false;
+		auto anchor = after.tree->Tags()[after.position->source].span;
+		if (after.tree->Slice(anchor) != tree.Slice(expected)) return false;
+		for (size_t i = 0; i < after.runs.size(); ++i)
+			if (after.tree->Slice(after.runs[i].text) != tree.Slice(evaluation.runs[i].text)) return false;
+		return true;
+	};
+	if (!verified(keep, effective) || !verified(adopt, ignored)) return reject("position_conflict");
+	return PositionPreview{.effective = effective, .ignored = ignored, .keep = std::move(keep), .adopt = std::move(adopt)};
+}
+
+std::optional<PositionPreview> PreviewPositions(Snapshot const& tree, std::span<Context const> targets, size_t caret, PositionRefusal refusal) {
+	CheckTargets(targets, StaticAction::Position);
+	std::optional<PositionPreview> shared;
+	for (auto const& context : targets) {
+		auto preview = VerifyPosition(Evaluate(tree, context), context, caret, refusal);
+		if (!preview) return {};
+		if (shared && *shared != *preview) throw TargetFailure("position_conflict", context.target, field::Position);
+		shared = std::move(preview);
+	}
+	return shared;
+}
+
+std::optional<PositionPreview> PreviewPosition(Evaluation const& evaluation, size_t caret) {
+	return VerifyPosition(evaluation, {.target = evaluation.target, .event = {.alignment = evaluation.alignment.source ? std::nullopt : evaluation.alignment.number}}, caret);
+}
+
+std::optional<PositionPreview> PreviewPosition(Snapshot const& tree, Context const& context, size_t caret) {
+	return VerifyPosition(Evaluate(tree, context), context, caret);
+}
+
+namespace {
+std::string Format(std::string_view name, double number) {
+	auto def = Lookup(name);
+	if (!def || !def->Writable()) throw std::invalid_argument("unsupported_type");
+	auto value = FormatValue(name, number);
+	if (!value) throw std::invalid_argument("invalid_value");
+	return *value;
+}
+}
+bool TagQuery::Matches(SyntaxTree const& tree, Tag const& tag) const {
+	return tree.Blocks()[tag.block].kind == BlockKind::Override && (!block || tag.block == *block) && (!nested || tag.parent.has_value() == *nested) && (!name || tree.Slice(tag.name) == *name);
+}
+
+std::optional<TagHandle> FindTag(Snapshot const& tree, TagQuery const& query) {
+	if (!tree) throw std::invalid_argument("missing_snapshot");
+	for (size_t i = 0; i < tree->Tags().size(); ++i) {
+		if (query.Matches(*tree, tree->Tags()[i])) return TagHandle{.tree = tree, .index = i};
+	}
+	return {};
+}
+
+std::string PreviewScalar(ScalarGrant const& grant, LineVersion current, Snapshot const& live, TagHandle const& requested, double value) {
+	if (grant.version != current || !live || live != requested.tree) throw std::invalid_argument("stale_source");
+	if (requested.index >= live->Tags().size()) throw std::invalid_argument("foreign_node");
+	auto const& tag = live->Tags()[requested.index];
+	auto span = grant.allowed;
+	if (span.start > live->Source().size() || span.length > live->Source().size() - span.start ||
+		tag.value.digits.start < span.start || tag.value.digits.End() > span.End() || live->Slice(tag.name) != grant.name)
+		throw std::invalid_argument("outside_grant");
+	StructuredEdit edit(live);
+	edit.SetValue(requested, value);
+	return edit.Apply();
+}
+
+namespace {
+// A closed grammar makes every non-border property invariant by construction.
+// Comments may surround the override, but no second text run can share its scope.
+Run StaticBorderRun(Snapshot const& tree, Context const& context) {
+	auto const& tags = tree->Tags();
+	if (tags.size() != 2 || tree->Slice(tags[0].name) != "bord" || tree->Slice(tags[1].name) != "xbord" ||
+		tags[0].block != tags[1].block || !tags[0].editable || !tree->Diagnostics().empty())
+		throw std::invalid_argument("unsupported_border_scope");
+	auto block = tree->Blocks().at(tags[0].block).span;
+	if (block.start + 1 != tags[0].span.start || tags[1].span.End() + 1 != block.End())
+		throw std::invalid_argument("unsupported_border_scope");
+	auto line = Evaluate(tree, context);
+	if (line.runs.size() != 1 || line.runs.front().text.start < block.End() || !line.issues.empty() ||
+		std::ranges::any_of(line.operations, [](auto const& op) { return op.binding != Binding::Exact || op.transform; }))
+		throw std::invalid_argument("unsupported_border_scope");
+	auto const& run = line.runs.front();
+	if (run.timed || !run.x.number || !run.y.number || run.x.source != 1 || run.y.source != 0 ||
+		*run.y.number != *tags[0].value.number || run.x.number != ParseBorderArgument("xbord", tree->Slice(tags[1].argument)).number)
+		throw std::invalid_argument("unverified_border");
+	return run;
+}
+}
+
+BorderPreview PreviewBorder(BorderGrant const& grant, LineVersion current, Snapshot const& live, BorderIntent intent, double value) {
+	if (!live || grant.version != current || grant.source != live) throw std::invalid_argument("stale_source");
+	CheckTargets(grant.targets, StaticAction::Border);
+	std::vector<Run> originals;
+	for (auto const& context : grant.targets) {
+		if (HasUnmodeledMarkup(context.target, *live)) throw TargetFailure("unmodeled_markup", context.target);
+		if (!agi::util::strings::iequals(context.scaled_border_and_shadow, "yes"))
+			throw TargetFailure("unsupported_context", context.target, field::Border);
+		originals.push_back(StaticBorderRun(live, context));
+	}
+	auto span = grant.allowed;
+	if (intent != grant.intent || (intent != BorderIntent::Source && intent != BorderIntent::Both && intent != BorderIntent::Horizontal) ||
+		span.start > live->Source().size() || span.length > live->Source().size() - span.start || grant.text != originals.front().text)
+		throw std::invalid_argument("outside_grant");
+	StructuredEdit edit(live);
+	auto set = [&](size_t index) {
+		auto const& tag = live->Tags()[index];
+		auto parsed = ParseBorderArgument(live->Slice(tag.name), live->Slice(tag.argument));
+		if (!parsed.number) throw std::invalid_argument("invalid_value");
+		auto digits = parsed.digits;
+		digits.start += tag.argument.start;
+		if (digits.start < span.start || digits.End() > span.End()) throw std::invalid_argument("outside_grant");
+		if (index == 0) edit.SetValue({.tree = live, .index = index}, value);
+		else if (*parsed.number != value)
+			edit.changes.push_back({.index = index, .number = value, .replacement = Format("bord", value), .digits = digits});
+	};
+	if (intent != BorderIntent::Horizontal) set(0);
+	if (intent != BorderIntent::Source) set(1);
+	auto candidate = ParseDialogueText(edit.Apply());
+	BorderPreview preview{.source = live, .candidate = candidate};
+	for (size_t i = 0; i < grant.targets.size(); ++i) {
+		auto const& context = grant.targets[i];
+		auto& before = originals[i];
+		auto after = StaticBorderRun(candidate, context);
+		if (live->Slice(before.text) != candidate->Slice(after.text)) throw TargetFailure("unverified_text", context.target);
+		auto verify = [&](Fields key, Property const& old, Property const& next, bool change) {
+			if (next.number != (change ? value : *old.number) || ((grant.protected_fields & key) && old != next))
+				throw TargetFailure("unverified_border", context.target, key, old.number, next.number);
+		};
+		verify(field::BorderX, before.x, after.x, intent != BorderIntent::Source);
+		verify(field::BorderY, before.y, after.y, intent != BorderIntent::Horizontal);
+		auto expected = before;
+		expected.text = after.text;
+		expected.x = after.x;
+		expected.y = after.y;
+		if (expected != after) throw TargetFailure("protected_field", context.target);
+		// Both axes have explicit source tags, so the displayed widths are shared.
+		if (i == 0) {
+			preview.before = std::move(before);
+			preview.after = std::move(after);
+		}
+	}
+	return preview;
+}
+
+namespace {
+void CheckPropertyLine(Evaluation const& line, Context const& context, std::string_view property) {
+	auto const& tree = *line.tree;
+	if (HasUnmodeledMarkup(context.target, tree)) throw TargetFailure("unmodeled_markup", context.target);
+	if (!tree.Diagnostics().empty() || !line.issues.empty() || line.runs.empty() || line.damage || line.uncertain_line)
+		throw TargetFailure("unsupported_scope", context.target);
+	for (auto const& op : line.operations) {
+		if (op.binding != Binding::Exact || !op.definition || op.transform || op.definition->scope != Scope::Run)
+			throw TargetFailure("unsupported_scope", context.target);
+		auto name = op.definition->name;
+		auto raw = tree.Slice(op.argument);
+		if (name == "r") {
+			if (raw.find_first_of("()") != raw.npos || (!raw.empty() && !context.styles.contains(raw)))
+				throw TargetFailure("unknown_reset", context.target);
+		}
+		else if (property != "bord" || name != "bord" || !raw.empty()) {
+			ParseAbsolute(name, raw);
+		}
+	}
+}
+
+bool Matches(Run const& run, Fields bit, AbsoluteValue const& value) {
+	auto const& p = run.At(bit);
+	return p.state == ValueState::Known && (value.number ? p.number == value.number : bit == field::Font && run.font.family == value.argument);
+}
+
+std::string Restore(SyntaxTree const& tree, Run const& run, Fields mask, std::string_view name) {
+	// A bare border follows the named style on libass and the event style on VSFilter.
+	// Replaying the reset preserves both baselines without resetting unrelated properties.
+	if (name == "bord" && run.x.source && run.x.source == run.y.source) {
+		auto const& tag = tree.Tags().at(*run.x.source);
+		if (tree.Slice(tag.name) == "bord" && tag.argument.length == 0) {
+			return R"({\bord})";
+		}
+	}
+	std::string result = "{";
+	for (Fields bit = 1; bit <= field::Style; bit <<= 1) {
+		if (!(mask & bit)) continue;
+		auto const& p = run.At(bit);
+		auto tag = name;
+		if (mask != bit) {
+			for (auto const& def : Definitions())
+				if (def.writes == bit) { tag = def.name; break; }
+		}
+		result += "\\";
+		result += tag;
+		result += p.number ? FormatAbsolute(tag, *p.number) : ParseAbsolute(tag, run.font.family.get()).argument;
+	}
+	return result + "}";
+}
+}
+
+PropertyPreview PreviewProperty(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view argument) {
+	if (!live || live != grant.source || current != grant.version) throw std::invalid_argument("stale_source");
+	if (grant.action != StaticAction::Property) throw std::invalid_argument("outside_grant");
+	CheckTargets(grant.targets, grant.action);
+	auto const& source = live->Source();
+	auto allowed = grant.allowed, text = grant.text;
+	auto inside = [&](TextSpan span) { return span.start <= source.size() && span.length <= source.size() - span.start; };
+	if (!inside(allowed) || !inside(text) || !text.length || text.start < allowed.start || text.End() > allowed.End())
+		throw std::invalid_argument("outside_grant");
+	auto value = ParseAbsolute(grant.name, argument);
+	auto mask = Lookup(grant.name)->writes;
+	if ((mask & grant.protected_fields) || !grant.budget || live->Blocks().size() > grant.budget || live->Tags().size() > grant.budget)
+		throw std::invalid_argument("outside_grant");
+	PropertyPreview preview;
+	preview.originals.reserve(grant.targets.size());
+	for (auto const& context : grant.targets) {
+		if ((mask & field::Border) && !agi::util::strings::iequals(context.scaled_border_and_shadow, "yes"))
+			throw TargetFailure("unsupported_context", context.target, mask);
+		auto& before = preview.originals.emplace_back(Evaluate(live, context));
+		CheckPropertyLine(before, context, grant.name);
+	}
+	auto const& runs = preview.originals.front().runs;
+	auto boundary = [&](size_t pos) {
+		if (pos == 0 || pos == source.size()) return true;
+		if ((static_cast<unsigned char>(source[pos]) & 0xc0) == 0x80 || source[pos - 1] == '\\') return false;
+		return std::ranges::any_of(runs, [&](Run const& run) { return pos >= run.text.start && pos <= run.text.End(); });
+	};
+	if (!boundary(text.start) || !boundary(text.End())) throw std::invalid_argument("split_token");
+
+	// Work backwards in source coordinates. An explicit source is reusable only
+	// when it cannot reach earlier text and there is no following text to restore.
+	std::string result = source;
+	bool selected = false;
+	for (size_t i = runs.size(); i-- > 0;) {
+		auto const& run = runs[i];
+		auto start = std::max(run.text.start, text.start), end = std::min(run.text.End(), text.End());
+		if (start >= end) continue;
+		selected = true;
+		bool change = false;
+		for (auto const& before : preview.originals) {
+			for (Fields bit = 1; bit <= field::Style; bit <<= 1) {
+				if (!(mask & bit)) continue;
+				auto const& old = before.runs.at(i).At(bit);
+				if (old.state != ValueState::Known) throw TargetFailure("unknown_source", before.target, bit);
+				change |= !Matches(before.runs.at(i), bit, value);
+			}
+		}
+		if (!change) continue;
+		if (std::has_single_bit(mask) && end == runs.back().text.End() && start == run.text.start) {
+			auto node = run.At(mask).source;
+			if (node) {
+				auto const& tag = live->Tags().at(*node);
+				if (live->Slice(tag.name) == grant.name && tag.argument.start >= allowed.start &&
+					(!i || tag.span.start >= runs[i - 1].text.End())) {
+					result.replace(tag.argument.start, tag.argument.length, value.argument);
+					continue;
+				}
+			}
+		}
+		if (end < runs.back().text.End()) result.insert(end, Restore(*live, run, mask, grant.name));
+		result.insert(start, "{\\" + grant.name + value.argument + "}");
+	}
+	if (!selected) throw std::invalid_argument("empty_scope");
+	if (result == source) {
+		preview.candidate = live;
+		return preview;
+	}
+	preview.candidate = ParseDialogueText(std::move(result));
+	// Align the text streams independently of override block offsets. Insertions
+	// can split runs but cannot remove a pre-existing boundary.
+	for (size_t t = 0; t < grant.targets.size(); ++t) {
+		auto const& before = preview.originals[t];
+		auto after = Evaluate(preview.candidate, grant.targets[t]);
+		CheckPropertyLine(after, grant.targets[t], grant.name);
+		if (before.Layout().level != after.Layout().level) {
+			preview.position_class_changes.push_back(before.target);
+		}
+		size_t index = 0;
+		for (auto const& original : before.runs) {
+			auto pos = original.text.start;
+			while (pos < original.text.End()) {
+				if (index == after.runs.size()) throw TargetFailure("lost_text", before.target);
+				auto const& actual = after.runs[index++];
+				auto length = actual.text.length;
+				if (!length || length > original.text.End() - pos || live->Slice({.start = pos, .length = length}) != preview.candidate->Slice(actual.text))
+					throw TargetFailure("changed_text", before.target);
+				bool changed = pos < text.End() && pos + length > text.start;
+				bool contained = pos >= text.start && pos + length <= text.End();
+				for (Fields bit = 1; bit <= field::Style; bit <<= 1) {
+					auto const& old = original.At(bit);
+					auto const& next = actual.At(bit);
+					bool same = original.SameValue(actual, bit);
+					if ((!same && (!contained || !(mask & bit))) || (changed && (mask & bit) && !Matches(actual, bit, value)))
+						throw TargetFailure("property_mismatch", before.target, bit, old.number, next.number);
+				}
+				pos += length;
+			}
+		}
+		if (index != after.runs.size()) throw TargetFailure("extra_text", before.target);
+	}
+	return preview;
+}
+
+Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view values) {
+	if (!live || grant.version != current || live != grant.source) throw std::invalid_argument("stale_source");
+	if (grant.action != StaticAction::BlurTransform) throw std::invalid_argument("outside_grant");
+	CheckTargets(grant.targets, grant.action);
+	auto const& tags = live->Tags();
+	if (grant.name != "blur" || (grant.protected_fields & field::Blur) || grant.budget < 3 || tags.size() != 3 ||
+		live->Blocks().size() != 2 || live->Blocks().back().kind != BlockKind::Text || grant.text != live->Blocks().back().span ||
+		grant.allowed.start > tags[1].span.start || grant.allowed.start > live->Source().size() ||
+		grant.allowed.length > live->Source().size() - grant.allowed.start || grant.allowed.End() < tags[1].span.End())
+		throw std::invalid_argument("outside_grant");
+	if (values.size() > 64 || values.find_first_not_of("0123456789.,") != values.npos) throw std::invalid_argument("invalid_window");
+	auto args = SplitLibassArgs(values);
+	if (args.size() != 4 || std::ranges::count(values, ',') != 3) throw std::invalid_argument("invalid_window");
+	auto replacement = "\\t(" + std::string(args[0]) + "," + std::string(args[1]) + "," + std::string(args[2]) +
+		",\\blur" + ParseAbsolute("blur", args[3]).argument + ")";
+	auto candidate = ParseDialogueText(std::string(live->Source()).replace(tags[1].span.start, tags[1].span.length, replacement));
+	// The closed grammar proves that no other field can vary at any time.
+	// Only blur is intentionally allowed to differ throughout this event.
+	for (auto const& context : grant.targets) {
+		for (auto const& tree : {live, candidate}) {
+			auto ops = Bind(*tree, context.target);
+			if (HasUnmodeledMarkup(context.target, *tree)) throw TargetFailure("unmodeled_markup", context.target);
+			if (!tree->Diagnostics().empty() || ops.size() != 3 || ops[0].definition != Lookup("blur") || ops[1].definition != Lookup("t") ||
+				ops[2].definition != Lookup("blur") || ops[2].transform != 1 || ops[1].parameters.size() != 4 ||
+				std::ranges::any_of(ops, [](auto const& op) { return op.binding != Binding::Exact; }))
+				throw TargetFailure("unsupported_transform", context.target, field::Blur);
+			auto arg = [&](size_t index) { return tree->Slice(ops[1].parameters[index]); };
+			auto start = ParseValue("bord", arg(0)).number, end = ParseValue("bord", arg(1)).number;
+			auto accel = ParseValue("bord", arg(2)).number;
+			if (!start || !end || !accel || *accel < 0.1 || *accel > 10 || *start >= *end || *end > *context.duration_ms ||
+				arg(0).find_first_not_of("0123456789") != values.npos || arg(1).find_first_not_of("0123456789") != values.npos ||
+				arg(2).find_first_not_of("0123456789.") != values.npos)
+				throw TargetFailure("invalid_window", context.target, field::Blur);
+			ParseAbsolute("blur", tree->Slice(ops[0].argument));
+			ParseAbsolute("blur", tree->Slice(ops[2].argument));
+		}
+	}
+	return candidate;
+}
+
+StructuredEdit::StructuredEdit(Snapshot source) : tree(std::move(source)) {
+	if (!tree) throw std::invalid_argument("foreign_node");
+}
+Tag const& StructuredEdit::Check(TagHandle const& node) const {
+	if (tree != node.tree || node.index >= tree->Tags().size()) throw std::invalid_argument("foreign_node");
+	auto const& tag = tree->Tags()[node.index];
+	if (!tag.editable) throw std::invalid_argument("unsafe_span");
+	return tag;
+}
+void StructuredEdit::SetValue(TagHandle const& node, double value) {
+	auto const& tag = Check(node);
+	auto name = tree->Slice(tag.name);
+	auto result = Format(name, value);
+	if (name == "alpha") result = result.substr(2, 2);
+	if (tag.value.number == value) result = tree->Slice(tag.value.digits);
+	changes.push_back({.index = node.index, .number = value, .replacement = std::move(result), .digits = tag.value.digits});
+}
+void StructuredEdit::Remove(TagHandle const& node) {
+	(void)Check(node);
+	changes.push_back({.index = node.index, .number = {}, .replacement = {}});
+}
+void StructuredEdit::Prepend(std::string_view name, double value) {
+	additions.emplace_back("\\" + std::string(name) + Format(name, value), value);
+}
+
+std::string StructuredEdit::Apply() const {
+	auto const& source = tree->Source();
+	if (changes.empty() && additions.empty()) return source;
+	if (source.find('\0') != source.npos) throw std::invalid_argument("unsafe_span");
+	auto const& tags = tree->Tags();
+	std::vector<Change const *> indexed(tags.size());
+	for (auto const& change : changes) {
+		if (indexed[change.index]) throw std::invalid_argument("overlapping_edits");
+		indexed[change.index] = &change;
+	}
+	std::string output;
+	size_t cursor = 0;
+	if (!additions.empty()) {
+		auto const& blocks = tree->Blocks();
+		if (!blocks.empty() && blocks.front().kind == BlockKind::Error) throw std::invalid_argument("unsafe_span");
+		if (source.starts_with("{}") || (!tags.empty() && blocks.front().kind == BlockKind::Override && tags.front().span.start == 1 && tags.front().name.length)) cursor = 1;
+		output += '{';
+		for (auto const& item : additions) output += item.first;
+		if (!cursor) output += '}';
+	}
+	// Tags are already ordered. Only scalar leaves can be edited, so disjoint
+	// indices imply disjoint byte intervals even inside nested transforms.
+	struct Shift {
+		size_t before, after;
+	};
+	std::vector<Shift> shifts{{.before = cursor, .after = output.size()}};
+	std::vector<size_t> remaining(tags.size());
+	for (size_t i = 0; i < tags.size(); ++i) {
+		auto const& tag = tags[i];
+		auto change = indexed[i];
+		if (tag.parent && (!change || change->number)) ++remaining[*tag.parent];
+		if (!change) continue;
+		auto range = change->number ? change->digits : tag.span;
+		if (range.start < cursor) throw std::invalid_argument("overlapping_edits");
+		output.append(source, cursor, range.start - cursor);
+		output += change->replacement;
+		cursor = range.End();
+		shifts.push_back({.before = cursor, .after = output.size()});
+	}
+	for (auto const& change : changes) {
+		auto parent = tags[change.index].parent;
+		if (parent && !remaining[*parent]) throw std::invalid_argument("empty_transform");
+	}
+	output.append(source, cursor);
+	if (output == source) return output;
+	auto parsed = ParseDialogueText(std::move(output));
+	auto const& after = parsed->Tags();
+	size_t next = 0;
+	auto require = [](bool ok) {
+		if (!ok) throw std::invalid_argument("unsafe_span");
+	};
+	for (auto const& [raw, number] : additions) {
+		require(next < after.size());
+		auto const& tag = after[next++];
+		require(!tag.parent && parsed->Slice(tag.span) == raw && tag.value.number == number);
+	}
+	std::vector<size_t> mapped(tags.size());
+	for (size_t i = 0; i < tags.size(); ++i) {
+		auto change = indexed[i];
+		if (change && !change->number) continue;
+		require(next < after.size());
+		mapped[i] = next;
+		auto const& old = tags[i];
+		auto const& tag = after[next++];
+		require(parsed->Slice(tag.name) == tree->Slice(old.name));
+		require(old.parent ? tag.parent == mapped[*old.parent] : !tag.parent);
+		require(tag.value.status == old.value.status);
+		if (change && !old.editable)
+			require(ParseBorderArgument(parsed->Slice(tag.name), parsed->Slice(tag.argument)).number == change->number);
+		else
+			require(tag.value.number == (change ? change->number : old.value.number));
+	}
+	require(next == after.size());
+	// Retained diagnostics may shift with the patch. A changed or new error
+	// must never be hidden by a pre-existing malformed block elsewhere.
+	auto const& before = tree->Diagnostics();
+	size_t index = 0, shift = 0;
+	for (auto const& issue : parsed->Diagnostics()) {
+		while (shift + 1 < shifts.size() && shifts[shift + 1].after <= issue.span.start) ++shift;
+		require(issue.span.start >= shifts[shift].after);
+		auto original = issue.span.start - shifts[shift].after + shifts[shift].before;
+		while (index < before.size() && before[index].span.start < original) ++index;
+		require(index < before.size() && before[index].span.start == original && before[index].code == issue.code && before[index].span.length == issue.span.length);
+		++index;
+	}
+	return parsed->Source();
+}
+}

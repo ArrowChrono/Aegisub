@@ -17,7 +17,7 @@ TEST(visual_geometry_tags, affine_preserves_drawing_commands_and_polarity) {
 	auto result = geometry.Transform({{{1, 0, 3, 0, 1, -2, 0, 0, 1}}}, false);
 	ASSERT_TRUE(result.success) << result.error;
 	EXPECT_NE(std::string::npos, result.text.find(R"(\org(10,20))"));
-	EXPECT_NE(std::string::npos, result.text.find(R"(\iclip(6,m 96 -64 l 416 -64 416 256 n 160 0 b 192 64 288 64 352 0 s 256 96 288 160 320 96 p 384 64 c))"));
+	EXPECT_NE(std::string::npos, result.text.find(R"(\iclip(2,m 6 -4 l 26 -4 26 16 n 10 0 b 12 4 18 4 22 0 s 16 6 18 10 20 6 p 24 4 c))"));
 	EXPECT_NE(std::string::npos, result.text.find(R"(\bord3}Text)"));
 	auto again = geometry.Transform({{{1, 0, 3, 0, 1, -2, 0, 0, 1}}}, false);
 	EXPECT_EQ(result.text, again.text);
@@ -73,6 +73,81 @@ double Distance(Point p, Point a, Point b) {
 }
 
 } // namespace
+
+TEST(motion_track_geometry_tags, ambiguous_blocks_and_recovered_parameters_reject_the_whole_edit) {
+	for (std::string const text : {R"(A\{\clip(10,10,500,250)}B)", R"(A\\{\clip(10,10,500,250)}B)",
+								   R"({\org(10,20)\clip(2.0000000000000000001,m 20 40 l 220 40 220 200 20 200)}X)",
+								   R"({\clip(2junk,m 20 40 l 220 40 220 200 20 200)}X)", R"({\clip(10,,10,500,250)}A)",
+								   R"({\iclip(2.5,m 0 0 l 20 0 20 20)}A)", R"({\org(1,,2)}A)", R"({\org}X)", R"({\clip}X)", R"({\org(bad,20)}X)",
+								   R"({\t(0,500,\clip(1,2,30,40)}X)", R"({\clip(10,10,500,250}X)"}) {
+		SCOPED_TRACE(text);
+		auto const motion = TransformGeometryTags(text, Translation(10, 10));
+		EXPECT_FALSE(motion.success);
+		EXPECT_EQ(text, motion.text);
+		auto const linked = PreparedAffineGeometry(text).Transform(Translation(10, 10), true);
+		EXPECT_FALSE(linked.success);
+		EXPECT_EQ(text, linked.text);
+	}
+}
+
+TEST(motion_track_geometry_tags, fractional_rectangle_with_different_target_grids_is_read_only) {
+	std::string const text = R"({\clip(1.99999999999999999,2,30,40)}A)";
+	auto const motion = TransformGeometryTags(text, Translation(10, 10));
+	auto const linked = PreparedAffineGeometry(text).Transform(Translation(10, 10), true);
+	EXPECT_FALSE(motion.success);
+	EXPECT_FALSE(linked.success);
+	EXPECT_EQ(text, motion.text);
+	EXPECT_EQ(text, linked.text);
+}
+
+TEST(motion_track_geometry_tags, exact_dual_mask_translation_retains_the_source_vector_level) {
+	std::string const source = R"({\iclip(130,85,140,170)\clip(+2,m 220 180 l 310 180 310 320 220 320)}A)";
+	std::string const expected = R"({\iclip(140,95,150,180)\clip(2,m 240 200 l 330 200 330 340 240 340)}A)";
+	auto const motion = TransformGeometryTags(source, Translation(10, 10));
+	auto const linked = PreparedAffineGeometry(source).Transform(Translation(10, 10), true);
+	ASSERT_TRUE(motion.success) << motion.error;
+	ASSERT_TRUE(linked.success) << linked.error;
+	EXPECT_EQ(expected, motion.text);
+	EXPECT_EQ(expected, linked.text);
+}
+
+TEST(motion_track_geometry_tags, output_scale_preserves_required_subpixel_precision) {
+	std::string const source = R"({\clip(m 0 0 l 10 0 10 10)}A)";
+	for (double delta : {0.5, 0.25, 0.125, 0.0625, 0.03125}) {
+		SCOPED_TRACE(delta);
+		auto transform = Translation(delta, -delta);
+		for (auto const& result : {TransformGeometryTags(source, transform), PreparedAffineGeometry(source).Transform(transform, true)}) {
+			ASSERT_TRUE(result.success) << result.error;
+			auto const path = OutputClip(result.text);
+			ASSERT_EQ(4u, path.commands.size());
+			ExpectPoint(path.commands[0].p1, delta, -delta);
+			ExpectPoint(path.commands[2].p1, 10 + delta, 10 - delta);
+		}
+	}
+}
+
+TEST(motion_track_geometry_tags, precision_budget_applies_on_the_original_grid) {
+	std::string const text = R"({\clip(m 0 0 l 10 0 10 10)}A)";
+	auto const result = TransformGeometryTags(text, Translation(1.0 / 128, 0), 0.001);
+	EXPECT_FALSE(result.success);
+	EXPECT_EQ(text, result.text);
+	EXPECT_TRUE(TransformGeometryTags(text, Translation(1.0 / 64, 0), 0.001).success);
+}
+
+TEST(visual_geometry_tags, translated_adjacent_coordinates_retain_their_separator) {
+	for (auto const *text : {R"({\clip(m0+0l30+0 30+30 0+30)}A)", R"({\clip(m0-5l30-5 30+30 0+30)}A)"}) {
+		SCOPED_TRACE(text);
+		auto const result = PreparedAffineGeometry(text).Transform(Translation(10, 10), true);
+		ASSERT_TRUE(result.success) << result.error;
+		auto const path = OutputClip(result.text);
+		ASSERT_EQ(5u, path.commands.size()) << result.text;
+		double const y = std::string_view(text).find("-5") == std::string_view::npos ? 10 : 5;
+		ExpectPoint(path.commands[0].p1, 10, y);
+		ExpectPoint(path.commands[1].p1, 40, y);
+		ExpectPoint(path.commands[2].p1, 40, 40);
+		ExpectPoint(path.commands[3].p1, 10, 40);
+	}
+}
 
 TEST(motion_track_geometry_tags, preserves_identity_and_unrelated_bytes) {
 	std::string const text = R"(literal \org(1,2){comment\bord2\ clip(1,2,30,40)\t(0,500,\org(10,20))}Text{\alpha&H80&})";

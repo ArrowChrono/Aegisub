@@ -13,6 +13,7 @@
 -- OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 local tr = aegisub.gettext
+local ass = require("aegisub.ass")
 
 script_name = tr"Strip tags"
 script_description = tr"Remove all override tags from selected lines"
@@ -22,7 +23,14 @@ script_version = "1"
 function strip_tags(subs, sel)
     for _, i in ipairs(sel) do
         local line = subs[i]
-        line.text = line.text:gsub("{[^}]+}", "")
+        local kept = {}
+        for _, block in ipairs(ass.parse(line.text):blocks()) do
+            -- Keep empty blocks for compatibility and leave malformed input intact.
+            if block.raw == "{}" or (block.kind ~= "override" and block.kind ~= "comment") then
+                kept[#kept + 1] = block.raw
+            end
+        end
+        line.text = table.concat(kept)
         subs[i] = line
     end
     aegisub.set_undo_point(tr"strip tags")

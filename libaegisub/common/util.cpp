@@ -17,6 +17,7 @@
 #include "libaegisub/util.h"
 #include "libaegisub/util_osx.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/unicode.h>
 #include <ctime>
 
@@ -48,22 +49,6 @@ std::pair<size_t, size_t> find_range(std::string const& haystack, std::string co
 	if (match_start == std::string::npos)
 		return bad_match;
 	return {match_start, match_start + needle.size()};
-}
-
-void parse_blocks(std::vector<std::pair<size_t, size_t>>& blocks, std::string const& str) {
-	blocks.clear();
-
-	size_t ovr_start = bad_pos;
-	size_t i = 0;
-	for (auto const& c : str) {
-		if (c == '{' && ovr_start == bad_pos)
-			ovr_start = i;
-		else if (c == '}' && ovr_start != bad_pos) {
-			blocks.emplace_back(ovr_start, i + 1);
-			ovr_start = bad_pos;
-		}
-		++i;
-	}
 }
 
 } // anonymous namespace
@@ -140,16 +125,23 @@ std::pair<size_t, size_t> ifind(std::string const& haystack, std::string const& 
 }
 
 std::string tagless_find_helper::strip_tags(std::string const& str, size_t s) {
-	parse_blocks(blocks, str);
-
+	blocks.clear();
 	std::string out;
-
 	size_t last = s;
-	for (auto const& block : blocks) {
-		if (block.second <= s) continue;
-		if (block.first > last)
-			out.append(str.begin() + last, str.begin() + block.first);
-		last = block.second;
+	for (size_t i = 0; i < str.size();) {
+		auto [open, close] = ass::NextBraceBlock(str, i, ass::BraceMode::Raw);
+		if (close == std::string::npos) {
+			break;
+		}
+		i = close + 1;
+		if (i <= s) {
+			continue;
+		}
+		if (open > last) {
+			out.append(str, last, open - last);
+		}
+		blocks.emplace_back(open, i);
+		last = i;
 	}
 
 	if (last < str.size())
@@ -159,6 +151,20 @@ std::string tagless_find_helper::strip_tags(std::string const& str, size_t s) {
 	return out;
 }
 
+size_t tagless_find_helper::stripped_offset(size_t cursor) const {
+	if (cursor <= start) {
+		return 0;
+	}
+	size_t offset = cursor - start;
+	for (auto const& [open, end] : blocks) {
+		if (open >= cursor) {
+			break;
+		}
+		offset -= std::min(end, cursor) - std::max(open, start);
+	}
+	return offset;
+}
+
 void tagless_find_helper::map_range(size_t &s, size_t &e) {
 	s += start;
 	e += start;
@@ -166,8 +172,6 @@ void tagless_find_helper::map_range(size_t &s, size_t &e) {
 	// Shift the start and end of the match to be relative to the unstripped
 	// match
 	for (auto const& block : blocks) {
-		// Any blocks before start are irrelevant as they're included in `start`
-		if (block.second <= start) continue;
 		// Skip over blocks at the very beginning of the match
 		// < should only happen if the cursor was within an override block
 		// when the user started a search

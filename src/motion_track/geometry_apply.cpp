@@ -3,7 +3,6 @@
 #include "geometry_tags.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
-#include "../ass_tag_scanner.h"
 #include "../perspective_ass_bounds.h"
 #include "../perspective_ass_state.h"
 #include "../perspective_apply_plan.h"
@@ -11,7 +10,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string_view>
 #include <utility>
 
 namespace aegisub::motion_track {
@@ -23,34 +21,6 @@ MotionTrackApplyPlan Failure(std::string message) {
 	result.status = ApplyPlanStatus::InvalidInput;
 	result.message = std::move(message);
 	return result;
-}
-
-void ScanGeometry(std::string_view text, bool& geometry, bool& clip) {
-	auto scan_body = [&](auto const& self, std::string_view body, int depth) -> void {
-		if (depth >= 32) {
-			// Route excessive nesting through the geometry evaluator's
-			// explicit failure path rather than bypassing its validation.
-			clip = geometry = true;
-			return;
-		}
-		ass_tag_scanner::ScanRawTags(body, [&](auto const& tag) {
-			using ass_tag_scanner::NameHasPrefix;
-			if (NameHasPrefix(tag.name, "clip") || NameHasPrefix(tag.name, "iclip"))
-				clip = geometry = true;
-			if (NameHasPrefix(tag.name, "org") || NameHasPrefix(tag.name, "fax") ||
-				NameHasPrefix(tag.name, "fay") || NameHasPrefix(tag.name, "frx") || NameHasPrefix(tag.name, "fry"))
-				geometry = true;
-			if (NameHasPrefix(tag.name, "t") && tag.has_paren)
-				self(self, tag.args, depth + 1);
-		});
-	};
-	for (size_t at = 0; (at = text.find('{', at)) != std::string_view::npos;) {
-		size_t const end = text.find('}', ++at);
-		if (end == std::string_view::npos)
-			break;
-		scan_body(scan_body, text.substr(at, end - at), 0);
-		at = end + 1;
-	}
 }
 
 TrackTransform ScriptTransform(TrackSample const& sample, ApplyPlanInput const& input) {
@@ -131,9 +101,7 @@ std::string AnimatedText(GeometryFrame const& first, GeometryFrame const& last,
 bool NeedsGeometryApply(AssDialogue const& line, TrackModel model) {
 	if (model == TrackModel::Affine || model == TrackModel::Homography)
 		return true;
-	bool geometry = false, clip = false;
-	ScanGeometry(line.Text.get(), geometry, clip);
-	return geometry;
+	return InspectGeometryTags(line.Text.get()).requires_geometry;
 }
 
 MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
@@ -188,8 +156,7 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 		return Failure(DescribeForwardError(base.error));
 	OutputCoordinateMapping const mapping{.scale_x = static_cast<double>(input.storage_width) / input.script_width,
 										  .scale_y = static_cast<double>(input.storage_height) / input.script_height};
-	bool geometry = false, clip = false;
-	ScanGeometry(line->Text.get(), geometry, clip);
+	bool const clip = InspectGeometryTags(line->Text.get()).has_clip;
 	std::vector<GeometryFrame> frames;
 	auto& parts = result.lines.front().parts;
 	frames.reserve(parts.size());

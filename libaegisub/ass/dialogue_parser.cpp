@@ -20,7 +20,11 @@
 
 #include <libaegisub/break_iterator.h>
 
+#include <libaegisub/ass/command.h>
+#include <libaegisub/ass/text.h>
+#include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -193,6 +197,178 @@ public:
 namespace agi {
 namespace ass {
 
+namespace {
+using namespace agi::ass;
+using namespace DialogueTokenType;
+
+class DialogueProjection {
+	bool templater;
+	std::vector<DialogueToken> tokens;
+
+	void Emit(int type, size_t length = 1) {
+		if (tokens.empty() || tokens.back().type != type) {
+			tokens.push_back({.type = type, .length = length});
+		}
+		else {
+			tokens.back().length += length;
+		}
+	}
+
+	enum class State : std::uint8_t { Override, Start, Name, Argument };
+	std::string_view text;
+	State state = State::Override;
+	std::ptrdiff_t depth = 0;
+
+	static bool Lower(char c) { return c >= 'a' && c <= 'z'; }
+
+	void Consume(int type, size_t length = 1) {
+		Emit(type, length);
+		text.remove_prefix(length);
+	}
+
+	bool ConsumeTemplate() {
+		if (text.front() == '!') {
+			auto close = text.find('!', 1);
+			if (close != std::string_view::npos) {
+				Consume(KARAOKE_TEMPLATE, close + 1);
+				return true;
+			}
+		}
+		else if (text.front() == '$') {
+			size_t n = 1;
+			while (n < text.size() && (Lower(text[n]) || (text[n] >= 'A' && text[n] <= 'Z') || text[n] == '_')) {
+				++n;
+			}
+			if (n > 1) {
+				Consume(KARAOKE_VARIABLE, n);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void StartCommand(char c) {
+		if (c == 'r' || text.starts_with("fn")) {
+			state = State::Argument;
+			Consume(TAG_NAME, c == 'r' ? 1 : 2);
+		}
+		else if (Lower(c) || (c >= '0' && c <= '9')) {
+			state = State::Name;
+			Consume(TAG_NAME);
+		}
+		else {
+			state = State::Override;
+			Consume(COMMENT);
+		}
+	}
+
+	void ConsumeOverride(char c) {
+		if (c == '\\') {
+			state = State::Start;
+			Consume(TAG_START);
+		}
+		else if (state != State::Name && (c == ' ' || (c >= '\t' && c <= '\r'))) {
+			Consume(WHITESPACE);
+		}
+		else if (state == State::Start) {
+			StartCommand(c);
+		}
+		else if (state == State::Override) {
+			Consume(c == '{' ? ERROR : COMMENT);
+		}
+		else if (c == '(') {
+			++depth;
+			state = State::Argument;
+			Consume(OPEN_PAREN);
+		}
+		else if (c == ')') {
+			if (--depth == 0) {
+				state = State::Override;
+			}
+			Consume(CLOSE_PAREN);
+		}
+		else if (state == State::Name) {
+			state = State::Argument;
+			size_t n = 0;
+			while (n < text.size() && Lower(text[n])) {
+				++n;
+			}
+			if (n != 0) {
+				Consume(TAG_NAME, n);
+			}
+			else {
+				Consume(ARG);
+			}
+		}
+		else if (c == '{') {
+			Consume(ERROR);
+		}
+		else {
+			Consume(c == ',' ? ARG_SEP : ARG);
+		}
+	}
+
+	// Caret operations need unfinished commands. Display recovery runs after tokenization.
+	void Project(std::string_view range, bool in_block) {
+		text = range;
+		state = State::Override;
+		depth = 0;
+		while (!text.empty()) {
+			if (templater && ConsumeTemplate()) {
+				continue;
+			}
+			char c = text.front();
+			// The disabled templater rule historically assigned byte 1 token id 1.
+			if (!templater && c == '\1' && state == State::Override) {
+				Consume(1);
+			}
+			else if (in_block) {
+				ConsumeOverride(c);
+			}
+			else if (c == '\\' && text.size() > 1 && ClassifyTextEscape(text[1]) != TextEscape::Unrecognized) {
+				Consume(LINE_BREAK, 2);
+			}
+			else {
+				Consume(TEXT);
+			}
+		}
+	}
+
+public:
+	explicit DialogueProjection(bool templater) : templater(templater) {}
+
+	std::vector<DialogueToken> Read(std::string_view source) {
+		for (size_t start = 0; start < source.size();) {
+			auto [open, close] = NextBraceBlock(source, start, templater ? BraceMode::Template : BraceMode::Raw);
+			Project(source.substr(start, open - start), false);
+			if (open == std::string_view::npos) {
+				break;
+			}
+			Emit(OVR_BEGIN);
+			Project(source.substr(open + 1, close - open - 1), true);
+			if (close == std::string_view::npos) {
+				break;
+			}
+			Emit(OVR_END);
+			start = close + 1;
+		}
+		return std::move(tokens);
+	}
+};
+}
+
+std::vector<DialogueToken> ProjectDialogue(std::string const& text, DialogueView view, bool templater) {
+	auto tokens = DialogueProjection(templater).Read(text);
+	if (view == DialogueView::Display) {
+		MarkDrawings(text, tokens);
+	}
+	return tokens;
+}
+
+std::vector<DialogueToken> TokenizeDialogueBody(std::string const& text, bool templater) {
+	return ProjectDialogue(text, DialogueView::Raw, templater);
+}
+
 std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens) {
 	return SyntaxHighlighter(text).Highlight(tokens);
 }
@@ -224,19 +400,9 @@ void MarkDrawings(std::string const& str, std::vector<DialogueToken> &tokens) {
 				if (len != 1 || i + 1 >= tokens.size() || str[pos] != 'p')
 					break;
 
-				in_drawing = false;
-
-				if (i + 1 == last_ovr_end || tokens[i + 1].type != dt::ARG)
-					break;
-
-				for (size_t j = pos + len; j < pos + len + tokens[i + 1].length; ++j) {
-					char c = str[j];
-					// I have no idea why one would use leading zeros for
-					// the scale, but vsfilter allows it
-					if (c >= '1' && c <= '9')
-						in_drawing = true;
-					else if (c != '0')
-						break;
+				{
+					auto raw = std::string_view(str).substr(pos + len);
+					in_drawing = DrawingLevel(raw.substr(0, raw.find_first_of("\\}"))).value_or(0) > 0;
 				}
 				break;
 			default: break;

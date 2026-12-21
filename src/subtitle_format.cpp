@@ -135,17 +135,22 @@ void SubtitleFormat::PreparePlainText(AssFile& file, std::string const& newline)
 	ConvertNewlines(file, newline);
 }
 
+void SubtitleFormat::ConvertNewlines(std::string& repl, std::string const& newline, bool mergeLineBreaks) {
+	agi::util::strings::replace_all_inplace(repl, "\\h", " ");
+	agi::util::strings::ireplace_all_ascii_inplace(repl, "\\n", newline);
+	if (mergeLineBreaks) {
+		std::string dbl(newline + newline);
+		size_t pos = 0;
+		while ((pos = repl.find(dbl, pos)) != std::string::npos) {
+			agi::util::strings::replace_all_inplace(repl, dbl, newline);
+		}
+	}
+}
+
 void SubtitleFormat::ConvertNewlines(AssFile &file, std::string const& newline, bool mergeLineBreaks) {
 	for (auto& current : file.Events) {
 		std::string repl = current.Text;
-		agi::util::strings::replace_all_inplace(repl, "\\h", " ");
-		agi::util::strings::ireplace_all_ascii_inplace(repl, "\\n", newline);
-		if (mergeLineBreaks) {
-			std::string dbl(newline + newline);
-			size_t pos = 0;
-			while ((pos = repl.find(dbl, pos)) != std::string::npos)
-				agi::util::strings::replace_all_inplace(repl, dbl, newline);
-		}
+		ConvertNewlines(repl, newline, mergeLineBreaks);
 		current.Text = repl;
 	}
 }
@@ -156,54 +161,88 @@ void SubtitleFormat::StripComments(AssFile &file) {
 	}, [](AssDialogue *e) { delete e; });
 }
 
-/// @brief Split and merge lines so there are no overlapping lines
-///
-/// Algorithm described at http://devel.aegisub.org/wiki/Technical/SplitMerge
-void SubtitleFormat::RecombineOverlaps(AssFile &file) {
-	// ASS comparisons round to centiseconds. Conversion must retain source milliseconds.
-	file.Sort([](AssDialogue const& a, AssDialogue const& b) {
-		return a.Start.GetMillisecond() < b.Start.GetMillisecond();
-	});
-	if (file.Events.empty()) return;
-	auto cur = file.Events.begin();
-	for (auto next = std::next(cur); next != file.Events.end(); cur = std::prev(next)) {
-		if (next == file.Events.begin() || cur->End.GetMillisecond() <= next->Start.GetMillisecond()) {
-			++next;
-			continue;
+std::string SubtitleFormat::Cue::Text() const {
+	std::string text = sources.front()->Text;
+	for (size_t i = 1; i < sources.size(); ++i) {
+		text += "\\N";
+		text += sources[i]->Text.get();
+	}
+	return text;
+}
+
+namespace {
+	std::list<SubtitleFormat::Cue> SplitOverlaps(AssFile const& file, bool strip_comments) {
+		std::list<SubtitleFormat::Cue> cues;
+		for (auto const& line : file.Events) {
+			if (strip_comments && (line.Comment || line.Text.get().empty())) {
+				continue;
+			}
+			cues.push_back({.start = line.Start.GetMillisecond(), .end = line.End.GetMillisecond(), .sources = {&line}});
 		}
-
-		std::unique_ptr<AssDialogue> prevdlg(&*cur);
-		std::unique_ptr<AssDialogue> curdlg(&*next);
-		++next;
-
-		auto insert_line = [&](std::unique_ptr<AssDialogue> line) {
-			auto pos = std::find_if(next, file.Events.end(), [&](AssDialogue const& other) {
-				return other.Start.GetMillisecond() >= line->Start.GetMillisecond();
-			});
-			file.Events.insert(pos, *line.release());
-		};
-
-		if (curdlg->Start.GetMillisecond() > prevdlg->Start.GetMillisecond()) {
-			auto prefix = std::make_unique<AssDialogue>(*prevdlg);
-			prefix->End = curdlg->Start;
-			insert_line(std::move(prefix));
+		cues.sort([](auto const& a, auto const& b) { return a.start < b.start; });
+		if (cues.empty()) {
+			return cues;
 		}
+		for (auto next = std::next(cues.begin()); next != cues.end();) {
+			if (next == cues.begin() || std::prev(next)->end <= next->start) {
+				++next;
+				continue;
+			}
+			auto before = std::prev(next) == cues.begin() ? cues.end() : std::prev(next, 2);
+			auto previous = std::move(*std::prev(next));
+			auto current = std::move(*next);
+			next = cues.erase(std::prev(next), std::next(next));
+			auto insert = [&](SubtitleFormat::Cue cue) {
+				auto pos = std::find_if(next, cues.end(), [&](auto const& other) { return other.start >= cue.start; });
+				cues.insert(pos, std::move(cue));
+			};
+			if (previous.start < current.start) {
+				insert({.start = previous.start, .end = current.start, .sources = previous.sources});
+			}
+			int end = std::min(previous.end, current.end);
+			auto sources = current.sources;
+			sources.insert(sources.end(), previous.sources.begin(), previous.sources.end());
+			insert({.start = current.start, .end = end, .sources = std::move(sources)});
+			if (previous.end != current.end) {
+				auto& tail = previous.end > current.end ? previous : current;
+				tail.start = end;
+				insert(std::move(tail));
+			}
+			next = before == cues.end() ? std::next(cues.begin()) : std::next(before);
+		}
+		return cues;
+	}
+}
 
-		bool const previous_ends_first = prevdlg->End.GetMillisecond() < curdlg->End.GetMillisecond();
-		auto const& first_to_end = previous_ends_first ? *prevdlg : *curdlg;
-		auto const& last_to_end = previous_ends_first ? *curdlg : *prevdlg;
-		auto overlap = std::make_unique<AssDialogue>(*prevdlg);
-		overlap->Start = curdlg->Start;
-		overlap->End = first_to_end.End;
-		overlap->Text = curdlg->Text.get() + "\\N" + prevdlg->Text.get();
-		insert_line(std::move(overlap));
-
-		if (last_to_end.End.GetMillisecond() != first_to_end.End.GetMillisecond()) {
-			auto tail = std::make_unique<AssDialogue>(last_to_end);
-			tail->Start = first_to_end.End;
-			insert_line(std::move(tail));
+std::list<SubtitleFormat::Cue> SubtitleFormat::FormattedCues(AssFile const& file) {
+	auto cues = SplitOverlaps(file, true);
+	for (auto it = cues.begin(); it != cues.end();) {
+		auto next = std::next(it);
+		if (next != cues.end() && it->end == next->start &&
+			std::equal(it->sources.begin(), it->sources.end(), next->sources.begin(), next->sources.end(),
+				[](auto x, auto y) { return x->Text == y->Text && x->Style == y->Style; })) {
+			it->end = next->end;
+			cues.erase(next);
+		}
+		else {
+			++it;
 		}
 	}
+	return cues;
+}
+
+void SubtitleFormat::RecombineOverlaps(AssFile &file) {
+	AssFile result;
+	for (auto const& cue : SplitOverlaps(file, false)) {
+		auto line = std::make_unique<AssDialogue>(*cue.sources.back());
+		line->Start = cue.start;
+		line->End = cue.end;
+		if (cue.sources.size() > 1) {
+			line->Text = cue.Text();
+		}
+		result.Events.push_back(*line.release());
+	}
+	file.Events.swap(result.Events);
 }
 
 /// @brief Merge identical lines that follow each other

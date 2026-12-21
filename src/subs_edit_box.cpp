@@ -62,6 +62,7 @@
 #include "subs_controller.h"
 #ifdef WITH_WXSTC
 #include "subs_edit_ctrl_stc.h"
+#include "ass_video_inspector.h"
 #endif
 #include "text_selection_controller.h"
 #include "time_display_mode.h"
@@ -339,6 +340,13 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 #ifdef WITH_WXSTC
 	if (use_stc) {
 		edit_ctrl_stc = new SubsStyledTextEditCtrl(this, wxDefaultSize, wxBORDER_SUNKEN, c);
+		BindAssVideoInspector(edit_ctrl_stc->Language(), *c);
+		edit_ctrl_stc->Language().SetStyleOpener([this](int index) {
+			auto& styles = c->GetCore().ass->Styles;
+			if (!row_borrows_ready || index < 0 || static_cast<size_t>(index) >= styles.size()) return;
+			auto font_model = BuildFontFamilyCatalogUiModel();
+			DialogStyleEditor(this, &*std::next(styles.begin(), index), c, nullptr, std::string(), font_model).ShowModal();
+		});
 		edit_ctrl_stc->Bind(wxEVT_CHAR_HOOK, &SubsEditBox::OnKeyDown, this);
 		edit_ctrl_stc->Bind(wxEVT_AUX1_DOWN, &SubsEditBox::OnMouse, this);
 		edit_ctrl_stc->Bind(wxEVT_AUX2_DOWN, &SubsEditBox::OnMouse, this);
@@ -460,6 +468,12 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	UpdateFrameTiming(core.project->Timecodes());
 	UpdateTimeDisplayModeFromFile(true);
 }
+
+#ifdef WITH_WXSTC
+AssLanguageActions *SubsEditBox::LanguageActions() const {
+	return use_stc ? &edit_ctrl_stc->Language() : nullptr;
+}
+#endif
 
 SubsEditBox::~SubsEditBox() {
 	CancelVisualToolTextSync();
@@ -899,6 +913,15 @@ void SubsEditBox::FlushVisualToolTextSync() {
 		text_bytes,
 		IsVisualToolInteracting() ? 1 : 0);
 	wxEventBlocker blocker(this);
+#ifdef WITH_WXSTC
+	if (use_stc) {
+		edit_ctrl_stc->SyncCommit(AssFile::COMMIT_DIAG_TEXT, [this] {
+			UpdateFields(AssFile::COMMIT_DIAG_TEXT, false);
+			return true;
+		});
+		return;
+	}
+#endif
 	UpdateFields(AssFile::COMMIT_DIAG_TEXT, false);
 }
 
@@ -907,9 +930,24 @@ void SubsEditBox::OnVisualToolTextSyncTimer(wxTimerEvent&) {
 }
 
 void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
-	bool const local_commit = command_session.IsLocalCommitInProgress();
-	if (local_commit && !command_session.ShouldObserveLocalCommit())
+#ifdef WITH_WXSTC
+	if (use_stc && row_borrows_ready && type != AssFile::COMMIT_NEW) {
+		edit_ctrl_stc->SyncCommit(type, [&] {
+			SyncFields(type, changed);
+			return !visual_tool_text_sync_pending;
+		});
 		return;
+	}
+#endif
+	SyncFields(type, changed);
+}
+
+void SubsEditBox::SyncFields(int type, AssDialogue const* changed) {
+	bool const local_commit = command_session.IsLocalCommitInProgress();
+	if (local_commit && !command_session.ShouldObserveLocalCommit()) {
+		if (row_borrows_ready && (type & AssFile::COMMIT_DIAG_META)) UpdateCodeMode();
+		return;
+	}
 
 	initial_times.clear();
 	if (type == AssFile::COMMIT_NEW || (type & AssFile::COMMIT_STYLES)) {
@@ -932,10 +970,11 @@ void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
 		&& (type & AssFile::COMMIT_DIAG_TEXT)
 		&& IsVisualToolInteracting();
 	if (visual_tool_text_sync_pending && !defer_text_sync) {
-		if (type == AssFile::COMMIT_DIAG_TEXT)
-			FlushVisualToolTextSync();
-		else
+		// Only a document replacement or an incoming text sync supersedes the queued text.
+		if (type == AssFile::COMMIT_NEW || (affects_current_line && (type & AssFile::COMMIT_DIAG_TEXT)))
 			CancelVisualToolTextSync();
+		else
+			FlushVisualToolTextSync();
 	}
 
 	if (type == AssFile::COMMIT_NEW)
@@ -995,7 +1034,7 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 				styled_text_control);
 #ifdef WITH_WXSTC
 			if (use_stc) {
-				edit_ctrl_stc->SetTextTo(line->Text);
+				edit_ctrl_stc->SetTextTo(line->Text, line->Effect.get(), !line->ExtradataIds.get().empty());
 			}
 			else
 #endif
@@ -1102,10 +1141,12 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 
 void SubsEditBox::UpdateCodeMode(bool text_follows) {
 	bool const enabled = line != nullptr && Automation4::IsKaraokeCodeLine(line->Comment, line->Effect.get());
-	if (code_mode == enabled) {
 #ifdef WITH_WXSTC
-		if (use_stc && !text_follows) edit_ctrl_stc->RefreshTemplateMode();
+	if (use_stc && !text_follows && !enabled) {
+		edit_ctrl_stc->RefreshEventMode(line != nullptr ? line->Effect.get() : std::string{}, line != nullptr && !line->ExtradataIds.get().empty());
+	}
 #endif
+	if (code_mode == enabled) {
 		return;
 	}
 	code_mode = enabled;
@@ -1259,6 +1300,10 @@ void SubsEditBox::OnKeyDown(wxKeyEvent &event) {
 	if (!row_borrows_ready) return;
 #ifdef WITH_WXSTC
 	wxWindow const *editor = use_stc ? static_cast<wxWindow *>(edit_ctrl_stc) : edit_ctrl_tc;
+	if (use_stc && edit_ctrl_stc->IsComposing()) {
+		event.Skip();
+		return;
+	}
 #else
 	wxWindow const *editor = edit_ctrl_tc;
 #endif
@@ -1300,9 +1345,11 @@ void SubsEditBox::OnChangeStc(wxStyledTextEvent &event) {
 		trace.Cancel();
 		return;
 	}
-	if (event.GetModificationType() & wxSTC_STARTACTION)
+	bool const completion = edit_ctrl_stc->ApplyingCompletion();
+	if (completion || (event.GetModificationType() & wxSTC_STARTACTION))
 		command_session.ResetCommitId();
 	CommitText(text);
+	if (completion) command_session.ResetCommitId();
 #ifdef __WXMSW__
 	edit_ctrl_stc->TraceCommittedChange();
 #endif

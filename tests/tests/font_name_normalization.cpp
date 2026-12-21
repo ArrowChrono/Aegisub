@@ -127,6 +127,19 @@ TEST(font_name_normalization, reports_unavailable_and_overlong_english_names_as_
 	EXPECT_EQ("gdi_family_name_too_long", plan.changes[1].reason_code);
 }
 
+TEST(font_name_normalization, zero_family_reset_preserves_following_override_index) {
+	FontFamilyCatalog catalog({family(1, "Localized", "English")});
+	AssFile file;
+	add_style(file, "Default", "English");
+	auto& event = add_event(file, R"({\fn0}A{\fnLocalized}B)", 0);
+	auto plan = BuildFontNameNormalizationPlan(file, catalog, FontNameNormalizationTarget::EnglishWin32);
+	ASSERT_EQ(1u, plan.changes.size());
+	EXPECT_EQ(1u, plan.changes.front().source.override_index);
+	std::array<std::size_t, 1> selected{0};
+	ASSERT_TRUE(ApplyFontNameNormalizationChanges(file, plan, selected).success);
+	EXPECT_EQ(R"({\fn0}A{\fnEnglish}B)", event.Text.get());
+}
+
 TEST(font_name_normalization, applies_selected_style_and_nested_override_changes) {
 	FontFamilyCatalog catalog({family(1, "Localized Family", "English Family")});
 	AssFile file;

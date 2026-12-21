@@ -175,8 +175,8 @@ class BaseGrid final : public wxWindow {
 	void RefreshAfterScroll(int old_y_pos);
 	void RefreshSubtitleGridRow(int row_index);
 	/// Returns true if the layout needs a full repaint.
-	bool MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata);
-	bool SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata = nullptr);
+	bool MeasureColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata, bool metrics_only);
+	bool SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata = nullptr, bool metrics_only = false);
 	bool UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff const& metadata, WidthHelper& helper);
 	aegisub::presentation::SubtitleGridWindow ProjectRowsForWidths(std::vector<std::string> ids) const;
 	void UpdateTextRefreshRects();

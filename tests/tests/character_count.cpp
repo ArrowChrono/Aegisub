@@ -37,6 +37,11 @@ TEST(lagi_character_count, ignore_blocks) {
 	EXPECT_EQ(5, agi::CharacterCount("{asdf}hello", agi::IGNORE_BLOCKS));
 }
 
+TEST(lagi_character_count, orphan_closing_brace_cannot_close_a_later_block) {
+	EXPECT_EQ(4U, agi::CharacterCount("A}B{note}C", agi::IGNORE_BLOCKS));
+	EXPECT_EQ(8U, agi::CharacterCount("A}B{note", agi::IGNORE_BLOCKS));
+}
+
 TEST(lagi_character_count, ignore_punctuation) {
 	EXPECT_EQ(6, agi::CharacterCount("hello.", agi::IGNORE_NONE));
 	EXPECT_EQ(5, agi::CharacterCount("hello.", agi::IGNORE_PUNCTUATION));
@@ -66,6 +71,14 @@ TEST(lagi_character_count, line_length) {
 	EXPECT_EQ(9, agi::MaxLineLength("hello asdf", agi::IGNORE_WHITESPACE));
 }
 
+TEST(lagi_character_count, drawing_levels_use_the_command_argument_before_counting) {
+	for (auto const *text : {R"(A{\p0(1)}m 0 0{\p2(0)}B)", R"(A{\ p2}m 0 0{\p-1}B)", R"(A{\p(,2,1)}m 0 0{\p0}B)"}) {
+		SCOPED_TRACE(text);
+		EXPECT_EQ(2U, agi::RenderedTextCharacterCount(text, agi::IGNORE_NONE));
+		EXPECT_EQ(2U, agi::MaxLineLength(text, agi::IGNORE_NONE));
+	}
+}
+
 TEST(lagi_character_count, line_length_ignores_drawings) {
 	EXPECT_EQ(0, agi::MaxLineLength("{\\p1}m 10 10", agi::IGNORE_NONE));
 }
@@ -82,6 +95,18 @@ TEST(lagi_character_count, rendered_text_counts_hard_space_as_whitespace) {
 	EXPECT_EQ(1, agi::RenderedTextCharacterCount("\\h", agi::IGNORE_PUNCTUATION));
 	EXPECT_EQ(0, agi::RenderedTextCharacterCount("\\h", agi::IGNORE_WHITESPACE));
 	EXPECT_EQ(2, agi::RenderedTextCharacterCount("a\\hb", agi::IGNORE_WHITESPACE));
+}
+
+TEST(lagi_character_count, adjacent_escapes_each_contribute_to_the_rendered_count_and_line_width) {
+	for (auto text : {R"(AB\h\N\h\hC)", R"(AB\h\n\h\hC)"}) {
+		SCOPED_TRACE(text);
+		EXPECT_EQ(6U, agi::RenderedTextCharacterCount(text, agi::IGNORE_NONE));
+		EXPECT_EQ(3U, agi::MaxLineLength(text, agi::IGNORE_NONE));
+		EXPECT_EQ(3U, agi::RenderedTextCharacterCount(text, agi::IGNORE_WHITESPACE));
+		EXPECT_EQ(2U, agi::MaxLineLength(text, agi::IGNORE_WHITESPACE));
+	}
+	EXPECT_EQ(2U, agi::RenderedTextCharacterCount(R"(\N\h\h)", agi::IGNORE_NONE));
+	EXPECT_EQ(2U, agi::MaxLineLength(R"(\h\h\N)", agi::IGNORE_NONE));
 }
 
 TEST(lagi_character_count, rendered_text_ignores_overrides_and_drawings) {

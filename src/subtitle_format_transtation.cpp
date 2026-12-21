@@ -29,6 +29,7 @@
 
 #include "subtitle_format_transtation.h"
 
+#include "ass_text_emphasis.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
@@ -36,6 +37,7 @@
 
 #include <libaegisub/ass/smpte.h>
 #include <libaegisub/ass/time.h>
+#include <libaegisub/character_count.h>
 #include <libaegisub/format.h>
 
 TranStationSubtitleFormat::TranStationSubtitleFormat()
@@ -50,49 +52,50 @@ std::vector<std::string> TranStationSubtitleFormat::GetWriteWildcards() const {
 void TranStationSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& vfps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {
 	auto fps = AskForFPS(false, true, vfps, choice_sink);
 
-	// Convert to TranStation
-	AssFile copy(*src);
-	PreparePlainText(copy, "\r\n");
-
+	auto cues = FormattedCues(*src);
 	agi::SmpteFormatter ft(fps);
 	TextFileWriter file(filename, ResolveWriteEncoding(encoding));
-	const AssDialogue *prev = nullptr;
-	for (auto const& cur : copy.Events) {
-		if (prev) {
-			file.WriteLineToFile(ConvertLine(&copy, prev, fps, ft, cur.Start));
+	for (auto it = cues.begin(); it != cues.end(); ++it) {
+		auto next = std::next(it);
+		file.WriteLineToFile(ConvertLine(*src, *it, fps, ft, next == cues.end() ? -1 : next->start));
+		if (next != cues.end()) {
 			file.WriteLineToFile("");
 		}
-
-		prev = &cur;
 	}
-
-	// flush last line
-	if (prev)
-		file.WriteLineToFile(ConvertLine(&copy, prev, fps, ft, -1));
 
 	// Every file must end with this line
 	file.WriteLineToFile("SUB[");
 	file.Close();
 }
 
-std::string TranStationSubtitleFormat::ConvertLine(AssFile *file, const AssDialogue *current, agi::vfr::Framerate const& fps, agi::SmpteFormatter const& ft, int nextl_start) const {
+std::string TranStationSubtitleFormat::ConvertLine(AssFile const& file, Cue const& cue, agi::vfr::Framerate const& fps, agi::SmpteFormatter const& ft, int nextl_start) const {
+	// TranStation has one emphasis flag per cue. Only visible italic spans count.
+	bool italic = false;
+	std::string text;
+	for (auto const *source : cue.sources) {
+		if (source != cue.sources.front()) {
+			text += "\\N";
+		}
+		aegisub::ass::VisitStyledText(file, *source, [&](auto const& plain, auto const& emphasis) {
+			if (!italic && emphasis.italic) {
+				italic = agi::RenderedTextCharacterCount(plain, agi::IGNORE_WHITESPACE) != 0;
+			}
+			text += plain;
+		});
+	}
+	ConvertNewlines(text, "\r\n");
 	int valign = 0;
 	const char *halign = " "; // default is centered
-	const char *type = "N"; // no special style
-	if (AssStyle *style = file->GetStyle(current->Style)) {
+	const char *type = italic ? "I" : "N";
+	if (auto const *style = aegisub::ass_style_resolution::ResolveEventStyle(file, cue.sources.back()->Style.get())) {
 		if (style->alignment >= 4) valign = 4;
 		if (style->alignment >= 7) valign = 9;
 		if (style->alignment == 1 || style->alignment == 4 || style->alignment == 7) halign = "L";
 		if (style->alignment == 3 || style->alignment == 6 || style->alignment == 9) halign = "R";
-		if (style->italic) type = "I";
 	}
 
-	// Hack: If an italics-tag (\i1) appears anywhere in the line,
-	// make it all italics
-	if (current->Text.get().find("\\i1") != std::string::npos) type = "I";
-
 	// Write header
-	agi::Time end = current->End;
+	agi::Time end = cue.end;
 
 	// Subtract one frame if the end time of the current line is equal to the
 	// start of next one, since the end timestamp is inclusive and the lines
@@ -100,6 +103,6 @@ std::string TranStationSubtitleFormat::ConvertLine(AssFile *file, const AssDialo
 	if (nextl_start > 0 && end == nextl_start)
 		end = fps.TimeAtFrame(fps.FrameAtTime(end, agi::vfr::END) - 1, agi::vfr::END);
 
-	std::string header = agi::format("SUB[%i%s%s %s>%s]\r\n", valign, halign, type, ft.ToSMPTE(current->Start), ft.ToSMPTE(end));
-	return header + current->Text.get();
+	std::string header = agi::format("SUB[%i%s%s %s>%s]\r\n", valign, halign, type, ft.ToSMPTE(cue.start), ft.ToSMPTE(end));
+	return header + text;
 }

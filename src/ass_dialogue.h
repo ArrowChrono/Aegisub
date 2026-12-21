@@ -117,6 +117,7 @@ public:
 	AssBlockType GetType() const override { return AssBlockType::OVERRIDE; }
 	std::string GetText() override;
 	void ParseTags();
+	int ParseTags(int drawing_level);
 	void AddTag(std::string const& tag);
 
 	/// Type of callback function passed to ProcessParameters

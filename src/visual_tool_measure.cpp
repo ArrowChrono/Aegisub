@@ -4,6 +4,9 @@
 #include "async_video_provider.h"
 #include "auto4_base.h"
 #include "ass_file.h"
+#include "ass_dialogue.h"
+#include "ass/workspace.h"
+#include "ass_language_options.h"
 #include "compat.h"
 #include "format.h"
 #include "include/aegisub/context.h"
@@ -894,8 +897,31 @@ void VisualToolMeasure::RebindPerspective(
 	// what the tags can reach may have moved with it.
 	UpdatePerspectivePreview();
 	UpdateToolbarState();
-	if (announce_diagnostic && !perspective_diagnostic.empty())
+	if (!announce_diagnostic) return;
+	if (!perspective_diagnostic.empty()) {
 		c->ShowStatus(perspective_diagnostic);
+		return;
+	}
+	// Compare only on explicit tool entry. Dragging and playback retain the
+	// existing geometry path and never resolve the document's styles here.
+	if (!OPT_GET("App/ASS Language Hints")->GetBool() || !perspective_source->current_quad) return;
+	using namespace aegisub::ass;
+	auto tree = ParseDialogueText(active_line->Text.get());
+	wxString report;
+	for (auto const& event : InspectTargets(*core.ass, *active_line, tree, SelectedLanguageTargets().Models())) {
+		auto target = event.context.target;
+		if (target == Target::Unspecified) continue;
+		auto error = perspective::CompareLanguageProjection(*perspective_source, event);
+		if (!report.empty()) report += wxS(" | ");
+		if (error)
+			report += wxString::Format(wxS("%s %.3g"), TargetName(target), *error);
+		else
+			report += wxString::Format(_("%s N/A"), TargetName(target));
+	}
+	// The status can outlive this selection. Identify the sample without
+	// clearing unrelated messages from another tool on a later rebind.
+	if (!report.empty()) c->ShowStatus(from_wx(wxString::Format(_("#%d F%d delta (px) %s"),
+		perspective_source->fingerprint.line.row + 1, current_context->frame_number, report)));
 }
 
 void VisualToolMeasure::OnMouseEvent(wxMouseEvent& event) {

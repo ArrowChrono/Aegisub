@@ -1,10 +1,15 @@
 #include "resample_dialog_policy.h"
 
+#include "ass/tag_definition.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "async_video_provider.h"
 
+#include <libaegisub/ass/command.h>
+#include <libaegisub/ass/text.h>
+
 #include <cstring>
+#include <string_view>
 
 ResampleDialogReference BuildResampleDialogReference(AssFile const& file, AsyncVideoProvider const* provider) {
 	ResampleDialogReference reference;
@@ -59,13 +64,27 @@ bool HasLayoutResSensitiveTags(AssFile const& file) {
 		if (line.Comment)
 			continue;
 
-		auto const& text = line.Text.get();
-		if (text.find("\\frx") != std::string::npos)
-			return true;
-		if (text.find("\\fry") != std::string::npos)
-			return true;
-		if (text.find("\\be") != std::string::npos)
-			return true;
+		// Keep disputed opening braces and malformed or nested commands in the warning scope.
+		std::string_view text = line.Text.get();
+		for (size_t offset = 0; offset < text.size();) {
+			auto [open, close] = agi::ass::NextBraceBlock(text, offset, agi::ass::BraceMode::Raw);
+			if (open == std::string_view::npos) {
+				break;
+			}
+			auto body = text.substr(open + 1, close - open - 1);
+			for (auto slash = body.find('\\'); slash != std::string_view::npos; slash = body.find('\\', slash + 1)) {
+				auto command = body.substr(slash + 1);
+				command.remove_prefix(agi::ass::CommandPadding(command));
+				auto const *def = aegisub::ass::RecognizeEditorPrefix(command);
+				if (def != nullptr && (def->name == "frx" || def->name == "fry" || def->name == "be")) {
+					return true;
+				}
+			}
+			if (close == std::string_view::npos) {
+				break;
+			}
+			offset = close + 1;
+		}
 	}
 	return false;
 }

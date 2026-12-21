@@ -1,6 +1,9 @@
 #include "font_variant_audit.h"
 
-#include "ass_dialogue.h"
+#include "ass/font_geometry.h"
+#include "ass/semantics.h"
+#include "ass/tag_definition.h"
+#include "ass_override_visit.h"
 #include "ass_file.h"
 #include "ass_font_state.h"
 #include "ass_style.h"
@@ -52,7 +55,7 @@ bool IsExplicitNonEmptyFontTag(AssOverrideTag const& tag) {
 		return false;
 	auto const& parameter = tag.Params.front();
 	return !parameter.omitted && !parameter.empty &&
-	       !parameter.Get<std::string>().empty();
+	       !aegisub::ass::IsFontReset(parameter.Get<std::string>());
 }
 
 struct ExplicitFontSpan {
@@ -97,31 +100,26 @@ class FontSpanScanner {
 		return baseline;
 	}
 
-	void ApplyTags(std::vector<AssOverrideTag> const& tags, bool in_transform) {
-		for (auto const& tag : tags) {
-			bool const changes_font = tag.Name == "\\r" || tag.Name == "\\fn" ||
-									  tag.Name == "\\b" || tag.Name == "\\i" ||
-									  tag.Name == "\\fe" || tag.Name == "\\fs";
-			if (in_transform && changes_font)
+	void ApplyTags(std::vector<AssOverrideTag> const& tags) {
+		aegisub::ass::VisitOverrideLeaves(tags, [&](AssOverrideTag const& tag, bool in_transform) {
+			bool const changes_font = aegisub::ass::IsFontAffectingTag(tag);
+			if ((in_transform && changes_font) || aegisub::ass::HasUnparsedFontRequest(tag)) {
 				result.unverifiable_font_state = true;
-			if (tag.Name == "\\fs" && !tag.Params.empty() &&
+			}
+			if ((tag.Name == "\\fs" || tag.Name == "\\b" || tag.Name == "\\i") && !tag.Params.empty() &&
 				!tag.Params.front().omitted && !tag.Params.front().empty) {
 				auto const value = tag.Params.front().Get<std::string>();
-				if (!value.empty() && (value.front() == '+' || value.front() == '-'))
+				bool const relative = tag.Name == "\\fs" && (aegisub::ass::IsRelativeFontSize(value) ||
+					aegisub::ass::IsRelativeFontSize(aegisub::ass::FontNumberArgument(value)));
+				if (relative || aegisub::ass::HasNestedFontArgument(value)) {
 					result.unverifiable_font_state = true;
+				}
 			}
-			if (tag.Name == "\\t" && tag.Params.size() > 3 &&
-			    !tag.Params[3].omitted && !tag.Params[3].empty) {
-				if (auto const* nested = tag.Params[3].Get<AssDialogueBlockOverride*>())
-					ApplyTags(nested->Tags, true);
-				continue;
-			}
-
 			evaluator.ApplyTag(tag, [this](std::string_view name) {
 				return ResolveResetStyle(name);
 			});
 
-			if (tag.Name == "\\r") {
+			if (tag.ResetStyleName()) {
 				active_font.reset();
 				bold_in_transform = in_transform;
 				italic_in_transform = in_transform;
@@ -138,11 +136,10 @@ class FontSpanScanner {
 			else if (tag.Name == "\\i")
 				italic_in_transform = in_transform;
 
-			if (tag.Name == "\\r" || tag.Name == "\\fn" ||
-			    tag.Name == "\\b" || tag.Name == "\\i" ||
-			    tag.Name == "\\fe" || tag.Name == "\\fs")
+			if (changes_font)
 				++font_state_revision;
-		}
+			return false;
+		});
 	}
 
 public:
@@ -156,16 +153,29 @@ FontSpanScanner(
 }
 
 FontSpanScanResult Scan(bool explicit_only) {
+	aegisub::ass::TextControls controls;
+	if (!explicit_only) {
+		// VSFilter can execute escaped blocks as well as inline markup.
+		result.unverifiable_font_state = aegisub::ass::HasUnmodeledMarkup(
+			aegisub::ass::Target::VSFilter, event.Text.get());
+	}
 	auto blocks = event.ParseTags();
 	for (std::size_t block_index = 0; block_index < blocks.size(); ++block_index) {
 		auto const& block = blocks[block_index];
 		if (block->GetType() == AssBlockType::OVERRIDE) {
-			ApplyTags(static_cast<AssDialogueBlockOverride const&>(*block).Tags, false);
+			if (!explicit_only) {
+				controls.Consume(block->GetRawText(), true);
+			}
+			ApplyTags(static_cast<AssDialogueBlockOverride const&>(*block).Tags);
 			continue;
 		}
 
-		if (block->GetType() != AssBlockType::PLAIN || block->GetText().empty())
+		// Verification must also cover text restored by a transformed drawing
+		// reset. Only plain source blocks remain eligible for inserting a pin.
+		bool const restored = !explicit_only && block->GetType() == AssBlockType::DRAWING && controls.drawing == 0;
+		if ((!restored && block->GetType() != AssBlockType::PLAIN) || block->GetRawText().empty()) {
 			continue;
+		}
 		if (!evaluator.IsValid()) {
 			result.complete = false;
 			continue;
@@ -188,7 +198,7 @@ FontSpanScanResult Scan(bool explicit_only) {
 		span.source.in_transform = (active_font && active_font->in_transform) ||
 								   bold_in_transform || italic_in_transform;
 		span.request = evaluator.Request();
-		span.text = block->GetText();
+		span.text = block->GetRawText();
 		result.spans.push_back(std::move(span));
 	}
 	return std::move(result);
@@ -559,46 +569,39 @@ ReplacedExplicitVariants ReplaceExplicitVariantTags(
 	std::size_t next_fn_index = 0;
 	bool active_font = false;
 
-	auto process_tags = [&](auto&& self, std::vector<AssOverrideTag>& tags, bool in_transform) -> void {
-		for (auto& tag : tags) {
-			if (tag.Name == "\\t" && tag.Params.size() > 3 &&
-			    !tag.Params[3].omitted && !tag.Params[3].empty) {
-				if (auto *nested = tag.Params[3].Get<AssDialogueBlockOverride*>())
-					self(self, nested->Tags, true);
-				continue;
-			}
-			if (tag.Name == "\\r") {
-				active_font = false;
-				bold_tag = nullptr;
-				italic_tag = nullptr;
-				continue;
-			}
-			if (tag.Name == "\\fn") {
-				auto const index = next_fn_index++;
-				active_font = !in_transform &&
-					index == finding.source.fn_override_index &&
-					IsExplicitNonEmptyFontTag(tag);
-				// Only tags after this target family are eligible for in-place
-				// replacement. A preceding \b/\i may affect earlier text too; the
-				// apply phase inserts a local override when no later tag exists.
-				continue;
-			}
-			if (!active_font || in_transform)
-				continue;
-			if (tag.Name == "\\b")
-				bold_tag = &tag;
-			else if (tag.Name == "\\i")
-				italic_tag = &tag;
+	auto process_tag = [&](AssOverrideTag& tag, bool in_transform) {
+		if (tag.ResetStyleName()) {
+			active_font = false;
+			bold_tag = nullptr;
+			italic_tag = nullptr;
+			return false;
 		}
+		if (tag.Name == "\\fn") {
+			auto const index = next_fn_index++;
+			active_font = !in_transform &&
+				index == finding.source.fn_override_index &&
+				IsExplicitNonEmptyFontTag(tag);
+			// Only tags after this target family are eligible for in-place
+			// replacement. A preceding \b/\i may affect earlier text too; the
+			// apply phase inserts a local override when no later tag exists.
+			return false;
+		}
+		if (!active_font || in_transform) {
+			return false;
+		}
+		if (tag.Name == "\\b") {
+			bold_tag = &tag;
+		}
+		else if (tag.Name == "\\i") {
+			italic_tag = &tag;
+		}
+		return false;
 	};
 
 	for (std::size_t index = 0;
 	     index < finding.source.block_index && index < blocks.size(); ++index) {
 		if (blocks[index]->GetType() == AssBlockType::OVERRIDE)
-			process_tags(
-				process_tags,
-				static_cast<AssDialogueBlockOverride&>(*blocks[index]).Tags,
-				false);
+			aegisub::ass::VisitOverrideLeaves(static_cast<AssDialogueBlockOverride&>(*blocks[index]).Tags, process_tag);
 	}
 
 	if (finding.pin_bold && finding.has_explicit_bold && bold_tag &&

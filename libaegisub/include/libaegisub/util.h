@@ -54,8 +54,12 @@ namespace agi { namespace util {
 		/// state for mapping ranges back to the input string
 		std::string strip_tags(std::string const& str, size_t start);
 
+		/// Map a source byte offset into the last stripped suffix. Cursors inside
+		/// a hidden block share its opening offset in the searchable text.
+		[[nodiscard]] size_t stripped_offset(size_t cursor) const;
+
 		/// Convert a range in the string returned by `strip_tags()` to a range
-		/// int the string last passed to `strip_tags()`
+		/// in the string last passed to `strip_tags()`
 		void map_range(size_t& start, size_t& end);
 	};
 

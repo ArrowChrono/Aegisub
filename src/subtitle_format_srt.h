@@ -35,11 +35,10 @@
 #include "subtitle_format.h"
 
 class AssDialogue;
-class AssStyle;
 
 class SRTSubtitleFormat final : public SubtitleFormat {
 	[[nodiscard]] bool CanSaveText(AssDialogue const& line) const override;
-	std::string ConvertTags(AssDialogue const& diag, AssStyle const *style) const;
+	std::string ConvertTags(AssDialogue const& diag, AssFile const& file) const;
 public:
 	SRTSubtitleFormat();
 	std::vector<std::string> GetReadWildcards() const override;

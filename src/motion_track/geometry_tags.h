@@ -8,6 +8,14 @@
 
 namespace aegisub::motion_track {
 
+struct GeometryUsage {
+	bool requires_geometry = false;
+	bool has_clip = false;
+};
+
+// Route malformed attachments through validation too.
+[[nodiscard]] GeometryUsage InspectGeometryTags(std::string_view text);
+
 struct GeometryTagResult {
 	bool success = true;
 	bool has_geometry = false;
@@ -25,6 +33,7 @@ class PreparedAffineGeometry {
 		size_t begin, length;
 		bool origin = false;
 		bool rectangle = false;
+		int scale = 1;
 		std::string shape;
 		std::vector<Coordinate> coordinates;
 	};

@@ -1,0 +1,99 @@
+#pragma once
+
+#include "rewrite_policy.h"
+#include <utility>
+
+namespace aegisub::ass {
+// Refuse anything outside the static, whole-line position subset.
+struct PositionPreview {
+	TextSpan effective, ignored;
+	std::string keep, adopt;
+	bool operator==(PositionPreview const&) const = default;
+};
+enum class PositionRefusal { Empty, Explain };
+std::optional<PositionPreview> PreviewPositions(Snapshot const& tree, std::span<Context const> targets, size_t caret, PositionRefusal refusal = PositionRefusal::Empty);
+std::optional<PositionPreview> PreviewPosition(Evaluation const& evaluation, size_t caret);
+std::optional<PositionPreview> PreviewPosition(Snapshot const& tree, Context const& context, size_t caret);
+
+struct TagHandle {
+	Snapshot tree;
+	size_t index;
+};
+
+struct TagQuery {
+	std::optional<std::string_view> name;
+	std::optional<size_t> block;
+	std::optional<bool> nested = false;
+	[[nodiscard]] bool Matches(SyntaxTree const& tree, Tag const& tag) const;
+};
+std::optional<TagHandle> FindTag(Snapshot const& tree, TagQuery const& query);
+
+// The host owns this grant. Requests cannot choose their own range or property.
+struct ScalarGrant {
+	LineVersion version;
+	TextSpan allowed;
+	std::string name;
+};
+std::string PreviewScalar(ScalarGrant const& grant, LineVersion current, Snapshot const& live, TagHandle const& requested, double value);
+
+enum class BorderIntent : std::uint8_t { Source, Both, Horizontal };
+// Static whole-run edits only. The host owns the snapshot and all target contexts.
+// Time sampling, deletion and approximate results are never authorized here.
+struct BorderGrant {
+	LineVersion version;
+	Snapshot source;
+	TextSpan allowed, text;
+	BorderIntent intent;
+	Fields protected_fields = field::All & ~field::Border;
+	std::vector<Context> targets;
+};
+struct BorderPreview {
+	Snapshot source, candidate;
+	Run before, after;
+};
+BorderPreview PreviewBorder(BorderGrant const& grant, LineVersion current, Snapshot const& live, BorderIntent intent, double value);
+
+// A byte selection covers the intersecting text runs for the entire event.
+// Only the host may widen allowed to include preceding source arguments.
+struct PropertyGrant {
+	LineVersion version;
+	Snapshot source;
+	TextSpan allowed, text;
+	std::string name;
+	StaticAction action = StaticAction::Property;
+	Fields protected_fields = field::All;
+	std::vector<Context> targets;
+	size_t budget = 64;
+};
+struct PropertyPreview {
+	Snapshot candidate;
+	std::vector<Evaluation> originals;
+	std::vector<Target> position_class_changes;
+};
+PropertyPreview PreviewProperty(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view argument);
+
+// Four decimal inputs: start ms, end ms, acceleration and final blur.
+Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view values);
+
+// A plan never mutates its source. Handles retain their own snapshot through GC.
+class StructuredEdit {
+	friend BorderPreview PreviewBorder(BorderGrant const&, LineVersion, Snapshot const&, BorderIntent, double);
+	struct Change {
+		size_t index;
+		std::optional<double> number;
+		std::string replacement;
+		TextSpan digits;
+	};
+	Snapshot tree;
+	std::vector<Change> changes;
+	std::vector<std::pair<std::string, double>> additions;
+	[[nodiscard]] Tag const& Check(TagHandle const& node) const;
+
+	public:
+	explicit StructuredEdit(Snapshot source);
+	void SetValue(TagHandle const& node, double value);
+	void Remove(TagHandle const& node);
+	void Prepend(std::string_view name, double value);
+	[[nodiscard]] std::string Apply() const;
+};
+}

@@ -15,6 +15,7 @@
 // $Id$
 
 #include <libaegisub/color.h>
+#include "../../libaegisub/common/parser.h"
 
 #include <main.h>
 #include <util.h>
@@ -28,6 +29,18 @@ namespace agi {
 	}
 }
 
+
+TEST(lagi_color, legacy_prefix_priority_and_partial_channels) {
+	agi::Color value(1, 2, 3, 4);
+	EXPECT_FALSE(agi::parser::parse(value, "rgb(256,0,0)"));
+	EXPECT_EQ(agi::Color(25, 2, 3, 4), value);
+	EXPECT_TRUE(agi::parser::parse(value, "#abc"));
+	EXPECT_EQ(agi::Color(170, 187, 204, 4), value);
+	EXPECT_FALSE(agi::parser::parse(value, "#FF000080x"));
+	EXPECT_EQ(agi::Color(255, 0, 0, 128), value);
+	EXPECT_FALSE(agi::parser::parse(value, "123ABC"));
+	EXPECT_EQ(agi::Color(123, 0, 0, 0), value);
+}
 
 TEST(lagi_color, hex) {
 	EXPECT_EQ(agi::Color(0, 0, 0), agi::Color("#000"));

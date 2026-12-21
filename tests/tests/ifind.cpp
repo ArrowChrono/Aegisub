@@ -93,7 +93,13 @@ TEST(lagi_skip_tags, tag_stripping) {
 	EXPECT_EQ("rmofmat", helper.strip_tags("{\\i1}rmofmat{\\i}", 0));
 	EXPECT_EQ("rm of mat", helper.strip_tags("{\\i1}rm of mat{\\i}", 0));
 
+	EXPECT_EQ(R"(a\b{tail)", helper.strip_tags(R"(a\{note}b{tail)", 0));
+	EXPECT_EQ("a}bc", helper.strip_tags("a}b{outer{inner}c", 0));
+
 	EXPECT_EQ("abc", helper.strip_tags("{}abc", 1));
+	EXPECT_EQ(0U, helper.stripped_offset(1));
+	EXPECT_EQ(0U, helper.stripped_offset(2));
+	EXPECT_EQ(2U, helper.stripped_offset(4));
 	EXPECT_EQ("abc", helper.strip_tags("{}abc", 2));
 	EXPECT_EQ("bc", helper.strip_tags("{}abc", 3));
 	EXPECT_EQ("c", helper.strip_tags("{}abc", 4));

@@ -27,20 +27,41 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "ass_language_actions.h"
 #include "subtitle_character_markers.h"
 #include "subtitle_edit_ops.h"
 
+#include <libaegisub/signal.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
 #include <wx/stc/stc.h>
 
+namespace aegisub::ass {
+struct Evaluation;
+struct Diagnostic;
+struct LineVersion;
+class EditBatch;
+struct LanguageHover;
+struct Completion;
+struct TextSpan;
+class Workspace;
+}
+
 namespace agi {
 	struct Context;
 	namespace ass { struct DialogueToken; }
 }
+
+class AssFile;
+class SelectionController;
+class wxDialog;
+class wxSizer;
+wxString FormatLanguageHints(std::vector<aegisub::ass::Evaluation> const& models, size_t pos, std::vector<aegisub::ass::TextSpan> *scope);
 
 /// @class SubsStyledTextEditCtrl
 /// @brief A Scintilla control with syntax highlighting
@@ -81,7 +102,18 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 	aegisub::subtitle_edit_ops::DialogueAnalysis analysis;
 	bool styles_applied = false;
-
+	bool composing = false;
+	void UpdateLanguageHints();
+	bool TryBefore(wxEvent& event) override;
+	std::vector<aegisub::ass::Completion> completions;
+	std::function<bool()> completion_current;
+	int completion_list = 0;
+	bool applying_completion = false;
+	bool context_menu_active = false;
+	void CancelCompletion();
+	void AcceptCompletion(int index);
+	bool CompleteParameter();
+	bool HoverLanguage(int pos);
 	/// Tag name armed for whole-tag selection on the next double-click.
 	std::pair<int, int> repeat_tag_name_bounds{-1, 0};
 
@@ -153,8 +185,14 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	std::set<std::string> installed_character_representations;
 	/// True while a character-marker calltip owns the calltip UI
 	bool marker_calltip_active = false;
+	bool language_hover_active = false;
 	/// Coalesce multiple option callbacks into one CallAfter refresh
 	bool character_marker_refresh_queued = false;
+	bool syncing_commit = false;
+	bool hints_pending = false;
+	// Disconnect options first, then document callbacks, before their view state dies.
+	AssLanguageActions actions;
+	std::vector<agi::signal::Connection> language_options;
 
 	aegisub::CharacterMarkerShowConfig ReadCharacterMarkerShowConfig() const;
 	aegisub::CharacterMarkerErrorConfig ReadCharacterMarkerErrorConfig() const;
@@ -171,12 +209,18 @@ public:
 	SubsStyledTextEditCtrl(wxWindow* parent, wxSize size, long style, agi::Context *context);
 	~SubsStyledTextEditCtrl();
 
-	void SetTextTo(std::string const& text);
+	AssLanguageActions& Language() { return actions; }
+	bool IsComposing() const { return composing; }
+	bool ApplyingCompletion() const { return applying_completion; }
+	void RefreshLanguageTime();
+	// Return false from synchronize while visual tools defer the text update.
+	void SyncCommit(int type, std::function<bool()> const& synchronize);
+	void SetTextTo(std::string const& text, std::string const& effect = {}, bool has_extradata = false);
 #ifdef __WXMSW__
 	void TraceCommittedChange() { TracePaintRequest(true); }
 #endif
 	size_t MaxLineLength(std::string const& text, int ignore_mask);
-	void RefreshTemplateMode();
+	void RefreshEventMode(std::string const& effect, bool has_extradata = false);
 	void SetCodeMode(bool enabled);
 	void Paste() override;
 	/// Apply a UTF-8 clipboard payload to the live selection.

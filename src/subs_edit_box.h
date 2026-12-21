@@ -54,6 +54,7 @@ namespace agi { class Time; }
 class AssDialogue;
 class AssStyle;
 class SubsStyledTextEditCtrl;
+class AssLanguageActions;
 class TimeEdit;
 class wxButton;
 class wxCheckBox;
@@ -229,6 +230,7 @@ class SubsEditBox final : public wxPanel {
 	/// @brief Reload the current line from the file
 	/// @param type AssFile::COMMITType
 	void OnCommit(int type, AssDialogue const* changed);
+	void SyncFields(int type, AssDialogue const* changed);
 
 	void UpdateFields(int type, bool repopulate_lists);
 	void UpdateCodeMode(bool text_follows = false);
@@ -263,6 +265,9 @@ class SubsEditBox final : public wxPanel {
 	wxTextCtrl *secondary_editor;
 
 public:
+#ifdef WITH_WXSTC
+	AssLanguageActions *LanguageActions() const;
+#endif
 	void RetireSubtitleRowBorrows(bool keep_active_line = false) noexcept;
 
 	/// @brief Constructor

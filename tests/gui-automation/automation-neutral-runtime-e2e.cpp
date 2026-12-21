@@ -20,6 +20,7 @@
 #include "../../src/options.h"
 #include "../../src/selection_controller.h"
 #include "../../src/subtitle_format.h"
+#include "../../src/subtitle_history.h"
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/writer.h>
@@ -634,6 +635,146 @@ json::Object ExerciseCollections(fs::path const& fixtures, fs::path const& artif
 	return evidence;
 }
 
+void ExerciseStripTags(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("strip_tags_source_blocks");
+	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	Line(ass, 0).Text = R"(甲\{literal\}{\i1}B{note}{}C{\p1}m 0 0{\p0}D{bad{nested}E{unfinished)";
+	Line(ass, 1).Text = R"({\bord3}unselected)";
+	ass.Commit("Initialize tags", AssFile::COMMIT_NEW);
+	Selection selection;
+	selection.Select(ass, {0}, 0);
+	auto host = std::make_shared<Host>(ass);
+	AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host, .document_generation = 23};
+	auto registry = std::make_shared<FeatureRegistry>();
+	auto script = AutomationEngineRegistry::CreateForEngine("Lua", "automation/autoload/strip-tags.lua", services);
+	Require(script && script->GetLoadedState(), "Cannot load the bundled Strip tags macro");
+	script->SetAutomationHost(host);
+	script->SetFeatureRegistry(registry);
+	script->CommitPendingFeatures();
+	History history(ass);
+	auto outcome = registry->Find(services->Translate("Strip tags")).Run(context);
+	results.Check("strip_tags_single_commit", outcome == AutomationInvocationOutcome::Completed && history.messages.size() == 1);
+	results.Check("strip_tags_keeps_literal_braces_and_drawings", Line(ass, 0).Text.get() == R"(甲\{literal\}B{}Cm 0 0D{bad{nested}E{unfinished)");
+	results.Check("strip_tags_keeps_unselected_rows", Line(ass, 1).Text.get() == R"({\bord3}unselected)");
+}
+
+void ExerciseCleanTags(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("clean_tags_source_blocks");
+	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	Line(ass, 0).Text = R"(甲\{literal\}{\i1}{\b1}B\pos(9,8){\pos(10,20)\t(0,500,\pos(3,4))}C)";
+	Line(ass, 1).Text = R"({\k10}{\k20}B{\an7\bord2}{\i1}C)";
+	ass.Commit("Initialize tags", AssFile::COMMIT_NEW);
+	Selection selection;
+	selection.Select(ass, {0}, 0);
+	auto host = std::make_shared<Host>(ass);
+	AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host, .document_generation = 23};
+	auto registry = std::make_shared<FeatureRegistry>();
+	auto script = AutomationEngineRegistry::CreateForEngine("Lua", "automation/autoload/cleantags-autoload.lua", services);
+	Require(script && script->GetLoadedState(), "Cannot load the bundled Clean Tags macro");
+	script->SetAutomationHost(host);
+	script->SetFeatureRegistry(registry);
+	script->CommitPendingFeatures();
+	History history(ass);
+	auto outcome = registry->Find(services->Translate("Clean Tags")).Run(context);
+	results.Check("clean_tags_single_commit", outcome == AutomationInvocationOutcome::Completed && history.messages.size() == 1);
+	results.Check("clean_tags_preserves_text_and_nested_commands", Line(ass, 0).Text.get() == R"({\pos(10,20)}甲\{literal\}{\i1\b1}B\pos(9,8){\t(0,500,\pos(3,4))}C)");
+	results.Check("clean_tags_separates_syllables", Line(ass, 1).Text.get() == R"({\an7\k10}{\k20}B{\bord2\i1}C)");
+	Line(ass, 0).Text = R"(A{\pos(80,,100)\pos(320,100)}BC)";
+	Line(ass, 1).Text = R"({\move(80, 80, 160, 100, 0, 1000)}A{\pos(301,81)}BC)";
+	ass.Commit("Seed placement conflicts", AssFile::COMMIT_DIAG_TEXT);
+	auto& macro = registry->Find(services->Translate("Clean Tags"));
+	results.Check("clean_tags_position_conflicts", macro.Run(context) == AutomationInvocationOutcome::Completed &&
+		Line(ass, 0).Text.get() == R"(A{\pos(80,,100)\pos(320,100)}BC)" &&
+		Line(ass, 1).Text.get() == R"({\move(80,80,160,100,0,1000)}ABC)");
+	Line(ass, 0).Text = R"({\i1}{\b1}A{\clip(2, m 0 0 l 20 20)}B)";
+	Line(ass, 1).Text = R"(A{\t(0,500,\pos(3,4))}B{\pos(100,80)}C)";
+	ass.Commit("Seed nested placement", AssFile::COMMIT_DIAG_TEXT);
+	auto before = DialogueData(ass);
+	auto commits = history.messages.size();
+	host->ui.state.cancel_at_percent = 85;
+	auto cancelled = macro.Run(context);
+	results.Check("clean_tags_cancellation", cancelled == AutomationInvocationOutcome::Cancelled && history.messages.size() == commits && DialogueData(ass) == before);
+	host->ui.state.cancel_at_percent = 0;
+	results.Check("clean_tags_preserves_earlier_transform", macro.Run(context) == AutomationInvocationOutcome::Completed &&
+		Line(ass, 0).Text.get() == R"({\i1\b1}A{\clip(2,m 0 0 l 20 20)}B)" &&
+		Line(ass, 1).Text.get() == R"(A{\t(0,500,\pos(3,4))}B{\pos(100,80)}C)");
+}
+
+void ExerciseResetEdit(fs::path const& fixtures, fs::path const& artifacts, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("language_reset_edit");
+	auto ass = ReadAssFileForCore("tests/fixtures/ass-language/restore.ass", "utf-8");
+	auto const original = DialogueData(ass);
+	SubtitleHistory history;
+	agi::signal::Connection connection = ass.AddUndoManager([&](AssFileCommit commit) { history.Record(ass, commit, {}, 10); });
+	ass.Commit("Initialize restore", AssFile::COMMIT_NEW);
+	{
+		Selection selection;
+		selection.Select(ass, {0}, 0);
+		auto host = std::make_shared<Host>(ass);
+		AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host, .document_generation = 24};
+		auto registry = std::make_shared<FeatureRegistry>();
+		auto script = AutomationEngineRegistry::CreateForEngine("Lua", fixtures / "ass-cycles.lua", services);
+		script->SetAutomationHost(host);
+		script->SetFeatureRegistry(registry);
+		script->CommitPendingFeatures();
+		results.Check("reset_macro_completed", registry->Find("Cycles/Restore").Run(context) == AutomationInvocationOutcome::Completed);
+	}
+	auto const path = artifacts / "reset.ass";
+	WriteAssFileForCore(&ass, path, {}, "utf-8", {});
+	auto reopened = ReadAssFileForCore(path, "utf-8");
+	results.Check("reset_saved_and_reopened", DialogueData(reopened) == DialogueData(ass) && reopened.Events.size() == 3 &&
+		Line(reopened, 0).Text.get() == R"({\rAlt\bord9\bord}A{\bord8}B{\bord}C)" &&
+		Line(reopened, 1).Text.get() == "ABC" && Line(reopened, 2).Text.get() == R"({\rAlt2}XYZ)");
+	results.Check("reset_one_undo", history.Undo(ass, [](SubtitleHistoryBookmark const&) {}) && !history.CanUndo() && DialogueData(ass) == original);
+}
+
+void ExerciseScalarCycles(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("ass_scalar_cycles");
+	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	Line(ass, 0).Text = R"({\blur1\t(0,500,\blur6)\bord2.000\vendor42}甲{备注}{\blur3}乙|)";
+	Line(ass, 1).Text = R"(乙{\blur2})";
+	ass.SetScriptInfo("ScaledBorderAndShadow", "yes");
+	ass.Styles.back().outline_w = 5;
+	ass.Styles.back().UpdateData();
+	ass.Commit("Initialize cycles", AssFile::COMMIT_NEW);
+	auto original = DialogueData(ass);
+	Selection selection;
+	selection.Select(ass, {0, 1}, 0);
+	auto host = std::make_shared<Host>(ass);
+	AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host, .document_generation = 23};
+	auto registry = std::make_shared<FeatureRegistry>();
+	auto script = AutomationEngineRegistry::CreateForEngine("Lua", fixtures / "ass-cycles.lua", services);
+	results.Check("cycles_module_registered_during_script_load", script && script->GetLoadedState());
+	script->SetAutomationHost(host);
+	script->SetFeatureRegistry(registry);
+	script->CommitPendingFeatures();
+	History history(ass);
+	auto outcome = registry->Find("Cycles/Cancel").Run(context);
+	results.Check("cycles_cancel_discards_staged_rows", outcome == AutomationInvocationOutcome::Cancelled && DialogueData(ass) == original && history.messages.empty());
+	outcome = registry->Find("Cycles/Reject").Run(context);
+	results.Check("cycles_invalid_alpha_rejects_batch", outcome == AutomationInvocationOutcome::Failed && host->ui.state.log.find("invalid_value") != std::string::npos && DialogueData(ass) == original && history.messages.empty());
+	outcome = registry->Find("Cycles/Blur").Run(context);
+	results.Check("cycles_exact_write_once", outcome == AutomationInvocationOutcome::Completed && history.messages.size() == 1 &&
+												 Line(ass, 0).Text.get() == R"({\blur1.2\t(0,500,\blur6)\bord2.000\vendor42}甲{备注}{\blur3}乙|)" && Line(ass, 1).Text.get() == R"({\blur0.6}乙{\blur2})");
+	Line(ass, 0).Text = R"({\bord3.5\alpha&H80&\1a&H12&}A)";
+	Line(ass, 1).Text = R"({\bord4\alpha&H28&}B)";
+	ass.Commit("Seed non-sequence values", AssFile::COMMIT_DIAG_TEXT);
+	auto before = history.messages.size();
+	for (auto name : {"Cycles/Border", "Cycles/Alpha"}) {
+		auto result = registry->Find(name).Run(context);
+		++before;
+		results.Check(name, result == AutomationInvocationOutcome::Completed && history.messages.size() == before);
+	}
+	results.Check("cycles_border_alpha_nonsequence", Line(ass, 0).Text.get() == R"({\bord1\alpha&HFF&\1a&H12&}A)" && Line(ass, 1).Text.get() == R"({\bord1\alpha&H00&}B)");
+	Line(ass, 0).Text = R"({\fad(1000,0)}A)";
+	Line(ass, 1).Text = "ABC";
+	ass.Commit("Seed language service input", AssFile::COMMIT_DIAG_TEXT);
+	before = history.messages.size();
+	outcome = registry->Find("Cycles/Semantic").Run(context);
+	results.Check("language_preview_uses_staged_row_and_one_commit", outcome == AutomationInvocationOutcome::Completed && history.messages.size() == before + 1 &&
+																		 Line(ass, 0).Text.get() == R"({\fad(1000,0)}A)" && Line(ass, 1).Text.get() == R"(A{\blur3}B{\blur0}C)");
+}
+
 void ExerciseMacroSelection(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
 	results.Begin("macro_selection_after_line_replacement");
 	struct ControllerSelection final : public AutomationSelection {
@@ -1102,6 +1243,10 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	auto services = std::make_shared<RuntimeServices>();
 	auto registry = std::make_shared<FeatureRegistry>();
 	AutomationEngineRegistry::Register(std::make_unique<LuaAutomationEngine>());
+	ExerciseStripTags(fixtures, services, results);
+	ExerciseCleanTags(fixtures, services, results);
+	ExerciseScalarCycles(fixtures, services, results);
+	ExerciseResetEdit(fixtures, artifacts, services, results);
 	ExerciseMacroSelection(fixtures, services, results);
 	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
 	ass.Commit("Initialize host", AssFile::COMMIT_NEW);

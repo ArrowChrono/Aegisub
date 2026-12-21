@@ -241,6 +241,20 @@ TEST(resample_dialog_policy, button_state_matches_aspect_ratio_and_manual_margin
 	EXPECT_TRUE(asymmetric.margin_bottom_enabled);
 }
 
+TEST(resample_dialog_policy, layout_warning_is_scoped_to_potential_override_blocks) {
+	AssFile file;
+	file.LoadDefault();
+	auto& row = file.Events.front();
+	for (auto const *text : {R"(please type \be1)", R"(\frx1{\bord2}text\fry3)", R"({comment}\be1)"}) {
+		row.Text = text;
+		EXPECT_FALSE(HasLayoutResSensitiveTags(file)) << text;
+	}
+	for (auto const *text : {R"({\bord2}A{\t(\frx10)}B)", R"(\{\fry20}A)", R"({\be1)", R"({\ frx10}A)"}) {
+		row.Text = text;
+		EXPECT_TRUE(HasLayoutResSensitiveTags(file)) << text;
+	}
+}
+
 TEST(resample_dialog_policy, detects_layout_res_sensitive_tags_on_dialogue_lines_only) {
 	AssFile file;
 	file.LoadDefault(false);
@@ -272,6 +286,24 @@ TEST(resolution_resampler, clamps_negative_renderer_clamped_override_values_when
 
 	auto const& text = file.Events.front().Text.get();
 	EXPECT_EQ("{\\bord0\\xbord0\\ybord0\\shad0\\xshad-12\\yshad-14\\be0\\blur0\\fsp-20}x", text);
+}
+
+TEST(resolution_resampler, stretch_uses_independent_border_and_shadow_axes_inside_transforms) {
+	AssFile file;
+	file.LoadDefault(true);
+	file.Events.front().Text = R"({\xbord3\ybord4\fscx-10\fscy-20\t(0,500,\xshad-6\yshad7)}x)";
+	ResampleSettings settings = {};
+	settings.source_x = 640;
+	settings.source_y = 480;
+	settings.dest_x = 1280;
+	settings.dest_y = 1440;
+	settings.ar_mode = ResampleARMode::Stretch;
+	settings.source_matrix = YCbCrMatrix::rgb;
+	settings.dest_matrix = YCbCrMatrix::rgb;
+
+	ResampleResolution(&file, settings);
+
+	EXPECT_EQ(R"({\xbord6\ybord12\fscx0\fscy-20\t(0,500,\xshad-12\yshad21)}x)", file.Events.front().Text.get());
 }
 
 TEST(resolution_resampler, rewrites_compatible_override_colors_with_shared_formatter) {
@@ -388,6 +420,79 @@ TEST_F(Resampling, identity_only_repairs_headers_once) {
 	EXPECT_EQ(-12, file.Events.front().Margin[2]);
 	EXPECT_EQ(R"({\b1 \i1\pbo-11}x)", file.Events.front().Text.get());
 	CheckTransaction(AssFile::COMMIT_SCRIPTINFO);
+}
+
+TEST_F(Resampling, scales_absolute_size_slots_and_preserves_signed_deltas) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	file.Events.front().Text = R"({\fs50\fs+2\fs-5\fs25(+2)\fs(, 12)\fs25(25)\t(0,500,\fs-2)}A)";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\fs100\fs+2\fs-5\fs25(+2)\fs(, 24)\fs25(50)\t(0,500,\fs-2)}A)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, absolute_size_exponents_scale_like_decimal_sizes) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	file.Events.front().Text = R"({\fs20\fs2e1\fs(2e1)\fs(,2E+1)note\fs+2e1\fs2e1junk}A)";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\fs40\fs40\fs(40)\fs(,40)note\fs+2e1\fs2e1junk}A)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, scales_the_effective_drawing_baseline_and_keeps_unrelated_bytes) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	file.Events.front().Text = R"({\pbo3(12)\pbo(, -4)note\pbo12(12)\pbo12 ()\pbo -12 (,)\p(1)note}m 1 2 l 3 4{\p1(0)note}m 5 6 l 7 8)";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\pbo3(24)\pbo(, -8)note\pbo12(24)\pbo24 ()\pbo -24 (,)\p(1)note}m 2 4 l 6 8{\p1(0)note}m 5 6 l 7 8)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, drawing_projection_scales_only_the_effective_drawing_payload) {
+	file.Events.front().Text = R"(A{\p0(1)}m 1 2 l 3 4{\p2(0)}m 5 6 l 7 8)";
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"(A{\p0(1)}m 2 4 l 6 8{\p2(0)}m 5 6 l 7 8)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, drawing_coordinates_keep_compact_commands_separators_and_incomplete_tails) {
+	settings.dest_x = 1280;
+	settings.dest_y = 960;
+	file.Events.front().Text = "{\\p1}m0 0l50\t0  50+40 0 40 7{\\p0}X";
+	file.Events.push_back(*new AssDialogue);
+	file.Events.back().Text = "{\\p1}m 0 0 b 1 2 3 4 5\t 6 7 8";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ("{\\p1}m0 0l100\t0  100+80 0 80 7{\\p0}X", file.Events.front().Text.get());
+	EXPECT_EQ("{\\p1}m 0 0 b 2 4 6 8 10\t 12 7 8", file.Events.back().Text.get());
+}
+
+TEST_F(Resampling, scaled_vector_clip_margins_use_drawing_units_without_changing_the_level) {
+	file.Events.front().Text = R"({\clip(2,m 0 0 l 200 0 200 160 0 160)\p1}m 0 0 l 100 0 100 80 0 80)";
+	ResampleResolution(&file, {.margin = {10, 0, 20, 0}, .source_x = 640, .source_y = 480,
+		.dest_x = 650, .dest_y = 500, .ar_mode = ResampleARMode::Manual});
+	EXPECT_EQ(R"({\clip(2,m 20 40 l 220 40 220 200 20 200)\p1}m 0 0 l 100 0 100 80 0 80)", file.Events.front().Text.get());
+}
+
+TEST_F(Resampling, invalid_vector_clip_level_cannot_publish_partial_margin_changes) {
+	file.Events.push_back(*new AssDialogue);
+	file.Events.back().Text = R"({\iclip(4294967297,m 1 2 l 3 4)}A)";
+	auto before = file.Events.front().GetEntryData();
+	ResampleSettings crop{.margin = {10, 0, 20, 0}, .source_x = 640, .source_y = 480,
+		.dest_x = 650, .dest_y = 500, .ar_mode = ResampleARMode::Manual};
+	EXPECT_THROW(ResampleResolution(&file, crop), agi::InvalidInputException);
+	EXPECT_EQ(before, file.Events.front().GetEntryData());
+	EXPECT_EQ("640", file.GetScriptInfo("PlayResX"));
+	EXPECT_EQ(-10, file.Styles.front().Margin[0]);
+	EXPECT_TRUE(changes.empty());
+	EXPECT_FALSE(history.CanUndo());
+}
+
+TEST_F(Resampling, vector_clips_resample_coordinate_pairs_inside_transforms) {
+	settings.dest_x = 1280;
+	settings.dest_y = 1440;
+	settings.ar_mode = ResampleARMode::Stretch;
+	file.Events.front().Text = R"({\clip(2,m0 0l50 0 50 40 0 40)\t(0,500,\iclip(m 1  2 l 3 4))}X)";
+	ResampleResolution(&file, settings);
+	EXPECT_EQ(R"({\clip(2,m0 0l100 0 100 120 0 120)\t(0,500,\iclip(m 2  6 l 6 12))}X)", file.Events.front().Text.get());
 }
 
 TEST_F(Resampling, color_only_preserves_geometry_and_unrelated_tag_bytes) {

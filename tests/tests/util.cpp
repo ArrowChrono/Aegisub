@@ -53,6 +53,13 @@ TEST(lagi_util, try_parse_int) {
 
 	EXPECT_FALSE(util::try_parse("2.0", &i));
 	EXPECT_EQ(1.0, i);
+	ASSERT_TRUE(util::try_parse("+2147483647", &i));
+	EXPECT_EQ(2147483647, i);
+	ASSERT_TRUE(util::try_parse("-2147483648", &i));
+	for (auto text : {"2147483648", "-2147483649", "+-1", " 1", "1 ", "8px"}) {
+		EXPECT_FALSE(util::try_parse(text, &i));
+		EXPECT_EQ(-2147483647 - 1, i);
+	}
 }
 
 TEST(lagi_util, split_any_skips_empty_segments) {

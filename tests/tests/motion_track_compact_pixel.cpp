@@ -1,6 +1,6 @@
 #include <main.h>
 
-#include "../../src/ass_tag_scanner.h"
+#include "../../src/ass/command_scan.h"
 #include "../../src/motion_track/apply_plan.h"
 #include "../../src/perspective_ass_bounds.h"
 #include "../../src/perspective_ass_state.h"
@@ -44,7 +44,7 @@ size_t PoseTransformCount(std::string const& text) {
 	for (auto const& block : event.ParseTags()) {
 		if (block->GetType() != AssBlockType::OVERRIDE)
 			continue;
-		aegisub::ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& tag) {
+		aegisub::ass::ScanRawTags(block->GetRawText(), [&](auto const& tag) {
 			if (tag.name == "t" && (tag.args.find("\\frz") != std::string_view::npos ||
 									tag.args.find("\\fsc") != std::string_view::npos))
 				++count;
@@ -269,13 +269,13 @@ TEST(motion_track_compact_pixel, curved_zoom_uses_one_accelerated_transform_inst
 	for (auto const& block : event.ParseTags()) {
 		if (block->GetType() != AssBlockType::OVERRIDE)
 			continue;
-		aegisub::ass_tag_scanner::ScanRawTags(block->GetRawText(), [&](auto const& tag) {
+		aegisub::ass::ScanRawTags(block->GetRawText(), [&](auto const& tag) {
 			if (tag.name != "t")
 				return;
-			auto const args = aegisub::ass_tag_scanner::SplitLibassArgs(tag.args);
+			auto const args = aegisub::ass::SplitLibassArgs(tag.args);
 			EXPECT_EQ(4U, args.size()) << tag.bytes;
 			if (args.size() == 4)
-				acceleration = aegisub::ass_tag_scanner::ArgToDouble(args[2]);
+				acceleration = aegisub::ass::ArgToDouble(args[2]);
 		});
 	}
 	EXPECT_GT(acceleration, 0.0);
@@ -411,6 +411,20 @@ TEST(motion_track_compact_pixel, unavailable_or_missing_font_measurement_keeps_s
 		// The independent oracle can still use the known synthetic font to
 		// check that fallback did not discard the trajectory altogether.
 		EXPECT_EQ(fixture.input.samples.size(), fixture.FrameErrors(plan).size());
+	}
+}
+
+TEST(motion_track_compact_pixel, named_reset_does_not_hide_recovered_layout) {
+	for (auto const *text : {R"({\an7\pos(0,0)\rDefault\q0(2)}zoom)", R"({\an7\pos(0,0)\rDefault\fe(1e2)}zoom)"}) {
+		SCOPED_TRACE(text);
+		PixelFixture fixture;
+		fixture.line->Text = text;
+		auto const plan = fixture.Build();
+		ASSERT_EQ(ApplyPlanStatus::Ok, plan.status) << plan.message;
+		fixture.input.text_extents = UnavailableText;
+		auto const strict = fixture.Build();
+		ASSERT_EQ(ApplyPlanStatus::Ok, strict.status) << strict.message;
+		EXPECT_EQ(strict.lines.at(0).parts.at(0).text, plan.lines.at(0).parts.at(0).text);
 	}
 }
 

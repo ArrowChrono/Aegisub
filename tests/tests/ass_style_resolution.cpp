@@ -200,6 +200,26 @@ TEST(ass_style_resolution, rename_does_not_insert_override_syntax_into_resets) {
 	EXPECT_EQ(R"({\rFoo\b1}text)", line->Text.get());
 }
 
+TEST(ass_style_resolution, spaced_resets_keep_exact_name_ranges_during_rename) {
+	AssFile file;
+	add_style(file, "Default");
+	auto *style = add_style(file, "Alt");
+	auto *line = add_line(file, "Default", "中{\\ rAlt \\i1}A{\\\trAlt}B{\\r Alt}C{\\rAlt\t}D");
+	auto resets = reset_usages(style_resolution::BuildStyleResolutionGraph(file));
+	ASSERT_EQ(4U, resets.size());
+	for (auto index : {0U, 1U, 3U}) {
+		auto const& use = resets[index];
+		EXPECT_EQ("Alt", use.raw_name);
+		EXPECT_EQ("Alt", line->Text.get().substr(use.offset, use.raw_name.size()));
+		EXPECT_EQ(1, use.resolved_style);
+		EXPECT_EQ(use.targets.libass, use.targets.xy);
+	}
+	EXPECT_FALSE(resets[2].resolved);
+	std::string name = "Longer";
+	ASSERT_TRUE(style_resolution::UpdateStyleReferences(file, *style, &name));
+	EXPECT_EQ("中{\\ rLonger \\i1}A{\\\trLonger}B{\\r Alt}C{\\rLonger\t}D", line->Text.get());
+}
+
 TEST(ass_style_resolution, targeted_rewrites_preserve_other_bytes_and_unparsed_resets) {
 	AssFile file;
 	add_style(file, "Default");

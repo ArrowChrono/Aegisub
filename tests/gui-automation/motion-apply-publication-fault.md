@@ -13,7 +13,9 @@ supervisor. Individual startup and publication waits are also bounded. Test-only
 startup enables the existing wx assertion channel.
 
 - `motion-apply-early`: Exact replacement installs twenty target events; the
-  latest-connected commit observer throws before normal commit observers run.
+  latest-connected commit details observer throws before Grid can rebind its
+  rows. The ordinary commit notification follows the details signal, so
+  throwing there would leave the grid ready during the retired-style probe.
 - `motion-apply-selection`: a successful Exact Apply first establishes the
   twenty-row group; Compact replaces it with one target event, normal commit
   observers run, then the latest-connected selection observer throws.
@@ -23,7 +25,11 @@ Each case also runs with Karaoke timing enabled (`-karaoke` suffix).
 Two additional `-grid` variants run the same publication boundaries with pending
 Grid capture instead of AudioDisplay capture.
 
-All six cases call the same private installation/publication function used by the
+The two additional recovery cases are `motion-apply-file-rebind` and
+`motion-apply-style-rebind`. They exercise a second document and changes to
+grid appearance respectively. The default run includes all eight cases.
+
+All eight cases call the same private installation/publication function used by the
 real Motion Track dialog. The test seam supplies deterministic planner input,
 not a duplicate apply algorithm. It establishes the real grid, edit box, Drag,
 managed modeless Styling Assistant and AudioKaraoke. A deferred edit-text timer
@@ -45,10 +51,10 @@ sequence/token receipt proves text arrived while document rows and revision
 remain unchanged. Focus eligibility and ready flags are diagnostic only, not a
 substitute for that behavior check.
 
-An optional case name argument runs one of the six cases in isolation for
+An optional case name argument runs one of the eight cases in isolation for
 diagnosis without changing the process deadline or assertions.
 
-The driver observes the native Undo menu command, posts it, and checks that
+Except for the second-file case, the driver posts the native Undo command and checks that
 borrowers rebind to live rows. Native subtitle input must then commit to the
 rebound row and advance document revision. Undo restores the original clean
 fixture before a normal close request; exit code zero is required. Forced
@@ -151,7 +157,10 @@ the actual cached wxFont point size, measured line height and background wxBrush
 not just the requested option values. The assertions require those caches to
 update before rebind and remain correct after ready recovery, alongside recovered
 native edit, clean Undo and ordinary process exit. Real monitor DPI transitions
-and compile-Skia rendering are not dynamically covered by this case.
+are outside this case. To repeat the style check with Skia, set
+`AEGISUB_ENABLE_SKIA_SUBTITLE_GRID=1` for the driver process and verify
+`subtitle/grid/renderer` in its profile log for the actual backend and any
+fallback.
 
 The preserved RED baseline is `build-dir/artifacts/motion-apply-style-red-01`.
 `wx-boundary-4.json` requests font size 13 and black background while the retired

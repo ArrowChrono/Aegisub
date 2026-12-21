@@ -19,11 +19,10 @@
 #include "libaegisub/ass/dialogue_parser.h"
 #include "libaegisub/exception.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/break_iterator.h>
 
 namespace {
-UChar32 ass_special_chars[] = {'n', 'N', 'h'};
-
 template <typename Iterator>
 size_t count_in_range(Iterator begin, Iterator end, int mask) {
 	if (begin == end) return 0;
@@ -41,8 +40,7 @@ size_t count_in_range(Iterator begin, Iterator end, int mask) {
 			U8_NEXT_UNSAFE(begin + pos, i, c);
 			if ((U_GET_GC_MASK(c) & mask) == 0) {
 				if (mask & U_GC_Z_MASK && pos != 0) {
-					UChar32 *result = std::find(std::begin(ass_special_chars), std::end(ass_special_chars), c);
-					if (result != std::end(ass_special_chars)) {
+					if (agi::ass::ClassifyTextEscape(c) != agi::ass::TextEscape::Unrecognized) {
 						UChar32 c2;
 						i = 0;
 						U8_PREV_UNSAFE(begin + pos, i, c2);
@@ -71,12 +69,38 @@ int ignore_mask_to_icu_mask(int mask) {
 	return ret;
 }
 
-bool is_ass_hard_space(std::string const& text, size_t pos) {
-	return pos + 1 < text.size() && text[pos + 1] == 'h';
-}
+struct TextLengths {
+	size_t total = 0;
+	size_t longest = 0;
+};
 
-size_t ass_hard_space_length(int mask) {
-	return mask & U_GC_Z_MASK ? 0 : 1;
+TextLengths MeasureText(std::string const& text, int ignore, std::span<agi::ass::DialogueToken const> tokens) {
+	int mask = ignore_mask_to_icu_mask(ignore);
+	TextLengths result;
+	size_t pos = 0;
+	size_t line = 0;
+	for (auto token : tokens) {
+		if (token.type == agi::ass::DialogueTokenType::TEXT) {
+			line += count_in_range(begin(text) + pos, begin(text) + pos + token.length, mask);
+		}
+		else if (token.type == agi::ass::DialogueTokenType::LINE_BREAK) {
+			// Highlighting merges adjacent escapes. Counting still needs each pair in order.
+			for (size_t i = pos + 1; i < pos + token.length; i += 2) {
+				if (agi::ass::ClassifyTextEscape(text[i]) == agi::ass::TextEscape::HardSpace) {
+					if ((mask & U_GC_Z_MASK) == 0) ++line;
+				}
+				else {
+					result.total += line;
+					result.longest = std::max(result.longest, line);
+					line = 0;
+				}
+			}
+		}
+		pos += token.length;
+	}
+	result.total += line;
+	result.longest = std::max(result.longest, line);
+	return result;
 }
 }
 
@@ -87,19 +111,20 @@ size_t CharacterCount(std::string::const_iterator begin, std::string::const_iter
 		return count_in_range(begin, end, mask);
 
 	size_t characters = 0;
-	auto pos = begin;
-	do {
-		auto it = std::find(pos, end, '{');
-		characters += count_in_range(pos, it, mask);
-		if (it == end) break;
-
-		pos = std::find(pos, end, '}');
-		if (pos == end) {
-			characters += count_in_range(it, pos, mask);
+	std::string_view const text(begin, end);
+	for (size_t start = 0; start < text.size();) {
+		auto [open, close] = ass::NextBraceBlock(text, start, ass::BraceMode::Raw);
+		if (open == std::string_view::npos) {
+			characters += count_in_range(begin + start, end, mask);
 			break;
 		}
-	} while (++pos != end);
-
+		characters += count_in_range(begin + start, begin + open, mask);
+		if (close == std::string_view::npos) {
+			characters += count_in_range(begin + open, end, mask);
+			break;
+		}
+		start = close + 1;
+	}
 	return characters;
 }
 
@@ -108,54 +133,17 @@ size_t CharacterCount(std::string const& str, int mask) {
 }
 
 size_t RenderedTextCharacterCount(std::string const& text, int mask) {
-	mask = ignore_mask_to_icu_mask(mask);
-	auto tokens = agi::ass::TokenizeDialogueBody(text);
-	agi::ass::MarkDrawings(text, tokens);
-
-	size_t pos = 0;
-	size_t characters = 0;
-	for (auto token : tokens) {
-		if (token.type == agi::ass::DialogueTokenType::LINE_BREAK) {
-			if (is_ass_hard_space(text, pos))
-				characters += ass_hard_space_length(mask);
-		}
-		else if (token.type == agi::ass::DialogueTokenType::TEXT)
-			characters += count_in_range(begin(text) + pos, begin(text) + pos + token.length, mask);
-
-		pos += token.length;
-	}
-
-	return characters;
+	auto tokens = ass::ProjectDialogue(text, ass::DialogueView::Display);
+	return MeasureText(text, mask, tokens).total;
 }
 
 size_t MaxLineLength(std::string const& text, int mask) {
-	auto tokens = agi::ass::TokenizeDialogueBody(text);
-	agi::ass::MarkDrawings(text, tokens);
+	auto tokens = ass::ProjectDialogue(text, ass::DialogueView::Display);
 	return MaxLineLengthFromTokens(text, mask, tokens);
 }
 
 size_t MaxLineLengthFromTokens(std::string const& text, int mask, std::span<ass::DialogueToken const> tokens) {
-	mask = ignore_mask_to_icu_mask(mask);
-
-	size_t pos = 0;
-	size_t max_line_length = 0;
-	size_t current_line_length = 0;
-	for (auto token : tokens) {
-		if (token.type == agi::ass::DialogueTokenType::LINE_BREAK) {
-			if (is_ass_hard_space(text, pos))
-				current_line_length += ass_hard_space_length(mask);
-			else { // N or n
-				max_line_length = std::max(max_line_length, current_line_length);
-				current_line_length = 0;
-			}
-		}
-		else if (token.type == agi::ass::DialogueTokenType::TEXT)
-			current_line_length += count_in_range(begin(text) + pos, begin(text) + pos + token.length, mask);
-
-		pos += token.length;
-	}
-
-	return std::max(max_line_length, current_line_length);
+	return MeasureText(text, mask, tokens).longest;
 }
 
 size_t IndexOfCharacter(std::string const& str, size_t n) {

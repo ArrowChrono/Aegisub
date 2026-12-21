@@ -35,7 +35,6 @@
 #include "../ass_compat.h"
 #include "../ass_file.h"
 #include "../ass_font_state.h"
-#include "../ass_karaoke.h"
 #include "../ass_style.h"
 #include "../ass_style_resolution.h"
 #include "../ass_time_projection.h"
@@ -1809,34 +1808,27 @@ struct edit_line_split_by_karaoke final : public validate_sel_nonempty {
 		auto sel = core.selectionController->GetSortedSelection();
 		if (sel.empty()) return;
 
+		auto splits = aegisub::subtitle_edit_ops::PrepareKaraokeSplits(sel);
+		if (splits.empty()) return;
 		Selection new_sel;
-		AssKaraoke kara;
-
-		std::vector<std::unique_ptr<AssDialogue>> to_delete;
-		for (auto line : sel) {
-			kara.SetLine(line);
-
-			// If there aren't at least two tags there's nothing to split
-			if (kara.size() < 2) continue;
-
-			for (auto const& syl : kara) {
-				auto new_line = new AssDialogue(*line);
-				SubtitleGridFolding::StripMarkers(*core.ass, *new_line);
-
-				new_line->Start = syl.start_time;
-				new_line->End = syl.start_time + syl.duration;
-				new_line->Text = syl.GetText(false);
-
-				core.ass->Events.insert(core.ass->iterator_to(*line), *new_line);
-
-				new_sel.insert(new_line);
+		for (auto const& split : splits) {
+			for (auto const& part : split.parts) {
+				SubtitleGridFolding::StripMarkers(*core.ass, *part);
+				new_sel.insert(part.get());
 			}
-
-			core.ass->Events.erase(core.ass->iterator_to(*line));
-			to_delete.emplace_back(line);
 		}
 
-		if (to_delete.empty()) return;
+		std::vector<std::unique_ptr<AssDialogue>> to_delete;
+		to_delete.reserve(splits.size());
+		for (auto& split : splits) {
+			auto pos = core.ass->iterator_to(*split.original);
+			for (auto& part : split.parts) {
+				core.ass->Events.insert(pos, *part);
+				part.release();
+			}
+			core.ass->Events.erase(pos);
+			to_delete.emplace_back(split.original);
+		}
 
 		core.ass->Commit(from_wx(_("splitting")), AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL);
 

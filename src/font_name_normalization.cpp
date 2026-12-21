@@ -1,6 +1,7 @@
 #include "font_name_normalization.h"
 
-#include "ass_dialogue.h"
+#include "ass/tag_definition.h"
+#include "ass_override_visit.h"
 #include "ass_file.h"
 #include "ass_style.h"
 
@@ -125,36 +126,28 @@ void AnalyzeOverrideBlock(
 	AssDialogueBlockOverride const& block,
 	std::size_t& override_index)
 {
-	for (auto const& tag : block.Tags) {
-		if (tag.Name == "\\fn") {
-			auto const current_override_index = override_index++;
-			if (!tag.Params.empty()) {
-				auto const& parameter = tag.Params[0];
-				if (!parameter.omitted && !parameter.empty) {
-					auto const current_name = parameter.Get<std::string>();
-					if (!current_name.empty()) {
-						FontNameSourceLocation source;
-						source.kind = FontNameSourceKind::Override;
-						source.style = event.Style;
-						source.line = event.Row >= 0 ? event.Row + 1 : static_cast<int>(event_index + 1);
-						source.entry_index = event_index;
-						source.override_index = current_override_index;
-						source.comment = event.Comment;
-						AnalyzeName(plan, catalog, std::move(source), current_name);
-					}
-				}
-			}
+	aegisub::ass::VisitOverrideLeaves(block.Tags, [&](AssOverrideTag const& tag, bool) {
+		if (tag.Name != "\\fn") {
+			return false;
 		}
-
-		for (auto const& parameter : tag.Params) {
-			if (parameter.omitted || parameter.empty ||
-			    parameter.GetType() != VariableDataType::BLOCK)
-				continue;
-			auto const *nested = parameter.Get<AssDialogueBlockOverride *>();
-			if (nested)
-				AnalyzeOverrideBlock(plan, catalog, event, event_index, *nested, override_index);
+		auto const index = override_index++;
+		if (tag.Params.empty()) {
+			return false;
 		}
-	}
+		auto const current_name = tag.Params.front().Get(std::string{});
+		if (aegisub::ass::IsFontReset(current_name)) {
+			return false;
+		}
+		FontNameSourceLocation source;
+		source.kind = FontNameSourceKind::Override;
+		source.style = event.Style;
+		source.line = event.Row >= 0 ? event.Row + 1 : static_cast<int>(event_index + 1);
+		source.entry_index = event_index;
+		source.override_index = index;
+		source.comment = event.Comment;
+		AnalyzeName(plan, catalog, std::move(source), current_name);
+		return false;
+	});
 }
 
 AssStyle *StyleAt(AssFile& file, std::size_t index) {
@@ -174,42 +167,27 @@ AssDialogue *EventAt(AssFile& file, std::size_t index) {
 }
 
 AssOverrideParameter *FindOverrideFontParameter(
-	AssDialogueBlockOverride& block,
-	std::size_t target_index,
-	std::size_t& current_index)
-{
-	for (auto& tag : block.Tags) {
-		if (tag.Name == "\\fn") {
-			auto const this_index = current_index++;
-			if (this_index == target_index)
-				return tag.Params.empty() ? nullptr : &tag.Params[0];
-		}
-
-		for (auto& parameter : tag.Params) {
-			if (parameter.omitted || parameter.empty ||
-			    parameter.GetType() != VariableDataType::BLOCK)
-				continue;
-			auto *nested = parameter.Get<AssDialogueBlockOverride *>();
-			if (!nested)
-				continue;
-			if (auto *found = FindOverrideFontParameter(*nested, target_index, current_index))
-				return found;
-		}
-	}
-	return nullptr;
-}
-
-AssOverrideParameter *FindOverrideFontParameter(
 	std::vector<std::unique_ptr<AssDialogueBlock>>& blocks,
 	std::size_t target_index)
 {
 	std::size_t current_index = 0;
+	AssOverrideParameter *found = nullptr;
 	for (auto& block : blocks) {
-		if (block->GetType() != AssBlockType::OVERRIDE)
+		if (block->GetType() != AssBlockType::OVERRIDE) {
 			continue;
-		if (auto *found = FindOverrideFontParameter(
-			static_cast<AssDialogueBlockOverride&>(*block), target_index, current_index))
+		}
+		auto& tags = static_cast<AssDialogueBlockOverride&>(*block).Tags;
+		if (aegisub::ass::VisitOverrideLeaves(tags, [&](AssOverrideTag& tag, bool) {
+			if (tag.Name != "\\fn" || current_index++ != target_index) {
+				return false;
+			}
+			if (!tag.Params.empty()) {
+				found = &tag.Params.front();
+			}
+			return true;
+		})) {
 			return found;
+		}
 	}
 	return nullptr;
 }

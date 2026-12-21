@@ -398,6 +398,13 @@ std::optional<VisualGuidePoint> CanvasToVisualGuide(
 	};
 }
 
+std::optional<VisualGuidePoint> VisibleGuidePoint(Vector2D point, VisualGuideViewport const& viewport, int width, int height) {
+	if (point.X() < 0 || point.X() >= width || point.Y() < 0 || point.Y() >= height
+		|| point.X() < viewport.canvas_x || point.X() >= viewport.canvas_x + viewport.canvas_width
+		|| point.Y() < viewport.canvas_y || point.Y() >= viewport.canvas_y + viewport.canvas_height) return {};
+	return CanvasToVisualGuide(point, viewport);
+}
+
 std::string FormatVisualGuideLabelNumber(double value, bool show_positive_sign) {
 	if (!std::isfinite(value) || std::abs(value) < kDisplayZeroThreshold)
 		value = 0.0;

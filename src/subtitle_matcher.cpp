@@ -441,9 +441,7 @@ public:
 	/// Map original-field cursor into the full tag-stripped string.
 	size_t orig_to_search(size_t orig_start) const {
 		size_t hay = do_normalize ? nfc_map.to_nfc(orig_start) : orig_start;
-		hay = std::min(hay, haystack.size());
-		agi::util::tagless_find_helper tmp;
-		return tmp.strip_tags(haystack.substr(0, hay), 0).size();
+		return helper.stripped_offset(std::min(hay, haystack.size()));
 	}
 
 	agi::util::strings::view get_view(const AssDialogue *d, size_t orig_start) {

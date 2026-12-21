@@ -387,6 +387,21 @@ TEST(lagi_syntax, templater_expression) {
 	);
 }
 
+TEST(lagi_syntax, template_braces_and_unfinished_overrides_keep_raw_and_display_ranges) {
+	std::string const text = R"(A!{x}!{\b1!'}'!z}B{\i1)";
+	auto analysis = aegisub::subtitle_edit_ops::AnalyzeDialogue(text, true);
+	analysis.PrepareStyles({});
+	ASSERT_EQ(text.size(), analysis.styles.bytes.size());
+	EXPECT_EQ(ss::KARAOKE_TEMPLATE, analysis.styles.bytes.at(text.find('{')));
+	EXPECT_EQ(ss::KARAOKE_TEMPLATE, analysis.styles.bytes.at(text.find("'}'") + 1));
+	EXPECT_EQ(ss::OVERRIDE, analysis.styles.bytes.at(text.find("}B")));
+	EXPECT_EQ(ss::NORMAL, analysis.styles.bytes.at(text.rfind('{')));
+	auto raw = TokenizeDialogueBody(text, true);
+	ASSERT_GE(raw.size(), 4U);
+	EXPECT_EQ(dt::OVR_BEGIN, raw.at(raw.size() - 4).type);
+	EXPECT_EQ(dt::ARG, raw.back().type);
+}
+
 TEST(lagi_syntax, multiple_templater_expressions) {
 	tok_str("!1!2!3!", true,
 		expect_style(ss::KARAOKE_TEMPLATE, 3u);

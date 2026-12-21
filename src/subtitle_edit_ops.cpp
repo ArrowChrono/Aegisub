@@ -1,7 +1,15 @@
 #include "subtitle_edit_ops.h"
 
+#include "ass/command_scan.h"
+#include "ass/syntax_tree.h"
+#include "ass/tag_definition.h"
+#include "ass_text_emphasis.h"
 #include "ass_compat.h"
+#include "ass_karaoke.h"
 
+#include <libaegisub/ass/command.h>
+#include <libaegisub/ass/text.h>
+#include <libaegisub/break_iterator.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/string_utils.h>
 
@@ -52,7 +60,7 @@ bool match_trim_token_from_start(std::string const& text, size_t start, size_t& 
 
 	if (start + 1 < text.size() && text[start] == '\\') {
 		char const next = text[start + 1];
-		if (next == 'n' || next == 'N' || next == 'h') {
+		if (agi::ass::ClassifyTextEscape(next) != agi::ass::TextEscape::Unrecognized) {
 			token_len = 2;
 			return true;
 		}
@@ -72,7 +80,7 @@ bool match_trim_token_from_end(std::string const& text, size_t end, size_t& toke
 
 	if (end >= 2 && text[end - 2] == '\\') {
 		char const next = text[end - 1];
-		if (next == 'n' || next == 'N' || next == 'h') {
+		if (agi::ass::ClassifyTextEscape(next) != agi::ass::TextEscape::Unrecognized) {
 			token_len = 2;
 			return true;
 		}
@@ -154,24 +162,69 @@ bool is_text_block_token(int type) {
 	}
 }
 
-bool is_color_tag_name(std::string_view name) {
-	constexpr auto& known = aegisub::subtitle_edit_ops::ColorTagNames;
-	return std::find(std::begin(known), std::end(known), name) != std::end(known);
+std::string_view padded_command(AssOverrideTag const& tag) {
+	if (tag.IsValid() || !tag.Name.starts_with('\\')) {
+		return {};
+	}
+	auto const command = std::string_view(tag.Name).substr(1);
+	auto const padding = agi::ass::CommandPadding(command);
+	return padding != 0 ? command.substr(padding) : std::string_view{};
 }
 
-/// Mirrors the escaped-open-brace rule of AssDialogue::ParseTags: a '{'
-/// preceded by an odd number of backslashes is plain text there (only the
-/// opening brace checks escaping), so tags lexed inside such a run are not
-/// override tags and must not become swatches.
-///
-/// Sibling of IsEscapedOpenBrace in subs_edit_ctrl_stc.cpp, which applies the
-/// same rule to a live wxStyledTextCtrl. Callers here pass an OVR_BEGIN offset,
-/// so the '{' at `position` is already known and is not re-checked.
-bool is_escaped_open_brace(std::string_view text, size_t position) {
-	size_t slashes = 0;
-	while (position > slashes && text[position - slashes - 1] == '\\')
-		++slashes;
-	return (slashes & 1) != 0;
+size_t override_body_start(std::vector<std::unique_ptr<AssDialogueBlock>> const& blocks, int blockn) {
+	size_t offset = 1; // Skip the opening brace.
+	for (int index = 0; index < blockn; ++index) {
+		offset += blocks[index]->GetRawLength();
+	}
+	return offset;
+}
+
+// Only the final assignment can be replaced. A reset, global alpha or
+// opaque spelling leaves an insertion point after the existing commands.
+std::optional<aegisub::ass::TextSpan> active_override(AssDialogueBlockOverride const& block, std::string const& tag) {
+	using namespace aegisub::ass;
+	auto const *target = Lookup(std::string_view(tag).substr(1));
+	auto const fields = target != nullptr ? target->writes : 0;
+	std::string_view body = block.GetRawText();
+	std::optional<TextSpan> span;
+	for (auto const& current : block.Tags) {
+		auto const start = block.GetRawText().size() - body.size();
+		auto const raw = TakeOverrideTag(body);
+		auto const *def = current.IsValid() ? Lookup(std::string_view(current.Name).substr(1))
+			: RecognizeEditorPrefix(padded_command(current));
+		auto const mask = def != nullptr ? def->writes : 0;
+		if (current.IsValid() && (current.Name == tag || (fields != 0 && mask == fields))) {
+			span = TextSpan{.start = start + current.Name.size(), .length = raw.size() - current.Name.size()};
+		}
+		else if (current.ResetStyleName() || (mask & fields) != 0) {
+			span.reset();
+		}
+	}
+	return span;
+}
+
+std::optional<aegisub::subtitle_edit_ops::ColorSpan> color_parameter(std::string_view name) {
+	using namespace aegisub::ass;
+	using aegisub::subtitle_edit_ops::ColorSpan;
+	auto const *def = Lookup(name);
+	if (def == nullptr || !def->editor || def->editor->size() != 1) {
+		return {};
+	}
+	auto role = def->editor->front().classification;
+	if (role != AssParameterClass::COLOR && role != AssParameterClass::ALPHA) {
+		return {};
+	}
+	if (def->writes == field::Alpha) {
+		return ColorSpan{.slot = 0, .is_alpha = true};
+	}
+	bool alpha = role == AssParameterClass::ALPHA;
+	auto first = alpha ? field::Alpha1 : field::Color1;
+	for (int i = 0; i < 4; ++i) {
+		if (def->writes == (first << i)) {
+			return ColorSpan{.slot = i + 1, .is_alpha = alpha};
+		}
+	}
+	throw std::logic_error("invalid ASS color field");
 }
 
 /// One unit a block nudge can move, as a byte range of the dialogue body:
@@ -185,7 +238,7 @@ struct movable_block {
 ///
 /// An unterminated '{' yields no block: there is no closing brace to carry
 /// along, and treating the rest of the line as the block would move text the
-/// user never selected. An escaped '{' is plain text (is_escaped_open_brace),
+/// user never selected. An escaped '{' is plain text,
 /// so it opens nothing here — the lexer disagrees and will read the following
 /// real block as an error region, which is why a block after an escaped brace
 /// simply stops being movable rather than moving as something else.
@@ -203,7 +256,7 @@ std::vector<movable_block> find_movable_blocks(
 		int const len = static_cast<int>(token.length);
 
 		if (token.type == dt::OVR_BEGIN) {
-			if (!is_escaped_open_brace(text, static_cast<size_t>(offset)))
+			if (!agi::ass::IsEscapedOpening(text, static_cast<size_t>(offset)))
 				brace_start = offset;
 		}
 		else if (token.type == dt::OVR_END) {
@@ -280,14 +333,6 @@ int plain_unit_end(std::string_view text, int start) {
 		++end;
 	return end;
 }
-
-/// Style slot a colour/alpha tag writes: the leading digit of \1c-style
-/// names, primary for bare \c, and 0 for the all-slot \alpha.
-int color_tag_slot(std::string_view name) {
-	if (name[0] >= '1' && name[0] <= '4')
-		return name[0] - '0';
-	return name == "alpha" ? 0 : 1;
-}
 }
 
 namespace aegisub::subtitle_edit_ops {
@@ -329,8 +374,7 @@ DialogueAnalysis AnalyzeDialogue(std::string text, bool template_line) {
 	DialogueAnalysis result;
 	result.text = std::move(text);
 	result.template_line = template_line;
-	result.tokens = agi::ass::TokenizeDialogueBody(result.text, template_line);
-	agi::ass::MarkDrawings(result.text, result.tokens);
+	result.tokens = agi::ass::ProjectDialogue(result.text, agi::ass::DialogueView::Display, template_line);
 	return result;
 }
 
@@ -459,6 +503,26 @@ std::pair<std::string, std::string> SplitTextAtPosition(std::string const& text,
 	};
 }
 
+std::vector<KaraokeSplit> PrepareKaraokeSplits(std::vector<AssDialogue *> const& selection) {
+	std::vector<KaraokeSplit> splits;
+	for (auto *line : selection) {
+		AssKaraoke karaoke(line);
+		if (karaoke.size() < 2) {
+			continue;
+		}
+		auto& split = splits.emplace_back(KaraokeSplit{.original = line});
+		split.parts.reserve(karaoke.size());
+		for (auto const& syllable : karaoke) {
+			auto part = std::make_unique<AssDialogue>(*line);
+			part->Start = syllable.start_time;
+			part->End = syllable.start_time + syllable.duration;
+			part->Text = syllable.GetText(false);
+			split.parts.push_back(std::move(part));
+		}
+	}
+	return splits;
+}
+
 std::vector<std::string> SplitTextByWhitespace(std::string_view text) {
 	std::vector<std::string> parts;
 	size_t start = 0;
@@ -487,11 +551,14 @@ std::optional<int> EstimateSplitTime(int start_ms, int end_ms, std::string const
 }
 
 std::string BuildTagOnlyText(AssDialogue const& line) {
-	auto blocks = line.ParseTags();
 	std::string text;
-	for (auto const& block : blocks) {
-		if (block->GetType() != AssBlockType::PLAIN)
-			text += block->GetText();
+	std::string_view remaining = line.Text.get();
+	int drawing_level = 0;
+	while (!remaining.empty()) {
+		auto const original = remaining;
+		if (ass::TakeSourceBlock(remaining, &drawing_level).kind != ass::BlockKind::Text) {
+			text += original.substr(0, original.size() - remaining.size());
+		}
 	}
 	return text;
 }
@@ -992,8 +1059,7 @@ std::vector<ColorSpan> FindColorSpans(
 	// Colour tags never take parentheses of their own, so any paren depth
 	// above zero marks the tag as nested inside a \t(...) transform.
 	int paren_depth = 0;
-	std::string_view pending_name;
-	bool name_is_color_tag = false;
+	std::optional<ColorSpan> pending;
 	// True while inside a backslash-escaped '{...}' run, which the lexer
 	// treats as an override block but ParseTags treats as plain text.
 	bool escaped_block = false;
@@ -1002,38 +1068,37 @@ std::vector<ColorSpan> FindColorSpans(
 		switch (token.type) {
 			case dt::TAG_NAME: {
 				auto const name = text.substr(pos, token.length);
-				name_is_color_tag = !escaped_block && is_color_tag_name(name);
-				if (name_is_color_tag)
-					pending_name = name;
+				pending = escaped_block ? std::nullopt : color_parameter(name);
 				break;
 			}
 			case dt::OPEN_PAREN:
 				++paren_depth;
-				name_is_color_tag = false;
+				pending.reset();
 				break;
 			case dt::CLOSE_PAREN:
 				if (paren_depth > 0)
 					--paren_depth;
-				name_is_color_tag = false;
+				pending.reset();
 				break;
 			case dt::OVR_BEGIN:
 				paren_depth = 0;
-				name_is_color_tag = false;
-				escaped_block = is_escaped_open_brace(text, pos);
+				pending.reset();
+				escaped_block = agi::ass::IsEscapedOpening(text, pos);
 				break;
 			case dt::OVR_END:
 				paren_depth = 0;
-				name_is_color_tag = false;
+				pending.reset();
 				escaped_block = false;
 				break;
 			case dt::WHITESPACE:
 				// Renderers skip the gap between a tag name and its value.
 				break;
 			case dt::ARG: {
-				if (!name_is_color_tag)
+				if (!pending) {
 					break;
-				name_is_color_tag = false;
-				ColorSpan span;
+				}
+				auto span = *pending;
+				pending.reset();
 				span.byte_start = static_cast<int>(pos);
 				span.byte_length = static_cast<int>(token.length);
 				{
@@ -1049,14 +1114,12 @@ std::vector<ColorSpan> FindColorSpans(
 					if (!AssCompat::ParseOverrideColor(arg.substr(begin, end - begin), span.color))
 						break;
 				}
-				span.slot = color_tag_slot(pending_name);
-				span.is_alpha = pending_name.back() == 'a';
 				span.nested = paren_depth > 0;
 				spans.push_back(span);
 				break;
 			}
 			default:
-				name_is_color_tag = false;
+				pending.reset();
 				break;
 		}
 		pos += token.length;
@@ -1091,19 +1154,15 @@ std::optional<int> GetTagEndInWrittenBlock(
 	if (!ovr)
 		return std::nullopt;
 
-	// GetText() of an override block is "{" + the tags serialized in order +
-	// "}", so the tag's end offset is the sum of the preceding blocks, the
-	// opening brace, and every tag before the match.
-	size_t offset = 1;
-	for (int index = 0; index < blockn; ++index)
-		offset += blocks[index]->GetText().size();
+	auto offset = override_body_start(blocks, blockn);
+	std::string_view body = ovr->GetRawText();
+	std::optional<int> end;
 	for (auto const& tag : ovr->Tags) {
-		std::string const serialized = static_cast<std::string>(tag);
+		offset += ass::TakeOverrideTag(body).size();
 		if (tag.Name == tag_name || tag.Name == alt_name)
-			return static_cast<int>(offset + serialized.size());
-		offset += serialized.size();
+			end = static_cast<int>(offset);
 	}
-	return std::nullopt;
+	return end;
 }
 
 std::optional<int> GetTagEndInBlock(
@@ -1134,17 +1193,6 @@ int ParsedLine::block_for_read(int raw_pos) const {
 }
 
 AssStyle const *ParsedLine::reset_target(
-	AssOverrideTag const& tag,
-	AssStyle const& event_style,
-	ResetStyleResolver const& resolve_reset) {
-	std::string name;
-	if (!tag.Params.empty() && !tag.Params.front().omitted &&
-		!tag.Params.front().empty)
-		name = tag.Params.front().Get<std::string>();
-	return reset_target(std::string_view{name}, event_style, resolve_reset);
-}
-
-AssStyle const *ParsedLine::reset_target(
 	std::string_view name,
 	AssStyle const& event_style,
 	ResetStyleResolver const& resolve_reset) {
@@ -1163,8 +1211,8 @@ AssStyle const *ParsedLine::base_style_at(
 		auto *ovr = dynamic_cast<AssDialogueBlockOverride *>(blocks[i].get());
 		if (!ovr) continue;
 		for (auto const& tag : std::views::reverse(ovr->Tags)) {
-			if (tag.Name == "\\r")
-				return reset_target(tag, event_style, resolve_reset);
+			if (auto name = tag.ResetStyleName())
+				return reset_target(*name, event_style, resolve_reset);
 		}
 	}
 	return &event_style;
@@ -1182,37 +1230,56 @@ ParsedLine::ResetAwareLookup ParsedLine::find_tag_with_reset(
 		for (auto const& tag : std::views::reverse(ovr->Tags)) {
 			if (tag.Name == tag_name || tag.Name == alt)
 				return {.tag = &tag, .base = &event_style};
-			if (tag.Name == "\\r")
-				return {.tag = nullptr, .base = reset_target(tag, event_style, resolve_reset)};
+			if (auto const command = padded_command(tag); !command.empty()) {
+				ResetAwareLookup result{.base = &event_style};
+				result.recovered = std::make_unique<AssOverrideTag>("\\" + std::string(command));
+				if (result.recovered->IsValid() && (result.recovered->Name == tag_name || result.recovered->Name == alt)) {
+					result.tag = result.recovered.get();
+					return result;
+				}
+			}
+			if (auto name = tag.ResetStyleName())
+				return {.tag = nullptr, .base = reset_target(*name, event_style, resolve_reset)};
 		}
 	}
 	return {.tag = nullptr, .base = &event_style};
 }
 
+bool ParsedLine::get_value_with_reset(int blockn, bool AssStyle::*field, std::string const& tag_name,
+	AssStyle const& event_style, ResetStyleResolver const& resolve_reset) const {
+	auto const lookup = find_tag_with_reset(blockn, tag_name, event_style, resolve_reset);
+	auto const baseline = lookup.base->*field;
+	return lookup.tag != nullptr ? ass::ReadEmphasisSwitch(*lookup.tag, baseline) : baseline;
+}
+
 int ParsedLine::block_at_pos(int pos) const {
 	auto const& text = line->Text.get();
-	int n = 0;
-	int max = text.size() - 1;
-	bool in_block = false;
-
-	for (int i = 0; i <= max; ++i) {
-		if (text[i] == '{') {
-			if (!in_block && i > 0 && pos >= 0)
-				++n;
-			in_block = true;
+	int index = 0;
+	for (size_t start = 0; start < text.size();) {
+		auto [open, close] = agi::ass::NextBraceBlock(text, start, agi::ass::BraceMode::Raw);
+		auto length = static_cast<int>(std::min(open, text.size()) - start);
+		if (pos > 0 && pos <= length) {
+			// A caret just before a block writes into the block on the right.
+			return index + static_cast<int>(pos == length && open != std::string::npos);
 		}
-		else if (text[i] == '}' && in_block) {
-			in_block = false;
-			if (pos > 0 && (i + 1 == max || text[i + 1] != '{'))
-				n++;
+		if (open == std::string::npos) {
+			break;
 		}
-		else if (!in_block) {
-			if (--pos == 0)
-				return n + (i < max && text[i + 1] == '{');
+		if (pos >= 0) {
+			pos -= length;
+		}
+		if (open > 0 && pos >= 0) {
+			++index;
+		}
+		if (close == std::string::npos) {
+			return index - 1;
+		}
+		start = close + 1;
+		if (pos > 0 && (start + 1 >= text.size() || text[start] != '{')) {
+			++index;
 		}
 	}
-
-	return n - in_block;
+	return index;
 }
 
 ParsedLine::TagWriteTarget ParsedLine::tag_write_target(int norm_pos, int orig_pos) const {
@@ -1251,117 +1318,122 @@ int ParsedLine::set_tag(
 	auto const target = tag_write_target(norm_pos, orig_pos);
 	int const blockn = target.block;
 	orig_pos = target.raw_pos;
-	auto *ovr = blockn >= 0 ? dynamic_cast<AssDialogueBlockOverride *>(blocks[blockn].get()) : nullptr;
-	std::string insert(tag + value);
-	int shift = insert.size();
-	if (!ovr) {
-		std::string new_text = line->Text.get();
-		std::string wrapped_insert;
-		wrapped_insert.push_back('{');
-		wrapped_insert.append(insert);
-		wrapped_insert.push_back('}');
-		agi::util::strings::replace_range_inplace(new_text, orig_pos, orig_pos, wrapped_insert);
-		line->Text = std::move(new_text);
-		shift += 2;
-		blocks = line->ParseTags();
-		text_rewritten = true;
-		if (written_block) {
-			*written_block = FindDialogueBlockForRead(blocks, orig_pos + 1);
+	auto const *ovr = blockn >= 0 ? dynamic_cast<AssDialogueBlockOverride const *>(blocks[blockn].get()) : nullptr;
+	std::string text = line->Text.get();
+	auto const old_size = static_cast<int>(text.size());
+	if (ovr != nullptr) {
+		// Toggle and color edits cannot change drawing mode or block boundaries.
+		// Reparse just the edited block so subsequent writes see the new raw bytes.
+		auto body = ovr->GetRawText();
+		if (auto const span = active_override(*ovr, tag)) {
+			body.replace(span->start, span->length, value);
+		}
+		else {
+			body.append(tag).append(value);
+		}
+		text.replace(override_body_start(blocks, blockn), ovr->GetRawText().size(), body);
+		auto updated = std::make_unique<AssDialogueBlockOverride>(body);
+		updated->ParseTags();
+		blocks[blockn] = std::move(updated);
+		line->Text = std::move(text);
+		if (written_block != nullptr) {
+			*written_block = blockn;
 		}
 	}
 	else {
-		std::string alt;
-		if (tag == "\\c") alt = "\\1c";
-		bool found = false;
-		for (size_t i = 0; i < ovr->Tags.size(); i++) {
-			std::string const& name = ovr->Tags[i].Name;
-			if (tag == name || alt == name) {
-				shift -= static_cast<std::string>(ovr->Tags[i]).size();
-				if (found) {
-					ovr->Tags.erase(ovr->Tags.begin() + i);
-					i--;
-				}
-				else {
-					ovr->Tags[i].Params[0].Set(value);
-					found = true;
-				}
-			}
+		text.insert(orig_pos, "{" + tag + value + "}");
+		line->Text = std::move(text);
+		blocks = line->ParseTags();
+		if (written_block != nullptr) {
+			*written_block = FindDialogueBlockForRead(blocks, orig_pos + 1);
 		}
-		if (!found)
-			ovr->AddTag(insert);
-
-		line->UpdateText(blocks);
-		text_rewritten = true;
-		if (written_block)
-			*written_block = blockn;
 	}
-
-	return shift;
+	text_rewritten = true;
+	return static_cast<int>(line->Text.get().size()) - old_size;
 }
 
 int NormalizePos(std::string const& text, int pos) {
-	int plain_len = 0;
-	bool in_block = false;
-
-	for (int i = 0, max = text.size() - 1; i < pos && i <= max; ++i) {
-		if (text[i] == '{')
-			in_block = true;
-		if (!in_block)
-			++plain_len;
-		if (text[i] == '}' && in_block)
-			in_block = false;
+	auto end = static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(text.size())));
+	auto plain = end;
+	for (size_t start = 0; start < end;) {
+		auto [open, close] = agi::ass::NextBraceBlock(text, start, agi::ass::BraceMode::Raw);
+		if (open >= end) {
+			break;
+		}
+		start = std::min(close, end - 1) + 1;
+		plain -= start - open;
 	}
-
-	return plain_len;
+	return static_cast<int>(plain);
 }
 
 int DenormalizePos(std::string const& text, int pos) {
-	if (pos <= 0)
+	if (pos <= 0) {
 		return 0;
-
-	int plain_len = 0;
-	bool in_block = false;
-
-	for (int i = 0, max = text.size(); i < max; ++i) {
-		if (text[i] == '{') {
-			in_block = true;
-			continue;
-		}
-		if (text[i] == '}' && in_block) {
-			in_block = false;
-			continue;
-		}
-		if (!in_block) {
-			if (plain_len >= pos)
-				return i;
-			++plain_len;
-		}
 	}
+	auto raw = static_cast<size_t>(pos);
+	for (size_t start = 0; start < text.size();) {
+		auto [open, close] = agi::ass::NextBraceBlock(text, start, agi::ass::BraceMode::Raw);
+		if (open > raw) {
+			break;
+		}
+		start = std::min(close, text.size() - 1) + 1;
+		raw += start - open;
+	}
+	return static_cast<int>(std::min(raw, text.size()));
+}
 
-	return text.size();
+// The byte coordinate used by tag insertion includes drawing payloads. The
+// grapheme ordinal shared between rows counts only editable text and escapes.
+template<class Visit>
+static void VisitCaretText(std::string const& text, Visit visit) {
+	namespace dt = agi::ass::DialogueTokenType;
+	// Styling can split a grapheme between an escape and a combining mark.
+	size_t start = 0;
+	size_t end = 0;
+	for (auto const& token : agi::ass::ProjectDialogue(text, agi::ass::DialogueView::Display)) {
+		if (token.type != dt::TEXT && token.type != dt::LINE_BREAK) {
+			if (start < end && !visit(start, end - start)) {
+				return;
+			}
+			start = end + token.length;
+		}
+		end += token.length;
+	}
+	if (start < end) {
+		visit(start, end - start);
+	}
 }
 
 size_t CharacterPos(std::string const& text, int pos) {
-	auto clamped = static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(text.size())));
-	for (size_t start = 0; start < clamped;) {
-		auto const open = text.find('{', start);
-		if (open >= clamped)
-			break;
-		auto const close = text.find('}', open);
-		if (close == std::string::npos)
-			break;
-		if (clamped <= close) {
-			clamped = open;
-			break;
+	auto end = static_cast<size_t>(std::clamp(pos, 0, static_cast<int>(text.size())));
+	size_t count = 0;
+	VisitCaretText(text, [&](size_t start, size_t length) {
+		if (start < end) {
+			count += agi::CharacterCount(text.begin() + start, text.begin() + std::min(end, start + length), agi::IGNORE_NONE);
 		}
-		start = close + 1;
-	}
-	return agi::CharacterCount(text.begin(), text.begin() + clamped, agi::IGNORE_BLOCKS);
+		return start + length < end;
+	});
+	return count;
 }
 
 SelectionPos RemapPosForLine(AssDialogue *line, size_t chars) {
-	int plain = static_cast<int>(agi::IndexOfCharacter(line->GetStrippedText(), chars));
-	return {.raw = DenormalizePos(line->Text, plain), .plain = plain};
+	if (chars == 0) {
+		return {.raw = 0, .plain = 0};
+	}
+	auto const& text = line->Text.get();
+	int raw = static_cast<int>(text.size());
+	VisitCaretText(text, [&](size_t start, size_t length) {
+		agi::unicode::BreakIterator graphemes(std::string_view(text).substr(start, length), UBRK_CHARACTER);
+		for (int offset = 0; offset != UBRK_DONE && std::cmp_less(offset, length); offset = graphemes.next()) {
+			if (chars == 0) {
+				raw = static_cast<int>(start) + offset;
+				return false;
+			}
+			--chars;
+		}
+		return true;
+	});
+	return {.raw = raw, .plain = NormalizePos(text, raw)};
 }
 
 SelectionPos OverridePosition::ForLine(AssDialogue& line, bool active_line) const {

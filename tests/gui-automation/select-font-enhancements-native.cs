@@ -55,6 +55,8 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         ("Dialogue: 3,0:00:03.00,0:00:04.00,Default,blocked-active,31,32,33,fx-three,", BlockedA),
         ("Dialogue: 4,0:00:03.00,0:00:04.00,Alt,blocked-second,41,42,43,fx-four,", BlockedB),
         ("Dialogue: 5,0:00:03.00,0:00:04.00,Default,quick-font,51,52,53,fx-five,", QuickVertical),
+        ("Dialogue: 6,0:00:05.00,0:00:06.00,Default,reset-axes,0,0,0,,", @"{\fscx80\fscy70\fsc150}Reset sample"),
+        ("Dialogue: 7,0:00:06.00,0:00:07.00,Default,mixed-axes,0,0,0,,", @"{\t(\fsc150\fscx200)}Mixed sample"),
         ("Comment: 9,0:00:00.00,0:00:02.00,Alt,untouched,91,92,93,sentinel,", @"{\rAlt\fscx123.4567}untouched café 😀, comma")
     ];
     static readonly (int Row, string Text)[] XOnly =
@@ -319,6 +321,30 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         AssertSaved("scale-blank-ok", changes: blank);
         History("Undo set font", "WIDE SAMPLE");
 
+        phase = "combined-scale-reset";
+        SelectLines("reset-axes", 5);
+        SetRange("Reset sample", 4, 4);
+        OpenFont();
+        Require(Text(scaleX).Trim() == LocalNumber("100.0") && Text(scaleY).Trim() == LocalNumber("100.0"),
+            "Combined scale restores both style axes before editing");
+        TypeText(scaleX, LocalNumber("135.0"));
+        (int Row, string Text)[] reset = [(5, @"{\fscx80\fscy70\fsc150\fscx135}Reset sample")];
+        ExpectPreview("Reset sample", reset);
+        CloseDialog("OK");
+        AssertSaved("scale-reset", changes: reset);
+        History("Undo set font", "Reset sample");
+        ExpectDocument("Undo restores the original reset and superseded axes");
+
+        phase = "mixed-scale-animation";
+        SelectLines("mixed-axes", 6);
+        SetRange("Mixed sample", 4, 4);
+        OpenFont();
+        Require(!Enabled(scaleX) && Enabled(scaleY) && Enabled(spacing),
+            "Only X is blocked when the same transform resets both axes and then animates X");
+        _ = Control(dialog, "Horizontal scale cannot be edited here. Check the animation on 1 selected line(s).");
+        CloseDialog("Cancel");
+        ExpectDocument("Cancel leaves the combined transform intact");
+
         phase = "group-animation";
         SelectLines("blocked-active", 2);
         SelectLines("blocked-", 2, 3);
@@ -326,7 +352,7 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         SetRange("Writable scale sample", anchor, anchor);
         OpenFont();
         Require(!Enabled(scaleX) && Enabled(scaleY) && Enabled(spacing), "One inherited X animation disables X for the whole group and leaves Y and spacing enabled");
-        _ = Control(dialog, "Horizontal scale cannot be edited for 1 selected line(s) because it is animated in an earlier block. Edit it in the block with the animation.");
+        _ = Control(dialog, "Horizontal scale cannot be edited here. Check the animation on 1 selected line(s).");
         CaptureWindow("group-animation-warning", dialog);
         TypeText(scaleY, LocalNumber("125.0"));
         (int Row, string Text)[] animated =
@@ -781,11 +807,21 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         var path = Path.Combine(artifacts, label + ".ass");
         Command("File", "Save Subtitles as...");
         var save = Window(h => Class(h) == "#32770" && Native.Caption(h).Contains("Save", StringComparison.OrdinalIgnoreCase), "Native Save As");
-        var controls = AutomationElement.FromHandle(save).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
-        var edit = (nint)controls.Single(e => e.Current.ControlType == ControlType.Edit && e.Current.AutomationId == "1001").Current.NativeWindowHandle;
+        // The native dialog can be visible before UI Automation exposes its children.
+        var window = AutomationElement.FromHandle(save);
+        nint edit = 0, button = 0;
+        Wait(() =>
+        {
+            var controls = window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
+            nint Handle(ControlType type, string id) => controls
+                .Where(e => e.Current.ControlType == type && e.Current.AutomationId == id)
+                .Select(e => (nint)e.Current.NativeWindowHandle).SingleOrDefault(h => h != 0);
+            edit = Handle(ControlType.Edit, "1001");
+            button = Handle(ControlType.Button, "1");
+            return edit != 0 && button != 0;
+        }, "Native Save As exposes the filename and Save controls for " + label);
         desktop.VerifyWindow(edit, app!);
         Native.SetText(edit, path);
-        var button = (nint)controls.Single(e => e.Current.ControlType == ControlType.Button && e.Current.AutomationId == "1" && e.Current.NativeWindowHandle != 0).Current.NativeWindowHandle;
         Click(button);
         Wait(() => File.Exists(path) && !Native.IsWindowVisible(save) && !Native.Caption(main).StartsWith('*'),
             "Native Save As completes " + label + ".ass");

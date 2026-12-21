@@ -40,6 +40,8 @@ struct VisualGuideViewport {
 	Vector2D point,
 	VisualGuideViewport const& viewport);
 
+[[nodiscard]] std::optional<VisualGuidePoint> VisibleGuidePoint(Vector2D point, VisualGuideViewport const& viewport, int width, int height);
+
 struct VisualGuideOverlayStyle {
 	agi::Color line_colour{255, 255, 255};
 	agi::Color highlight_colour{255, 255, 0};

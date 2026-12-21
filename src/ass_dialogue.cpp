@@ -35,8 +35,8 @@
 #include "ass_compat.h"
 #include "ass_parse_error.h"
 #include "ass_style.h"
+#include "ass/syntax_tree.h"
 
-#include <libaegisub/of_type_adaptor.h>
 #include <libaegisub/split.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/string_utils.h>
@@ -185,12 +185,7 @@ static void append_str(std::string &out, std::string const& str) {
 }
 
 static void append_unsafe_str(std::string &out, std::string const& str) {
-	for (auto c : str) {
-		if (c == ',')
-			out.push_back(';');
-		else
-			out.push_back(c);
-	}
+	AssCompat::AppendDialogueField(out, str);
 	out.push_back(',');
 }
 
@@ -222,29 +217,9 @@ std::string AssDialogue::GetEntryData(std::string const& formatted_start, std::s
 		str.push_back('}');
 	}
 
-	for (auto c : Text.get()) {
-		if (c != '\n' && c != '\r')
-			str.push_back(c);
-	}
+	AssCompat::AppendDialogueText(str, Text.get());
 
 	return str;
-}
-
-static bool is_escaped_brace(std::string const& text, size_t position) {
-	size_t slash_count = 0;
-	while (position > slash_count && text[position - slash_count - 1] == '\\')
-		++slash_count;
-	return (slash_count & 1) != 0;
-}
-
-static size_t find_unescaped_open_brace(std::string const& text, size_t start) {
-	for (auto position = text.find('{', start);
-	     position != std::string::npos;
-	     position = text.find('{', position + 1)) {
-		if (!is_escaped_brace(text, position))
-			return position;
-	}
-	return std::string::npos;
 }
 
 std::vector<std::unique_ptr<AssDialogueBlock>> AssDialogue::ParseTags() const {
@@ -256,62 +231,25 @@ std::vector<std::unique_ptr<AssDialogueBlock>> AssDialogue::ParseTags() const {
 		return Blocks;
 	}
 
-	int drawingLevel = 0;
-	std::string const& text(Text.get());
-
-	for (size_t len = text.size(), cur = 0; cur < len; ) {
-		// Overrides block
-		if (text[cur] == '{' && !is_escaped_brace(text, cur)) {
-			size_t end = agi::util::strings::find(text, '}', cur);
-
-			// VSFilter requires that override blocks be closed, while libass
-			// does not. We match VSFilter here.
-			if (end == agi::util::strings::npos)
-				goto plain;
-
-			++cur;
-			// Get contents of block
-			std::string work = text.substr(cur, end - cur);
-			cur = end + 1;
-
-			if (!work.empty() && agi::util::strings::find(work, '\\') == agi::util::strings::npos) {
-				//We've found an override block with no backslashes
-				//We're going to assume it's a comment and not consider it an override block
-				Blocks.push_back(agi::make_unique<AssDialogueBlockComment>(work));
-			}
-			else {
-				// Create block
-				auto block = agi::make_unique<AssDialogueBlockOverride>(work);
-				block->ParseTags();
-
-				// Look for \p in block
-				for (auto const& tag : block->Tags) {
-					if (tag.Name == "\\p")
-						drawingLevel = tag.Params[0].Get<int>(0);
-				}
-				Blocks.push_back(std::move(block));
-			}
-
-			continue;
+	int drawing_level = 0;
+	std::string_view remaining = Text.get();
+	while (!remaining.empty()) {
+		auto [kind, body] = aegisub::ass::TakeSourceBlock(remaining);
+		std::string work(body);
+		if (kind == aegisub::ass::BlockKind::Override) {
+			auto block = agi::make_unique<AssDialogueBlockOverride>(work);
+			drawing_level = block->ParseTags(drawing_level);
+			Blocks.push_back(std::move(block));
 		}
-
-		// Plain-text/drawing block
-plain:
-		std::string work;
-		size_t end = find_unescaped_open_brace(text, cur + 1);
-		if (end == agi::util::strings::npos) {
-			work = text.substr(cur);
-			cur = len;
+		else if (kind == aegisub::ass::BlockKind::Comment) {
+			Blocks.push_back(agi::make_unique<AssDialogueBlockComment>(work));
+		}
+		else if (drawing_level == 0) {
+			Blocks.push_back(agi::make_unique<AssDialogueBlockPlain>(work));
 		}
 		else {
-			work = text.substr(cur, end - cur);
-			cur = end;
+			Blocks.push_back(agi::make_unique<AssDialogueBlockDrawing>(work, drawing_level));
 		}
-
-		if (drawingLevel == 0)
-			Blocks.push_back(agi::make_unique<AssDialogueBlockPlain>(work));
-		else
-			Blocks.push_back(agi::make_unique<AssDialogueBlockDrawing>(work, drawingLevel));
 	}
 
 	return Blocks;
@@ -338,9 +276,14 @@ bool AssDialogue::CollidesWith(const AssDialogue *target) const {
 }
 
 std::string AssDialogue::GetStrippedText() const {
-	auto blocks = ParseTags();
 	std::string joined;
-	for (auto* block : blocks | agi::of_type<AssDialogueBlockPlain>())
-		joined += block->GetText();
+	std::string_view remaining = Text.get();
+	int drawing_level = 0;
+	while (!remaining.empty()) {
+		auto [kind, body] = aegisub::ass::TakeSourceBlock(remaining, &drawing_level);
+		if (kind == aegisub::ass::BlockKind::Text) {
+			joined += body;
+		}
+	}
 	return joined;
 }

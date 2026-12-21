@@ -96,6 +96,9 @@
         { "submenu" : "main/subtitle/sort lines", "text" : "Sort All Lines" },
         { "submenu" : "main/subtitle/sort selected lines", "text" : "Sort Selected Lines" },
         { "command" : "grid/swap" },
+        { "command" : "tool/ass/problems" },
+        { "command" : "tool/ass/problems/next" },
+        { "command" : "tool/ass/problems/prev" },
         { "command" : "tool/line/select" },
         { "submenu" : "main/subtitle/jump", "text" : "Jump by Condition" },
         { "command" : "subtitle/select/all" }
@@ -205,6 +208,7 @@
         { "command" : "video/show_overscan" },
         { "command" : "video/pan_reset" },
         {},
+        { "command" : "tool/ass/sources" },
         { "command" : "video/jump" },
         { "command" : "video/jump/start" },
         { "command" : "video/jump/end" }

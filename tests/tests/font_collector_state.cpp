@@ -678,6 +678,75 @@ TEST(font_collector_state, locked_destination_leaves_a_free_suffix_available) {
 }
 #endif
 
+TEST(font_collector_state, parenthesized_values_keep_raw_provenance_and_effective_font) {
+	AssFile file;
+	AddStyle(file, "Default", "Event Family", false, false, 128, 42.0);
+	AddLine(file, "Default", R"({\b0(1)\i0(1)\fs25(50)}A)");
+	RecordingFontLister lister;
+	FontCollector collector(FontCollectorEventSink{}, lister);
+	FontCollectorDetails details;
+	collector.GetFontPaths(&file, &details);
+	ASSERT_EQ(1U, lister.requests.size());
+	auto const& request = lister.requests.front();
+	EXPECT_EQ("0(1)", request.raw_bold_tag);
+	EXPECT_EQ("0(1)", request.raw_italic_tag);
+	EXPECT_EQ("25(50)", request.raw_height_tag);
+	EXPECT_EQ(700, request.effective_weight);
+	EXPECT_EQ(1, aegisub::ass::LegacyAssBoldArgument(request));
+	EXPECT_TRUE(request.italic);
+	EXPECT_EQ(50., request.height);
+}
+
+TEST(font_collector_state, relative_size_uses_the_effective_slot_without_replacing_its_source) {
+	AssFile file;
+	AddStyle(file, "Default", "Event Family", false, false, 128, 42.0);
+	AddLine(file, "Default", R"({\fs50\fs25(+2)}A)");
+	RecordingFontLister lister;
+	FontCollector collector(FontCollectorEventSink{}, lister);
+	FontCollectorDetails details;
+	collector.GetFontPaths(&file, &details);
+	ASSERT_EQ(1U, lister.requests.size());
+	EXPECT_EQ("25(+2)", lister.requests.front().raw_height_tag);
+	EXPECT_DOUBLE_EQ(60, lister.requests.front().height);
+}
+
+TEST(font_collector_state, charset_recovery_keeps_the_authored_request) {
+	AssFile file;
+	AddStyle(file, "Default", "Event Family", false, false, 1, 42.0);
+	std::string const text = R"({\fe(,128)note}A)";
+	AddLine(file, "Default", text);
+	RecordingFontLister lister;
+	FontCollector collector(FontCollectorEventSink{}, lister);
+	FontCollectorDetails details;
+	collector.GetFontPaths(&file, &details);
+	ASSERT_EQ(1U, lister.requests.size());
+	EXPECT_EQ(128, lister.requests.front().charset);
+	EXPECT_EQ("(,128)note", lister.requests.front().raw_charset_tag);
+	EXPECT_EQ(text, file.Events.front().Text.get());
+}
+
+TEST(font_collector_state, command_padding_resets_explicit_fonts_without_changing_source_bytes) {
+	AssFile file;
+	AddStyle(file, "Default", "Event Family", false, false, 128, 42.0);
+	AddStyle(file, "Alt", "Alt Family", false, false, 204, 24.0);
+	std::string text = R"({\fnOther\ rAlt }A{\ r}B)";
+	AddLine(file, "Default", text);
+	RecordingFontLister lister;
+	FontCollector collector(FontCollectorEventSink{}, lister);
+	FontCollectorDetails details;
+	collector.GetFontPaths(&file, &details);
+	ASSERT_EQ(2U, lister.requests.size());
+	for (size_t i = 0; i < lister.requests.size(); ++i) {
+		auto const& request = lister.requests[i];
+		EXPECT_FALSE(request.has_explicit_family);
+		ASSERT_EQ(1U, lister.character_requests.at(i).size());
+		auto ch = lister.character_requests.at(i).front();
+		EXPECT_TRUE(ch == 'A' || ch == 'B');
+		EXPECT_EQ(ch == 'A' ? "Alt Family" : "Event Family", request.family);
+		EXPECT_EQ(ch == 'A' ? 204 : 128, request.charset);
+	}
+	EXPECT_EQ(text, file.Events.front().Text.get());
+}
 TEST(font_collector_state, rich_request_preserves_vsfilter_state_and_event_baseline) {
 	AssFile file;
 	AddStyle(file, "Default", "Event Family", true, true, 128, 42.0);
@@ -981,6 +1050,27 @@ TEST(font_collector_state, authoritative_noncanonical_result_is_not_implicit_bol
 	ASSERT_EQ(1u, details.fonts.size());
 	EXPECT_FALSE(details.fonts.front().matched.implicit_variant_fallback);
 	EXPECT_TRUE(details.fonts.front().matched.noncanonical_variant);
+}
+
+TEST(font_collector_state, drawing_and_wrap_controls_follow_the_effective_slot) {
+	AssFile file;
+	AddStyle(file, "Default", "Example", false, false, 1, 20.0);
+	file.SetScriptInfo("WrapStyle", "0");
+	AddLine(file, "Default", R"({\ p1}SHAPE{\ p0}A)");
+	AddLine(file, "Default", R"({\p0(1)}VECTOR{\p1(0)}B)");
+	AddLine(file, "Default", R"({\ q2}C\nD{\q0(2)}E\nF)");
+	AddLine(file, "Default", R"({\rMissing\t(\p1\q2)\r}MASK{\p0}G\nH)");
+	AddLine(file, "Default", R"({\pos(10,20)\pbo3}I)");
+	AddLine(file, "Default", R"({\t(0,100,\p(1))}SHAPE{\t(0,100,\p1(0))}J)");
+	AddLine(file, "Default", R"({\p1\t(0,1,2,3,\pos(100,100)\p0)}K)");
+
+	RecordingFontLister lister;
+	FontCollectorDetails details;
+	FontCollector collector(FontCollectorEventSink{}, lister);
+	collector.GetFontPaths(&file, &details);
+	ASSERT_EQ(1U, details.fonts.size());
+	auto const& points = details.fonts.front().codepoints;
+	EXPECT_EQ((std::vector<uint32_t>{'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'}), points);
 }
 
 TEST(font_collector_state, transform_controls_preserve_drawing_and_wrap_semantics) {

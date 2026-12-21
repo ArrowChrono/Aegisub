@@ -94,6 +94,7 @@ AsyncVideoProviderEventSink CreateAsyncVideoProviderMainThreadSink(
 	AsyncVideoProviderEventSink sink,
 	AsyncVideoFrameDeliveryMode frame_delivery_mode) {
 	AsyncVideoProviderEventSink main_thread_sink;
+	main_thread_sink.subtitle_input = std::move(sink.subtitle_input);
 
 	if (sink.on_frame_ready) {
 		if (frame_delivery_mode == AsyncVideoFrameDeliveryMode::VisualSubtitleBatches) {

@@ -88,9 +88,9 @@ namespace Automation4 {
 		/// Is the feature allowed to set undo points?
 		bool can_set_undo;
 		/// throws an error if modification is disallowed
-		void CheckAllowModify();
+		void CheckAllowModify(lua_State *L);
 		/// throws an error if the line index is out of bounds
-		void CheckBounds(int idx);
+		void CheckBounds(lua_State *L, int idx);
 
 		/// How ass file been modified by the script since the last commit
 		int modification_type = 0;
@@ -140,6 +140,14 @@ namespace Automation4 {
 
 		int LuaParseKaraokeData(lua_State *L);
 		int LuaGetScriptResolution(lua_State *L);
+		void CaptureLanguageDefinitions(AssFile& file) const;
+		void CaptureLanguageRow(lua_State *L, AssFile& file, int index);
+		int LuaAssQuery(lua_State *L);
+		int LuaAssQueryBatch(lua_State *L);
+		int LuaAssImpact(lua_State *L);
+		int LuaAssReferences(lua_State *L);
+		int LuaAssCheck(lua_State *L);
+		int LuaAssPreview(lua_State *L);
 		int LuaWorkspaceSourceIdentity(lua_State *L);
 		int LuaWorkspaceCodeSource(lua_State *L);
 

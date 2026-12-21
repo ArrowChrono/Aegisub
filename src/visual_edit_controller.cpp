@@ -984,8 +984,10 @@ struct Controller::Impl {
 		for (int id : selected) {
 			auto& line = GetLine(id);
 			bool inverse = line.clip.inverse;
-			line.clip = {.first = first, .second = second, .inverse = inverse};
 			Write(line, inverse ? "\\iclip" : "\\clip", value);
+			if (dirty.contains(id)) {
+				line.clip = {.first = first, .second = second, .inverse = inverse};
+			}
 		}
 	}
 
@@ -1549,6 +1551,11 @@ Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot c
 		if (!s.dragging)
 			s.hovered.reset();
 		result.geometry_changed = true;
+		return result;
+	}
+	if (s.mode == Mode::RectClip && input.phase == PointerPhase::Press &&
+		(!s.ActiveVisible() || !s.GetLine(*s.active).clip.editable ||
+		 std::ranges::any_of(s.selected, [&](int id) { return !s.GetLine(id).clip.editable; }))) {
 		return result;
 	}
 	if (s.mode == Mode::Drag && input.phase == PointerPhase::DoubleClick) {

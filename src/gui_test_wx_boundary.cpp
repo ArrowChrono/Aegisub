@@ -494,9 +494,10 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		result["styling_borrow_before"] = styling->active_line != nullptr;
 		result["visual_borrow_before"] = display.tool->active_line != nullptr;
 		int fault_count = 0;
+		// Grid rebinds on commit details, before ordinary commit notifications.
 		agi::signal::Connection fault = selection_fault
 											? core.selectionController->AddSelectionListener([&] { ++fault_count; throw std::runtime_error("injected Motion Apply selection fault"); })
-											: core.ass->AddCommitListener([&] { ++fault_count; throw std::runtime_error("injected Motion Apply early commit fault"); });
+											: core.ass->AddCommitDetailsListener([&] { ++fault_count; throw std::runtime_error("injected Motion Apply early commit fault"); });
 		bool publication_failed = false;
 		try {
 			apply(selection_fault ? ApplyMode::Compact : ApplyMode::Exact);

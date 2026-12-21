@@ -30,6 +30,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -375,6 +376,56 @@ public:
 			dst.data.resize(2);
 		dst.data[1] = static_cast<unsigned char>(load_calls);
 	}
+};
+
+// Echo the serialized line through a pixel so reusing the active track, the
+// wrong event, or a candidate drawn over the original all give different results.
+class SampleOverlayProvider final : public SubtitlesProvider {
+	std::string track;
+	bool isolated = false;
+	std::string original_track;
+
+	void LoadSubtitles(char const *data, size_t length) override {
+		track.assign(data, length);
+	}
+
+public:
+	int renders = 0;
+	bool allow_isolation = true;
+	std::shared_ptr<const TransientFontSet> registered_fonts;
+	[[nodiscard]] std::string GetDebugName() const override { return "libass"; }
+	[[nodiscard]] SubtitleRenderMode GetRenderMode() const override { return SubtitleRenderMode::PremultipliedOverlay; }
+	[[nodiscard]] IsolatedFactory GetIsolatedLibassFactory(std::shared_ptr<const TransientFontSet> const& fonts) const override {
+		if (fonts != registered_fonts || !allow_isolation) return nullptr;
+		return [](std::shared_ptr<const TransientFontSet> resources) -> std::unique_ptr<SubtitlesProvider> {
+			auto renderer = std::make_unique<SampleOverlayProvider>();
+			renderer->registered_fonts = std::move(resources);
+			renderer->isolated = true;
+			return renderer;
+		};
+	}
+	bool RenderOverlay(SourceFrame const&, SubtitleOverlay& overlay, double seconds) override {
+		++renders;
+		if (isolated) {
+			EXPECT_EQ(0.5, seconds);
+			if (track.find("moved") != std::string::npos) {
+				EXPECT_FALSE(original_track.empty());
+				EXPECT_EQ(std::string::npos, original_track.find("moved"));
+				EXPECT_NE(original_track, track);
+			}
+			original_track = track;
+		}
+		if (isolated && track.find("reject") != std::string::npos)
+			throw agi::InternalError("synthetic isolated render error");
+		bool const moved = track.find("moved") != std::string::npos;
+		auto *pixel = overlay.planes[0].data + (moved ? 4 : 0);
+		pixel[0] = track.find("recolored") == std::string::npos ? 87 : 88;
+		pixel[1] = registered_fonts ? static_cast<unsigned char>(registered_fonts->generation) : 0;
+		pixel[3] = 255;
+		overlay.has_visible_content = true;
+		return true;
+	}
+	void DrawSubtitles(VideoFrame&, double) override { FAIL() << "unexpected compatibility render"; }
 };
 
 class FakeOverlaySubtitlesProvider final : public SubtitlesProvider {
@@ -757,6 +808,7 @@ struct RecordedFrame {
 	int frame_number = -1;
 	int subtitle_generation = -1;
 	VideoRenderDeliveryVersion delivery_version;
+	VideoSubtitleInput subtitle_input;
 	double time = 0.0;
 	bool has_overlay = false;
 	int overlay_dirty_rect_count = 0;
@@ -780,6 +832,7 @@ public:
 		frame.frame_number = display_frame && !display_frame->data.empty() ? display_frame->data[0] : -1;
 		frame.subtitle_generation = display_frame && display_frame->data.size() > 1 ? display_frame->data[1] : -1;
 		frame.delivery_version = packet.delivery_version;
+		frame.subtitle_input = packet.subtitle_input;
 		frame.time = time;
 		frame.has_overlay = packet.has_subtitle_overlay;
 		frame.overlay_dirty_rect_count = packet.subtitle_overlay.dirty_rect_count;
@@ -1020,11 +1073,11 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 		return g_subtitles_provider_factory(env);
 	return nullptr;
 }
-void SubtitlesProvider::LoadSubtitles(AssFile *subs, int, agi::vfr::Framerate const*) {
+void SubtitlesProvider::LoadSubtitles(AssFile *subs, int time, agi::vfr::Framerate const* fps) {
 	if (g_subtitle_load_recorder)
 		g_subtitle_load_recorder->Record(*subs);
-	static const char payload[] = "test";
-	LoadSubtitles(payload, sizeof(payload) - 1);
+	auto const& buffer = SerializeInput(subs, time, fps);
+	LoadSubtitles(buffer.data(), buffer.size());
 }
 void AssFixStylesFilter::ProcessSubs(AssFile *) { }
 
@@ -1070,6 +1123,262 @@ TEST(ass_file_transient_fonts, explicit_reset_clears_transient_fonts) {
 
 	file.SetTransientFonts({});
 	EXPECT_FALSE(file.GetTransientFonts());
+}
+
+TEST(async_video_provider, subtitle_identity_follows_submission_and_reused_payload) {
+	EventRecorder recorder;
+	AsyncVideoProviderEventSink sink = recorder;
+	auto file = MakeSubtitleFile("seen", "hidden");
+	file.Events.back().Start = 2000;
+	int revision = 5;
+	sink.subtitle_input = [&](AssFile const *source) {
+		EXPECT_EQ(&file, source);
+		return VideoSubtitleInput{.document = 7, .revision = revision};
+	};
+	auto renderer = std::make_unique<SampleOverlayProvider>();
+	auto *active = renderer.get();
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()),
+		std::move(renderer), std::move(sink));
+	provider.LoadSubtitles(&file);
+	revision = 6;
+	provider.RequestFrame(12, 500);
+	ASSERT_TRUE(recorder.WaitForCount(1));
+	file.Events.back().Text = "updated";
+	provider.UpdateSubtitles(&file, &file.Events.back());
+	ASSERT_TRUE(recorder.WaitForCount(2));
+	auto frames = recorder.Snapshot();
+	ASSERT_EQ(2u, frames.size());
+	EXPECT_EQ(1, active->renders);
+	EXPECT_EQ(7u, frames[0].subtitle_input.document);
+	EXPECT_EQ(5, frames[0].subtitle_input.revision);
+	EXPECT_EQ(6, frames[1].subtitle_input.revision);
+	EXPECT_NE(0u, frames[0].subtitle_input.version);
+	EXPECT_GT(frames[1].subtitle_input.version, frames[0].subtitle_input.version);
+	EXPECT_EQ("libass", frames[1].subtitle_input.renderer);
+	EXPECT_FALSE(provider.IsCurrent(frames[0].delivery_version));
+}
+
+TEST(async_video_provider, subtitle_sample_after_seek_and_invisible_edit_reuses_the_presented_overlay) {
+	auto file = MakeSubtitleFile("seen", "later");
+	file.Events.back().Start = 2000;
+	std::vector<VideoRenderPacket> packets;
+	int revision = 1;
+	auto renderer = std::make_unique<SampleOverlayProvider>();
+	auto *active = renderer.get();
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()), std::move(renderer),
+		{.on_frame_ready = [&](VideoRenderPacket packet, double) { packets.push_back(std::move(packet)); },
+		 .subtitle_input = [&](AssFile const*) { return VideoSubtitleInput{.document = 7, .revision = revision}; }});
+	provider.LoadSubtitles(&file);
+	provider.RequestFrame(0, 0);
+	provider.CollectMemoryStats();
+	provider.RequestFrame(12, 500);
+	provider.CollectMemoryStats();
+	ASSERT_EQ(2u, packets.size());
+	auto loaded = active->SerializedInput();
+	ASSERT_TRUE(loaded);
+	ASSERT_NE(std::string_view::npos, std::string_view(loaded->data(), loaded->size()).find("later"));
+	VideoSubtitleCandidate edit{.id = file.Events.front().Id, .original = "seen", .replacement = "moved"};
+	for (auto text : {"updated", "edited again"}) {
+		++revision;
+		file.Events.back().Text = text;
+		provider.UpdateSubtitles(&file, &file.Events.back());
+		provider.CollectMemoryStats();
+		ASSERT_EQ(static_cast<size_t>(revision + 1), packets.size());
+		EXPECT_EQ(2, active->renders);
+		EXPECT_EQ(loaded, active->SerializedInput());
+		EXPECT_FALSE(provider.PrepareSubtitleSample(packets[packets.size() - 2], file, edit, {}));
+		auto work = provider.PrepareSubtitleSample(packets.back(), file, edit, {});
+		ASSERT_TRUE(work);
+		auto sample = work();
+		ASSERT_TRUE(sample.original_observation && sample.candidate_observation);
+		EXPECT_EQ(packets.back().subtitle_input, sample.input);
+		EXPECT_EQ(revision, sample.input.revision);
+		EXPECT_EQ(false, sample.matching_pixels);
+	}
+	file.SetScriptInfo("PlayResX", "1280");
+	auto changed_header = provider.PrepareSubtitleSample(packets.back(), file, edit, {});
+	ASSERT_TRUE(changed_header);
+	EXPECT_FALSE(changed_header().original);
+	file.SetScriptInfo("PlayResX", "");
+	file.Events.front().Text = "not submitted";
+	auto mismatch = provider.PrepareSubtitleSample(packets.back(), file, edit, {});
+	ASSERT_TRUE(mismatch);
+	EXPECT_FALSE(mismatch().original);
+}
+
+TEST(async_video_provider, subtitle_sample_owns_one_background_and_two_distinct_inputs) {
+	auto file = MakeSubtitleFile("kept", "source");
+	auto fonts = std::make_shared<TransientFontSet>();
+	fonts->generation = 23;
+	file.SetTransientFonts(fonts);
+	int const id = file.Events.back().Id;
+	auto video = std::make_shared<VideoProviderState>();
+	auto renderer = std::make_unique<SampleOverlayProvider>();
+	renderer->registered_fonts = fonts;
+	auto *active = renderer.get();
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(video), std::move(renderer),
+		{.subtitle_input = [](AssFile const*) { return VideoSubtitleInput{.document = 3, .revision = 9}; }});
+	provider.LoadSubtitles(&file);
+	auto packet = provider.GetRenderPacket(12, 500);
+	auto work = provider.PrepareSubtitleSample(packet, file, VideoSubtitleCandidate{.id = id, .original = "source", .replacement = "moved"}, {});
+	ASSERT_TRUE(work);
+	auto sample = work();
+	ASSERT_TRUE(sample.background && sample.original && sample.candidate);
+	EXPECT_EQ(packet.source_frame_storage, sample.background);
+	EXPECT_EQ(12, sample.background->data[0]);
+	EXPECT_EQ(87, sample.original->data[0]);
+	EXPECT_EQ(23, sample.original->data[1]);
+	EXPECT_EQ(0, sample.original->data[4]);
+	EXPECT_EQ(12, sample.candidate->data[0]);
+	EXPECT_EQ(87, sample.candidate->data[4]);
+	EXPECT_EQ(23, sample.candidate->data[5]);
+	ASSERT_TRUE(sample.original_observation && sample.candidate_observation);
+	auto const& before = *sample.original_observation;
+	auto const& after = *sample.candidate_observation;
+	EXPECT_EQ(500, sample.video_ms);
+	EXPECT_EQ(packet.subtitle_input, sample.input);
+	EXPECT_EQ("libass", sample.input.renderer);
+	EXPECT_EQ(3u, sample.input.document);
+	EXPECT_EQ(9, sample.input.revision);
+	EXPECT_EQ(1u, before.changed_pixels);
+	EXPECT_EQ(1u, after.changed_pixels);
+	ASSERT_TRUE(before.bounds && after.bounds);
+	EXPECT_EQ(0, before.bounds->left);
+	EXPECT_EQ(1, after.bounds->left);
+	EXPECT_EQ(false, sample.matching_pixels);
+	for (auto replacement : {"unchanged", "recolored"}) {
+		auto compare = provider.PrepareSubtitleSample(packet, file, VideoSubtitleCandidate{.id = id, .original = "source", .replacement = replacement}, {});
+		ASSERT_TRUE(compare);
+		auto pair = compare();
+		ASSERT_TRUE(pair.original_observation && pair.candidate_observation);
+		ASSERT_TRUE(pair.original_observation->bounds && pair.candidate_observation->bounds);
+		EXPECT_EQ(1u, pair.candidate_observation->changed_pixels);
+		EXPECT_EQ(0, pair.candidate_observation->bounds->left);
+		EXPECT_EQ(0, pair.candidate_observation->bounds->top);
+		EXPECT_EQ(std::string_view(replacement) == "unchanged", pair.matching_pixels);
+	}
+	EXPECT_EQ("source", file.Events.back().Text.get());
+	EXPECT_EQ(1, active->renders);
+	EXPECT_EQ(std::vector<int>{12}, video->requested_frames);
+}
+
+TEST(async_video_provider, subtitle_sample_rejects_unmatched_inputs_and_cancellation) {
+	auto file = MakeSubtitleFile("source");
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()),
+		std::make_unique<SampleOverlayProvider>(),
+		{.subtitle_input = [](AssFile const*) { return VideoSubtitleInput{.document = 3, .revision = 9}; }});
+	provider.LoadSubtitles(&file);
+	auto packet = provider.GetRenderPacket(12, 500);
+	auto prepare = [&](VideoRenderPacket const& frame) { return provider.PrepareSubtitleSample(frame, file, {}, {}); };
+	auto original = prepare(packet);
+	ASSERT_TRUE(original);
+	auto one = original();
+	EXPECT_TRUE(one.original_observation);
+	EXPECT_FALSE(one.candidate || one.candidate_observation || one.matching_pixels.has_value());
+	auto wrong = packet;
+	++wrong.subtitle_input.document;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	++wrong.subtitle_input.revision;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	wrong.time = 501;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	wrong.frame_number = 11;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	++wrong.subtitle_input.version;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	wrong.subtitle_input.renderer = "CSRI/VSFilterMod";
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	wrong.source_frame.geometry.rotation = 90;
+	EXPECT_FALSE(prepare(wrong));
+	wrong = packet;
+	wrong.source_frame.color.matrix = "BT.601";
+	EXPECT_FALSE(prepare(wrong));
+	std::stop_source cancel;
+	auto stopped = provider.PrepareSubtitleSample(packet, file, {}, cancel.get_token());
+	ASSERT_TRUE(stopped);
+	cancel.request_stop();
+	EXPECT_FALSE(stopped().original);
+	for (auto const& edit : {VideoSubtitleCandidate{.id = -1, .original = "source", .replacement = "moved"},
+		VideoSubtitleCandidate{.id = file.Events.front().Id, .original = "wrong", .replacement = "moved"},
+		VideoSubtitleCandidate{.id = file.Events.front().Id, .original = "source", .replacement = "reject"},
+		VideoSubtitleCandidate{.id = file.Events.front().Id, .original = "source", .replacement = "new\nline"}}) {
+		auto invalid = provider.PrepareSubtitleSample(packet, file, edit, {});
+		ASSERT_TRUE(invalid);
+		auto result = invalid();
+		EXPECT_TRUE(result.original);
+		EXPECT_FALSE(result.candidate || result.candidate_observation);
+	}
+	int const id = file.Events.front().Id;
+	file.Events.front().Id = id + 1;
+	EXPECT_FALSE(prepare(packet));
+	file.Events.front().Id = id;
+	file.SetTransientFonts(std::make_shared<TransientFontSet>());
+	EXPECT_FALSE(prepare(packet));
+	file.SetTransientFonts({});
+	file.Events.front().Text = "unsubmitted";
+	auto mismatch = prepare(packet);
+	ASSERT_TRUE(mismatch);
+	EXPECT_FALSE(mismatch().original);
+	provider.SetColorSpace("BT.601");
+	EXPECT_FALSE(prepare(packet));
+}
+
+TEST(async_video_provider, subtitle_sample_uses_delivered_timecodes_and_output_interval) {
+	auto file = MakeSubtitleFile("source", "ended", "comment");
+	auto& ended = *std::next(file.Events.begin());
+	ended.End = 500;
+	file.Events.back().Comment = true;
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()),
+		std::make_unique<SampleOverlayProvider>(),
+		{.subtitle_input = [](AssFile const*) { return VideoSubtitleInput{.document = 4, .revision = 3}; }});
+	provider.LoadSubtitles(&file);
+	provider.SetSubtitlesTimecodes(agi::vfr::Framerate{0, 120, 500, 610});
+	auto first = provider.GetRenderPacket(1, 120);
+	auto full = provider.GetRenderPacket(2, 500);
+	for (auto const *line : {&ended, &file.Events.back()}) {
+		auto work = provider.PrepareSubtitleSample(full, file, VideoSubtitleCandidate{.id = line->Id, .original = line->Text.get(), .replacement = "moved"}, {});
+		ASSERT_TRUE(work);
+		auto result = work();
+		EXPECT_TRUE(result.original_observation);
+		EXPECT_FALSE(result.candidate);
+	}
+	EXPECT_EQ(first.subtitle_input, full.subtitle_input);
+	provider.SetSubtitlesTimecodes(agi::vfr::Framerate{0, 150, 500, 610});
+	EXPECT_FALSE(provider.IsSubtitleInputCurrent(full, file));
+	EXPECT_FALSE(provider.PrepareSubtitleSample(full, file, {}, {}));
+}
+
+TEST(async_video_provider, subtitle_sample_needs_an_isolatable_overlay_and_unbaked_storage) {
+	auto file = MakeSubtitleFile("source");
+	auto video = std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>());
+	video->available_modes.push_back(SourceFrameOutputMode::Native);
+	auto disabled = std::make_unique<SampleOverlayProvider>();
+	disabled->allow_isolation = false;
+	AsyncVideoProvider provider(std::move(video), std::move(disabled),
+		{.subtitle_input = [](AssFile const*) { return VideoSubtitleInput{.document = 3, .revision = 9}; }});
+	provider.LoadSubtitles(&file);
+	auto disabled_packet = provider.GetRenderPacket(12, 500);
+	EXPECT_EQ("libass", disabled_packet.subtitle_input.renderer);
+	EXPECT_FALSE(provider.PrepareSubtitleSample(disabled_packet, file, {}, {}));
+	provider.ReplaceSubtitlesProvider(std::make_unique<FakeSubtitlesProvider>());
+	auto baked = provider.GetRenderPacket(12, 500);
+	EXPECT_FALSE(baked.allow_source_frame_upload_reuse);
+	EXPECT_EQ("unknown", baked.subtitle_input.renderer);
+	EXPECT_FALSE(provider.PrepareSubtitleSample(baked, file, {}, {}));
+	provider.ReplaceSubtitlesProvider(std::make_unique<SampleOverlayProvider>());
+	EXPECT_FALSE(provider.IsSubtitleInputCurrent(baked, file));
+	auto raw = provider.GetRenderPacket(12, 500, true);
+	EXPECT_FALSE(provider.PrepareSubtitleSample(raw, file, {}, {}));
+	ASSERT_TRUE(provider.SetPreferredSourceModes({SourceFrameOutputMode::Native}));
+	auto native = provider.GetRenderPacket(12, 500);
+	ASSERT_EQ(SourceFrameOutputMode::Native, native.source_frame.output_mode);
+	EXPECT_FALSE(provider.PrepareSubtitleSample(native, file, {}, {}));
 }
 
 TEST(async_video_provider, request_frame_keeps_only_latest_pending_render) {

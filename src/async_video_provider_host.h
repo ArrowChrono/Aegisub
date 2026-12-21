@@ -6,10 +6,14 @@
 #include <functional>
 #include <string>
 
+class AssFile;
+
 struct AsyncVideoProviderEventSink {
 	std::function<void(VideoRenderPacket, double)> on_frame_ready;
 	std::function<void(std::string const&)> on_video_error;
 	std::function<void(std::string const&)> on_subtitles_error;
+	// Synchronous on the thread submitting the file. Never dispatched to the worker.
+	std::function<VideoSubtitleInput(AssFile const*)> subtitle_input;
 };
 
 enum class AsyncVideoFrameDeliveryMode {

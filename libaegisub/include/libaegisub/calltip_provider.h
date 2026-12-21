@@ -14,7 +14,11 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#pragma once
+
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace agi {
@@ -25,7 +29,16 @@ struct Calltip {
 	size_t highlight_start; ///< Start index of the current parameter in text
 	size_t highlight_end;   ///< End index of the current parameter in text
 	size_t tag_position;    ///< Start index of the tag in the input line
+	/// Labels of a function prototype, independent of source-byte positions.
+	[[nodiscard]] std::vector<std::string_view> ParameterLabels() const;
 };
+
+/// Select by effective argument count. An ignored source slot has no active parameter.
+Calltip GetTagCalltip(std::string_view name, size_t tag_position, size_t count, std::optional<size_t> active);
+
+/// Derive a provisional signature from raw source when binding has no argument list yet.
+/// tag_position and tag_length identify the name without the backslash, in UTF-8 bytes.
+Calltip GetSourceCalltip(std::string_view source, size_t tag_position, size_t tag_length, size_t pos);
 
 /// Get the calltip to show for the given cursor position in the text
 Calltip GetCalltip(std::vector<ass::DialogueToken> const& tokens, std::string const& text, size_t pos);

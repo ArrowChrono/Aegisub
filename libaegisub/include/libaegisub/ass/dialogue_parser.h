@@ -71,7 +71,11 @@ namespace agi {
 			size_t length;
 		};
 
-		/// Tokenize the passed string as the body of a dialogue line
+		enum class DialogueView : unsigned char { Raw, Display };
+		/// Raw retains unfinished syntax. Display marks drawings and recovers literal tails before word splitting.
+		[[nodiscard]] std::vector<DialogueToken> ProjectDialogue(std::string const& text, DialogueView view, bool karaoke_templater = false);
+
+		/// Compatibility entry point for the raw token view.
 		std::vector<DialogueToken> TokenizeDialogueBody(std::string const& str, bool karaoke_templater=false);
 
 		/// Convert the body of drawings to DRAWING tokens

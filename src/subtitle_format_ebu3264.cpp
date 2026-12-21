@@ -23,21 +23,23 @@
 
 #include "subtitle_format_ebu3264.h"
 
-#include "ass_compat.h"
+#include "ass/binder.h"
+#include "ass_text_emphasis.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
 #include "translation_service.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/charset_conv.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/format.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_wrap.h>
 #include <libaegisub/scope_exit.h>
-#include <libaegisub/string_utils.h>
 
 #include <cstdarg>
+#include <string_view>
 #include <utility>
 
 namespace
@@ -124,22 +126,6 @@ namespace
 	/// intermediate format
 	class EbuSubtitle
 	{
-		void ProcessOverrides(AssDialogueBlockOverride *ob, bool &underline, bool &italic, int &align, bool style_underline, bool style_italic)
-		{
-			for (auto const& t : ob->Tags)
-			{
-				if (t.Name == "\\u")
-					underline = t.Params[0].Get<bool>(style_underline);
-				else if (t.Name == "\\i")
-					italic = t.Params[0].Get<bool>(style_italic);
-				else if (t.Name == "\\an")
-					align = t.Params[0].Get<int>(align);
-				else if (t.Name == "\\a" && !t.Params[0].omitted)
-					align = AssCompat::NormalizeLegacyAssAlignment(
-						t.Params[0].Get<int>(), align);
-			}
-		}
-
 		void SetAlignment(int ass_alignment)
 		{
 			if (ass_alignment < 1 || ass_alignment > 9)
@@ -254,114 +240,79 @@ namespace
 			return true;
 		}
 
-		void SetTextFromAss(AssDialogue *line, bool style_underline, bool style_italic, int align, int wrap_mode)
-		{
-			text_rows.clear();
-			text_rows.emplace_back();
-
-			// current row being worked on
-			EbuTextRow *cur_row = &text_rows.back();
-
-			// create initial text part
-			cur_row->emplace_back("", style_underline, style_italic, true);
-
-			bool underline = style_underline, italic = style_italic;
-
-			for (auto& b : line->ParseTags())
-			{
-				switch (b->GetType())
-				{
-					case AssBlockType::PLAIN:
-					// find special characters and convert them
-					{
-						std::string text = b->GetText();
-
-						agi::util::strings::replace_all_inplace(text, "\\t", " ");
-
-						size_t start = 0;
-						for (size_t i = 0; i < text.size(); ++i)
-						{
-							if (text[i] != ' ' && (i + 1 >= text.size() || text[i] != '\\' || (text[i + 1] != 'N' && text[i + 1] != 'n')))
-								continue;
-
-							// add first part of text to current part
-							cur_row->back().text.append(begin(text) + start, begin(text) + i);
-
-							// process special character
-							if (text[i] == '\\' && (text[i + 1] == 'N' || wrap_mode == 1))
-							{
-								// create a new row with current style
-								text_rows.emplace_back();
-								cur_row = &text_rows.back();
-								cur_row->emplace_back("", underline, italic, true);
-
-								start = i + 2;
-							}
-							else // if (substr == " " || substr == "\\n")
-							{
-								cur_row->back().text.append(" ");
-								cur_row->emplace_back("", underline, italic, true);
-
-								start = i + 1 + (text[i] == '\\');
-							}
-							++i;
-						}
-
-						// add the remaining text
-						cur_row->back().text.append(begin(text) + start, end(text));
-
-						// convert \h to regular spaces
-						// done after parsing so that words aren't split on \h
-						agi::util::strings::replace_all_inplace(cur_row->back().text, "\\h", " ");
+		void AppendText(std::string_view text, int wrap_mode, bool underline, bool italic) {
+			for (size_t i = 0; i < text.size(); ++i) {
+				auto& part = text_rows.back().back();
+				char c = text[i];
+				if (c == '\\' && i + 1 < text.size()) {
+					auto next = text[i + 1];
+					auto escape = agi::ass::ClassifyTextEscape(next);
+					if (escape == agi::ass::TextEscape::HardSpace) {
+						// STL encodes a space, but it cannot start a new word here.
+						part.text += ' ';
+						++i;
+						continue;
 					}
-					break;
-
-					case AssBlockType::OVERRIDE:
-					// find relevant tags and process them
-					{
-						AssDialogueBlockOverride *ob = static_cast<AssDialogueBlockOverride*>(b.get());
-						ob->ParseTags();
-						ProcessOverrides(ob, underline, italic, align, style_underline, style_italic);
-
-						// apply any changes
-						if (underline != cur_row->back().underline || italic != cur_row->back().italic)
-						{
-							if (cur_row->back().text.empty())
-							{
-								// current part is empty, we can safely change formatting on it
-								cur_row->back().underline = underline;
-								cur_row->back().italic = italic;
-							}
-							else
-							{
-								// create a new empty part with new style
-								cur_row->emplace_back("", underline, italic, false);
-							}
-						}
+					if (agi::ass::IsLineBreak(escape, wrap_mode)) {
+						text_rows.emplace_back().emplace_back("", underline, italic, true);
+						++i;
+						continue;
 					}
-					break;
-
-				default:
-					// ignore block, we don't want to output it (drawing or comment)
-					break;
+					if (escape == agi::ass::TextEscape::SoftBreak || next == 't') {
+						c = ' ';
+						++i;
+					}
+				}
+				part.text += c;
+				if (c == ' ') {
+					text_rows.back().emplace_back("", underline, italic, true);
 				}
 			}
+		}
 
+		void AppendSource(AssFile const& file, AssDialogue const& line, AssStyle const& style, int script_wrap, int& align) {
+			text_rows.emplace_back().emplace_back("", style.underline, style.italic, true);
+			aegisub::ass::TextEmphasis emphasis(&style);
+			aegisub::ass::LinePlacement placement;
+			aegisub::ass::TextControls controls{.script_wrap = script_wrap};
+			for (auto const& block : line.ParseTags()) {
+				if (block->GetType() == AssBlockType::PLAIN) {
+					AppendText(block->GetRawText(), controls.wrap, emphasis.underline, emphasis.italic);
+					continue;
+				}
+				if (block->GetType() != AssBlockType::OVERRIDE) {
+					continue;
+				}
+				if (!placement.alignment) {
+					placement.Consume(block->GetRawText());
+				}
+				controls.Consume(block->GetRawText(), false);
+				auto const& overrides = static_cast<AssDialogueBlockOverride const&>(*block);
+				for (auto const& tag : overrides.Tags) {
+					emphasis.Apply(tag, file, &style);
+				}
+				auto& row = text_rows.back();
+				auto& part = row.back();
+				if (part.text.empty()) {
+					part.underline = emphasis.underline;
+					part.italic = emphasis.italic;
+				}
+				else if (emphasis.underline != part.underline || emphasis.italic != part.italic) {
+					row.emplace_back("", emphasis.underline, emphasis.italic, false);
+				}
+			}
+			// Each source owns one slot. A source without an override leaves the
+			// composed cue's alignment intact.
+			if (placement.alignment) {
+				align = *placement.alignment != 0 ? *placement.alignment : style.alignment;
+			}
 			SetAlignment(align);
 		}
 	};
 
-	std::vector<EbuSubtitle> convert_subtitles(AssFile &copy, EbuExportSettings const& export_settings)
+	std::vector<EbuSubtitle> convert_subtitles(AssFile const& copy, EbuExportSettings const& export_settings)
 	{
-		SubtitleFormat::StripComments(copy);
-		// A composed cue has one base style, but each source starts its own text formatting.
-		for (auto& line : copy.Events) {
-			auto const *style = copy.GetStyle(line.Style);
-			line.Text = agi::format(R"({\p0\i%d\u%d})", style && style->italic, style && style->underline) + line.Text.get();
-		}
-		SubtitleFormat::RecombineOverlaps(copy);
-		SubtitleFormat::MergeIdentical(copy);
-
+		auto cues = SubtitleFormat::FormattedCues(copy);
 		int line_wrap_type = copy.GetScriptInfoAsInt("WrapStyle");
 
 		agi::vfr::Framerate fps = export_settings.GetFramerate();
@@ -370,10 +321,10 @@ namespace
 
 		AssStyle default_style;
 		std::vector<EbuSubtitle> subs_list;
-		subs_list.reserve(copy.Events.size());
+		subs_list.reserve(cues.size());
 
 		// convert to intermediate format
-		for (auto& line : copy.Events)
+		for (auto const& cue : cues)
 		{
 			// add a new subtitle and work on it
 			subs_list.emplace_back();
@@ -385,19 +336,20 @@ namespace
 			imline.cumulative_status = EbuSubtitle::NotCumulative;
 
 			// convert times
-			imline.time_in = fps.FrameAtTime(line.Start) + timecode_bias;
-			imline.time_out = fps.FrameAtTime(line.End) + timecode_bias;
+			imline.time_in = fps.FrameAtTime(cue.start) + timecode_bias;
+			imline.time_out = fps.FrameAtTime(cue.end) + timecode_bias;
 			if (export_settings.inclusive_end_times)
 				// cheap and possibly wrong way to ensure exclusive times, subtract one frame from end time
 				imline.time_out -= 1;
 
-			// convert alignment from style
-			AssStyle *style = copy.GetStyle(line.Style);
-			if (!style)
-				style = &default_style;
-
-			// add text, translate formatting
-			imline.SetTextFromAss(&line, style->underline, style->italic, style->alignment, line_wrap_type);
+			auto event_style = [&](AssDialogue const *source) -> AssStyle const& {
+				auto const *style = aegisub::ass_style_resolution::ResolveEventStyle(copy, source->Style.get());
+				return style ? *style : default_style;
+			};
+			int align = event_style(cue.sources.back()).alignment;
+			for (auto const *source : cue.sources) {
+				imline.AppendSource(copy, *source, event_style(source), line_wrap_type, align);
+			}
 
 			// line breaking handling
 			if (export_settings.line_wrapping_mode == EbuExportSettings::AutoWrap)
@@ -410,7 +362,7 @@ namespace
 					throw Ebu3264SubtitleFormat::ConversionFailed(
 						FormatSingleStringPlaceholder(
 							_("Line over maximum length: %s"),
-							line.Text.get()));
+							cue.Text()));
 				else // skip over-long lines
 					subs_list.pop_back();
 			}
@@ -634,14 +586,12 @@ void Ebu3264SubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& f
 	if (!export_settings)
 		throw agi::UserCancelException("EBU/STL export");
 
-	AssFile copy(*src);
-
-	std::vector<EbuSubtitle> subs_list = convert_subtitles(copy, *export_settings);
+	std::vector<EbuSubtitle> subs_list = convert_subtitles(*src, *export_settings);
 	std::vector<BlockTTI> tti = create_blocks(subs_list, *export_settings);
 	// The GSI block count is a five-digit decimal field.
 	if (tti.size() > 99999)
 		throw ConversionFailed(_("Too many text blocks for one EBU STL file."));
-	BlockGSI gsi = create_header(copy, *export_settings);
+	BlockGSI gsi = create_header(*src, *export_settings);
 
 	BlockTTI &block0 = tti.front();
 	fieldprintf(gsi.tcf, 8, "%02u%02u%02u%02u", (unsigned int)block0.tci.h, (unsigned int)block0.tci.m, (unsigned int)block0.tci.s, (unsigned int)block0.tci.f);
