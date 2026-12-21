@@ -1,0 +1,24 @@
+[Script Info]
+Title: ASS header probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 1280
+LayoutResY: 720
+ScaledBorderAndShadow: no
+YCbCr Matrix: TV.709
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,H01,0,0,0,,A\nB{\q1}C\nD{\q}E\nF
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,H02,0,0,0,,{\an7\pos(80,80)\p1\bord6\shad0\3c&H0000FF&}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,H03,0,0,0,,{\an7\pos(80,80)\p1\bord6\shad0\3c&H0000FF&\bord0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:06.00,0:00:08.00,Default,H04,0,0,0,,{\an7\pos(80,80)\p1\bord6\shad0\3c&H0000FF&\bord}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,H05,0,0,0,,{\an7\pos(80,80)}ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN{\q1}
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,H06,0,0,0,,{\an7\pos(80,80)}ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN{\q2}

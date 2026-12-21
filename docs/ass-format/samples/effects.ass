@@ -1,0 +1,36 @@
+[Script Info]
+Title: ASS effect probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,FX1,0,0,0,Banner;10;0,{\an7\pos(120,80)}Banner
+Dialogue: 0,0:00:04.00,0:00:08.00,Default,FX2,0,0,0,Scroll up;40;300;10,{\an7\pos(120,80)}Scroll
+Dialogue: 0,0:00:08.00,0:00:12.00,Default,FX3,0,0,0,Banner;10,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:12.00,0:00:16.00,Default,FX4,0,0,0,Banner;10;1,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:16.00,0:00:20.00,Default,FX5,0,0,0,Scroll down;40;300;10,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:20.00,0:00:24.00,Default,FX6,0,0,0,Scroll up;300;40;10,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:24.00,0:00:28.00,Default,FX7,0,0,0,Banner;10;0;80,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:28.00,0:00:32.00,Default,FX8,0,0,0,Scroll up;40;300;10;60,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:32.00,0:00:36.00,Default,FX9,0,0,0,Scroll down;40;300;10,{\an7\pos(120,80)\clip(140,110,180,135)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:36.00,0:00:40.00,Default,FX10,0,0,0,Banner;10;0,{\an7\move(120,80,320,240)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:40.00,0:00:44.00,Default,FX11,0,0,0,banner;10,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:44.00,0:00:48.00,Default,FX12,0,0,0,Banner;bad;1,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:48.00,0:00:52.00,Default,FX13,0,0,0,Scroll up;40;300,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:52.00,0:00:56.00,Default,FX14,0,0,0,Banner;0,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:56.00,0:01:00.00,Default,FX15,0,0,0,Karaoke,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:01:00.00,0:01:04.00,Default,FX16,0,0,0,Scroll up;40;40;10,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:01:04.00,0:01:08.00,Default,FX17,0,0,0,Banner;10;2,{\an7\pos(120,80)\p1\bord0\shad0}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:01:08.00,0:01:12.00,Default,FX18,0,0,0,Banner;10,Banner

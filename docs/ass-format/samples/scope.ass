@@ -1,0 +1,30 @@
+[Script Info]
+Title: ASS scope probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,S01,0,0,0,,{\fs20}A{\fs60}B{}C{note}D\NE
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,S02,0,0,0,,{\fs20}{\fs60}AB{\fs}C
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,S03,0,0,0,,A{\an7\pos(80,80)}B{\an3\pos(500,300)}C
+Dialogue: 0,0:00:06.00,0:00:08.00,Default,S04,0,0,0,,{\an7\move(80,80,400,80)}A{\r\pos(40,240)}B
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,S05,0,0,0,,{\an7\pos(80,80)\org(80,80)\org(300,200)\frz-30}AB
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,S06,0,0,0,,{\q2}A\nB{\q0}C\nD{\q}E\nF
+Dialogue: 0,0:00:12.00,0:00:14.00,Default,S07,0,0,0,,{\q2}A\nB{\q0}C\nD
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,S08,0,0,0,,{\an7\pos(100,100)\p1\bord0\shad0}m 0 0 l 200 0 200 80 0 80{\clip(140,120,220,160)}
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,S09,0,0,0,,{\an7\pos(80,80)}A{\fad(1000,0)\fs60}B{\r}C
+Dialogue: 0,0:00:18.00,0:00:20.00,Default,S10,0,0,0,,{\an7\pos(80,80)\fad(1000,0)}A{\fade(0,0,0,0,100,200,300)\fs60}B{\r}C
+Dialogue: 0,0:00:20.00,0:00:22.00,Default,S11,0,0,0,,{\an7\pos(80,80)}A{\fad(1000,0)}B
+Dialogue: 0,0:00:22.00,0:00:24.00,Default,S12,0,0,0,,NEXT

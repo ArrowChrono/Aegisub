@@ -1,0 +1,30 @@
+[Script Info]
+Title: ASS reset probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,R01,0,0,0,,{\fs30}A{\rAlt}B{\fs}C{\r}D
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,R02,0,0,0,,{\rAlt\fs30\bord1\1c&HFF0000&}A{\fs\bord\c}B{\r}C
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,R03,0,0,0,,{\rAlt}A{\rMissing}B{\r}C
+Dialogue: 0,0:00:06.00,0:00:08.00,Default,R04,0,0,0,,{\rAlt}Margin
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,R05,0,0,0,,{\rAlt}Margin{\r}
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,R06,60,0,36,,{\rAlt}Margin
+Dialogue: 0,0:00:12.00,0:00:14.00,Default,R07,0,0,0,,{\an7\rAlt\an3}Margin
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,R08,0,0,0,,{\q0}A\nB{\rAlt}C\nD{\q}E\nF
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,R09,0,0,0,,{\an7\pos(80,80)\p1\pbo10\r\bord0\shad0}m 0 0 l 100 0 100 40 0 40{\p0}TXT
+Dialogue: 0,0:00:18.00,0:00:20.00,Default,R10,0,0,0,,{\kt80\kf60\r}KARA
+Dialogue: 0,0:00:20.00,0:00:22.00,Default,R11,0,0,0,,{\an7\pos(80,80)\clip(80,80,150,160)\rAlt}MMMM
+Dialogue: 0,0:00:22.00,0:00:24.00,Default,R12,0,0,0,,{\rAlt\an0\an5}Invalid

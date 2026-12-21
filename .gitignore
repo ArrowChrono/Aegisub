@@ -2,6 +2,8 @@
 *.[oadi]
 *.ass
 !docs/ass_samples/*.ass
+!docs/ass-format/*.ass
+!docs/ass-format/samples/*.ass
 !tests/smoke/gui-automation/trim-selected-input.ass
 !tests/gui-automation/wx-boundary-fixtures/fixture.ass
 !tests/gui-automation/wx-transform-port/fixture.ass

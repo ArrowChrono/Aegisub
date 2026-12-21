@@ -1,0 +1,30 @@
+[Script Info]
+Title: ASS order probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,O01,0,0,0,,{\bord8\xbord1\3c&H0000FF&}A{\xbord1\bord8}B
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,O02,0,0,0,,{\alpha&HFF&\1a&H00&}A{\1a&H00&\alpha&HFF&}B{\r}C
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,O03,0,0,0,,{\fs20\fs+5}A{\fs+5\fs20}B
+Dialogue: 0,0:00:06.00,0:00:08.00,Default,O04,0,0,0,,{\bord2\t(0,2000,\bord6)\t(0,2000,\bord10)\3c&H0000FF&}A{\bord2\t(0,2000,\bord10)\t(0,2000,\bord6)}B
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,O05,0,0,0,,{\t(0,2000,\fs80)\fs20}A{\fs20\t(0,2000,\fs80)}B
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,O06,0,0,0,,{\fs20\t(0,2000,\fs80)}A{\r}B{\t(0,2000,\fs80)}C
+Dialogue: 0,0:00:12.00,0:00:14.00,Default,O07,0,0,0,,{\an7\pos(80,80)\bord0\shad0\p1\clip(80,80,120,160)\iclip(140,80,200,160)}m 0 0 l 200 0 200 80 0 80
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,O08,0,0,0,,{\an7\pos(80,80)\bord0\shad0\p1\clip(m 80 80 l 150 80 150 160 80 160)\clip(m 200 80 l 280 80 280 160 200 160)}m 0 0 l 200 0 200 80 0 80
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,O09,0,0,0,,{\an7\pos(80,80)\bord0\shad0\p1\clip(m 80 80 l 150 80 150 160 80 160)\clip(120,80,200,160)}m 0 0 l 200 0 200 80 0 80
+Dialogue: 0,0:00:18.00,0:00:20.00,Default,O10,0,0,0,,{\k30\k40}A{\kf60}B{\kt150\ko30}C
+Dialogue: 0,0:00:20.00,0:00:22.00,Default,O11,0,0,0,,{\t(1000,1800,\b1\fs80)}AB
+Dialogue: 0,0:00:22.00,0:00:24.00,Default,O12,0,0,0,,{\t(0,2000,\clip(0,0,640,360)\fscx200)}Scope

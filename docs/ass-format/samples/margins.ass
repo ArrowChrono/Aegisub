@@ -1,0 +1,30 @@
+[Script Info]
+Title: ASS event margin probes
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,24,1
+Style: Alt,Arial,64,&H0000FFFF,&H000000FF,&H00FF0000,&H80000000,0,0,0,0,100,100,0,0,1,5,0,7,120,80,90,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,M01,0,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,M02,1,0,1,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,M03,60,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:06.00,0:00:08.00,Default,M04,0,70,36,,{\an9\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:08.00,0:00:10.00,Default,M05,0,70,36,,{\an3\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,M06,0,0,90,,{\an4\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:12.00,0:00:14.00,Default,M07,-10,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:14.00,0:00:16.00,Default,M08,0040,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:16.00,0:00:18.00,Default,M09,40.9,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:18.00,0:00:20.00,Default,M10,&H28,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:20.00,0:00:22.00,Default,M11,10000,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
+Dialogue: 0,0:00:22.00,0:00:24.00,Default,M12,0,0,0,,{\an7\bord0\shad0\p1}m 0 0 l 100 0 100 50 0 50
