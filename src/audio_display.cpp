@@ -1049,6 +1049,11 @@ void AudioDisplay::RequestAnalysis() {
 	staged_left = scroll_target;
 	last_missing_bitmap = -1;
 	if (!analysis || !analysis_ready || !provider || ms_per_pixel <= 0) return;
+	// A timing controller can scroll during source notification, before our
+	// OnAudioOpen replaces the stopped session and requests the new view.
+	if (analysis != context->GetCore().project->AudioAnalysis()) {
+		return;
+	}
 	int const visible = GetClientSize().GetWidth();
 	if (visible <= 0) return;
 	constexpr int width = AudioRenderer::cache_bitmap_width;
