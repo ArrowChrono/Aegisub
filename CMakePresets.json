@@ -28,7 +28,6 @@
         "ass_INCLUDE_DIR": "${sourceDir}/include",
         "ass_RUNTIME_LIBRARY": "${sourceDir}/runtimes/ass.dll",
         "AEGISUB_MATROSKA_PARSING": "ON",
-        "WITH_DRAWING_SKIA": "ON",
         "WITH_SKIA_AUDIO_DISPLAY": "ON",
         "WITH_TEST": "ON",
         "WITH_SMOKE": "ON"

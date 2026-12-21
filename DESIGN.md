@@ -6,7 +6,7 @@
 - **[AGENTS.md](AGENTS.md)**：开发工作流、CMake 构建与测试命令、格式化、静态分析与规范入口。
 - **[.agents/skills/deslopify/SKILL.md](.agents/skills/deslopify/SKILL.md)**：基于本文档发现、核验、报告并按勾选实施简化提案的方法。
 - **`.github/Memories/*.md`**：特定模块易被破坏的行为契约与历史边界背景。
-- **`docs/`**：公开 API 规范（如 Lua Drawing）、专项技术设计与可复现的性能测量基线。
+- **`docs/`**：公开 API 规范、专项技术设计与可复现的性能测量基线。
 
 ## 1. 定位与平台矩阵
 
@@ -75,7 +75,7 @@ flowchart TD
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **已退役** | Skia 字幕 Grid | 经维护者明确要求移除。各平台默认使用 wx，Windows 可选 DirectWrite CPU 渲染，失败时仅当前窗口回退到 wx。[原生 Grid 对比](docs/subtitle-grid-editor-performance.md#windows-native-grid-trial-on-2026-12-21) 仍有像素、延迟和跨 DPI 验证缺口 |
-| **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
+| **已退役** | 内置 Lua Drawing 和 `shape` 兼容层 | 由维护者批准移除，脚本改用外部模块。宿主保留 ASS 解析、变换、序列化与边界计算。[脚本迁移说明](docs/drawing-lua-api.md) |
 | **已从源码移除** | 两个 DirectSound 播放器以及独立的 ALSA、PulseAudio、CoreAudio、OpenAL、PortAudio、OSS 播放器 | 按维护者决定退役，保留旧配置迁移。原生 Linux、macOS 和物理设备仍需补验。[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation) |
 | **已从源码移除** | CoreCLR Plugin Bridge 及共用宿主的原生插件 | 专项批准包括随包 DependencyControl、Lua 服务与隐式字段回退。旧事务不重放、不清理。[升级与恢复说明](docs/plugin-bridge-retirement.md) |
 | **已从源码移除** | AviSynth 音视频 Provider | 拒绝执行 `.avs`，保留 ASS 中的脚本引用、旧偏好回退和 SDK 注册契约。普通媒体继续使用 FFMS2 与 LsmasNative。[升级与验收记录](docs/avisynth-retirement.md) |
@@ -134,7 +134,7 @@ flowchart TD
 
 ## 7. 外部兼容范围与内部边界假设
 
-- **外部兼容契约范围**：历史兼容性保护覆盖**用户数据格式（ASS/SRT/项目元数据）、公开 C ABI 与 CLI 契约、明确保留的 Provider，以及已发布的 Lua 公共 API、脚本可观察行为与有文档记录的兼容接口**（如 [docs/drawing-lua-api.md](docs/drawing-lua-api.md) 中的 `shape.lua` 兼容别名与参数语义）。对已发布 Lua API 或公开契约做破坏性调整/裁剪须经**维护者明确批准**，并说明受影响脚本、迁移路径与替代能力。
+- **外部兼容契约范围**：历史兼容性保护覆盖**用户数据格式（ASS/SRT/项目元数据）、公开 C ABI 与 CLI 契约、明确保留的 Provider，以及已发布的 Lua 公共 API、脚本可观察行为与有文档记录的兼容接口**。对已发布 Lua API 或公开契约做破坏性调整/裁剪须经**维护者明确批准**，并说明受影响脚本、迁移路径与替代能力。
 - **内部契约与原子预检**：内部模块遵循 `.github/Memories/` 约定的线程归属与不可重入边界，不为违约路径堆叠热路径防御状态机；字体规范化、导出元数据落盘、撤销事务等具数据破坏风险的操作坚持“先完整预检、后显式原子提交”，无法证明安全时保守报告；内部过渡胶水在替代方案通过验收后即刻删除。
 
 ## 8. 文档与测试克制原则

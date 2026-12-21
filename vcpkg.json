@@ -61,15 +61,6 @@
         }
       ]
     },
-    "drawing-skia": {
-      "description": "Install core-only Skia for Lua drawing path operations.",
-      "dependencies": [
-        {
-          "name": "skia",
-          "default-features": false
-        }
-      ]
-    },
     "skia": {
       "description": "Install full Skia for opt-in GPU audio rendering.",
       "dependencies": [

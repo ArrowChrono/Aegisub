@@ -298,10 +298,8 @@ endif()
 add_library(libaegisub STATIC
     libaegisub/common/parser.cpp
     libaegisub/ass/drawing.cpp
-    libaegisub/ass/drawing_backend.cpp
     libaegisub/ass/drawing_emit.cpp
     libaegisub/ass/drawing_geom.cpp
-    libaegisub/ass/drawing_shape.cpp
     libaegisub/ass/dialogue_parser.cpp
     libaegisub/ass/time.cpp
     libaegisub/ass/uuencode.cpp
@@ -320,7 +318,6 @@ add_library(libaegisub STATIC
     libaegisub/lua/modules/unicode.cpp
     libaegisub/lua/modules/lpeg.c
     libaegisub/lua/modules.cpp
-    libaegisub/lua/modules/drawing.cpp
     libaegisub/lua/script_reader.cpp
     libaegisub/lua/utils.cpp
     libaegisub/common/calltip_provider.cpp
@@ -489,10 +486,9 @@ if(WITH_LIBPLACEBO)
     message(STATUS "Found libplacebo headers: ${LibPlacebo_INCLUDE_DIR}")
 endif()
 option(WITH_CSRI "Enable CSRI support" ON)
-option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
 
-if(WITH_SKIA_AUDIO_DISPLAY OR WITH_DRAWING_SKIA)
+if(WITH_SKIA_AUDIO_DISPLAY)
     # unofficial-skia resolves a few Windows system import libraries while its
     # package config is loaded. Seed those lookups before find_package so a
     # fresh configure does not silently omit them.
@@ -1567,19 +1563,6 @@ if(HAVE_OPENGL_GL_H)
     target_compile_definitions(Aegisub PRIVATE "HAVE_OPENGL_GL_H")
 endif()
 
-# Skia: WITH_DRAWING_SKIA adds a Lua drawing backend to libaegisub. GUI Skia
-# features are executable-private and configured independently above.
-if(WITH_DRAWING_SKIA)
-    if(NOT TARGET unofficial::skia::skia)
-        message(FATAL_ERROR
-            "WITH_DRAWING_SKIA is ON, but the Skia vcpkg package was not found.\n"
-            "Configure with -DVCPKG_MANIFEST_FEATURES=drawing-skia or pass -DWITH_DRAWING_SKIA=OFF."
-        )
-    endif()
-    target_compile_definitions(libaegisub PRIVATE WITH_DRAWING_SKIA)
-    target_link_libraries(libaegisub PRIVATE unofficial::skia::skia)
-endif()
-
 find_package(wxWidgets REQUIRED adv base core gl propgrid stc)
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
@@ -1927,11 +1910,6 @@ install(FILES src/include/aegisub/fontcollector/fontcollector.h
     COMPONENT CoreAPI
 )
 
-set(AEGISUB_CORE_API_NEEDS_SKIA OFF)
-if(WITH_DRAWING_SKIA)
-    set(AEGISUB_CORE_API_NEEDS_SKIA ON)
-endif()
-
 # The static export includes the platform font provider. Linux always links
 # Fontconfig; macOS does so only when its optional provider was found. Shared
 # consumers do not need this dependency because the provider is inside the
@@ -2016,7 +1994,6 @@ message(STATUS "\n"
     "  LuaJIT:                bundled\n"
     "  LuaJIT Shared:         ${AEGISUB_LUAJIT_SHARED}\n"
     "  LuaSocket:             ${LUA_WITH_LUASOCKET}\n"
-    "  Drawing Skia:          ${WITH_DRAWING_SKIA}\n"
     "  Audio display Skia:    ${WITH_SKIA_AUDIO_DISPLAY}\n"
     "\n"
     "Dynamic Loading\n"

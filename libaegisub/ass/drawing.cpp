@@ -672,17 +672,6 @@ bool SamePoint(Point const& lhs, Point const& rhs, double epsilon) {
 	return AlmostEqual(lhs.x, rhs.x, epsilon) && AlmostEqual(lhs.y, rhs.y, epsilon);
 }
 
-AssDrawingCompatMode SanitizeAssDrawingCompatMode(int raw_mode) {
-	switch (static_cast<AssDrawingCompatMode>(raw_mode)) {
-		case AssDrawingCompatMode::VsFilter:
-			return AssDrawingCompatMode::VsFilter;
-		case AssDrawingCompatMode::Libass:
-			return AssDrawingCompatMode::Libass;
-		default:
-			return kDefaultAssDrawingCompatMode;
-	}
-}
-
 PathData ParseAss(std::string_view ass_shape, AssDrawingCompatMode compat_mode, AssDrawingPathMode path_mode) {
 	auto tokens = TokenizeCompatibleDrawingTokens(ass_shape, compat_mode);
 	return BuildPathFromTokens(tokens, GetDrawingCompatBehavior(compat_mode), GetPathBuildBehavior(path_mode));

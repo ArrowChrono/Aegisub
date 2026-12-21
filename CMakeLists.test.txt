@@ -313,7 +313,6 @@ if(GTEST_FOUND)
         tests/tests/locale_choice.cpp
         tests/tests/locale_pick.cpp
         tests/tests/lsmas_native_api_version.cpp
-        tests/tests/lua_drawing_module.cpp
         tests/tests/lua_assfile.cpp
         tests/tests/lua_lfs.cpp
         tests/tests/lua_re.cpp
