@@ -18,7 +18,7 @@ actor replacements in addition to fixed maximum-width transitions.
 Use -VerifyGridSurface for the same check on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
 .EXAMPLE
-pwsh -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend skia -TextCase Ass -Artifacts build-dir/perf/region
+pwsh -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend native -TextCase Ass -Artifacts build-dir/perf/region
 python tools/summarize-grid-probe.py build-dir/perf/region --samples -o build-dir/perf/region/summary.json
 #>
 [CmdletBinding()]
@@ -50,7 +50,7 @@ param(
     [switch] $VerifyVideoRepaint,
     [switch] $AssertNoRedundantVideoRender,
     [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
-    [ValidateSet('wx', 'skia', 'native')] [string] $Backend = 'wx',
+    [ValidateSet('wx', 'native')] [string] $Backend = 'wx',
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
     [switch] $RepeatGridText,
@@ -675,12 +675,11 @@ public sealed class ResizeProbeDesktop : IDisposable {
 
 $config = @{
     App = @{ Auto = @{ 'Check For Updates' = $false; 'Load Linked Files' = 0; 'Save on Every Change' = $false } }
-    Subtitle = @{ Provider = 'libass'; 'Show Original' = [bool]$ShowOriginal; 'Use STC' = !$PlainTextEditor; Grid = @{ Skia = @{ Enabled = $false } } }
+    Subtitle = @{ Provider = 'libass'; 'Show Original' = [bool]$ShowOriginal; 'Use STC' = !$PlainTextEditor; Grid = @{} }
     Audio = @{ Spectrum = ($Mode -eq 'Spectrum'); Display = @{ Skia = @{ Enabled = $false } }; Cache = @{ Type = 1 } }
     Video = @{ 'Open Audio' = $false; 'Default Zoom' = 7; 'Scale with DPI' = $false; Renderer = @{ Backend = 'opengl' } }
 }
 if ($DetachedVideo) { $config.Video.Detached = @{ Enabled = $true } }
-$config.Subtitle.Grid.Skia.Enabled = $Backend -eq 'skia'
 if ($gridProbe) {
     $config.App.Language = 'en_US'
     if ($Scenario -eq 'Metadata') {

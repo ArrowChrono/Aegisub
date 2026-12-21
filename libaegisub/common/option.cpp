@@ -307,14 +307,21 @@ void Options::LoadConfig(std::istream& stream, bool ignore_errors) {
 		}
 	}
 
-	// Calibrated spectrum profiles kept the volume independent of vertical
-	// zoom even with Link checked. Restore that volume when relinking, before
-	// AudioLevels can interpret a stale zoom as the saved playback level.
 	auto find = [](auto const& list, const char *name, OptionType type) -> OptionValue * {
 		auto it = std::ranges::lower_bound(list, name, {}, &OptionValue::GetName);
 		return it != list.end() && (*it)->GetName() == name && (*it)->GetType() == type ? it->get() : nullptr;
 	};
 	if (ignore_errors) {
+		constexpr auto native_grid = "Subtitle/Grid/Native/Enabled";
+		if (!find(new_values, native_grid, OptionType::Bool)) {
+			auto const *legacy = find(new_values, "Subtitle/Grid/Skia/Enabled", OptionType::Bool);
+			auto *native = find(values, native_grid, OptionType::Bool);
+			if (legacy && native) native->SetBool(legacy->GetBool());
+		}
+
+		// Calibrated spectrum profiles kept the volume independent of vertical
+		// zoom even with Link checked. Restore that volume when relinking, before
+		// AudioLevels can interpret a stale zoom as the saved playback level.
 		auto const *mode = find(new_values, "Audio/Renderer/Spectrum/Level Mode", OptionType::Int);
 		if (mode && mode->GetInt() == 1) {
 			auto const *spectrum = find(values, "Audio/Spectrum", OptionType::Bool);

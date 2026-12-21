@@ -455,10 +455,7 @@
 			"Font Size" : 12,
 			"Hide Overrides" : 1,
 			"Hide Overrides Char" : "☀",
-			"Highlight Subtitles in Frame" : true,
-			"Skia" : {
-				"Enabled" : false
-			}
+			"Highlight Subtitles in Frame" : true
 		},
 		"Highlight" : {
 			"Syntax" : true,

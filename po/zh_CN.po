@@ -9005,31 +9005,16 @@ msgstr "CPS 显示一位小数"
 msgid "Grid"
 msgstr "字幕栏"
 
-#: ../src/preferences.cpp:885
-msgid "Use Skia subtitle grid (restart required)"
-msgstr "使用 Skia 字幕栏（需重启）"
-
 #: ../src/preferences.cpp:888
+msgid "Use DirectWrite for the subtitle grid (restart required)"
+msgstr "使用 DirectWrite 绘制字幕栏（需重启）"
+
+#: ../src/preferences.cpp:891
 msgid ""
-"Use the experimental Skia CPU renderer for the subtitle grid. The wx "
+"Use the experimental Windows renderer for the subtitle grid. The wx "
 "renderer remains the compatibility fallback. Restart Aegisub after changing "
 "this option."
-msgstr ""
-"字幕栏使用实验性 Skia CPU 渲染器。wx 渲染器仍作为兼容回退。更改此选项后请重"
-"启 Aegisub。"
-
-#: ../src/preferences.cpp:892
-msgid "Use ClearType in Skia subtitle grid"
-msgstr "在 Skia 字幕栏中使用 ClearType"
-
-#: ../src/preferences.cpp:895
-msgid ""
-"Keep disabled for grayscale natural-symmetric text. When enabled, ClearType "
-"is still used only for an eligible local, opaque, unscaled display; remote "
-"and uncertain sessions remain grayscale."
-msgstr ""
-"灰度、自然对称文本请保持关闭。启用后，ClearType 仍仅用于符合条件的本地、不透"
-"明、未缩放显示；远程和不确定会话保持灰度。"
+msgstr "字幕栏使用实验性 Windows 渲染器。若渲染失败，将回退到 wx。更改此选项后请重启 Aegisub。"
 
 #: ../src/preferences.cpp:899
 msgid "Focus grid on click"

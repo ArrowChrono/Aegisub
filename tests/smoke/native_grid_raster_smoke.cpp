@@ -3,7 +3,6 @@
 
 #include <libaegisub/color.h>
 
-#include <wx/app.h>
 #include <wx/bitmap.h>
 #include <wx/dcmemory.h>
 #include <wx/font.h>
@@ -16,15 +15,8 @@
 #include <stdexcept>
 #include <string>
 
-#ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
-#endif
-
-// GTK font/bitmap APIs need a real GUI app, not wxInitializer's console fallback.
-#ifdef __WXGTK__
-wxIMPLEMENT_APP_NO_MAIN(wxApp);
-#endif
 
 namespace {
 
@@ -88,12 +80,7 @@ int main() {
 		Require(target.IsOk(), "failed to select smoke output bitmap");
 
 		wxFont font(wxFontInfo(12).Family(wxFONTFAMILY_SWISS));
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		constexpr auto backend = aegisub::grid::SubtitleGridRendererBackend::Skia;
-#else
-		constexpr auto backend = aegisub::grid::SubtitleGridRendererBackend::Native;
-#endif
-		aegisub::grid::GridRasterRenderer renderer(backend);
+		aegisub::grid::GridRasterRenderer renderer;
 		std::string error;
 		wxRegion full(0, 0, width, height);
 		auto painted = renderer.Paint(
@@ -183,32 +170,15 @@ int main() {
 			"stable-size repaint unexpectedly reallocated the raster target");
 		Require(stats.frames_presented == 4,
 			"not every smoke frame was presented");
-#ifdef _WIN32
 		Require(stats.copied_bytes == 0,
-			"Windows shared DirectWrite DIB unexpectedly copied pixels");
-#else
-		Require(stats.copied_bytes
-			== static_cast<unsigned long long>(
-				2 * width * height * 4 + 3 * 3 * 4
-				+ text_rect.width * text_rect.height * 4),
-			"dirty-region copied-byte accounting mismatch");
-#endif
-		Require(stats.last_frame.valid
-			&& stats.last_frame.dirty_rectangles == 1
-			&& stats.last_frame.dirty_pixels == width * height
-#ifdef _WIN32
-			&& stats.last_frame.copied_bytes == 0,
-#else
-			&& stats.last_frame.copied_bytes
-				== static_cast<unsigned long long>(width * height * 4),
-#endif
-			"last-frame dirty-region instrumentation mismatch");
+				"Windows shared DirectWrite DIB unexpectedly copied pixels");
+		Require(stats.last_frame.valid && stats.last_frame.dirty_rectangles == 1 && stats.last_frame.dirty_pixels == width * height && stats.last_frame.copied_bytes == 0,
+				"last-frame dirty-region instrumentation mismatch");
 		Require(stats.last_frame.text_cache.layout_entries > 0,
-			"DirectWrite layout cache instrumentation reported no retained entries");
+				"DirectWrite layout cache instrumentation reported no retained entries");
 		Require(stats.last_frame.text_cache.layout_hits > stats.last_frame.text_before.layout_hits,
-			"repeated text missed the shared layout cache");
+				"repeated text missed the shared layout cache");
 
-#ifdef _WIN32
 		// The native window measures x from the right. The retained DIB stores
 		// physical pixels, including the normally oriented glyphs in each cell.
 		wxBitmap ltr(width, height, 32);
@@ -310,21 +280,20 @@ int main() {
 		};
 		auto const initial_gdi = resources();
 		for (int cycle = 0; cycle < 8; ++cycle) {
-			aegisub::grid::GridRasterRenderer resized(backend);
+			aegisub::grid::GridRasterRenderer resized;
 			for (int delta : {0, 16, 1, 0}) {
 				wxSize size(width - delta, height - delta);
 				Require(resized.NeedsFullPaint(size), "resize did not invalidate the surface");
 				painted = resized.Paint(target, size, partial, font, paint_marker, 0, error);
 				Require(painted, error.c_str());
 				Require(!resized.NeedsFullPaint(size) && resized.Stats().last_frame.dirty_pixels == 9,
-					"initialization changed the submitted dirty region");
+						"initialization changed the submitted dirty region");
 			}
 		}
 		Require(resources() == initial_gdi, "GDI object count changed after repeated resize and destruction");
 		target.SelectObject(wxNullBitmap);
-#endif
 
-		std::cout << aegisub::grid::SubtitleGridRendererBackendName(backend) << " grid raster smoke passed\n";
+		std::cout << "native grid raster smoke passed\n";
 		return 0;
 	}
 	catch (std::exception const& error) {

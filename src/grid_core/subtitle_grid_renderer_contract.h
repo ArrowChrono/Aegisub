@@ -6,26 +6,15 @@ namespace aegisub::grid {
 
 enum class SubtitleGridRendererBackend {
 	Wx,
-	Skia,
 	Native
 };
 
-SubtitleGridRendererBackend ResolveSubtitleGridRenderer(std::string_view override_name, bool legacy_skia) noexcept;
+SubtitleGridRendererBackend ResolveSubtitleGridRenderer(std::string_view override_name, bool native_enabled) noexcept;
 
 enum class SubtitleGridRendererFailureAction {
 	None,
 	QueueWxFullRefresh
 };
-
-enum class SubtitleGridParagraphDirection {
-	LeftToRight,
-	RightToLeft
-};
-
-/// Resolve the Unicode paragraph base direction. Neutral-only and malformed
-/// input uses the UI's left-to-right default.
-SubtitleGridParagraphDirection ResolveSubtitleGridParagraphDirection(
-	std::string_view utf8);
 
 /// The current CPU raster bridge is one-to-one. Ports whose logical client
 /// coordinates differ from device pixels must use wx until a scaled backing

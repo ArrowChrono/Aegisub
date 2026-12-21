@@ -355,6 +355,22 @@ TEST_F(lagi_option, empty_arrays_require_a_user_list_with_a_known_type) {
 	agi::fs::Remove(path);
 }
 
+TEST_F(lagi_option, native_grid_inherits_legacy_opt_in_only_when_unset) {
+	const char path[] = "data/options/grid.json";
+	const char key[] = "Subtitle/Grid/Native/Enabled";
+	const char defaults[] = R"({"Subtitle":{"Grid":{"Native":{"Enabled":false}}}})";
+	auto load = [&](char const *json) {
+		std::ofstream(path) << json;
+		agi::Options opt(path, defaults, agi::Options::FLUSH_SKIP);
+		opt.ConfigUser();
+		return opt.Get(key)->GetBool();
+	};
+	EXPECT_TRUE(load(R"({"Subtitle":{"Grid":{"Skia":{"Enabled":true,"ClearType":true}}}})"));
+	EXPECT_FALSE(load(R"({"Subtitle":{"Grid":{"Skia":{"Enabled":true},"Native":{"Enabled":false}}}})"));
+	EXPECT_TRUE(load(R"({"Subtitle":{"Grid":{"Skia":{"Enabled":false},"Native":{"Enabled":true}}}})"));
+	agi::fs::Remove(path);
+}
+
 TEST_F(lagi_option, commands_load_an_empty_list_and_migrate_a_legacy_string) {
 	const char path[] = "data/options/empty-commands.json";
 	const char key[] = "Subtitle/Edit Box/Command Buttons/Commands";

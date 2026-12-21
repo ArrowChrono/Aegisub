@@ -73,7 +73,8 @@ flowchart TD
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
 | **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 在首次订阅时协商监听接口。Windows x64 `/MT` 候选可静态链接 NativeAOT，其他配置按需加载随包库。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
-| **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_surface.h`、`src/grid_raster_renderer.cpp`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
+| **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
+| **已退役** | Skia 字幕 Grid | 经维护者明确要求移除。各平台默认使用 wx，Windows 可选 DirectWrite CPU 渲染，失败时仅当前窗口回退到 wx。[原生 Grid 对比](docs/subtitle-grid-editor-performance.md#windows-native-grid-trial-on-2026-12-21) 仍有像素、延迟和跨 DPI 验证缺口 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
 | **已从源码移除** | 两个 DirectSound 播放器以及独立的 ALSA、PulseAudio、CoreAudio、OpenAL、PortAudio、OSS 播放器 | 按维护者决定退役，保留旧配置迁移。原生 Linux、macOS 和物理设备仍需补验。[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation) |
 | **已从源码移除** | CoreCLR Plugin Bridge 及共用宿主的原生插件 | 专项批准包括随包 DependencyControl、Lua 服务与隐式字段回退。旧事务不重放、不清理。[升级与恢复说明](docs/plugin-bridge-retirement.md) |
@@ -82,7 +83,7 @@ flowchart TD
 
 ### Skia 替换的四项强制验收维度
 
-替代 `Skia Audio Display` 或 `Skia Subtitle Grid` 的新实现必须同时满足：
+替代 `Skia Audio Display` 的新实现必须同时满足：
 1. **功能与交互等价**：文字排版（含 CJK/RTL 混排与标签折叠模式）、多 DPI 缩放、命中测试、选区/焦点与滚动交互一致。
 2. **同机配对延迟不回退**：按 [docs/subtitle-grid-editor-performance.md](docs/subtitle-grid-editor-performance.md) 或音频滚动配对基准，在同机同配置下对比 P50/P95 帧时间与输入到呈现延迟。
 3. **资源与稳定性健全**：CPU/GPU 内存占用受控，窗口缩放、销毁与显卡设备丢失/重建生命周期无泄漏或崩溃。
@@ -100,7 +101,7 @@ flowchart TD
 - **待实验验证的技术候选**（仅代表探索方向，未立项实测前不得视为既定改写任务）：
   - `D3D11VA` 硬解与 `libplacebo` D3D11 后端零拷贝直连；
   - `DirectComposition` 独立交换链合成呈现；
-  - `Direct2D 1.1 + DirectWrite (dwrite_3.h)` 共享 D3D11 设备替代 Skia Grid / Audio；
+  - `Direct2D 1.1 + DirectWrite (dwrite_3.h)` 共享 D3D11 设备替代 Skia Audio Display；
   - 利用 Windows 10 内置系统 `icu.dll` 与 UTF-8 manifest 缩减随包编码/本地化依赖；
   - 薄层 `C++/WinRT` 与现代 COM 服务集成（显示器 HDR/色域感知、系统主题/高对比度、离线图形字幕 OCR、SMTC）。
 

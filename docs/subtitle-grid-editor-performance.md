@@ -1,5 +1,13 @@
 # Subtitle grid and editor measurements
 
+## Current grid renderers
+
+wx is the default on every platform. On Windows, enable **Use DirectWrite for the subtitle grid** in Preferences and restart, or launch with `AEGISUB_SUBTITLE_GRID_BACKEND=native`. Set the override to `wx` to force wx. A failed native measurement or paint switches only that grid to wx. Linux and macOS use wx.
+
+The Windows opt-in uses system DirectWrite parameters and a persistent 32-bit bitmap. The old `Subtitle/Grid/Skia/Enabled` setting migrates to `Subtitle/Grid/Native/Enabled` when the new key is absent. An explicit backend takes precedence over `AEGISUB_ENABLE_SKIA_SUBTITLE_GRID`, which still overrides the preference for old launchers. The legacy backend name `skia` selects native. Unknown names select wx. The old ClearType setting has no effect.
+
+The current probe accepts `-Backend native` and `-Backend wx`. The summarizer also reads archived Skia traces. The measurements and commands below refer to the revisions tested at the time. Use their matching probe scripts to reproduce historical Skia runs. The [Windows trial](#windows-native-grid-trial-on-2026-12-21) predates removal of Skia Grid and did not establish pixel or latency equivalence. Audio Display and Lua Drawing can still use Skia independently.
+
 ## Reproduce a comparison on Windows
 
 Use PowerShell 7 and Python 3. Build both versions with the same wxSTC, Skia and tracing support. Use `4a431782d` for the instrumented baseline and `bcf7bc487` for the combined changes. Keep the executables and matching DLLs outside any directory being rebuilt. From the repository root, use a fresh artifact directory for each run and launch one probe at a time.
@@ -773,7 +781,7 @@ The RelWithDebInfo suite passed 3,113 tests with 37 configuration skips. The foc
 
 ## Windows native Grid trial on 2026-12-21
 
-wx remains the default. Set `AEGISUB_SUBTITLE_GRID_BACKEND` to `native`, `skia` or `wx` before launching Aegisub. Clearing it restores the existing `AEGISUB_ENABLE_SKIA_SUBTITLE_GRID` override and Skia preference. An unknown or unavailable request uses wx. Windows builds include the native renderer even with `WITH_SKIA_SUBTITLE_GRID=OFF`. On other systems wx remains available and enabling the Skia option retains SkShaper. The Windows renderers share system DirectWrite layouts, default rendering parameters and a single persistent bitmap per grid. Old ClearType preferences have no effect. Lua Drawing and Audio Display still select Skia independently.
+The trial compared wx, a Skia geometry path and a Windows native geometry path. The two raster paths shared system DirectWrite layouts, default rendering parameters and a single persistent bitmap per grid.
 
 Use the [probe procedure](#reproduction-and-evidence) with `-Backend native`. Add `-TextCase Mixed -Scenario Down -Steps 6 -VerifyGridSurface` for combining marks, right-to-left text, fallback and truncation. Verification saves the initial frame and each local/full pair, plus a difference bitmap on mismatch. Run the summarizer with `--samples` to inspect actual backends, dirty rectangles, width passes and cache counters. A comparison requires the requested backend in both windows. `renderer_pixels`, `renderer_rectangles` and `renderer_to_host_ms` cover both raster paths. Historical Skia keys remain available.
 
@@ -805,7 +813,7 @@ Two further fresh processes per system-parameter renderer gave 24 exact Mixed Do
 
 ### Single-DPI timing results
 
-**Keep native opt-in.** The trial did not establish pixel or latency equivalence. Cross-monitor DPI transitions and native Linux/macOS execution remain unverified. The build guards keep the Windows renderer out of other platforms. The Skia Grid option and its tests remain in place.
+**Keep native opt-in.** The trial did not establish pixel or latency equivalence. Cross-monitor DPI transitions and native Linux/macOS execution remain unverified. The build guards keep the Windows renderer out of other platforms.
 
 The 72 isolated processes covered 4320 input windows. No missing, extra, coalesced, failed, deferred or fallback frames, missing renderer events, merged updates or row mismatches were recorded. The four controls shared each fixture, DPI and geometry. Original means the saved grayscale build. System Skia and native use the same executable and DirectWrite settings. Host covers Grid planning through paint DC release. Grid and Both start at dispatch and end at Grid completion or completion of both Grid and the editor. Forced paints have no editor input. Entries are pooled P50/P95 in ms. Each backend and fixture has nine initial paints, 60 per forced pattern, 96 stationary and 84 scrolling navigation inputs, and 180 edits.
 

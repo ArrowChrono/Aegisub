@@ -11,19 +11,9 @@ struct Color;
 }
 class wxFont;
 
-#ifdef _WIN32
 struct IDWriteBitmapRenderTarget;
-#else
-class SkCanvas;
-#endif
 
 namespace aegisub::grid {
-
-#ifdef _WIN32
-using GridTextTarget = IDWriteBitmapRenderTarget;
-#else
-using GridTextTarget = SkCanvas;
-#endif
 
 class GridMeasurementError : public std::runtime_error {
 	public:
@@ -46,7 +36,7 @@ class GridTextBackend {
 	virtual ~GridTextBackend() = default;
 	virtual bool SetFont(wxFont const& font, std::string& error) = 0;
 	virtual bool Measure(std::wstring_view text, int& width, int& height, std::string& error) = 0;
-	virtual bool Draw(GridTextTarget& target, std::wstring_view text, int x, int top,
+	virtual bool Draw(IDWriteBitmapRenderTarget& target, std::wstring_view text, int x, int top,
 					  agi::Color const& color, std::string& error) = 0;
 	virtual void InvalidateSystemFonts() noexcept = 0;
 	virtual GridTextBackendStats Stats() const noexcept = 0;

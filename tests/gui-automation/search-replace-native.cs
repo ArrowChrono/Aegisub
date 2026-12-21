@@ -194,10 +194,10 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             using var record = JsonDocument.Parse(line);
             var entry = record.RootElement;
             var name = entry.GetProperty("name").GetString();
-            if (name is not ("subtitle/grid/host_frame" or "subtitle/grid/skia_frame")) continue;
+            if (name is not ("subtitle/grid/host_frame" or "subtitle/grid/native_frame")) continue;
             var message = entry.GetProperty("payload").GetProperty("message").GetString()!;
             var fields = message.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
-            if (name == "subtitle/grid/skia_frame") presentedPixels.Add(int.Parse(fields["dirty_pixels"]));
+            if (name == "subtitle/grid/native_frame") presentedPixels.Add(int.Parse(fields["dirty_pixels"]));
             else
             {
                 var start = long.Parse(fields["start_ns"], CultureInfo.InvariantCulture);
@@ -209,7 +209,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 frames.Add(fields);
             }
         }
-        Require(presentedPixels.Contains(100) && frames.Any(f => f["backend"] == "skia" && f["pixels"] == "100"),
+        Require(presentedPixels.Contains(100) && frames.Any(f => f["backend"] == "native" && f["pixels"] == "100"),
             "The partial grid update reaches both renderer and host");
     }
     void GridFallback()
@@ -229,8 +229,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }
         var direct = Observe("wx");
         Require(direct[1] != direct[2], "The actor edit changes the observed pixels");
-        Require(Observe("skia").SequenceEqual(direct), "First wx geometry and pixels match a direct wx start before and after the edit");
-        Require(Observe("skia", true).SequenceEqual(direct), "Failed measurement and duplicate failure match direct wx");
         Require(Observe("native").SequenceEqual(direct), "Native draw failure matches direct wx");
         Require(Observe("native", true).SequenceEqual(direct), "Native measurement failure matches direct wx");
     }
@@ -364,7 +362,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         if (args[2] == "fallback") start.Environment["AEGISUB_SUBTITLE_GRID_BACKEND"] = name["fallback-".Length..];
         if (args[2] == "raster")
         {
-            start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = "1";
+            start.Environment["AEGISUB_SUBTITLE_GRID_BACKEND"] = "native";
             start.Environment["AEGISUB_PERF_TRACE"] = "video,log";
         }
         if (args[2] is "documents" or "lua-macro-fault" or "widths" or "timecodes" or "fallback" or "raster") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";

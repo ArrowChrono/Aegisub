@@ -504,27 +504,27 @@ class EditorFrames(unittest.TestCase):
         self.assertEqual({'n': 1, 'p50': 1, 'p95': 1}, summary['wait_before_grid_ms'])
         self.assertEqual({'n': 1, 'p50': 3, 'p95': 3}, summary['wait_after_grid_ms'])
 
-    def test_skia_to_host_delay_requires_one_nested_renderer_event(self):
+    def test_renderer_to_host_delay_requires_one_nested_renderer_event(self):
         def event(name, end, message):
             return dict(name=name, t_monotonic_ns=end * MS, payload=dict(message=message))
 
         renderer = 'layout_hits=3 layout_misses=2 dirty_pixels=400 dirty_rectangles=1'
-        host = 'backend=skia total_ms=5'
-        events = [event(probe.SKIA, 12, renderer), event(probe.HOST, 20, host),
-                  event(probe.SKIA, 24, renderer), event(probe.HOST, 26, host),
+        host = 'backend=native total_ms=5'
+        events = [event(probe.NATIVE, 12, renderer), event(probe.HOST, 20, host),
+                  event(probe.NATIVE, 24, renderer), event(probe.HOST, 26, host),
                   event(probe.HOST, 32, host),
-                  event(probe.SKIA, 36, renderer), event(probe.SKIA, 38, renderer), event(probe.HOST, 39, host),
-                  event(probe.SKIA, 40, renderer), event(probe.SKIA, 46, renderer), event(probe.HOST, 47, host)]
+                  event(probe.NATIVE, 36, renderer), event(probe.NATIVE, 38, renderer), event(probe.HOST, 39, host),
+                  event(probe.NATIVE, 40, renderer), event(probe.NATIVE, 46, renderer), event(probe.HOST, 47, host)]
         with TemporaryDirectory() as tmp:
             session = Path(tmp) / 'profile/user/perf-sessions/run'
             session.mkdir(parents=True)
             (session / 'trace.ndjson').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
             hosts = [e for e in probe.read_trace(Path(tmp)) if e['name'] == probe.HOST]
-        samples = [probe.pair(dict(start_ns=10 * MS, action='full'), [e], [], 'skia') for e in hosts]
-        self.assertEqual([None, 2, None, None, 1], [s['metrics'].get('skia_to_host_ms') for s in samples])
-        self.assertEqual([None, 400, None, None, 400], [s['metrics'].get('skia_pixels') for s in samples])
+        samples = [probe.pair(dict(start_ns=10 * MS, action='full'), [e], [], 'native') for e in hosts]
+        self.assertEqual([None, 2, None, None, 1], [s['metrics'].get('renderer_to_host_ms') for s in samples])
+        self.assertEqual([None, 400, None, None, 400], [s['metrics'].get('renderer_pixels') for s in samples])
         self.assertEqual({'n': 2, 'p50': 1, 'p95': 2},
-                         probe.summarize_group(samples)['metrics']['skia_to_host_ms'])
+                         probe.summarize_group(samples)['metrics']['renderer_to_host_ms'])
 
     def test_missing_native_record_never_borrows_a_scope_from_new_traces(self):
         step = dict(action='char', start_ns=10 * MS, end_ns=30 * MS)

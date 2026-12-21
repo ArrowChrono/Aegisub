@@ -9235,26 +9235,15 @@ msgstr ""
 msgid "Grid"
 msgstr ""
 
-#: ../src/preferences.cpp:885
-msgid "Use Skia subtitle grid (restart required)"
+#: ../src/preferences.cpp:888
+msgid "Use DirectWrite for the subtitle grid (restart required)"
 msgstr ""
 
-#: ../src/preferences.cpp:888
+#: ../src/preferences.cpp:891
 msgid ""
-"Use the experimental Skia CPU renderer for the subtitle grid. The wx "
+"Use the experimental Windows renderer for the subtitle grid. The wx "
 "renderer remains the compatibility fallback. Restart Aegisub after changing "
 "this option."
-msgstr ""
-
-#: ../src/preferences.cpp:892
-msgid "Use ClearType in Skia subtitle grid"
-msgstr ""
-
-#: ../src/preferences.cpp:895
-msgid ""
-"Keep disabled for grayscale natural-symmetric text. When enabled, ClearType "
-"is still used only for an eligible local, opaque, unscaled display; remote "
-"and uncertain sessions remain grayscale."
 msgstr ""
 
 #: ../src/preferences.cpp:899

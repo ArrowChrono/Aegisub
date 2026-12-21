@@ -1,7 +1,6 @@
 #pragma once
 
 #include "grid_text_backend.h"
-#include "grid_core/subtitle_grid_renderer_contract.h"
 
 #include <functional>
 #include <memory>
@@ -47,7 +46,7 @@ class GridRasterRenderer final {
 	std::unique_ptr<Impl> impl_;
 
 	public:
-	explicit GridRasterRenderer(SubtitleGridRendererBackend backend);
+	GridRasterRenderer();
 	~GridRasterRenderer();
 
 	GridRasterRenderer(GridRasterRenderer const&) = delete;

@@ -19,23 +19,15 @@ namespace {
 SubtitleGridRendererBackend RuntimeRequested() noexcept {
 	auto const *name = std::getenv("AEGISUB_SUBTITLE_GRID_BACKEND");
 	return ResolveSubtitleGridRenderer(name ? name : "", aegisub::skia::ResolveRuntimeFeatureEnabled(
-		std::getenv("AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"), OPT_GET("Subtitle/Grid/Skia/Enabled")->GetBool()));
+		std::getenv("AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"), OPT_GET("Subtitle/Grid/Native/Enabled")->GetBool()));
 }
 
 } // namespace
 
 SubtitleGridRendererSlot::SubtitleGridRendererSlot()
 : state_(RuntimeRequested()) {
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (state_.Requested() == SubtitleGridRendererBackend::Skia)
-		renderer_ = std::make_unique<GridRasterRenderer>(state_.Requested());
-#endif
-#ifdef _WIN32
 	if (state_.Requested() == SubtitleGridRendererBackend::Native)
-		renderer_ = std::make_unique<GridRasterRenderer>(state_.Requested());
-#endif
-	if (!renderer_ && state_.Requested() != SubtitleGridRendererBackend::Wx)
-		FallbackToWx("requested grid renderer is not built");
+		renderer_ = std::make_unique<GridRasterRenderer>();
 	LOG_I("subtitle/grid/renderer") << "requested=" << SubtitleGridRendererBackendName(state_.Requested())
 		<< " active=" << BackendName();
 }
@@ -51,11 +43,7 @@ bool SubtitleGridRendererSlot::NeedsFullPaint(wxSize const& size) const noexcept
 }
 
 bool SubtitleGridRendererSlot::SupportsContentScale(double content_scale) const noexcept {
-#ifdef _WIN32
 	constexpr bool LogicalCoordinatesAreDevicePixels = true;
-#else
-	constexpr bool LogicalCoordinatesAreDevicePixels = false;
-#endif
 	return SupportsGridRasterContentScale(
 		content_scale, LogicalCoordinatesAreDevicePixels);
 }
@@ -93,8 +81,7 @@ SubtitleGridRendererSlot::PaintResult SubtitleGridRendererSlot::Paint(
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 			auto const trace = renderer_->Stats().last_frame;
 			auto const& before = trace.text_before;
-			perf_trace::FrameLog(state_.Active() == SubtitleGridRendererBackend::Native
-				? "subtitle/grid/native_frame" : "subtitle/grid/skia_frame").stream()
+			perf_trace::FrameLog("subtitle/grid/native_frame").stream()
 				<< "plan_ms=" << trace.plan_ms
 				<< " before_hits=" << before.layout_hits
 				<< " before_misses=" << before.layout_misses

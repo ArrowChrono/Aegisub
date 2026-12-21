@@ -338,7 +338,7 @@ class WindowsDWriteGridTextBackend final : public GridTextBackend {
 	}
 
 	bool Draw(
-		GridTextTarget& target,
+		IDWriteBitmapRenderTarget& target,
 		std::wstring_view text,
 		int x,
 		int top,

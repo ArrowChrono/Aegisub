@@ -2,29 +2,16 @@
 
 #include "grid_column_painter.h"
 #include "grid_paint_trace.h"
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-#include "skia_grid_surface.h"
-#endif
-#ifdef _WIN32
 #include "skia_runtime/dwrite_runtime.h"
-#endif
 
 #include <libaegisub/color.h>
-#include <libaegisub/scope_exit.h>
 
-#include <wx/bitmap.h>
 #include <wx/dc.h>
-#include <wx/dcmemory.h>
 #include <wx/font.h>
-#ifndef _WIN32
-#include <wx/rawbmp.h>
-#endif
 #include <wx/region.h>
 
-#ifdef _WIN32
 #include <dwrite.h>
 #include <windows.h>
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -41,13 +28,7 @@ namespace {
 
 constexpr int MaxRasterDimension = 32768;
 constexpr std::size_t MaxRasterStorageBytes = 512u * 1024u * 1024u;
-#ifdef _WIN32
-constexpr std::size_t RasterBufferCount = 1u;
-#else
-constexpr std::size_t RasterBufferCount = 2u;
-#endif
 
-#ifdef _WIN32
 template <class T>
 struct ComRelease {
 	void operator()(T *value) const noexcept {
@@ -111,7 +92,6 @@ class NativeDcClip final {
 
 	[[nodiscard]] bool valid() const noexcept { return valid_; }
 };
-#endif
 
 double ElapsedMilliseconds(std::chrono::steady_clock::time_point started) noexcept {
 	return std::chrono::duration<double, std::milli>(
@@ -130,7 +110,6 @@ struct GridRasterLayout {
 	}
 };
 
-#ifdef _WIN32
 struct NativePixels {
 	std::uint32_t *top = nullptr;
 	int stride = 0;
@@ -154,24 +133,10 @@ struct NativePixels {
 		}
 	}
 };
-#endif
 
 struct RasterSurface {
-#ifdef _WIN32
 	NativePixels pixels;
 	ComPtr<IDWriteBitmapRenderTarget> bitmap;
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	// Release the borrowed Skia surface before the bitmap owning its pixels.
-	std::unique_ptr<SkiaGridSurface> skia;
-#endif
-	[[nodiscard]] GridTextTarget& TextTarget() const {
-#ifdef _WIN32
-		return *bitmap;
-#else
-		return skia->Canvas();
-#endif
-	}
 };
 
 class GridRasterColumnPainter final : public GridColumnPainter {
@@ -188,14 +153,12 @@ class GridRasterColumnPainter final : public GridColumnPainter {
 			throw std::runtime_error(error_.empty() ? "grid text backend failed" : error_);
 	}
 
-#ifdef _WIN32
 	bool pending_gdi_ = false;
 	void SynchronizePixels() {
 		if (pending_gdi_ && !GdiFlush())
 			throw std::runtime_error("DirectWrite grid flush failed");
 		pending_gdi_ = false;
 	}
-#endif
 
 	public:
 	GridRasterColumnPainter(GridTextBackend& text, RasterSurface *surface = nullptr,
@@ -209,15 +172,8 @@ class GridRasterColumnPainter final : public GridColumnPainter {
 
 	void Clear(agi::Color const& color) override {
 		if (!surface_) return;
-#ifdef _WIN32
 		SynchronizePixels();
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (surface_->skia) return surface_->skia->Clear(color);
-#endif
-#ifdef _WIN32
 		for (auto const& rect : clip_) surface_->pixels.Fill(rect, color);
-#endif
 	}
 
 	void MeasureText(std::string const& utf8, int& width, int& height) override {
@@ -247,28 +203,16 @@ class GridRasterColumnPainter final : public GridColumnPainter {
 			MeasureText(text, width, height);
 			x = layout_.RasterX(x, width);
 		}
-#ifdef _WIN32
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (surface_->skia) surface_->skia->BeforeText();
-#endif
 		pending_gdi_ = true;
-#endif
-		ThrowIfFailed(text_.Draw(surface_->TextTarget(), text, x, y, text_color_, error_));
+		ThrowIfFailed(text_.Draw(*surface_->bitmap, text, x, y, text_color_, error_));
 	}
 
 	void FillRectangle(int x, int y, int width, int height, agi::Color const& color) override {
 		if (!surface_ || width <= 0 || height <= 0) return;
 		wxRect const rect(layout_.RasterX(x, width), y, width, height);
-#ifdef _WIN32
 		SynchronizePixels();
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (surface_->skia) return surface_->skia->Fill(rect, color);
-#endif
-#ifdef _WIN32
 		// wxRegionIterator enumerates a disjoint decomposition of the union.
 		for (auto const& clip : clip_) surface_->pixels.Fill(rect.Intersect(clip), color);
-#endif
 	}
 
 	void DrawLine(int x0, int y0, int x1, int y1, agi::Color const& color) override {
@@ -281,14 +225,6 @@ class GridRasterColumnPainter final : public GridColumnPainter {
 			FillRectangle(x0, std::min(y0, y1), 1, std::abs(y1 - y0) + 1, color);
 			return;
 		}
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (surface_->skia) {
-#ifdef _WIN32
-			SynchronizePixels();
-#endif
-			return surface_->skia->Line(layout_.RasterX(x0, 1), y0, layout_.RasterX(x1, 1), y1, color);
-		}
-#endif
 		int const dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0);
 		int const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
 		int error = dx + dy;
@@ -325,37 +261,22 @@ bool ValidRasterSize(int width, int height) noexcept {
 	if (width <= 0 || height <= 0 || width > MaxRasterDimension || height > MaxRasterDimension)
 		return false;
 	auto const pixels = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-	return pixels <= MaxRasterStorageBytes / (4u * RasterBufferCount);
+	return pixels <= MaxRasterStorageBytes / 4u;
 }
 
 } // namespace
 
 struct GridRasterRenderer::Impl {
-#ifdef _WIN32
 	std::shared_ptr<aegisub::font::DWriteRuntime const> dwrite_runtime;
 #ifdef AEGISUB_GRID_RASTER_SMOKE
 	unsigned fail_blit = 0;
 #endif
-#else
-	wxBitmap bitmap;
-#endif
-	SubtitleGridRendererBackend backend;
 	RasterSurface surface;
 	bool initialized = false;
 	std::unique_ptr<GridTextBackend> text;
 	GridRasterRendererStats stats;
 	int width = 0;
 	int height = 0;
-
-	explicit Impl(SubtitleGridRendererBackend backend) : backend(backend) {
-#ifdef _WIN32
-		if (backend == SubtitleGridRendererBackend::Native) return;
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (backend == SubtitleGridRendererBackend::Skia) return;
-#endif
-		throw std::invalid_argument("unavailable grid renderer");
-	}
 
 	bool EnsureTarget(wxSize const& size, std::string& error) {
 		auto const new_width = size.GetWidth();
@@ -367,10 +288,6 @@ struct GridRasterRenderer::Impl {
 		if (width == new_width && height == new_height) return true;
 		initialized = false;
 		RasterSurface candidate;
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (backend == SubtitleGridRendererBackend::Skia) candidate.skia = std::make_unique<SkiaGridSurface>();
-#endif
-#ifdef _WIN32
 		if (!dwrite_runtime)
 			dwrite_runtime = aegisub::font::DWriteRuntime::Acquire(
 				aegisub::font::DWriteRuntimeMode::SystemOnly);
@@ -426,23 +343,6 @@ struct GridRasterRenderer::Impl {
 		}
 		candidate.pixels = {.top = top_down ? bits : last, .stride = top_down ? stride : -stride};
 		candidate.bitmap = std::move(candidate_target);
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (candidate.skia && (!top_down || !candidate.skia->Wrap(new_width, new_height, bits, bitmap.bmWidthBytes))) {
-			error = "failed to wrap DirectWrite grid bitmap";
-			return false;
-		}
-#endif
-#else
-		wxBitmap candidate_bitmap(new_width, new_height, 32);
-		if (!candidate_bitmap.IsOk() || !candidate.skia->Allocate(new_width, new_height)) {
-			error = "failed to allocate subtitle grid raster surface";
-			return false;
-		}
-		bitmap = std::move(candidate_bitmap);
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		surface.skia.reset();
-#endif
 		surface = std::move(candidate);
 		width = new_width;
 		height = new_height;
@@ -462,18 +362,6 @@ struct GridRasterRenderer::Impl {
 		GridRasterLayout layout,
 		GridRasterFrameTrace& trace,
 		std::string& error) {
-#ifndef _WIN32
-		SkPixmap source;
-		if (!surface.skia->PeekPixels(source)) {
-			error = "subtitle grid raster pixels are unavailable";
-			return false;
-		}
-		if (source.colorType() != kBGRA_8888_SkColorType && source.colorType() != kRGBA_8888_SkColorType) {
-			error = "unexpected subtitle grid raster pixel format";
-			return false;
-		}
-#endif
-
 		std::vector<wxRect> rects;
 		for (wxRegionIterator it(update_region); it; ++it) {
 			auto rect = it.GetRect().Intersect(wxRect(0, 0, layout.width, height));
@@ -486,52 +374,14 @@ struct GridRasterRenderer::Impl {
 		for (auto const& rect : rects)
 			trace.dirty_pixels += static_cast<unsigned long long>(rect.width) * static_cast<unsigned long long>(rect.height);
 
-		auto const copy_started = std::chrono::steady_clock::now();
-#ifdef _WIN32
-		trace.copy_ms = ElapsedMilliseconds(copy_started);
 		auto const source_dc = surface.bitmap->GetMemoryDC();
 		auto const destination_dc = static_cast<HDC>(target.GetHandle());
 		if (!source_dc || !destination_dc) {
 			error = "subtitle grid native presentation DC is unavailable";
 			return false;
 		}
-#else
-		{
-			wxAlphaPixelData destination(bitmap);
-			if (!destination) {
-				error = "subtitle grid presentation bitmap cannot be mapped";
-				return false;
-			}
-
-			for (auto const& rect : rects) {
-				for (int y = rect.y; y < rect.y + rect.height; ++y) {
-					wxAlphaPixelData::Iterator out(destination);
-					out.MoveTo(destination, rect.x, y);
-					auto const *in = static_cast<std::uint8_t const *>(source.addr(rect.x, y));
-					for (int x = 0; x < rect.width; ++x, ++out, in += 4) {
-						if (source.colorType() == kBGRA_8888_SkColorType) {
-							out.Red() = in[2];
-							out.Green() = in[1];
-							out.Blue() = in[0];
-						}
-						else {
-							out.Red() = in[0];
-							out.Green() = in[1];
-							out.Blue() = in[2];
-						}
-						out.Alpha() = 255;
-					}
-				}
-				stats.copied_bytes += static_cast<unsigned long long>(rect.width) * static_cast<unsigned long long>(rect.height) * 4ull;
-				trace.copied_bytes += static_cast<unsigned long long>(rect.width) * static_cast<unsigned long long>(rect.height) * 4ull;
-			}
-		}
-		bitmap.ResetAlpha();
-		trace.copy_ms = ElapsedMilliseconds(copy_started);
-#endif
 
 		auto const present_started = std::chrono::steady_clock::now();
-#ifdef _WIN32
 		for (auto const& rect : rects) {
 			// BitBlt takes an exclusive right edge on a mirrored DC. Logical x=0 maps to the last pixel.
 			int const dest_x = layout.right_to_left ? rect.x - 1 : rect.x;
@@ -550,29 +400,12 @@ struct GridRasterRenderer::Impl {
 			error = "subtitle grid native bitmap submission failed";
 			return false;
 		}
-#else
-		wxMemoryDC memory(bitmap);
-		if (!memory.IsOk()) {
-			error = "failed to select subtitle grid presentation bitmap";
-			return false;
-		}
-		for (auto const& rect : rects) {
-			if (!target.Blit(rect.x, rect.y, rect.width, rect.height,
-							 &memory, rect.x, rect.y, wxCOPY, false)) {
-				error = "subtitle grid bitmap blit failed";
-				return false;
-			}
-		}
-		memory.SelectObject(wxNullBitmap);
-#endif
 		trace.present_ms = ElapsedMilliseconds(present_started);
 		return true;
 	}
 };
 
-GridRasterRenderer::GridRasterRenderer(SubtitleGridRendererBackend backend)
-	: impl_(std::make_unique<Impl>(backend)) {
-}
+GridRasterRenderer::GridRasterRenderer() : impl_(std::make_unique<Impl>()) {}
 
 GridRasterRenderer::~GridRasterRenderer() = default;
 
@@ -602,9 +435,7 @@ bool GridRasterRenderer::Paint(
 	PaintTrace::Timer clipping(PaintStage::Clip);
 
 	GridRasterLayout layout{.width = impl_->width};
-#ifdef _WIN32
 	layout.right_to_left = target.GetLayoutDirection() == wxLayout_RightToLeft;
-#endif
 	std::vector<wxRect> clip;
 	wxRect const bounds(0, 0, layout.width, impl_->height);
 	if (initialize)
@@ -620,14 +451,8 @@ bool GridRasterRenderer::Paint(
 	auto& surface = impl_->surface;
 	auto const paint_started = std::chrono::steady_clock::now();
 	try {
-#ifdef _WIN32
 		NativeDcClip native_clip(surface.bitmap.get(), clip, error);
 		if (!native_clip.valid()) return fail();
-#endif
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-		if (surface.skia) surface.skia->Begin(clip);
-		auto restore = agi::make_scope_exit([&] { if (surface.skia) surface.skia->End(); });
-#endif
 		clipping.Stop();
 		GridRasterColumnPainter painter(*impl_->text, &surface, clip, layout);
 		painter.SetFont(font);
@@ -680,7 +505,7 @@ bool GridRasterRenderer::NeedsFullPaint(wxSize const& size) const noexcept {
 	return !impl_->initialized || impl_->width != size.GetWidth() || impl_->height != size.GetHeight();
 }
 
-#if defined(AEGISUB_GRID_RASTER_SMOKE) && defined(_WIN32)
+#ifdef AEGISUB_GRID_RASTER_SMOKE
 void GridRasterRenderer::FailBlitForTest(unsigned index) noexcept {
 	impl_->fail_blit = index;
 }

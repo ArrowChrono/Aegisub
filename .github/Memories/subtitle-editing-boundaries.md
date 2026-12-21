@@ -25,5 +25,6 @@
   changes. Borrow the source row map for width projection. Keep display IDs
   for scroll restoration through folds and reorderings, skip full width
   measurement for pure sorts, and retire row borrows on document replacement.
-  Keep the deferred reveal guard for pre-commit selection notifications and
-  retain Skia Grid coverage until the DESIGN.md replacement gates are met.
+  Keep the deferred reveal guard for pre-commit selection notifications.
+  On Windows, test both measurement and paint failures against a direct wx
+  start. A failed DirectWrite grid must rebuild wx geometry before editing.

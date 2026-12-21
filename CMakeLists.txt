@@ -491,9 +491,8 @@ endif()
 option(WITH_CSRI "Enable CSRI support" ON)
 option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
-option(WITH_SKIA_SUBTITLE_GRID "Build the opt-in Skia CPU subtitle grid renderer" OFF)
 
-if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID OR WITH_DRAWING_SKIA)
+if(WITH_SKIA_AUDIO_DISPLAY OR WITH_DRAWING_SKIA)
     # unofficial-skia resolves a few Windows system import libraries while its
     # package config is loaded. Seed those lookups before find_package so a
     # fresh configure does not silently omit them.
@@ -536,32 +535,6 @@ if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID OR WITH_DRAWING_SKIA)
     endif()
 
     find_package(unofficial-skia CONFIG QUIET)
-endif()
-if(WITH_SKIA_SUBTITLE_GRID)
-    if(NOT TARGET unofficial::skia::skia)
-        message(FATAL_ERROR
-            "WITH_SKIA_SUBTITLE_GRID is ON, but the Skia package was not found.\n"
-            "Configure with -DVCPKG_MANIFEST_FEATURES=skia-grid (or skia when a GPU Skia "
-            "feature is also enabled), or disable the subtitle grid feature."
-        )
-    endif()
-    if(NOT WIN32 AND NOT TARGET unofficial::skia::modules::skshaper)
-        message(FATAL_ERROR
-            "WITH_SKIA_SUBTITLE_GRID requires SkShaper on macOS/Linux, but the package target is unavailable."
-        )
-    endif()
-    if(NOT WITH_SKIA_AUDIO_DISPLAY)
-        get_target_property(_aegisub_grid_skia_compile_definitions
-            unofficial::skia::skia INTERFACE_COMPILE_DEFINITIONS)
-        if("${_aegisub_grid_skia_compile_definitions}" MATCHES "(^|;)SK_GL(;|$)")
-            message(FATAL_ERROR
-                "A subtitle-grid-only build selected a GL-enabled Skia package. Create a fresh "
-                "build directory and configure with -DVCPKG_MANIFEST_FEATURES=skia-grid, or "
-                "enable a Skia audio feature which owns the GPU dependency."
-            )
-        endif()
-        unset(_aegisub_grid_skia_compile_definitions)
-    endif()
 endif()
 option(WITH_FFTW3 "Enable app-local runtime loading of FFTW3 for spectrum FFT support" ON)
 find_package(pffft CONFIG QUIET)
@@ -1376,14 +1349,7 @@ if(WITH_SKIA_AUDIO_DISPLAY)
         src/skia/skia_gl_contract.cpp
         src/skia/skia_gl_device.cpp
         src/skia_runtime/skia_surface_provider.cpp
-    )
-    target_compile_definitions(Aegisub PRIVATE
-        AEGISUB_WITH_SKIA_GPU_GL=1
-    )
-    target_link_libraries(Aegisub PRIVATE unofficial::skia::skia OpenGL::GL)
-endif()
-if(WITH_SKIA_AUDIO_DISPLAY)
-    target_sources(Aegisub PRIVATE
+        src/skia_runtime/platform_font_runtime.cpp
         src/skia/audio/skia_audio_content.cpp
         src/skia/audio/skia_audio_content_analysis.cpp
         src/skia/audio/skia_audio_content_worker.cpp
@@ -1396,35 +1362,19 @@ if(WITH_SKIA_AUDIO_DISPLAY)
         src/skia/audio/skia_audio_display_slot.cpp
     )
     target_compile_definitions(Aegisub PRIVATE
+        AEGISUB_WITH_SKIA_GPU_GL=1
         AEGISUB_WITH_SKIA_AUDIO_DISPLAY=1
     )
+    target_link_libraries(Aegisub PRIVATE unofficial::skia::skia OpenGL::GL)
 endif()
-if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID)
+if(WIN32)
     target_sources(Aegisub PRIVATE
-        src/skia_runtime/platform_font_runtime.cpp
-    )
-endif()
-if(WIN32 OR WITH_SKIA_SUBTITLE_GRID)
-    target_sources(Aegisub PRIVATE
+        src/grid_text_backend_dwrite.cpp
         src/grid_core/subtitle_grid_renderer_contract.cpp
         src/grid_raster_renderer.cpp
         src/subtitle_grid_renderer_slot.cpp
     )
     target_compile_definitions(Aegisub PRIVATE AEGISUB_WITH_GRID_RASTER=1)
-    if(WIN32)
-        target_sources(Aegisub PRIVATE src/grid_text_backend_dwrite.cpp)
-    else()
-        target_sources(Aegisub PRIVATE src/skia_grid_text_backend_skshaper.cpp)
-    endif()
-endif()
-if(WITH_SKIA_SUBTITLE_GRID)
-    target_compile_definitions(Aegisub PRIVATE
-        AEGISUB_WITH_SKIA_SUBTITLE_GRID=1
-    )
-    target_link_libraries(Aegisub PRIVATE unofficial::skia::skia)
-    if(NOT WIN32)
-        target_link_libraries(Aegisub PRIVATE unofficial::skia::modules::skshaper)
-    endif()
 endif()
 if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
     target_sources(Aegisub PRIVATE src/video_renderer_placebo_gl.cpp)
@@ -2068,7 +2018,6 @@ message(STATUS "\n"
     "  LuaSocket:             ${LUA_WITH_LUASOCKET}\n"
     "  Drawing Skia:          ${WITH_DRAWING_SKIA}\n"
     "  Audio display Skia:    ${WITH_SKIA_AUDIO_DISPLAY}\n"
-    "  Subtitle grid Skia:    ${WITH_SKIA_SUBTITLE_GRID}\n"
     "\n"
     "Dynamic Loading\n"
     "  FFMS2:                 ${HAVE_FFMS2}\n"

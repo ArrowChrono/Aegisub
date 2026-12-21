@@ -883,12 +883,12 @@ void BuildInterfacePage(OptionPage *p) {
 	binder->AddBool(_("Show CPS with one decimal place"), "Subtitle/Character Counter/Show Decimal CPS");
 
 	binder->AddCategory(_("Grid"));
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	auto *skia_grid = binder->AddBool(
-		_("Use Skia subtitle grid (restart required)"),
-		"Subtitle/Grid/Skia/Enabled");
-	skia_grid->SetHelpString(_(
-		"Use the experimental Skia CPU renderer for the subtitle grid. "
+#ifdef AEGISUB_WITH_GRID_RASTER
+	auto *native_grid = binder->AddBool(
+		_("Use DirectWrite for the subtitle grid (restart required)"),
+		"Subtitle/Grid/Native/Enabled");
+	native_grid->SetHelpString(_(
+		"Use the experimental Windows renderer for the subtitle grid. "
 		"The wx renderer remains the compatibility fallback. Restart Aegisub after changing this option."));
 #endif
 	binder->AddBool(_("Focus grid on click"), "Subtitle/Grid/Focus Allow");

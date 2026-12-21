@@ -1,21 +1,8 @@
 #include "subtitle_grid_renderer_contract.h"
 
-#include <libaegisub/unicode.h>
-
 #include <cmath>
-#include <cstdint>
-#include <limits>
 
 namespace aegisub::grid {
-
-SubtitleGridParagraphDirection ResolveSubtitleGridParagraphDirection(
-	std::string_view utf8) {
-	if (utf8.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
-		return SubtitleGridParagraphDirection::LeftToRight;
-	return agi::unicode::is_rtl(utf8)
-		? SubtitleGridParagraphDirection::RightToLeft
-		: SubtitleGridParagraphDirection::LeftToRight;
-}
 
 bool SupportsGridRasterContentScale(
 	double content_scale,
@@ -26,9 +13,10 @@ bool SupportsGridRasterContentScale(
 		|| std::abs(content_scale - 1.0) <= 0.001;
 }
 
-SubtitleGridRendererBackend ResolveSubtitleGridRenderer(std::string_view override_name, bool legacy_skia) noexcept {
-	if (override_name == "native") return SubtitleGridRendererBackend::Native;
-	if (override_name == "skia" || (override_name.empty() && legacy_skia)) return SubtitleGridRendererBackend::Skia;
+SubtitleGridRendererBackend ResolveSubtitleGridRenderer(std::string_view override_name, bool native_enabled) noexcept {
+	// Older profiles and launchers used the Skia renderer for the opt-in path.
+	if (override_name == "native" || override_name == "skia" || (override_name.empty() && native_enabled))
+		return SubtitleGridRendererBackend::Native;
 	return SubtitleGridRendererBackend::Wx;
 }
 
@@ -49,8 +37,7 @@ SubtitleGridRendererFailureAction SubtitleGridRendererState::MarkFailed(std::str
 }
 
 char const *SubtitleGridRendererBackendName(SubtitleGridRendererBackend backend) noexcept {
-	if (backend == SubtitleGridRendererBackend::Native) return "native";
-	return backend == SubtitleGridRendererBackend::Skia ? "skia" : "wx";
+	return backend == SubtitleGridRendererBackend::Native ? "native" : "wx";
 }
 
 } // namespace aegisub::grid

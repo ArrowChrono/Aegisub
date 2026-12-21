@@ -19,8 +19,9 @@ import sys
 HOST = 'subtitle/grid/host_frame'
 PRESENTED = ('wx', 'skia', 'native')
 UNPRESENTED = ('failed', 'deferred')
-SKIA = 'subtitle/grid/skia_frame'
-RENDERERS = {SKIA: 'skia', 'subtitle/grid/native_frame': 'native'}
+NATIVE = 'subtitle/grid/native_frame'
+SKIA = 'subtitle/grid/skia_frame'  # Archived traces from before the DirectWrite migration.
+RENDERERS = {NATIVE: 'native', SKIA: 'skia'}
 STC = 'subtitle/editbox/stc_paint_timing'
 SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
         'char': 'subs_edit_box.change', 'type-burst': 'subs_edit_box.change', 'rapid': 'grid_select.key.total'}
