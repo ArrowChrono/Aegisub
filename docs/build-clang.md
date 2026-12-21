@@ -40,9 +40,12 @@ cache. Do not share its installed directory with the MSVC triplet.
   Set `VCPKG_ROOT` after initializing the developer shell, which can select
   Visual Studio’s bundled vcpkg.
 - The external headers/runtime assets used by the Windows build. The existing
-  dependency preparation entry point is:
+  dependency preparation entry point accepts a Kasane Windows x64 release ZIP
+  as an absolute local path or HTTPS URL in `KASANE_SDK_URL`. Set it before
+  preparing dependencies and keep it set for packaging.
 
   ```powershell
+  $env:KASANE_SDK_URL = (Resolve-Path ./Kasane-windows-x64-release.zip).Path
   dotnet build/package-win-portable.cs -- --mode prepare-dependency --cache-dir .cache/package-win-portable
   ```
 

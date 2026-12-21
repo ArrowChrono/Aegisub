@@ -1427,6 +1427,21 @@ if(WITH_DISCORD_PRESENCE)
     target_compile_definitions(Aegisub PRIVATE WITH_DISCORD_PRESENCE=1)
     target_link_libraries(Aegisub PRIVATE aegisub_discord_presence)
 endif()
+# Kasane's C table and CSRI entry points share one app-local DLL.
+if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasane_c.h")
+    set(kasane_sdk "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk")
+    set_property(SOURCE src/secondary_subtitle_decoder.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
+    set_property(SOURCE src/secondary_subtitle_decoder.cpp APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
+    function(aegisub_stage_kasane target_name)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target_name}>/csri"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kasane_sdk}/bin/kasane.dll"
+                "$<TARGET_FILE_DIR:${target_name}>/csri/kasane.dll"
+            VERBATIM)
+    endfunction()
+    aegisub_stage_kasane(Aegisub)
+endif()
+
 aegisub_stage_libass_runtime(Aegisub)
 aegisub_stage_libass_runtime(aegisub_core_c_api)
 target_compile_definitions(Aegisub PRIVATE CMAKE_BUILD AEGISUB_FONTCOLLECTOR_STATIC)

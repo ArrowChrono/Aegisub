@@ -202,7 +202,8 @@ sealed class PackageTool(
         var name = Need(item.Name, $"Missing name for {item.SourceType} item.");
         var sourceDir = ResolveSourceRoot(item);
 
-        if (!refresh && Directory.Exists(sourceDir))
+        var localArchive = item.SourceType == "archive" && new Uri(ResolveArchiveUrl(item)).IsFile;
+        if (!localArchive && !refresh && Directory.Exists(sourceDir))
         {
             Log("cache", name, "grey");
             return;
@@ -213,7 +214,8 @@ sealed class PackageTool(
         switch (item.SourceType)
         {
             case "archive":
-                var archivePath = await DownloadAsync(name, ResolveArchiveUrl(item));
+                var url = ResolveArchiveUrl(item);
+                var archivePath = localArchive ? new Uri(url).LocalPath : await DownloadAsync(name, url);
                 await ExtractArchiveAsync(name, archivePath, sourceDir);
                 break;
 
@@ -305,6 +307,14 @@ sealed class PackageTool(
 
     string ResolveArchiveUrl(SourceItem item)
     {
+        var location = Environment.ExpandEnvironmentVariables(ArchiveLocation(item));
+        if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || (!uri.IsFile && uri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException($"Set {ArchiveLocation(item)} to an absolute ZIP path or HTTPS URL for {item.Name}.");
+        return location;
+    }
+
+    string ArchiveLocation(SourceItem item)
+    {
         var name = Need(item.Name, "Missing name for archive item.");
         if (!string.IsNullOrWhiteSpace(item.Url))
             return item.Url;
@@ -374,6 +384,8 @@ sealed class PackageTool(
                     var name = Path.GetFileName(file);
                     if (item.SourceType == "build" &&
                         (name.Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("kasane.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.StartsWith("ragbag-subtitle", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("aegisub_core_c_api.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("aegisub_fontcollector.dll", StringComparison.OrdinalIgnoreCase) ||

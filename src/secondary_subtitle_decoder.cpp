@@ -4,6 +4,11 @@
 #include "subtitle_overlay_blend.h"
 #include "ragbag/subtitle_plugin_api.h"
 
+#ifdef WITH_KASANE
+#include <kasane/kasane_c.h>
+#include <cstddef>
+#endif
+
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/log.h>
@@ -153,7 +158,111 @@ std::string DecoderName(DecoderRecord const& decoder) {
 	return decoder.decoder_id;
 }
 
+#ifdef WITH_KASANE
+struct KasaneRuntime {
+	kasane_api api{};
+	agi::native::CachedLibrary module{"csri/kasane.dll", "Kasane", kLogTag, [this](agi::native::Library& library) {
+		auto get_api = library.ResolveSymbol<decltype(&kasane_get_api)>("kasane_get_api");
+		if (get_api(KASANE_ABI_VERSION, sizeof(api), &api) != KASANE_OK
+			|| api.major != KASANE_ABI_VERSION || api.size < offsetof(kasane_api, stream_free) + sizeof(api.stream_free)
+			|| !(api.capabilities & KASANE_CAP_BITMAP) || !(api.capabilities & KASANE_CAP_PIXELS)
+			|| !api.library_init || !api.library_done || !api.renderer_init || !api.renderer_done
+			|| !api.codec_supported || !api.stream_begin || !api.stream_push || !api.stream_finish
+			|| !api.stream_free || !api.track_free || !api.render_frame || !api.frame_info
+			|| !api.write_bgra || !api.frame_release)
+			throw agi::EnvironmentError("Kasane does not provide the required bitmap API.");
+	}};
+};
+
+std::shared_ptr<KasaneRuntime> FindKasane(std::string const& codec) {
+	static auto const runtime = std::make_shared<KasaneRuntime>();
+	if (runtime->module.IsAvailable() && runtime->api.codec_supported({.data = codec.data(), .length = codec.size()}))
+		return runtime;
+	return nullptr;
+}
+
+class KasaneSession {
+	std::shared_ptr<KasaneRuntime> runtime;
+	kasane_api const& api;
+	kasane_library *library = nullptr;
+	kasane_renderer *renderer = nullptr;
+	kasane_track *track = nullptr;
+
+	static void Check(int32_t status, char const *action) {
+		if (status != KASANE_OK)
+			throw agi::InternalError(std::string("Kasane ") + action + " failed with status " + std::to_string(status));
+	}
+
+public:
+	explicit KasaneSession(std::shared_ptr<KasaneRuntime> module) : runtime(std::move(module)), api(runtime->api) { }
+	KasaneSession(KasaneSession const&) = delete;
+	KasaneSession& operator=(KasaneSession const&) = delete;
+	~KasaneSession() {
+		api.track_free(track);
+		api.renderer_done(renderer);
+		api.library_done(library);
+	}
+
+	bool Open(SecondarySubtitlePacketStream const& source) {
+		Check(api.library_init(nullptr, &library, nullptr), "library initialization");
+		Check(api.renderer_init(library, nullptr, &renderer, nullptr), "renderer initialization");
+		kasane_stream_info info{
+			.size = sizeof(info),
+			.codec = {.data = source.codec_id.data(), .length = source.codec_id.size()},
+			.codec_private = reinterpret_cast<uint8_t const*>(source.codec_private.data()),
+			.private_length = source.codec_private.size(),
+			.fallback_width = source.fallback_canvas_width,
+			.fallback_height = source.fallback_canvas_height};
+		kasane_stream *builder = nullptr;
+		auto status = api.stream_begin(library, &info, &builder, nullptr);
+		std::unique_ptr<kasane_stream, decltype(api.stream_free)> guard(builder, api.stream_free);
+		for (auto const& p : source.packets) {
+			if (status != KASANE_OK) break;
+			kasane_packet packet{
+				.size = sizeof(packet), .flags = p.flags,
+				.pts_ns = p.pts_ns, .dts_ns = p.dts_ns, .duration_ns = p.duration_ns,
+				.data = reinterpret_cast<uint8_t const*>(p.payload.data()), .length = p.payload.size()};
+			status = api.stream_push(builder, &packet, nullptr);
+		}
+		if (status == KASANE_OK)
+			status = api.stream_finish(builder, &track, nullptr);
+		if (status == KASANE_UNSUPPORTED_FEATURE) return false;
+		Check(status, "bitmap decoding");
+		return true;
+	}
+
+	bool Render(SubtitleOverlay& overlay, int64_t time_ns) {
+		auto const& plane = overlay.planes[0];
+		auto const pitch = plane.stride;
+		if (pitch < int64_t{overlay.width} * 4 || pitch > INT32_MAX)
+			throw agi::InternalError("Invalid Kasane overlay stride.");
+		// The target starts at the allocation base, even for bottom-up storage.
+		auto last_row = static_cast<uint64_t>(overlay.height - 1) * pitch;
+		kasane_target target{
+			.size = sizeof(target), .data = plane.data,
+			.capacity = last_row + static_cast<uint64_t>(overlay.width) * 4,
+			.row0 = overlay.flipped ? last_row : 0,
+			.width = overlay.width, .height = overlay.height,
+			.stride = static_cast<int32_t>(overlay.flipped ? -pitch : pitch)};
+		kasane_request request{.size = sizeof(request), .time_ns = time_ns,
+			.output_width = overlay.width, .output_height = overlay.height};
+		kasane_frame *frame = nullptr;
+		Check(api.render_frame(renderer, track, &request, &frame, nullptr), "frame rendering");
+		std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
+		kasane_frame_info info{.size = sizeof(info)};
+		Check(api.frame_info(frame, &info), "frame inspection");
+		if (!(info.valid & KASANE_VALID_VISIBILITY))
+			throw agi::InternalError("Kasane did not report bitmap visibility.");
+		Check(api.write_bgra(frame, &target), "overlay copy");
+		return info.has_visible_pixels != 0;
+	}
+};
+#endif
+
 class SecondaryBitmapSubtitlesProvider final : public SubtitlesProvider {
+#ifdef WITH_KASANE
+	std::unique_ptr<KasaneSession> kasane;
+#endif
 	std::shared_ptr<DecoderRecord> record;
 	std::shared_ptr<const SecondarySubtitlePacketStream> stream;
 	RagbagSubtitleDecoderV1 *decoder = nullptr;
@@ -192,6 +301,20 @@ class SecondaryBitmapSubtitlesProvider final : public SubtitlesProvider {
 			throw agi::InternalError("Secondary bitmap subtitle packet stream is missing.");
 
 		try {
+#ifdef WITH_KASANE
+			if (kasane) {
+				if (kasane->Open(*stream)) {
+					stream_ready = true;
+					return;
+				}
+				// A valid unsupported variant needs the entire packet history, including palettes.
+				kasane.reset();
+				record = FindDecoder(stream->codec_id);
+				if (!record)
+					throw agi::EnvironmentError("Kasane does not support this bitmap stream and no fallback decoder is available.");
+				LOG_I(kLogTag) << "Replaying unsupported Kasane stream with " << DecoderName(*record);
+			}
+#endif
 			auto& api = record->plugin->api;
 			if (!decoder) {
 				auto status = api.create_decoder(record->decoder_id.c_str(), &decoder);
@@ -231,6 +354,9 @@ class SecondaryBitmapSubtitlesProvider final : public SubtitlesProvider {
 		}
 		catch (...) {
 			stream_error = std::current_exception();
+#ifdef WITH_KASANE
+			kasane.reset();
+#endif
 			DestroyDecoder();
 			std::rethrow_exception(stream_error);
 		}
@@ -242,9 +368,14 @@ public:
 	SecondaryBitmapSubtitlesProvider(std::shared_ptr<DecoderRecord> record, std::shared_ptr<const SecondarySubtitlePacketStream> stream)
 	: record(std::move(record)), stream(std::move(stream)) { }
 
+#ifdef WITH_KASANE
+	SecondaryBitmapSubtitlesProvider(std::shared_ptr<KasaneRuntime> runtime, std::shared_ptr<const SecondarySubtitlePacketStream> stream)
+	: kasane(std::make_unique<KasaneSession>(std::move(runtime))), stream(std::move(stream)) { }
+#endif
+
 	~SecondaryBitmapSubtitlesProvider() override { DestroyDecoder(); }
 
-	std::string GetDebugName() const override { return DecoderName(*record); }
+	[[nodiscard]] std::string GetDebugName() const override { return record ? DecoderName(*record) : "Kasane"; }
 	SubtitleRenderMode GetRenderMode() const override { return SubtitleRenderMode::PremultipliedOverlay; }
 	bool RenderOverlayClearsTarget() const override { return true; }
 
@@ -253,6 +384,17 @@ public:
 		if (!overlay.IsValid() || overlay.pixel_format != SubtitleOverlayPixelFormat::Bgra8 || !overlay.premultiplied_alpha)
 			return false;
 
+		double const bounded = std::clamp(time, -9223372036.0, 9223372036.0);
+		auto const time_ns = static_cast<int64_t>(std::llround(bounded * 1000000000.0));
+		overlay.composition_mode = SubtitleOverlayCompositionMode::PremultipliedAlpha;
+		overlay.dirty_rects = nullptr;
+		overlay.dirty_rect_count = 0;
+#ifdef WITH_KASANE
+		if (kasane) {
+			overlay.has_visible_content = kasane->Render(overlay, time_ns);
+			return true;
+		}
+#endif
 		auto *data = overlay.planes[0].data;
 		auto stride = static_cast<int32_t>(overlay.planes[0].stride);
 		if (overlay.flipped && data && stride > 0) {
@@ -269,16 +411,11 @@ public:
 
 		RagbagSubtitleRenderResultV1 result = {};
 		result.struct_size = sizeof(result);
-		double const bounded = std::clamp(time, -9223372036.0, 9223372036.0);
-		auto const time_ns = static_cast<int64_t>(std::llround(bounded * 1000000000.0));
 		auto status = record->plugin->api.render_at(decoder, time_ns, &target, &result);
 		if (status != RAGBAG_SUBTITLE_STATUS_OK)
 			ThrowStatus("Rendering secondary subtitle", status);
 
-		overlay.composition_mode = SubtitleOverlayCompositionMode::PremultipliedAlpha;
 		overlay.has_visible_content = result.has_visible_content != 0;
-		overlay.dirty_rects = nullptr;
-		overlay.dirty_rect_count = 0;
 		return true;
 	}
 
@@ -296,12 +433,19 @@ public:
 namespace secondary_subtitle_decoder {
 
 bool IsAvailable(std::string const& codec_id) {
+#ifdef WITH_KASANE
+	if (FindKasane(codec_id)) return true;
+#endif
 	return static_cast<bool>(FindDecoder(codec_id));
 }
 
 std::unique_ptr<SubtitlesProvider> Create(std::shared_ptr<const SecondarySubtitlePacketStream> stream) {
 	if (!stream)
 		throw agi::InternalError("Secondary bitmap subtitle packet stream is missing.");
+#ifdef WITH_KASANE
+	if (auto runtime = FindKasane(stream->codec_id))
+		return std::make_unique<SecondaryBitmapSubtitlesProvider>(std::move(runtime), std::move(stream));
+#endif
 	auto decoder = FindDecoder(stream->codec_id);
 	if (!decoder)
 		throw agi::EnvironmentError("No secondary subtitle decoder is available for codec " + stream->codec_id + ".");

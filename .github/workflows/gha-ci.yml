@@ -54,6 +54,7 @@ jobs:
       VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-release
       VCPKG_BINARY_SOURCES: 'clear;nuget,https://nuget.pkg.github.com/ArrowChrono/index.json,readwrite'
       VCPKG_DISABLE_METRICS: '1'
+      KASANE_SDK_URL: ${{ vars.KASANE_SDK_URL }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
     - name: checkout code

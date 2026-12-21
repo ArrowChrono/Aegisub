@@ -6,6 +6,14 @@ The workflow uses the existing NuGet binary cache. Target packages use vcpkg’s
 
 ## Stage a static package
 
+Run [dependency preparation](build-clang.md) before configuring CMake. Both
+portable variants consume the same Kasane ZIP. Set the GitHub Actions repository
+variable `KASANE_SDK_URL` to an immutable HTTPS archive URL for CI. The ZIP must
+contain `include/kasane/kasane_c.h`, `bin/kasane.dll`, `LICENSE` and
+`THIRD_PARTY_NOTICES.md` at the indicated paths. Keep the matching GPL source
+available alongside any redistribution. Check that the package contains one
+`csri/kasane.dll` and no Ragbag runtime. The Ragbag header is still a build input.
+
 Use a fresh prefix for each configuration. After building the full `static-aot-x64` preset, run these commands from the repository root.
 
 ```powershell

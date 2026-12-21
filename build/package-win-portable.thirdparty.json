@@ -40,6 +40,15 @@
     },
     {
       "sourceType": "archive",
+      "name": "kasane",
+      "url": "%KASANE_SDK_URL%",
+      "path": [
+        { "source": "include/kasane/kasane_c.h", "target": ".cache/kasane/sdk/include/kasane/kasane_c.h", "required": true },
+        { "source": "bin/kasane.dll", "target": ".cache/kasane/sdk/bin/kasane.dll", "required": true }
+      ]
+    },
+    {
+      "sourceType": "archive",
       "name": "ragbag",
       "url": "https://github.com/MIRIMIRIM/RagbagSubtitle/releases/download/v0.2.0/ragbag-subtitle-ffmpeg-windows-x64-v0.2.0.zip",
       "path": [
@@ -51,6 +60,15 @@
     }
   ],
   "package": [
+    {
+      "sourceType": "archive",
+      "name": "kasane",
+      "path": [
+        { "source": "bin/kasane.dll", "target": "csri/kasane.dll", "required": true },
+        { "source": "LICENSE", "target": "licenses/Kasane.txt", "required": true },
+        { "source": "THIRD_PARTY_NOTICES.md", "target": "licenses/Kasane-third-party.md", "required": true }
+      ]
+    },
     {
       "sourceType": "build",
       "staticAotPath": [
@@ -246,16 +264,6 @@
         {
           "source": "scenechange_xvid.dll",
           "target": "runtimes/scenechange_xvid.dll"
-        }
-      ]
-    },
-    {
-      "sourceType": "archive",
-      "name": "ragbag",
-      "path": [
-        {
-          "source": "ragbag-subtitle-ffmpeg.dll",
-          "target": "runtimes/ragbag-subtitle.dll"
         }
       ]
     },
