@@ -1391,6 +1391,42 @@ void AudioDisplay::PaintAudio(wxDC &dc, const wxRect updrect)
 	trace.SetDetails(updrect.width, rendered_segment_count);
 }
 
+#ifdef __WXMSW__
+namespace {
+// wxMSW uses a geometric pen for dots. On a pixel-aligned vertical line
+// PS_ALTERNATE gives the same one-on, one-off pattern without stroking a path.
+bool DrawDottedMarker(wxDC& dc, wxPen const& pen, int x, int top, int height) {
+	if (pen.GetStyle() != wxPENSTYLE_DOT || pen.GetWidth() != 1 || pen.GetQuality() == wxPEN_QUALITY_LOW ||
+		pen.GetCap() != wxCAP_ROUND || dc.GetMapMode() != wxMM_TEXT || dc.GetLogicalFunction() != wxCOPY) {
+		return false;
+	}
+	auto hdc = static_cast<HDC>(dc.GetHDC());
+	if (!hdc || GetGraphicsMode(hdc) != GM_COMPATIBLE || GetMapMode(hdc) != MM_TEXT) {
+		return false;
+	}
+
+	LOGBRUSH const brush{.lbStyle = BS_SOLID, .lbColor = pen.GetColour().GetPixel(), .lbHatch = 0};
+	auto dots = ExtCreatePen(PS_COSMETIC | PS_ALTERNATE, 1, &brush, 0, nullptr);
+	if (!dots) {
+		return false;
+	}
+	auto cleanup = agi::make_scope_exit([dots] { DeleteObject(dots); });
+	auto previous = SelectObject(hdc, dots);
+	if (!previous) {
+		return false;
+	}
+	auto restore_pen = agi::make_scope_exit([=] { SelectObject(hdc, previous); });
+	int const mode = SetBkMode(hdc, TRANSPARENT);
+	if (!mode) {
+		return false;
+	}
+	auto restore_mode = agi::make_scope_exit([=] { SetBkMode(hdc, mode); });
+	POINT const line[] = {{.x = x, .y = top}, {.x = x, .y = top + height}};
+	return Polyline(hdc, line, 2) != 0;
+}
+}
+#endif
+
 void AudioDisplay::PaintMarkers(wxDC &dc, TimeRange updtime)
 {
 	if (!controller->GetTimingController() || !controller->GetTimingController()->IsSubtitleRowBindingReady()) return;
@@ -1410,7 +1446,13 @@ void AudioDisplay::PaintMarkers(wxDC &dc, TimeRange updtime)
 		auto const *marker = pixel.marker;
 		int marker_x = pixel.x;
 
-		dc.SetPen(marker->GetStyle());
+		auto const pen = marker->GetStyle();
+#ifdef __WXMSW__
+		if (pixel.feet == AudioMarker::Feet_None && DrawDottedMarker(dc, pen, marker_x, audio_top, audio_height)) {
+			continue;
+		}
+#endif
+		dc.SetPen(pen);
 		dc.DrawLine(marker_x, audio_top, marker_x, audio_top+audio_height);
 
 		if (pixel.feet == AudioMarker::Feet_None) continue;
