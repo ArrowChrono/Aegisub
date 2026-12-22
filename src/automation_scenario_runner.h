@@ -48,7 +48,8 @@ Result Run(
 	StepObserver observe_step = {},
 	QueryStepExecutor execute_query = {},
 	WaitStepExecutor execute_wait = {},
-	CaptureStepExecutor execute_capture = {});
+	CaptureStepExecutor execute_capture = {},
+	std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now);
 
 json::Object SerializeResult(
 	std::string const& scenario_name,

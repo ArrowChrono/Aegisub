@@ -10,7 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -269,33 +270,87 @@ TEST(automation_scenario_runner_contract, capture_must_report_explicit_success) 
 	EXPECT_FALSE(result.passed);
 }
 
-TEST(automation_scenario_runner_contract, reports_step_timeout_with_a_finite_total_budget) {
-	using namespace std::chrono_literals;
+class ScenarioTimeoutTest : public ::testing::Test {
+protected:
 	aegisub::automation_scenario::Scenario scenario;
-	scenario.version = 1;
-	scenario.name = "timeout";
-	scenario.hosts = {"gui-test"};
-	scenario.default_timeout_ms = 1;
-	auto wait = Step("wait");
-	wait["milliseconds"] = static_cast<int64_t>(1);
-	scenario.steps.emplace_back(std::move(wait));
 
-	auto result = aegisub::automation_scenario_runner::Run(
-		scenario, "gui-test", {}, {}, {}, {}, {},
-		[](std::chrono::milliseconds) { std::this_thread::sleep_for(10ms); });
+	void SetUp() override {
+		scenario.version = 1;
+		scenario.name = "timeout";
+		scenario.hosts = {"gui-test"};
+		scenario.default_timeout_ms = 1;
+		AddWait();
+	}
 
-	EXPECT_FALSE(result.passed);
-	EXPECT_EQ(result.exit_code, 1);
-	EXPECT_TRUE(result.timed_out);
-	ASSERT_EQ(result.timed_out_step, 0u);
-	ASSERT_EQ(result.steps.size(), 2u);
-	auto const& timeout = static_cast<json::Object const&>(result.steps.back());
-	EXPECT_EQ(JsonString(timeout, "error_kind"), "timeout");
-	EXPECT_TRUE(JsonBool(timeout, "timed_out"));
+	void AddWait() {
+		auto wait = Step("wait");
+		wait["milliseconds"] = static_cast<int64_t>(1);
+		scenario.steps.emplace_back(std::move(wait));
+	}
 
-	auto serialized = aegisub::automation_scenario_runner::SerializeResult(
-		scenario.name, "gui-test", std::move(result), {}, {});
-	EXPECT_TRUE(JsonBool(serialized, "timed_out"));
+	void ExpectTimeout(std::chrono::milliseconds validation_time, std::string const& phase,
+		std::vector<std::string> const& expected_events) {
+		using namespace std::chrono_literals;
+		std::chrono::steady_clock::time_point now{};
+		std::vector<std::string> events;
+		auto result = aegisub::automation_scenario_runner::Run(
+			scenario, "gui-test", {}, {}, {},
+			[&](std::size_t index, bool starting) {
+				EXPECT_EQ(index, 0u);
+				events.emplace_back(starting ? "start" : "end");
+			}, {},
+			[&](std::chrono::milliseconds duration) {
+				EXPECT_EQ(duration, 1ms);
+				events.emplace_back("wait");
+				now += duration;
+			}, {},
+			[&] {
+				// Charge validation once, between scenario start and the first step.
+				auto current = now;
+				now += std::exchange(validation_time, 0ms);
+				return current;
+			});
+
+		EXPECT_FALSE(result.passed);
+		EXPECT_EQ(result.exit_code, 1);
+		EXPECT_TRUE(result.timed_out);
+		ASSERT_EQ(result.timed_out_step, 0u);
+		EXPECT_EQ(result.duration_ms, 1.0);
+		auto serialized = aegisub::automation_scenario_runner::SerializeResult(
+			scenario.name, "gui-test", std::move(result), {}, {});
+		EXPECT_TRUE(JsonBool(serialized, "timed_out"));
+		EXPECT_EQ(static_cast<json::Integer const&>(serialized.at("timed_out_step")), 0);
+		auto const& steps = static_cast<json::Array const&>(serialized.at("steps"));
+		ASSERT_FALSE(steps.empty());
+		auto const& timeout = static_cast<json::Object const&>(steps.back());
+		EXPECT_EQ(JsonString(timeout, "error_kind"), "timeout");
+		EXPECT_EQ(JsonString(timeout, "phase"), phase);
+		EXPECT_EQ(static_cast<json::Integer const&>(timeout.at("step_index")), 0);
+		EXPECT_TRUE(JsonBool(timeout, "timed_out"));
+		EXPECT_EQ(events, expected_events);
+		if (expected_events.empty()) {
+			EXPECT_EQ(steps.size(), 1u);
+			return;
+		}
+		ASSERT_EQ(steps.size(), 2u);
+		auto const& wait = static_cast<json::Object const&>(steps.front());
+		EXPECT_EQ(JsonString(wait, "action"), "wait");
+		EXPECT_EQ(JsonString(wait, "status"), "passed");
+		EXPECT_EQ(static_cast<json::Integer const&>(wait.at("index")), 0);
+	}
+};
+
+TEST_F(ScenarioTimeoutTest, scenario_expires_before_first_observer) {
+	ExpectTimeout(std::chrono::milliseconds(1), "scenario", {});
+}
+
+TEST_F(ScenarioTimeoutTest, scenario_deadline_wins_when_wait_reaches_both_deadlines) {
+	ExpectTimeout(std::chrono::milliseconds(0), "scenario", {"start", "wait"});
+}
+
+TEST_F(ScenarioTimeoutTest, wait_reaches_step_deadline_with_total_budget_remaining) {
+	AddWait();
+	ExpectTimeout(std::chrono::milliseconds(0), "step", {"start", "wait"});
 }
 
 }

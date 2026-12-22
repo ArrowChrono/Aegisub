@@ -265,6 +265,57 @@ on the same idle machine and profile the solver if CPU time also regresses.
 For a persistent wall-only gap, inspect scheduling and waits. A diagnostic
 rerun never replaces the original result.
 
+### Scenario timeout and preview under compilation (2026-12-22, 6q7m)
+
+In `build-vfr-eval/source-full.log` lines 1128–1135, the one-step scenario
+returned only the timeout record in 4 ms. `Run` starts the 1 ms total budget
+before `ValidateScenario` and checks it before notifying the step observer.
+If that check expires, the wait never starts. Otherwise the 10 ms callback
+returns, the runner appends the wait result, then the second check appends
+the timeout. Both checks test the total deadline first, so both paths report
+`phase=scenario` at index 0. Only the second path produces two records.
+The original test in `f695cfa3dc` assumed the runner reached the first
+check in under 1 ms.
+
+`ScenarioTimeoutTest` now controls the monotonic clock. Advancing it by
+1 ms during validation yields only the scenario timeout and no callbacks.
+Advancing it by 1 ms in the wait callback yields step start, wait, and no
+step-end notification. The passed wait record precedes the timeout at
+index 0. With one step, both deadlines coincide and the scenario wins.
+With two steps, only the step deadline expires and the second step never
+starts.
+
+A Windows x64 RelWithDebInfo diagnostic build (SHA-256 prefix `732d9114312d`)
+relinked the existing GoogleTest objects with a copy of the scenario test
+that recorded observer calls, wait entry and return, and the returned records.
+Each row lists consecutive fresh processes pinned to logical CPU 2. Five
+MSVC processes compiled `tests/tests/perspective_apply_plan.cpp` into separate
+outputs on the indicated CPU. The preview loop and assertions were unchanged.
+
+| Load | Scenario ms | Wall ms/solve | Thread CPU ms/solve | Preview |
+| --- | ---: | ---: | ---: | --- |
+| External build and analysis | 12.47, 16.81 | 3.25, 3.16 | 3.13, 3.13 | Pass, pass |
+| Compilers on CPU 12 | 25.46, 20.70 | 3.34, 3.16 | 3.13, 3.13 | Pass, pass |
+| Compilers on CPU 2 | 16.81, 10.48 | 9.97, 3.40 | 3.13, 2.97 | Fail, pass |
+| Idle after compilation | 25.01, 12.56 | 3.38, 4.43 | 3.28, 3.13 | Pass, pass |
+
+Idle means no compiler, linker, Ninja or clang-tidy observed at either end
+of each run. One MSBuild process remained. MSBuild and clang-tidy were
+present during both compiler comparisons. All
+five compilers accrued CPU time during the 9.97 ms failure. Their sampled
+CPU times did not advance during the following pass, so it provides no
+evidence of sustained contention. The original 35.16 ms wall and 2.97 ms
+thread CPU at lines 4365–4369 are consistent with time off CPU. Neither
+measurement identifies the exact cause of the historical delay.
+
+Every ordinary run observed step start, wait entry, wait return, then records
+`wait` and `timeout/scenario`, with no step-end notification. A separate
+validation control prepended two million nonmatching host names before the
+supported host. The runner took 3.10 ms, invoked neither observer nor wait,
+and returned only `timeout/scenario`, reproducing the count failure. This
+isolates the pre-step deadline path. The original log has no scheduling trace.
+Keep the total deadline inclusive of validation and the strict 8 ms wall gate.
+
 ## Perspective renderers
 
 Perspective's Windows renderer checks use xy-VSFilter through its CSRI DLL.

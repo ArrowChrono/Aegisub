@@ -311,9 +311,10 @@ Result Run(
 	StepObserver observe_step,
 	QueryStepExecutor execute_query,
 	WaitStepExecutor execute_wait,
-	CaptureStepExecutor execute_capture) {
+	CaptureStepExecutor execute_capture,
+	std::function<std::chrono::steady_clock::time_point()> now) {
 	Result result;
-	auto const scenario_started = std::chrono::steady_clock::now();
+	auto const scenario_started = now();
 	auto const step_timeout = PositiveTimeout(scenario.default_timeout_ms);
 	auto const scenario_deadline = scenario_started + TotalTimeout(step_timeout, scenario.steps.size());
 	try {
@@ -328,9 +329,9 @@ Result Run(
 			execute_capture);
 
 		for (size_t index = 0; index < scenario.steps.size(); ++index) {
-			auto const step_deadline = std::chrono::steady_clock::now() + step_timeout;
+			auto const step_deadline = now() + step_timeout;
 			CheckTimeout(
-				std::chrono::steady_clock::now(),
+				now(),
 				scenario_deadline,
 				step_deadline,
 				index);
@@ -339,7 +340,7 @@ Result Run(
 			auto const& step = scenario.steps[index];
 			auto source = "automation scenario step " + std::to_string(index);
 			auto action = RequiredString(step, "action", source);
-			auto const step_started = std::chrono::steady_clock::now();
+			auto const step_started = now();
 			if (action == "run_automation") {
 				auto service_result = execute(BuildRequest(scenario, step, artifacts, source));
 				result.exit_code = service_result.exit_code;
@@ -349,7 +350,7 @@ Result Run(
 				step_result["action"] = action;
 				step_result["status"] = result.passed ? "passed" : "failed";
 				step_result["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.steps.emplace_back(std::move(step_result));
 			}
 			else if (action == "command") {
@@ -364,7 +365,7 @@ Result Run(
 				command_result["action"] = action;
 				command_result["status"] = result.passed ? "passed" : "failed";
 				command_result["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.steps.emplace_back(std::move(command_result));
 			}
 			else if (action == "query") {
@@ -376,7 +377,7 @@ Result Run(
 				query_result["action"] = action;
 				query_result["status"] = "passed";
 				query_result["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.steps.emplace_back(std::move(query_result));
 			}
 			else if (action == "assert") {
@@ -402,7 +403,7 @@ Result Run(
 				assertion["action"] = action;
 				assertion["status"] = matched ? "passed" : "failed";
 				assertion["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.steps.emplace_back(std::move(assertion));
 			}
 			else if (action == "wait") {
@@ -414,7 +415,7 @@ Result Run(
 				wait_result["action"] = action;
 				wait_result["status"] = "passed";
 				wait_result["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.exit_code = 0;
 				result.passed = true;
 				result.steps.emplace_back(std::move(wait_result));
@@ -434,7 +435,7 @@ Result Run(
 				capture_result["action"] = action;
 				capture_result["status"] = captured ? "passed" : "failed";
 				capture_result["duration_ms"] = std::chrono::duration<double, std::milli>(
-					std::chrono::steady_clock::now() - step_started).count();
+					now() - step_started).count();
 				result.exit_code = captured ? 0 : 1;
 				result.passed = captured;
 				result.steps.emplace_back(std::move(capture_result));
@@ -443,7 +444,7 @@ Result Run(
 				throw ScenarioSchemaError(source + " has unsupported action '" + action + "'");
 			}
 			CheckTimeout(
-				std::chrono::steady_clock::now(),
+				now(),
 				scenario_deadline,
 				step_deadline,
 				index);
@@ -495,7 +496,7 @@ Result Run(
 		result.steps.emplace_back(std::move(error));
 	}
 	result.duration_ms = std::chrono::duration<double, std::milli>(
-		std::chrono::steady_clock::now() - scenario_started).count();
+		now() - scenario_started).count();
 	return result;
 }
 
