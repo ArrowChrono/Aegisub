@@ -116,15 +116,16 @@ bool AssLanguageActions::Accepts(aegisub::ass::Completion const& choice) const {
 	auto line = language_selection ? language_selection->GetActiveLine() : nullptr;
 	return line && !language.empty() && CheckCompletion(*language_file, *line, language, Caret(), choice);
 }
-std::vector<aegisub::ass::Evaluation> AssLanguageActions::HoverModels() const {
+std::vector<aegisub::ass::Evaluation> AssLanguageActions::HoverModels(aegisub::ass::EventModels& events) const {
 	using namespace aegisub::ass;
 	std::vector<Evaluation> live;
 	if (!language_selection || language.empty() || language.front().target == Target::Unspecified) return live;
 	auto line = language_selection->GetActiveLine();
 	auto state = view_state();
-	if (line && line->Id == buffer_line && state.document == buffer_document && line->Effect.get() == event_effect && state.video_ms)
-		for (auto const& event : InspectTargets(*language_file, *line, language.front().tree, SelectedLanguageTargets().Models()))
-			live.push_back(event.At(state.video_ms));
+	if (line && line->Id == buffer_line && state.document == buffer_document && line->Effect.get() == event_effect) {
+		events = InspectTargets(*language_file, *line, language.front().tree, SelectedLanguageTargets().Models());
+		for (auto const& event : events) live.push_back(event.At(state.video_ms));
+	}
 	return live;
 }
 

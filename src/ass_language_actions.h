@@ -30,6 +30,7 @@ wxString FieldLabel(Fields key, bool axis = true);
 wxString TargetNames(std::vector<Evaluation> const& models);
 }
 
+wxString FormatTextHover(std::vector<aegisub::ass::Evaluation> const& models, aegisub::ass::EventModels const& events, size_t pos);
 wxString FormatLanguageWrites(aegisub::ass::LanguageHover const& hover);
 
 class AssLanguageActions final : public wxTrackable {
@@ -98,7 +99,7 @@ class AssLanguageActions final : public wxTrackable {
 	void Analyze(std::string const& source, bool enabled);
 	void NotifyDiagnostics() { diagnostics_changed(); }
 	auto const& Models() const { return language; }
-	std::vector<aegisub::ass::Evaluation> HoverModels() const;
+	std::vector<aegisub::ass::Evaluation> HoverModels(aegisub::ass::EventModels& events) const;
 	std::vector<aegisub::ass::Completion> CompletionChoices() const;
 	bool Accepts(aegisub::ass::Completion const& choice) const;
 	std::function<bool()> LanguageActionGuard(bool edit, bool batch = false);

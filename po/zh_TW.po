@@ -12291,3 +12291,32 @@ msgstr "\n受影響文字  %s"
 #, c-format
 msgid "\nOriginal  %s\nCandidate  %s"
 msgstr "\n原稿  %s\n候選  %s"
+
+#, c-format
+msgid "Event style  %s"
+msgstr "事件樣式  %s"
+
+msgid "Event style unavailable"
+msgstr "無法確定事件樣式"
+
+msgid "Needs video time"
+msgstr "需要視訊時間"
+
+msgid "Style unavailable"
+msgstr "無法確定樣式"
+
+msgid "Ambiguous value"
+msgstr "數值有歧義"
+
+msgid "Unsupported value"
+msgstr "不支援此值"
+
+msgid "Invalid value"
+msgstr "無效值"
+
+msgid "More context needed"
+msgstr "需要更多上下文"
+
+#, c-format
+msgid "\n%zu more fields"
+msgstr "\n另有 %zu 個欄位"

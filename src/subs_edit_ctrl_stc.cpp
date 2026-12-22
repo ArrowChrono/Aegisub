@@ -1574,6 +1574,76 @@ static wxString FormatSignature(aegisub::ass::LanguageParameter const& hover, si
 	return result;
 }
 
+wxString FormatTextHover(std::vector<aegisub::ass::Evaluation> const& models, aegisub::ass::EventModels const& events, size_t pos) {
+	using namespace aegisub::ass;
+	if (events.empty() || events.size() != models.size()) return {};
+	std::vector<Run const *> runs;
+	for (auto const& model : models) {
+		auto it = std::ranges::find_if(model.runs, [pos](auto const& run) { return run.text.start <= pos && pos < run.text.End(); });
+		runs.push_back(it != model.runs.end() && it->cursor.drawing.number == 0 ? &*it : nullptr);
+	}
+	if (std::ranges::all_of(runs, [](auto run) { return !run; })) return {};
+	struct Reading {
+		std::optional<double> number;
+		std::string family;
+		ValueState state;
+		std::string_view reason;
+		bool timed;
+		std::vector<TextSpan> sources;
+		bool operator==(Reading const&) const = default;
+	};
+	wxString tip = events.front().event_style < 0 ? _("Event style unavailable") : wxString::Format(_("Event style  %s"), to_wx(events.front().style));
+	if (models.front().relative_ms) tip += wxString::Format(_("  Event time %d ms"), *models.front().relative_ms);
+	std::vector<wxString> priority, changed;
+	for (Fields key = 1; key <= field::Style; key <<= 1) {
+		std::vector<Reading> readings;
+		bool differs = false, unknown = false;
+		for (size_t i = 0; i < models.size(); ++i) {
+			auto const& model = models[i];
+			auto const& baseline = events[i].context.event;
+			auto fact = runs[i] ? model.Sample(pos, key) : std::nullopt;
+			if (!fact) {
+				readings.push_back({.state = ValueState::Unsupported, .reason = "no_text"});
+				continue;
+			}
+			auto const& value = fact->value;
+			bool timed = (runs[i]->timed & key) != 0 || ((key & field::Alpha) && model.fade && std::ranges::find(fact->inputs, *model.fade) != fact->inputs.end());
+			Reading reading{.number = value.number, .family = value.family.get(), .state = value.state, .reason = value.reason, .timed = timed};
+			if (value.source) reading.sources.push_back(model.tree->Tags().at(*value.source).span);
+			for (auto node : fact->inputs)
+				if (!value.source || node != *value.source) reading.sources.push_back(model.tree->Tags().at(node).span);
+			differs |= key == field::Font ? reading.family != baseline.family : reading.number != baseline.Number(key);
+			unknown |= value.state != ValueState::Known;
+			readings.push_back(std::move(reading));
+		}
+		bool split = std::ranges::any_of(readings, [&](auto const& r) { return r != readings.front(); });
+		if (!split && !unknown && !differs) continue;
+		wxString text = wxS("\n") + FieldLabel(key, false);
+		for (size_t i = 0; i < readings.size(); ++i) {
+			auto const& r = readings[i];
+			text += wxS("  ") + (split ? TargetName(models[i].target) : TargetNames(models)) + wxS("  ");
+			if (r.reason == "missing_time" || r.reason == "missing_video_time") text += _("Needs video time");
+			else if (r.reason == "missing_style") text += _("Style unavailable");
+			else if (r.state == ValueState::MissingContext) text += _("More context needed");
+			else if (r.state == ValueState::Ambiguous) text += _("Ambiguous value");
+			else if (r.state == ValueState::Unsupported) text += _("Unsupported value");
+			else if (r.state == ValueState::Invalid) text += _("Invalid value");
+			else text += r.number ? FieldValue(key, *r.number) : to_wx(r.family);
+			for (auto span : r.sources) text += wxS("  ") + SourceFragment(models[i].tree->Source(), span);
+			if (r.reason == "event_style" || (r.reason == "style_fallback" && r.sources.size() == 1)) text += _(" from the event style");
+			if (r.state == ValueState::Known && !r.timed) text += _("  Static");
+			if (!split) break;
+		}
+		(split || unknown ? priority : changed).push_back(std::move(text));
+	}
+	size_t total = 0;
+	for (auto *fields : {&priority, &changed})
+		for (auto const& text : *fields)
+			if (++total <= 8) tip += text;
+	if (total > 8) tip += wxString::Format(_("\n%zu more fields"), total - 8);
+	return tip;
+}
+
 static wxString FormatHints(std::vector<aegisub::ass::Evaluation> const& models, size_t pos, std::vector<aegisub::ass::TextSpan> *scope,
 	std::vector<aegisub::ass::Diagnostic> const& diagnostics, bool signature = false, bool dwell = false) {
 	using namespace aegisub::ass;
@@ -1663,10 +1733,12 @@ bool SubsStyledTextEditCtrl::HoverLanguage(int pos) {
 	auto tree = actions.Models().front().tree;
 	auto buffer = GetTextRaw();
 	if (std::string_view(buffer.data(), buffer.length()) != tree->Source()) return false;
-	auto live = actions.HoverModels();
+	EventModels events;
+	auto live = actions.HoverModels(events);
 	auto const& models = live.empty() ? actions.Models() : live;
 	std::vector<TextSpan> scope;
 	auto tip = FormatHints(models, pos, &scope, actions.Diagnostics(), false, true);
+	if (tip.empty()) tip = FormatTextHover(models, events, pos);
 	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
 	IndicatorClearRange(0, GetTextLength());
 	if (tip.empty()) return false;

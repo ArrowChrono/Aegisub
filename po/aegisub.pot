@@ -12147,3 +12147,41 @@ msgstr ""
 #, c-format
 msgid "\nOriginal  %s\nCandidate  %s"
 msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "Event style  %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Event style unavailable"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Needs video time"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Style unavailable"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Ambiguous value"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Unsupported value"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Invalid value"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "More context needed"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\n%zu more fields"
+msgstr ""

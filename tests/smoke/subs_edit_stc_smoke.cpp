@@ -508,6 +508,39 @@ void SignatureHints() {
 	check(R"({\t(0,1000, \clip(0,0,80,80))})", 12, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
 }
 
+void TextHover() {
+	using namespace aegisub::ass;
+	AssFile file;
+	file.LoadDefault();
+	file.Styles.front().outline_w = 2;
+	auto *alt = new AssStyle;
+	alt->name = "Alt";
+	alt->outline_w = 5;
+	file.Styles.push_back(*alt);
+	auto& line = file.Events.front();
+	line.End = 2000;
+	auto hint = [&](std::string const& text, size_t from_end, std::optional<int> time = {}) {
+		auto events = InspectTargets(file, line, ParseDialogueText(text), LanguageTargets{}.Models());
+		std::vector<Evaluation> models;
+		for (auto const& event : events) models.push_back(event.At(time));
+		return FormatTextHover(models, events, text.size() - from_end);
+	};
+	for (size_t end : {1U, 2U}) {
+		auto tip = hint(R"({\rAlt\bord9\bord}ABC)", end);
+		Require(tip.Contains(wxS("libass  5")) && tip.Contains(wxS("VSFilter  2")) && tip.Contains(wxS("\\rAlt"))
+			&& tip.Contains(wxS("\\bord")) && !tip.Contains(wxS("\\bord9")), "wrong final border: " + std::string(tip.utf8_str()));
+	}
+	alt->outline_w = 2;
+	auto equal = hint(R"({\rAlt\bord9\bord}ABC)", 1);
+	Require(equal.Contains(wxS("libass  2")) && equal.Contains(wxS("VSFilter  2")), "equal values hid different style sources");
+	Require(hint(R"({\fs42\bord4\shad6\fsp3\fscx120\fscy130\frz30\i1\b1}A)", 1).Contains(wxS("more fields")), "long hover did not fold");
+	Require(hint("ABC", 1).Contains(wxS("Default")) && !hint(R"({\fs40\r}ABC)", 2).Contains(wxS("40")), "lost event style after reset");
+	Require(hint(R"({\fad(1000,0)}ABC)", 1).Contains(wxS("video time")), "unsampled fade was static");
+	auto fade = hint(R"({\fad(1000,0)}ABC)", 1, 0);
+	Require(fade.Contains(wxS("255")) && fade.Contains(wxS("0 ms")), "composed alpha missing");
+	Require(hint(R"({\p1}m 0 0 l 10 20)", 1).empty(), "drawing received a text hover");
+}
+
 void LanguageComparison() {
 	using namespace aegisub::ass;
 	auto compare = [](std::string_view source, std::string_view tag, int time, bool mod = false) {
@@ -2363,6 +2396,7 @@ int main(int argc, char **argv) {
 								 std::pair{"SignatureHints", SignatureHints},
 								 std::pair{"TemplateCallTip", TemplateCallTip},
 								 std::pair{"LanguageComparison", LanguageComparison},
+								 std::pair{"TextHover", TextHover},
 								 std::pair{"DiagnosticSources", DiagnosticSources},
 								 std::pair{"ProblemTiming", ProblemTiming},
 								 std::pair{"ProblemNavigation", ProblemNavigation},
