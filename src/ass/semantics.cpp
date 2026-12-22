@@ -903,7 +903,7 @@ struct Evaluator {
 				static constexpr std::string_view modes[]{"", "over", "add", "sub", "mult", "scr", "diff", "rsub", "isub"};
 				if (raw.size() > 2) {
 					auto mode = std::ranges::find(modes, raw);
-					return mode == std::end(modes) ? 0 : mode - modes;
+					return mode == std::end(modes) ? 0.0 : static_cast<double>(mode - modes);
 				}
 				auto mode = IntegerPart(raw);
 				if (!mode || *mode < 0 || *mode >= std::size(modes)) return {};
@@ -1873,11 +1873,11 @@ Property FadeAt(Evaluation const& line, Operation const& op) {
 		auto f = (now - start) / (end - start);
 		return std::trunc(from * (1 - f) + to * f);
 	};
-	if (now < t1) return Value(a, "fade");
+	if (now < t1) return Value(static_cast<double>(a), "fade");
 	if (now < t2) return Value(interpolate(a, b, t1, t2), "fade");
-	if (now < t3) return Value(b, "fade");
+	if (now < t3) return Value(static_cast<double>(b), "fade");
 	if (now < t4) return Value(interpolate(b, c, t3, t4), "fade");
-	return Value(c, "fade");
+	return Value(static_cast<double>(c), "fade");
 }
 }
 
