@@ -1966,6 +1966,25 @@ void LanguageHints() {
 	control.GotoPos(7);
 	control.GetEventHandler()->ProcessEvent(idle);
 	Require(control.CallTipActive(), "trailing units need an explanation");
+	control.GotoPos(control.GetTextLength());
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(!control.CallTipActive(), "leaving the diagnostic retained its explanation");
+	control.GotoPos(7);
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "returning to the diagnostic lost its explanation");
+	control.CallTipCancel();
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(!control.CallTipActive(), "idle reopened a dismissed explanation");
+	for (char const *digit : {"7", "8"}) {
+		control.SetSelection(6, 7);
+		control.PasteText(digit);
+		Require(!control.CallTipActive(), "editing reopened the explanation before idle");
+	}
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "final edit lost the diagnostic explanation");
+	control.SetSelection(7, 9);
+	control.PasteText("0");
+	Require(!control.CallTipActive(), "correcting the diagnostic retained its explanation");
 	control.SetTextTo(R"({\bord2}A{\bord4}B)");
 	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
 	hover.SetPosition(3);

@@ -12,9 +12,9 @@ When updating the vcpkg baseline, compare the overlay with the new registry port
 
 The Windows CMake preset and the MSVC and clang-cl build scripts pass this directory as `VCPKG_OVERLAY_PORTS`. The overlay keeps the wxWidgets version and features selected by the [manifest](../../vcpkg.json) and the dynamic linkage from the [Windows triplet](../x64-windows-release.cmake). For a manual Windows manifest install, add `--overlay-ports=cmake/vcpkg-ports` alongside `--overlay-triplets=cmake`. Reconfigure after changing a patch. With `VCPKG_MANIFEST_INSTALL=OFF`, rebuild the dependency separately or the existing installation will keep its original DLLs.
 
-[wxwidgets/](wxwidgets/) is a copy of [microsoft/vcpkg's wxwidgets 3.3.1#1 port](https://github.com/microsoft/vcpkg/tree/58950f88544e4637524dbd6a01d0317cf4cb77fc/ports/wxwidgets) under the [MIT license](LICENSE.txt). The only edits to upstream files are two entries in [portfile.cmake](wxwidgets/portfile.cmake). The [CI check](../../tests/smoke/wxwidgets_overlay.py) compares the files against the Git tree at the manifest baseline, including the original line endings. It needs a vcpkg checkout containing that commit.
+[wxwidgets/](wxwidgets/) is a copy of [microsoft/vcpkg's wxwidgets 3.3.1#1 port](https://github.com/microsoft/vcpkg/tree/58950f88544e4637524dbd6a01d0317cf4cb77fc/ports/wxwidgets) under the [MIT license](LICENSE.txt). The only edits to upstream files are three entries in [portfile.cmake](wxwidgets/portfile.cmake). The [CI check](../../tests/smoke/wxwidgets_overlay.py) compares the files against the Git tree at the manifest baseline, including the original line endings. It needs a vcpkg checkout containing that commit.
 
-### Why these two patches
+### Shape drawing without font lookup
 
 On Windows, constructing a `wxGCDC` from a device context applies a default font. The first GDI+ font family lookup can stall a paint that draws only shapes. Both patches pass an owned graphics context to `wxGCDC` and explicitly set the drawing attributes they need.
 
@@ -23,6 +23,10 @@ On Windows, constructing a `wxGCDC` from a device context applies a default font
 
 Both changes are guarded by `__WXMSW__`. They leave text rendering, renderer preferences and general `wxGCDC` behavior unchanged. Other GDI+ font users may still pay the first lookup cost. See the [editor](../../docs/subtitle-grid-editor-performance.md#a-wxstc-only-first-paint-experiment) and [Colors page](../../docs/subtitle-grid-editor-performance.md#a-separate-gdi-font-user-in-the-colors-page) experiments for the original measurements and the [overlay verification](../../docs/subtitle-grid-editor-performance.md#windows-overlay-verification) for the combined build.
 
+### STC call tips
+
+The [call tip patch](wxwidgets/msw-stc-skip-calltip-animation.patch) uses the same non-activating show path as other wxSTC popups on Windows. The synchronous fade blocked the editor thread each time a tip appeared. This affects all STC call tips, including hover and signature tips. See the [main window measurements](../../docs/ass-archive.md#stc-call-tips-in-the-main-window). Retire this patch when upstream shows tips without blocking input and recheck focus, dismissal and repeated typing.
+
 ### Updating or retiring the wxWidgets overlay
 
 1. Run `python tests/smoke/wxwidgets_overlay.py "$env:VCPKG_ROOT"` from the repository root after changing `builtin-baseline`. An overlay takes precedence over the registry even if the registry has a newer version.
@@ -30,4 +34,4 @@ Both changes are guarded by `__WXMSW__`. They leave text rendering, renderer pre
 3. Configure a clean Windows build. Confirm the install log names this port and the expected patches or confirm their hashes in `share/wxwidgets/vcpkg_abi_info.txt` on a cache hit. Build Aegisub, run `test-aegisub` and the `subs_edit_stc_smoke` CTest. Compare a dense ASS line and translucent and opaque Play cursor previews with stock wxWidgets. Check the black outline as well as the fill.
 4. Verify the installed wxSTC and wxPropertyGrid DLLs match the app-local files and the [portable package](../../build/package-win-portable.thirdparty.json), which collects DLLs from the build output. Use a separate build and install directory with `-DVCPKG_OVERLAY_PORTS=` for a stock comparison.
 
-When upstream covers both cases, remove the overlay, its Git attributes and CI check, and the three Windows build settings together.
+When upstream covers all three cases, remove the overlay, its Git attributes and CI check, and the three Windows build settings together.

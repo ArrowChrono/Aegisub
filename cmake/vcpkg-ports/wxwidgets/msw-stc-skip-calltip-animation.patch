@@ -1,0 +1,15 @@
+--- a/src/stc/PlatWX.cpp
++++ b/src/stc/PlatWX.cpp
+@@ -2180,10 +2180,8 @@
+                 if ( changingVisibility )
+                 {
+                     HWND hWnd = reinterpret_cast<HWND>(GetHandle());
+-                    if ( GetName() == "wxSTCCallTip" )
+-                        ::AnimateWindow(hWnd, 25, AW_BLEND);
+-                    else
+-                        ::ShowWindow(hWnd, SW_SHOWNA );
++                    // AnimateWindow blocks input on the editor thread.
++                    ::ShowWindow(hWnd, SW_SHOWNA);
+
+                     ::SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

@@ -980,6 +980,23 @@ Three optimized MSVC x64 runs replaced one S03 syntax snapshot among 1,000 in 1.
 
 For a slow-motion baseline, use the [renderer fixture](ass-renderer-experiments.md#renderer-observations), alignment 7, white `ABC` without outline or shadow and `\move(80,80,84,80,0,1600)`. Sample from 0 through 1600 ms every 40 ms. At each sample compare the coverage mask to an independently specified `\pos` advancing by 0.1 script pixel per step. Compare horizontal coverage centroids relative to the first frame. On libass 0.17.5 all 41 masks matched. Eight of 40 steps had unchanged centroids and the maximum displacement error was 0.10 pixel. A static (80,80) control had zero drift. For five batches of 20 passes through all samples, median warm render-call time including Python FFI was 2.31 µs per moving frame and 2.96 µs per static frame. This excludes compositing and display.
 
+#### STC call tips in the main window
+
+A Windows x64 RelWithDebInfo probe ran the three inputs above in the visible, focused subtitle editor under `--gui-test host`. Each wxWidgets 3.3.1 variant used three fresh processes per input. Each process ran six bursts of 40 replacements, with the caret at byte 7. The first burst measures the first diagnostic in that process. The next five each dismiss the previous tip and create another. No tip was active at the end of a burst before idle. The dense line produced no tip.
+
+The probe posted `WM_CHAR` (`z`) to the editor immediately before calling `UpdateCallTip` from the real idle handler. Queue time ends at entry to `wxEVT_CHAR`. It overlaps idle time and includes dispatch overhead. The character appeared at byte 7 in every trial. This measures a message arriving at the start of the stall, excluding hardware, IME and subsequent paint latency. Times are independent medians in milliseconds before / after the [Windows overlay change](../cmake/vcpkg-ports/wxwidgets/msw-stc-skip-calltip-animation.patch), with 3 first and 15 repeat observations per row type.
+
+| Input | Idle | Input queue | Create window | Position | Show |
+|---|---:|---:|---:|---:|---:|
+| Short, first | 38.04 / 8.32 | 38.28 / 8.53 | 1.42 / 1.46 | 0.74 / 0.74 | 35.85 / 5.73 |
+| Short, repeat | 44.48 / 6.96 | 44.58 / 7.13 | 1.38 / 1.37 | 0.76 / 0.71 | 42.31 / 4.53 |
+| Unfinished, first | 49.02 / 8.93 | 49.39 / 9.16 | 1.56 / 1.31 | 1.01 / 0.73 | 45.40 / 6.52 |
+| Unfinished, repeat | 45.08 / 6.70 | 45.28 / 6.87 | 1.55 / 1.27 | 0.97 / 0.63 | 41.49 / 4.43 |
+| Dense, first | 0.015 / 0.016 | 1.14 / 0.47 | — | — | — |
+| Dense, repeat | 0.008 / 0.008 | 0.18 / 0.32 | — | — | — |
+
+Local steady-clock probes bracketed `CreateCallTipWindow`, `SetPositionRelative` and `wCallTip.Show` in `ScintillaBase::CallTipShow`. Across the diagnostic rows and both builds, median time from idle entry through `FormatHints` was 20–55 µs. Inside `CallTipStart`, `font.Create` took 16–72 µs and text layout through the line and height calculations took 65–87 µs. The MSW show path called `AnimateWindow` synchronously with a requested 25 ms blend on every call tip. Using `ShowWindow(SW_SHOWNA)` like other STC popups reduced the observed diagnostic queue range from 33.11–56.80 ms to 5.79–9.77 ms. These are local observations. The [LanguageHints smoke](../tests/smoke/subs_edit_stc_smoke.cpp) checks cancellation and re-entry independently of timing.
+
 ### Provider measurements
 
 Three Windows x64 RelWithDebInfo processes used libass 0.17.5 and pinterf 3.2.0.810 in that order. Each provider had already rendered the boundary controls. PlayRes, LayoutRes and frame size were 640 × 360, with WrapStyle 0, scaled borders, matrix None, Arial 32 requested, white fill and black background. Actual face selection and fallback were not traced. Each two-second event was loaded once. Four passes sampled 0 through 1600 ms every 40 ms. The table gives the range of per-process median and nearest-rank p95 times in microseconds over the final 123 draws. Draw time includes provider composition and excludes frame clearing, measurements, CSV writes and display.

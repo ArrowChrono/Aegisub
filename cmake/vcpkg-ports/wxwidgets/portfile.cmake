@@ -14,6 +14,7 @@ vcpkg_from_github(
         sdl2.patch
         msw-stc-skip-rectangle-font.patch
         msw-propgrid-skip-preview-font.patch
+        msw-stc-skip-calltip-animation.patch
 )
 
 # Submodule dependencies
