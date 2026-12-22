@@ -911,6 +911,24 @@ struct video_zoom_out final : public validator_video_attached {
 };
 }
 
+struct video_auto_blur final : validator_video_loaded {
+	CMD_NAME("video/auto_blur")
+	STR_MENU("Auto &Blur...")
+	STR_DISP("Auto Blur")
+	STR_HELP("Measure defocus at a video point and preview animated blur")
+
+	bool Validate(const agi::Context *c) override {
+		auto count = c->GetCore().selectionController->GetSelectedSet().size();
+		return validator_video_loaded::Validate(c) && (count == 1 || count == 2);
+	}
+
+	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
+		c->GetCore().videoController->Stop();
+		ShowAutoBlurDialog(c);
+	}
+};
+
 struct video_tool_motion_track final : validator_video_loaded {
 	CMD_NAME("video/tool/motion_track")
 	CMD_ICON(motion_track_button)
@@ -950,6 +968,7 @@ namespace cmd {
 		reg(agi::make_unique<video_frame_prev_large>());
 		reg(agi::make_unique<video_frame_save>());
 		reg(agi::make_unique<video_frame_save_raw>());
+		reg(agi::make_unique<video_auto_blur>());
 		reg(agi::make_unique<video_tool_motion_track>());
 		reg(agi::make_unique<video_jump>());
 		reg(agi::make_unique<video_jump_end>());

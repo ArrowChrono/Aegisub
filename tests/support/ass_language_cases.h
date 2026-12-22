@@ -46,6 +46,17 @@ inline std::string Script(std::string const& text) {
 		"Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,," + text + "\n";
 }
 
+inline std::string BlurLayers(std::string const& blur, bool reverse = false) {
+	auto rectangle = [](std::string const& tags) {
+		return R"({\an7\pos(200,100)\p1\shad0)" + tags + "}m 0 0 l 240 0 240 160 0 160";
+	};
+	auto script = Script(rectangle(R"(\bord24\3c&H404040&\1a&HFF&)" + blur));
+	script.insert(script.find("WrapStyle"), "LayoutResX: 640\nLayoutResY: 360\n");
+	if (reverse) script[script.find("Dialogue: 0") + 10] = '2';
+	return script + "Dialogue: 1,0:00:00.00,0:00:02.00,Default,,0,0,0,," + rectangle("\\bord0" + blur) + "\n";
+}
+inline constexpr char BlurAnimation[] = R"(\blur4\t(0,300,\blur1)\t(1200,1500,\blur4))";
+
 // Prefixes expose channels that are normally invisible in the static fixture.
 struct PropertyCase {
 	char const *name, *value, *reference, *probe = "";

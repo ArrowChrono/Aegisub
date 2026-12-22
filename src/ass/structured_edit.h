@@ -75,6 +75,14 @@ PropertyPreview PreviewProperty(PropertyGrant const& grant, LineVersion current,
 // Four decimal inputs: start ms, end ms, acceleration and final blur.
 Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view values);
 
+struct BlurWindow {
+	int start, end;
+	double value;
+};
+// Whole-event authorization. Existing animation requires separate consent.
+Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
+	std::span<BlurWindow const> windows, bool replace_animation);
+
 // A plan never mutates its source. Handles retain their own snapshot through GC.
 class StructuredEdit {
 	friend BorderPreview PreviewBorder(BorderGrant const&, LineVersion, Snapshot const&, BorderIntent, double);

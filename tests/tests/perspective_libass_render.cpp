@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -62,6 +63,7 @@ struct RenderedMask {
     int width = 0;
     int height = 0;
     std::vector<unsigned char> alpha;
+    std::vector<unsigned char> composite;
     unsigned center_bgr = 0;
     std::vector<unsigned> colors;
 
@@ -130,7 +132,7 @@ std::string MakeTransformTags(
 using FrameTimes = std::array<long long, 3>;
 RenderedMask Render(
     ASS_Library* library, ASS_Renderer* renderer, std::string script,
-    long long now_ms = 0, FrameTimes *times = nullptr) {
+    long long now_ms = 0, FrameTimes *times = nullptr, bool composite = false) {
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
     auto const& api = libass::runtime::GetApi();
@@ -151,6 +153,7 @@ RenderedMask Render(
     result.width = RenderWidth;
     result.height = RenderHeight;
     result.alpha.assign(static_cast<std::size_t>(RenderWidth) * RenderHeight, 0);
+    if (composite) result.composite.resize(result.alpha.size() * 4);
     for (auto *image = images; image; image = image->next) {
         if (image->w && image->h) result.colors.push_back(image->color);
         for (int y = 0; y < image->h; ++y) {
@@ -170,6 +173,14 @@ RenderedMask Render(
                 auto& destination = result.alpha[
                     static_cast<std::size_t>(dst_y) * RenderWidth + dst_x];
                 destination = std::max(destination, source_alpha);
+                if (composite) {
+                    auto pixel = &result.composite[(dst_y * RenderWidth + dst_x) * 4];
+                    unsigned opacity = source_alpha * (255 - (image->color & 255)) / 255;
+                    for (unsigned k = 0; k < 4; ++k) {
+                        unsigned color = k == 3 ? 255 : (image->color >> (8 * (k + 1))) & 255;
+                        pixel[k] = static_cast<unsigned char>((color * opacity + pixel[k] * (255 - opacity) + 127) / 255);
+                    }
+                }
             }
         }
     }
@@ -421,6 +432,37 @@ TEST(perspective_libass_render, language_frames_match_static_controls) {
 	EXPECT_NE(std::string_view(font.provider.data()).find("directwrite"), std::string_view::npos);
 	EXPECT_NE(std::string_view(font.selection.data()).find("ArialMT, 0, ArialMT"), std::string_view::npos);
 #endif
+}
+
+TEST(perspective_libass_render, auto_blur_layers) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	std::printf("libass %x 640x360 LayoutRes 640x360\n", libass::runtime::GetLoadedVersion());
+	auto frame = [&](std::string const& name, std::string const& script, int ms) {
+		auto pixels = Render(session.library, session.renderer, script, ms, nullptr, true).composite;
+		if (auto dir = std::getenv("AEGISUB_BLUR_STUDY")) {
+			auto base = std::filesystem::path(dir) / name;
+			std::ofstream input(base.string() + ".ass", std::ios::binary);
+			std::ofstream output(base.string() + ".bgra", std::ios::binary);
+			input << script;
+			output.write(reinterpret_cast<char const*>(pixels.data()), pixels.size());
+			input.close();
+			output.close();
+			EXPECT_TRUE(input && output);
+		}
+		return pixels;
+	};
+	for (int ms : {0, 150, 300, 900, 1350, 1500}) {
+		auto suffix = std::to_string(ms);
+		auto value = ms == 0 || ms == 1500 ? "4" : ms == 150 || ms == 1350 ? "2.5" : "1";
+		auto actual = frame("animated" + suffix, ass_cases::BlurLayers(ass_cases::BlurAnimation), ms);
+		auto expected = frame("static" + suffix, ass_cases::BlurLayers(std::string("\\blur") + value), ms);
+		EXPECT_TRUE(actual == expected) << ms;
+		ASSERT_EQ(640 * 360 * 4, actual.size());
+		EXPECT_EQ(255, actual[(180 * 640 + 320) * 4]);
+		EXPECT_NE(actual, frame("reverse" + suffix, ass_cases::BlurLayers(ass_cases::BlurAnimation, true), ms));
+	}
 }
 
 TEST(perspective_libass_render, output_copies_match_independent_color_and_axes) {

@@ -7,6 +7,7 @@
 #include "../../src/ass_io_core.h"
 #include "../../src/ass_style.h"
 #include "../../src/subtitle_history.h"
+#include "../../src/video_analysis/auto_blur.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
@@ -67,6 +68,30 @@ class subtitle_history : public testing::Test {
 	}
 };
 
+}
+
+TEST_F(subtitle_history, auto_blur_split_and_pair_updates_are_single_undo_steps) {
+	using aegisub::video_analysis::Output;
+	auto& first = file.Events.front();
+	int id = first.Id;
+	Output split{.text = "outline", .fill = "fill", .new_layer = 1};
+	split.Commit(file, first, nullptr, "split");
+	auto& upper = *std::next(file.Events.begin());
+	EXPECT_EQ(1, upper.Layer);
+	EXPECT_EQ("original second", file.Events.back().Text.get());
+	int fill_id = upper.Id;
+	Output update{.text = "new outline", .fill = "new fill"};
+	update.Commit(file, first, &upper, "update");
+	EXPECT_EQ(id, first.Id);
+	EXPECT_EQ(fill_id, upper.Id);
+	EXPECT_EQ("new fill", upper.Text.get());
+	ASSERT_TRUE(Undo());
+	EXPECT_EQ("outline", file.Events.front().Text.get());
+	EXPECT_EQ("fill", std::next(file.Events.begin())->Text.get());
+	ASSERT_TRUE(Undo());
+	EXPECT_EQ(2, std::distance(file.Events.begin(), file.Events.end()));
+	EXPECT_EQ("original first", file.Events.front().Text.get());
+	EXPECT_EQ(id, file.Events.front().Id);
 }
 
 TEST_F(subtitle_history, restores_payload_ids_and_bookmarks_but_not_project_properties) {

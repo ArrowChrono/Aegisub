@@ -4,6 +4,7 @@
 #include <libaegisub/string_utils.h>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <stdexcept>
 
 namespace aegisub::ass {
@@ -391,6 +392,72 @@ Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, S
 		}
 	}
 	return candidate;
+}
+
+Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
+						  std::span<BlurWindow const> windows, bool replace_animation) {
+	if (!source || duration <= 0 || !source->Diagnostics().empty()) throw std::invalid_argument("invalid_source");
+	auto number = [](double x) {
+		if (!std::isfinite(x) || x < 0 || x > 100) throw std::invalid_argument("invalid_blur");
+		return Format("blur", x);
+	};
+	std::string sequence = "\\blur" + number(initial);
+	int last = 0;
+	for (auto window : windows) {
+		if (window.start < last || window.end <= window.start || window.end > duration) throw std::invalid_argument("invalid_window");
+		sequence += "\\t(" + std::to_string(window.start) + "," + std::to_string(window.end) + ",\\blur" + number(window.value) + ")";
+		last = window.end;
+	}
+	auto const& tags = source->Tags();
+	std::vector<TextSpan> remove;
+	for (size_t i = 0; i < tags.size(); ++i) {
+		auto const& tag = tags[i];
+		auto name = source->Slice(tag.name);
+		if (name == "r") throw std::invalid_argument("reset_conflict");
+		if (name != "blur") continue;
+		if (tag.block != 0) throw std::invalid_argument("local_blur");
+		ParseAbsolute("blur", source->Slice(tag.argument));
+		if (!tag.parent) {
+			remove.push_back(tag.span);
+			continue;
+		}
+		auto const& parent = tags[*tag.parent];
+		if (!replace_animation || parent.parent || source->Slice(parent.name) != "t" || *tag.parent + 1 != i ||
+			(i + 1 < tags.size() && tags[i + 1].parent == tag.parent) || tag.span.End() + 1 != parent.span.End())
+			throw std::invalid_argument("animation_conflict");
+		remove.push_back(parent.span);
+	}
+	std::string text(source->Source());
+	for (auto it = remove.rbegin(); it != remove.rend(); ++it) text.erase(it->start, it->length);
+	if (!source->Blocks().empty() && source->Blocks().front().kind == BlockKind::Override)
+		text.insert(text.find('}'), sequence);
+	else
+		text.insert(0, "{" + sequence + "}");
+	auto result = ParseDialogueText(std::move(text));
+	for (auto target : {Target::Libass, Target::VSFilter}) {
+		for (auto const& tree : {source, result}) {
+			auto ops = Bind(*tree, target);
+			if (!tree->Diagnostics().empty() || HasUnmodeledMarkup(target, *tree) || ops.size() != tree->Tags().size())
+				throw std::invalid_argument("unsupported_markup");
+			for (auto const& op : ops) {
+				auto const& tag = tree->Tags().at(op.node);
+				if (op.binding != Binding::Exact || op.definition != Lookup(tree->Slice(tag.name)) || op.transform != tag.parent)
+					throw std::invalid_argument("ambiguous_binding");
+			}
+		}
+		Context context{.target = target, .relative_ms = 0, .duration_ms = duration};
+		auto before = Evaluate(source, context), after = Evaluate(result, context);
+		if (before.runs.empty() || before.runs.size() != after.runs.size()) throw std::invalid_argument("text_conflict");
+		for (size_t i = 0; i < before.runs.size(); ++i) {
+			auto const& a = before.runs[i];
+			auto const& b = after.runs[i];
+			if (source->Slice(a.text) != result->Slice(b.text) || !b.blur.number || std::abs(*b.blur.number - initial) > .001)
+				throw std::invalid_argument("readback_failed");
+			for (Fields bit = 1; bit <= field::Style; bit <<= 1)
+				if (bit != field::Blur && !a.SameValue(b, bit)) throw std::invalid_argument("protected_field");
+		}
+	}
+	return result;
 }
 
 StructuredEdit::StructuredEdit(Snapshot source) : tree(std::move(source)) {

@@ -461,6 +461,7 @@ The [name matrix](#capability-and-evidence-matrix) lists the eligible spellings.
 | [Duplicate placement](../src/ass/structured_edit.cpp) | Remove one of two static two-coordinate positions. Keep the winner or explicitly adopt the other. | Placement and alignment in each selected model. The S03 regression reloads both choices. No motion or arbitrary command deletion. |
 | Shared font | Replace one style family after checking all referring rows. | Reference destinations, including aliases, and complete selection. Glyph metrics can change. |
 | Blur transform | Replace the window, acceleration and final blur in the restricted transform. | Event-relative milliseconds and blur values. No other animation edits. |
+| [Auto Blur](auto-blur.md) | `PreviewBlurCurve` replaces whole-event blur in the leading override block. Replacing animation requires confirmation. | Ordered non-overlapping linear windows on the saved event clock. Splitting is a separate operation with its own opacity, outline and shadow checks. |
 | [Output copy](#exporting-an-optimized-ass-copy) | Normalize, delete or merge only as the chosen preset permits. | Persisted script and per-run checks. Only explicit blur rounding can spend a radius budget. |
 | [Motion copies](#motion-geometry-comparison) | Compare detached Exact and Compact candidates. | Per-frame projected corners in storage pixels. No automatic application. |
 

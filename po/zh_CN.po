@@ -12953,3 +12953,160 @@ msgstr "\n第 %d 帧，%d 毫秒。十字标记原稿锚点。"
 #, c-format
 msgid "Cannot resolve style %s. Check for a missing or ambiguous definition."
 msgstr "无法解析样式 %s。请检查样式定义是否缺失或有歧义。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Auto Blur"
+msgstr "自动模糊"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Measuring defocus..."
+msgstr "正在测量失焦程度…"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Choose a sharp frame inside one dialogue or two dialogues with identical timing."
+msgstr "请在一行对白或两行时间相同的对白内选择清晰帧。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "The video, timing or document changed. Reopen Auto Blur."
+msgstr "视频、时间码或文档已更改。请重新打开自动模糊。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "The selected style is missing."
+msgstr "找不到所选样式。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Select visible text."
+msgstr "请选择可见文本。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Pick detailed texture on the same focal plane, at least 32 pixels from the edges."
+msgstr "请在相同焦平面上选择纹理丰富的点，距边缘至少 32 像素。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Follow the relative displacement of the first line's move tag"
+msgstr "跟随第一行 move 标签的相对位移"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Pick a point at least 32 pixels from each edge."
+msgstr "请选择距各边缘至少 32 像素的点。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "The move path could not be evaluated."
+msgstr "无法计算移动路径。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "The reference is too soft or ambiguous. Pick sharper, varied texture."
+msgstr "参考点过于模糊或匹配不唯一。请选择更清晰、纹理更丰富的点。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Too few matching frames. Pick another point."
+msgstr "匹配帧过少，请重新选点。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "First line base blur"
+msgstr "第一行基础模糊值"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Base blur"
+msgstr "基础模糊值"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Second line base blur"
+msgstr "第二行基础模糊值"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Strength"
+msgstr "强度"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Manual blur units per pixel (Gaussian)"
+msgstr "手动换算（每像素高斯模糊值）"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Smoothing radius (ms)"
+msgstr "平滑半径（毫秒）"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Preview frame"
+msgstr "预览帧"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Blur fill and outline separately (create two layers)"
+msgstr "分别模糊主体与描边（拆成两层）"
+
+#: ../src/dialog_auto_blur.cpp
+#, c-format
+msgid "Outline row %d, fill row %d"
+msgstr "第 %d 行为描边，第 %d 行为主体"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Replace existing blur animation using the displayed base values"
+msgstr "使用所示基础值替换现有模糊动画"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Confirm the layer roles and any animation replacement first."
+msgstr "请先确认两层的角色和是否替换现有动画。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "No reliable blur change. Nothing to apply."
+msgstr "未检测到可信的模糊变化，无需应用。"
+
+#: ../src/dialog_auto_blur.cpp
+#, c-format
+msgid "Blur readback exceeds tolerance at frame %d."
+msgstr "第 %d 帧的模糊回读误差超过容差。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Only ordinary outlines can be split."
+msgstr "仅支持拆分普通描边。"
+
+#: ../src/dialog_auto_blur.cpp
+#, c-format
+msgid "Automatic placement may collide. Outline layer %d. Enter the fill layer or cancel. Overlapping rows: %s"
+msgstr "自动排版可能发生碰撞。描边层号为 %d，请输入主体层号或取消。时间重叠的行：%s"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Invalid fill layer."
+msgstr "主体层号无效。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "No subtitles provider."
+msgstr "没有可用的字幕渲染器。"
+
+#: ../src/dialog_auto_blur.cpp
+#, c-format
+msgid "%s | %d/%d measured | + interpolated, - uncovered"
+msgstr "%s · 已测量 %d/%d 帧 · + 表示插补，- 表示未覆盖"
+
+#: ../src/dialog_auto_blur.cpp
+#, c-format
+msgid " | Outline %d, fill %d"
+msgstr " · 描边层 %d，主体层 %d"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Adjust"
+msgstr "调整"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Auto Blur could not process this selection."
+msgstr "无法对所选字幕执行自动模糊。"
+
+#: ../src/command/video.cpp
+msgid "Auto &Blur..."
+msgstr "自动模糊(&B)…"
+
+#: ../src/command/video.cpp
+msgid "Measure defocus at a video point and preview animated blur"
+msgstr "测量视频选点的失焦变化并预览模糊动画"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Remove event effects before applying Auto Blur."
+msgstr "请先移除事件特效，再应用自动模糊。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Frame times collide or fall outside the saved event. Check the timecodes."
+msgstr "帧时间重复或超出保存后的事件范围，请检查时间码。"
+
+#: ../src/dialog_auto_blur.cpp
+msgid "Check for resets, mixed transforms, local blur or conflicting layer tags."
+msgstr "请检查样式重置、混合变换、局部模糊或分层标签冲突。"

@@ -805,6 +805,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/syntax_tree.cpp
     src/ass/rewrite_policy.cpp
     src/ass/structured_edit.cpp
+    src/video_analysis/auto_blur.cpp
     src/ass/document_edit.cpp
     src/ass/output_optimization.cpp
     src/ass/output_export.cpp
@@ -1218,6 +1219,7 @@ add_executable(Aegisub WIN32
     src/dialog_about.cpp
     src/dialog_align.cpp
     src/dialog_motion_track.cpp
+    src/dialog_auto_blur.cpp
     src/dialog_attachments.cpp
     src/dialog_automation.cpp
     src/dialog_autosave.cpp

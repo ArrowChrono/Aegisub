@@ -68,6 +68,7 @@ enum class JumpToTarget { Video, SubtitleLine };
 std::optional<JumpToTarget> ShowJumpToDialog(agi::Context *c, JumpToTarget preferred);
 void ShowKanjiTimerDialog(agi::Context *c);
 void ShowLogWindow(agi::Context *c);
+void ShowAutoBlurDialog(agi::Context *c);
 void ShowMotionTrackDialog(agi::Context *c);
 void ShowPreferences(wxWindow *parent);
 void ShowPropertiesDialog(agi::Context *c);

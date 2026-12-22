@@ -401,6 +401,21 @@ LRESULT CALLBACK DismissStyleWarning(int code, WPARAM wparam, LPARAM lparam) {
 	return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
+TEST_F(perspective_vsfilter_render, auto_blur_layers) {
+	if (RunParent()) return;
+	for (int ms : {0, 150, 300, 900, 1350, 1500}) {
+		auto frame = [&](std::string const& tags) {
+			auto pixels = renderer->RenderScript(ass_cases::BlurLayers(tags), ms);
+			for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 0;
+			return pixels;
+		};
+		auto value = ms == 0 || ms == 1500 ? "4" : ms == 150 || ms == 1350 ? "2.5" : "1";
+		auto actual = frame(ass_cases::BlurAnimation);
+		EXPECT_TRUE(actual == frame(std::string("\\blur") + value)) << ms;
+		EXPECT_TRUE(actual != frame("\\blur0"));
+	}
+}
+
 TEST_F(perspective_vsfilter_render, language_frames_match_static_controls) {
 	if (RunParent()) return;
 	auto check = [&](ass_cases::FrameCase const& sample) {

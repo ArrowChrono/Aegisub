@@ -209,6 +209,7 @@
         { "command" : "video/pan_reset" },
         {},
         { "command" : "tool/ass/sources" },
+        { "command" : "video/auto_blur" },
         { "command" : "video/jump" },
         { "command" : "video/jump/start" },
         { "command" : "video/jump/end" }

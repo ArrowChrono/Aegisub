@@ -8,6 +8,22 @@
 #include "ass_language_cases.h"
 
 using namespace aegisub::ass;
+
+TEST(ass_semantics, blur_windows_inherit_and_hold) {
+	for (auto target : {Target::Libass, Target::VSFilter}) {
+		for (auto start : {300, 1200}) {
+			auto tree = ParseDialogueText(R"({\pos(960,540)\blur4\t(0,300,\blur1)\t()" + std::to_string(start) + "," + std::to_string(start + 300) + R"(,\blur4)}字)");
+			auto ops = Bind(*tree, target);
+			ASSERT_EQ(6u, ops.size());
+			EXPECT_EQ(2, ops[3].transform);
+			EXPECT_EQ(4, ops[5].transform);
+			for (auto [ms, expected] : std::vector<std::pair<int, double>>{{0, 4}, {150, 2.5}, {300, 1}, {start, 1}, {start + 150, 2.5}, {start + 300, 4}, {1800, 4}, {start == 300 ? 300 : 900, 1}}) {
+				auto result = Evaluate(tree, {.target = target, .relative_ms = ms, .duration_ms = 2000});
+				EXPECT_EQ(expected, result.runs.at(0).blur.number) << ms;
+			}
+		}
+	}
+}
 TEST(ass_semantics, drawing_level_follows_numeric_prefix_and_first_nonempty_slot) {
 	auto tree = ParseDialogueText(R"({\p0(1)}a{\p1(2)}b{\p(,2,1)}c{\ p2}d{\p-1}e{\p2(0)}f{\p1()}g{\p+1}h{\p1.5}i{\p2junk}j)");
 	for (auto target : {Target::Libass, Target::VSFilter, Target::VSFilterMod}) {
