@@ -168,6 +168,13 @@ TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) 
 		ASSERT_TRUE(file.SetTargetPath(dir / "main.ass"));
 		FontUsageInventoryWatcher inventory([&] { ++scans; }, [](auto const& error) { ADD_FAILURE() << error; });
 		inventory.SetSources({project}, true);
+#ifdef _WIN32
+		// Switching from the subs handle to the recursive project watch schedules
+		// a subtitle catch-up. Deliver it before measuring replacement recovery.
+		ASSERT_TRUE(queue.Run());
+		ASSERT_EQ(1, changes);
+		changes = scans = 0;
+#endif
 		inventory.UpdateDirectories({root, project, dir});
 		EXPECT_FALSE(inventory.UpdateDirectories({root, project, dir}));
 		fs::rename(project, root / "moved");
@@ -205,6 +212,7 @@ TEST(directory_watch_native, partial_registration_and_retry) {
 	ASSERT_TRUE(fs::create_directories(blocked));
 	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
 	ASSERT_TRUE(fs::create_directory(healthy));
+	ASSERT_TRUE(std::ofstream(root / "first.ass") << "first");
 	MainQueue queue;
 	DirectoryWatchService service(OpenNative, queue.post);
 	std::vector<Notice> events;
@@ -220,7 +228,9 @@ TEST(directory_watch_native, partial_registration_and_retry) {
 		ASSERT_EQ(1U, events.size());
 		EXPECT_TRUE(events.back().unavailable);
 		EXPECT_NE(std::string::npos, events.back().diagnostic.find("blocked"));
-		ASSERT_TRUE(std::ofstream(healthy / "first.ass") << "first");
+		// Move a closed file in. Separate create and write notices can straddle
+		// the debounce interval and put another partial batch ahead of recovery.
+		fs::rename(root / "first.ass", healthy / "first.ass");
 		ASSERT_TRUE(queue.Run());
 		EXPECT_TRUE(events.back().dirty);
 		EXPECT_TRUE(events.back().unavailable);

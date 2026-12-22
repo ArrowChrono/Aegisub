@@ -591,7 +591,7 @@ if __name__ == "__main__":
         path = Path(getattr(OPTIONS, name))
         if path.is_absolute() or ".." in path.parts:
             parser.error(f"{name} must be repository-relative without parent traversal")
-    if not Path("AGENTS.md").is_file() or not FIXTURES.is_dir():
+    if not Path("CMakeLists.txt").is_file() or not FIXTURES.is_dir():
         parser.error("run from the repository root")
     if not Path(OPTIONS.exe).is_file():
         parser.error("executable does not exist")

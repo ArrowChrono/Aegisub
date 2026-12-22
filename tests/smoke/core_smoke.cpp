@@ -1969,6 +1969,13 @@ int main(int argc, char** argv) {
 		std::cerr << "aegisub_core_smoke failed: " << err.what() << '\n';
 		return 1;
 	}
+	catch (std::string const& err) {
+		std::cerr << "aegisub_core_smoke failed: " << err;
+		if (!err.ends_with('\n')) {
+			std::cerr << '\n';
+		}
+		return 1;
+	}
 	catch (...) {
 		std::cerr << "aegisub_core_smoke failed: unknown exception\n";
 		return 1;
