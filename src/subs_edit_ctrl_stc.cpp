@@ -462,6 +462,21 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 
 	Bind(wxEVT_CONTEXT_MENU, &SubsStyledTextEditCtrl::OnContextMenu, this);
 	Bind(wxEVT_IDLE, std::bind(&SubsStyledTextEditCtrl::UpdateCallTip, this));
+	Bind(wxEVT_STC_CHARADDED, [this](wxStyledTextEvent& event) {
+		event.Skip();
+		// Only typed characters trigger a new query. MODIFIED also fires for paste and history edits.
+		int const caret = GetCurrentPos();
+		if (caret <= 0 || code_mode || composing || applying_completion || !actions.Bound()
+			|| !OPT_GET("App/ASS Language Hints")->GetBool()) {
+			return;
+		}
+		// Skip ordinary dialogue cheaply. The completion engine checks the actual ASS context.
+		std::string_view prefix(GetRangePointer(0, caret), caret);
+		auto brace = prefix.find_last_of("{}");
+		if (brace != std::string_view::npos && prefix[brace] == '{' && prefix.find('\\', brace) != std::string_view::npos) {
+			CompleteParameter();
+		}
+	});
 	Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent& event) {
 		if (completion_current && (!AutoCompActive() || !completion_current())) CancelCompletion();
 		UpdateBraceHighlight();
@@ -723,7 +738,7 @@ bool SubsStyledTextEditCtrl::TryBefore(wxEvent& event) {
 		if (completion_current && AutoCompActive()) {
 			auto code = key.GetKeyCode();
 			if (!key.HasModifiers()) {
-				if (code == WXK_RETURN || code == WXK_NUMPAD_ENTER) {
+				if (code == WXK_RETURN || code == WXK_NUMPAD_ENTER || code == WXK_TAB) {
 					AcceptCompletion(AutoCompGetCurrent());
 					return true;
 				}

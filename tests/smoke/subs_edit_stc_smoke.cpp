@@ -42,6 +42,9 @@
 #include <wx/frame.h>
 #include <wx/init.h>
 #include <wx/utils.h>
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
 #include <chrono>
 #include <filesystem>
@@ -802,6 +805,99 @@ void LanguageResetAlias() {
 	}
 	Require(opened == 1, "Foo2 did not open the displaced Foo definition");
 	Require(selection.GetSelectedSet() == Selection{first, second}, "Foo2 references did not match the target index");
+}
+
+void AutomaticLanguageCompletion() {
+	AssFile file;
+	file.LoadDefault();
+	auto *line = &file.Events.front();
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({line}, line);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	control.Bind(wxEVT_STC_MODIFIED, [&](wxStyledTextEvent& event) {
+		if (event.GetModificationType() & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT)) {
+			line->Text = Text(control);
+		}
+		event.Skip();
+	});
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	auto key = [&](int code) {
+		wxKeyEvent event(wxEVT_CHAR_HOOK);
+		event.m_keyCode = code;
+		event.SetControlDown(code == WXK_SPACE);
+		control.GetEventHandler()->ProcessEvent(event);
+	};
+	auto press = [&](int code) {
+		key(code);
+		wxKeyEvent event(wxEVT_KEY_DOWN);
+		event.m_keyCode = code;
+		control.GetEventHandler()->ProcessEvent(event);
+	};
+	auto type = [&](char ch) {
+		press(ch);
+		wxKeyEvent event(wxEVT_CHAR);
+		event.m_keyCode = event.m_uniChar = ch;
+		control.GetEventHandler()->ProcessEvent(event);
+	};
+	type('\\');
+	Require(Text(control) == "\\" && !control.AutoCompActive(), "plain text triggered completion");
+	auto reset = [&] {
+		line->Text = "甲{}";
+		control.SetTextTo(line->Text.get());
+		control.GotoPos(4);
+	};
+	reset();
+	type('\\');
+	Require(control.AutoCompActive(), "backslash did not open tag list");
+	type('b');
+	Require(control.AutoCompActive(), "first prefix character closed list");
+	type('o');
+	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("bord"))
+		&& Text(control) == R"(甲{\bo})", "tag list did not filter or accepted without confirmation");
+	key(WXK_ESCAPE);
+	Require(!control.AutoCompActive() && Text(control) == R"(甲{\bo})", "Escape changed prefix");
+	key(WXK_SPACE);
+	key(WXK_TAB);
+	Require(Text(control) == R"(甲{\bord})" && !control.AutoCompActive(), "Tab failed or reopened completion");
+	reset();
+	type('\\');
+	type('a');
+	type('n');
+	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("1")), "missing alignment values");
+	press(WXK_DOWN);
+	Require(control.AutoCompGetCurrent() == 1, "Down did not select second alignment");
+	press(WXK_UP);
+	Require(control.AutoCompGetCurrent() == 0, "Up did not return to first alignment");
+	key(WXK_RETURN);
+	Require(Text(control) == R"(甲{\an1})", "Enter failed to insert alignment");
+	control.Undo();
+	Require(!control.AutoCompActive() && Text(control) == R"(甲{\an})", "undo did not restore prefix alone");
+	reset();
+	type('\\');
+	type('r');
+	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("Default")), "missing reset style for " + Text(control));
+	key(WXK_ESCAPE);
+	reset();
+	control.PasteText(R"(\an)");
+	Require(!control.AutoCompActive(), "paste opened completion");
+	control.Undo();
+	Require(!control.AutoCompActive(), "undo opened completion");
+	control.Redo();
+	Require(!control.AutoCompActive() && Text(control) == R"(甲{\an})", "redo opened completion or lost text");
+#ifdef __WXMSW__
+	reset();
+	::SendMessage(control.GetHandle(), WM_IME_STARTCOMPOSITION, 0, 0);
+	type('\\');
+	Require(control.IsComposing() && Text(control) == R"(甲{\})" && !control.AutoCompActive(), "IME opened completion");
+	::SendMessage(control.GetHandle(), WM_IME_ENDCOMPOSITION, 0, 0);
+	Require(!control.IsComposing() && !control.AutoCompActive(), "IME end reopened completion");
+#endif
+	reset();
+	OPT_SET("App/ASS Language Hints")->SetBool(false);
+	type('\\');
+	Require(!control.AutoCompActive(), "disabled hints opened completion");
 }
 
 void LanguageCompletion() {
@@ -2556,6 +2652,7 @@ int main(int argc, char **argv) {
 								 std::pair{"LanguageHints", LanguageHints},
 								 std::pair{"LanguageResetAlias", LanguageResetAlias},
 								 std::pair{"ReferenceNavigation", ReferenceNavigation},
+								 std::pair{"AutomaticLanguageCompletion", AutomaticLanguageCompletion},
 								 std::pair{"LanguageCompletion", LanguageCompletion},
 								 std::pair{"LanguageActions", LanguageActions},
 								 std::pair{"BorderActions", BorderActions},
