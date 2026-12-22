@@ -42,6 +42,7 @@
 #ifdef __UNIX__
 #include <unistd.h>
 #endif
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <libaegisub/unicode.h>
@@ -117,6 +118,19 @@ void RestartAegisub() {
 #endif
 
 bool ForwardMouseWheelEvent(wxWindow *source, wxMouseEvent &evt) {
+	// Synthesized wheel messages (background automation, tests) carry the
+	// point they target and the cursor does not sit there, so routing them
+	// by the cursor would steal them from their addressed window. A real
+	// hardware wheel reports the cursor position, but the cursor may drift
+	// before the message is handled, so allow a small tolerance before
+	// treating the event as not-under-pointer. Forwarded events keep the
+	// original window's client coordinates, which still map to the cursor
+	// for real wheels.
+	wxPoint const mouse_point = wxGetMousePosition();
+	wxPoint const event_point = source->ClientToScreen(evt.GetPosition());
+	if (std::abs(event_point.x - mouse_point.x) > 8 || std::abs(event_point.y - mouse_point.y) > 8)
+		return true;
+
 	wxWindow *target = wxFindWindowAtPoint(wxGetMousePosition());
 	if (!target || target == source) return true;
 

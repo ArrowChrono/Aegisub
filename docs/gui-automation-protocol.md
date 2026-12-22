@@ -123,11 +123,20 @@ drags the timeline left in three steps and sets the end. It checks the last
 paint before the right click and every paint after it, including transient
 viewport changes.
 
-The driver sends background wheel messages without `--allow-global-input`.
-wx can redirect them based on the system pointer position. If the viewport
-stays still, check `uia.scroll.initial_pointer_target` and `uia.scroll.events`.
-Only `uia.scroll.trace_validation=ok` confirms movement. The check does not
-run for `--keep-open`, `all`, playback, or scrollbar drags.
+The driver sends background wheel messages without `--allow-global-input`, so
+system pointer state must not decide where they land. The app forwards a wheel
+event to the window under the pointer only when the event carries the pointer
+position, as a real hardware wheel does; synthesized background messages keep
+their addressed target (`src/utils.cpp`). The driver still parks the real
+pointer inside the Aegisub window, away from the canvas, before sending any
+wheel, so the run exercises the not-under-pointer case and never disturbs the
+desktop. The trace gate requires a matching `audio_display.scroll` event for
+every wheel the run sent, so a wheel-handler regression that still reroutes
+cursor-based wheels fails validation instead of passing with zero movement.
+Runtime lines `uia.scroll.pointer_target` and `uia.scroll.events` report the
+pointer window and matched deltas. Only `uia.scroll.trace_validation=ok`
+confirms movement. The check does not run for `--keep-open`, `all`, playback,
+or scrollbar drags.
 
 The explicit `audio-cursor-state-matrix` scenario uses guarded
 foreground input to exercise native enter/leave behavior and requires

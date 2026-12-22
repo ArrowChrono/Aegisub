@@ -580,6 +580,19 @@ int get_single_sel(wxListBox *lb) {
 	return n == 1 ? selections[0] : -1;
 }
 
+// Cancel keeps the safe keyboard default, and focus must follow it: wx's standard button
+// factory leaves the affirmative button focused, so merely opening a confirmation would let
+// Enter approve the pending change. A focused button handles Enter even when it is not the
+// default, so only moving the default is not enough.
+void FocusCancelOnOpen(wxDialog& dialog) {
+	auto *cancel = static_cast<wxButton *>(dialog.FindWindow(wxID_CANCEL));
+	cancel->SetDefault();
+	dialog.Bind(wxEVT_INIT_DIALOG, [cancel](wxInitDialogEvent& event) {
+		cancel->SetFocus();
+		event.Skip();
+	});
+}
+
 DialogStyleManager::DialogStyleManager(agi::Context *context)
 : wxDialog(context->GetUI().parent, -1, _("Styles Manager"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(context)
@@ -1165,7 +1178,7 @@ void DialogStyleManager::Transfer(std::vector<SourceRow> const& sources, bool st
 	}
 	auto *buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
 	buttons->GetAffirmativeButton()->SetLabel(title);
-	buttons->GetCancelButton()->SetDefault();
+	FocusCancelOnOpen(dialog);
 	layout->Add(buttons, 0, wxEXPAND | wxALL, 5);
 	AssFile candidate;
 	AssStyleStorage pending;
@@ -1650,7 +1663,7 @@ bool DialogStyleManager::ReviewMove(AssFile& candidate, std::vector<int> const& 
 		impact.Update(std::move(groups), style_resolution, after, origins);
 		auto *buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
 		buttons->GetAffirmativeButton()->SetLabel(action);
-		buttons->GetCancelButton()->SetDefault();
+		FocusCancelOnOpen(dialog);
 		layout->Add(buttons, 0, wxEXPAND | wxALL, 5);
 		dialog.SetSizerAndFit(layout);
 		if (dialog.ShowModal() != wxID_OK) return false;
@@ -1808,7 +1821,7 @@ bool DialogStyleManager::ReviewRepair(AssFile const& base, std::vector<int> cons
 	layout->Add(status, 0, wxEXPAND | wxALL, 5);
 	auto *buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
 	buttons->GetAffirmativeButton()->SetLabel(action);
-	buttons->GetCancelButton()->SetDefault();
+	FocusCancelOnOpen(dialog);
 	layout->Add(buttons, 0, wxEXPAND | wxALL, 5);
 	int current = 0;
 	int row = get_single_sel(CurrentList);

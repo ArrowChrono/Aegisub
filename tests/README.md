@@ -500,3 +500,16 @@ dotnet run --file tests/gui-automation/gui-automation-uia-correctness.cs `
 The entry point runs UIA in a supervised worker process. `--timeout-seconds`
 also bounds worker stalls (clamped to 10-30 seconds); a stalled worker and the
 Aegisub process it started are terminated together.
+
+## Style Manager confirmation focus
+
+See the [confirmation focus E2E guide](gui-automation/style-manager-confirm-focus-native.md).
+It verifies on a private desktop that all three Style Manager confirmation dialogs
+(Transfer, Move review, Delete review, Clean review) open with keyboard focus on Cancel,
+that immediate Enter dismisses them without publishing any style change, that an explicit
+confirmation publishes exactly once, and that Tab navigation still reaches the Clean
+preview's strategy radio group:
+
+```powershell
+dotnet run --file tests/gui-automation/style-manager-confirm-focus-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/style-manager-focus
+```

@@ -161,9 +161,12 @@ public:
 	/// @param new_line Subtitle line to become the new active line
 	/// @param new_selection The set of subtitle lines to become the new selected set
 	///
-	/// This sets both the active line and selected set before announcing the
-	/// change to either of them, and is guaranteed to announce the active line
-	/// change before the selection change.
+	/// Both values are set before either notification. The selected set is
+	/// always announced, even if unchanged. The active line is announced only
+	/// if its pointer or ID changed.
+	///
+	/// The selection notification currently comes first. Listeners should read
+	/// both values from the controller without relying on notification order.
 	void SetSelectionAndActive(Selection new_selection, AssDialogue *new_line);
 
 	/// @brief Change the active line to the next in sequence

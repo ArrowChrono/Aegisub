@@ -327,6 +327,9 @@ sealed class AegisubSession : IDisposable
     private bool scenarioSucceeded;
     private bool cleanShutdown;
     private (string Kind, bool Skia)? scrollTrace;
+    private int? scrollTraceWheelsSent;
+    private WinPoint? parked;
+    private WinPoint? parkedSpot;
     private double? dpiTransitionInitialScale;
     private double? dpiTransitionTargetScale;
     private int runtimeFallbackRequiredSkiaFrames;
@@ -626,7 +629,7 @@ sealed class AegisubSession : IDisposable
             {
                 var profile = automationProfileDirectory
                     ?? throw new InvalidOperationException("Scroll profile directory was not initialized");
-                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scroll.Kind, options.ScrollDelta, scroll.Skia, markerClickNs);
+                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scroll.Kind, options.ScrollDelta, scroll.Skia, markerClickNs, scrollTraceWheelsSent);
             }
             if (cursorStateMatrixRan)
                 ValidateCursorStateMatrixTrace();
@@ -671,10 +674,23 @@ sealed class AegisubSession : IDisposable
             if (!skia && !canvasClass.Equals("wxWindow", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"Unexpected audio scroll canvas class '{canvasClass}'");
             scrollTrace = (spectrum ? "spectrum" : "waveform", skia);
+        }
 
-            // ForwardMouseWheelEvent consults the real pointer even for background messages.
-            if (GetCursorPos(out var pointer))
-                Console.WriteLine($"uia.scroll.initial_pointer_target=0x{WindowFromPoint(pointer):X} canvas=0x{audioCanvas:X}");
+        // The app delivers a background wheel to its addressed window even
+        // when the cursor sits elsewhere, so the run never depends on desktop
+        // pointer state. Without --allow-global-input the pointer is left
+        // alone and the not-under-pointer routing is still exercised; with it,
+        // the pointer is parked inside the Aegisub window away from the canvas
+        // for the run and restored afterwards, so the pointer sits on another
+        // window of ours instead of whatever the desktop happens to hold.
+        if (scrollTrace is not null)
+        {
+            if (GetCursorPos(out var nativePointer))
+                DescribePointerTarget(new WinPoint(nativePointer.X, nativePointer.Y), "initial");
+            if (options.AllowGlobalInput)
+                ParkPointerInsideMainWindow();
+            if (GetCursorPos(out nativePointer))
+                DescribePointerTarget(new WinPoint(nativePointer.X, nativePointer.Y), "placement");
         }
 
         var center = audioCanvasRect.Center;
@@ -693,6 +709,9 @@ sealed class AegisubSession : IDisposable
                 nextFlip = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
             }
         }
+        if (parkedSpot is { } restorePoint)
+            MovePointer(restorePoint);
+        scrollTraceWheelsSent = scrollTrace is null ? null : sent;
         Console.WriteLine($"uia.scroll.spectrum={spectrum} delta={options.ScrollDelta} interval_ms={options.ScrollIntervalMilliseconds}");
         if (scrollTrace is not null)
             Console.WriteLine($"uia.scroll.messages_sent={sent}");
@@ -707,7 +726,9 @@ sealed class AegisubSession : IDisposable
             throw new ArgumentException("Choose --scroll-delta so three steps move the start offscreen without reaching the left edge during the drag");
         SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonDown, start, y, 1);
         SendMouseToWindow(audioCanvas, WindowMessage.LeftButtonUp, start, y, 0);
-        // Drag the timeline because wx redirects wheel messages based on the real pointer.
+        // Drag the timeline because wx redirects wheel messages based on the
+        // real pointer, and the drag keeps it over the timeline (a child of
+        // the canvas window), so forwarding stays active for these wheels.
         const int timelineY = 5;
         var x = end;
         using (var cadence = new PeriodicTimer(TimeSpan.FromMilliseconds(options.ScrollIntervalMilliseconds)))
@@ -1021,6 +1042,56 @@ sealed class AegisubSession : IDisposable
         {
             SendKeyToWindow(audioCanvas, (ushort)'H');
         }
+    }
+
+    private string DescribePointerTarget(WinPoint point, string phase)
+    {
+        var target = WindowFromPoint(point);
+        var scope = ClassifyPointerWindow(target);
+        Console.WriteLine($"uia.scroll.pointer_target phase={phase} at={point.X},{point.Y} hwnd=0x{target:X} scope={scope}");
+        return scope;
+    }
+
+    private static nint WindowFromPoint(WinPoint point) =>
+        WindowFromPoint(new NativePoint(point.X, point.Y));
+
+    private string ClassifyPointerWindow(nint hwnd)
+    {
+        if (hwnd == 0)
+            return "desktop";
+        var root = GetAncestor(hwnd, GetAncestorRoot);
+        if (process is null || process.HasExited || root == process.MainWindowHandle)
+            return "aegisub";
+        return EnumerateTopLevelWindows(process.Id).Contains(root) ? "aegisub-owned" : "outside";
+    }
+
+    /// <summary>
+    /// Park the real pointer inside the main window, away from the audio
+    /// canvas, and remember where to restore it. Only used when
+    /// --allow-global-input was passed; never moves any window.
+    /// </summary>
+    private void ParkPointerInsideMainWindow()
+    {
+        if (!options.AllowGlobalInput)
+            throw new InvalidOperationException("Pointer parking requires --allow-global-input");
+        if (process is null || process.HasExited || process.MainWindowHandle == 0)
+            throw new InvalidOperationException("Aegisub main window handle was not available for pointer parking");
+        if (GetCursorPos(out var native) && parked is null)
+            parked = new WinPoint(native.X, native.Y);
+        var mainRect = GetWindowRect(process.MainWindowHandle);
+        if (mainRect.Width <= 8 || mainRect.Height <= 8)
+            throw new InvalidOperationException("Aegisub main window is too small to host the parked pointer");
+
+        // The top-left corner stays clear of the audio canvas, which spans
+        // most of the window width, and of the menu and title bars. Closing a
+        // stuck open menu first keeps the corner a plain pane.
+        SendKeyToWindow(process.MainWindowHandle, VirtualKeyEscape);
+        parkedSpot = new WinPoint(mainRect.Left + 4, mainRect.Top + 4);
+        MovePointer(parkedSpot.Value);
+        Thread.Sleep(100);
+        var scope = DescribePointerTarget(parkedSpot.Value, "parked");
+        if (!scope.StartsWith("aegisub", StringComparison.Ordinal))
+            throw new InvalidDataException($"Parked pointer did not land inside the Aegisub window: scope={scope}");
     }
 
     private async Task RunFocusColourAsync(bool spectrum)
@@ -2291,7 +2362,13 @@ sealed class AegisubSession : IDisposable
             or "log" or "logs" or "ops" or "op" or "playback");
     }
 
-    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta, bool skia, long? markerClickNs)
+    private static void ValidateScrollTrace(
+        string sessionRoot,
+        string kind,
+        int delta,
+        bool skia,
+        long? markerClickNs,
+        int? wheelsSent)
     {
         var traces = Directory.Exists(sessionRoot)
             ? Directory.EnumerateFiles(sessionRoot, "trace.ndjson", SearchOption.AllDirectories).ToArray()
@@ -2307,6 +2384,7 @@ sealed class AegisubSession : IDisposable
         var comparisons = 0;
         var changes = 0;
         long? previousColumn = null;
+        var latestMatchingScrollNs = -1L;
         foreach (var line in File.ReadLines(traces[0]))
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -2320,7 +2398,10 @@ sealed class AegisubSession : IDisposable
             {
                 ++scrolls;
                 if (payload.GetProperty("detail_a").GetInt32() == delta)
+                {
                     ++matches;
+                    latestMatchingScrollNs = root.GetProperty("t_monotonic_ns").GetInt64();
+                }
             }
             else if (name.ValueEquals("audio_display_snapshot")
                 && payload.GetProperty("renderer").ValueEquals(renderer)
@@ -2337,8 +2418,14 @@ sealed class AegisubSession : IDisposable
                         throw new InvalidDataException($"Marker paint moved the viewport from {previousColumn} to {column}");
                     ++markerPaints;
                 }
-                // Ignore startup movement and allow a direction reversal to return to the original column.
-                if (matches > 0 && previousColumn is long previous)
+                // Ignore startup movement. Snapshots derived from the canvas
+                // cursor (the wheel handler's mouse_x) are coordinates-only
+                // regressions when the pointer itself is parked off the
+                // canvas, so only paint after a matching wheel may show one.
+                if (matches > 0
+                    && latestMatchingScrollNs >= 0
+                    && root.GetProperty("t_monotonic_ns").GetInt64() > latestMatchingScrollNs
+                    && previousColumn is long previous)
                 {
                     ++comparisons;
                     if (previous != column)
@@ -2349,6 +2436,15 @@ sealed class AegisubSession : IDisposable
         }
 
         Console.WriteLine($"uia.scroll.events={scrolls} delta={delta} matches={matches} snapshots={snapshots} viewport_changes={changes} renderer={renderer} kind={kind}");
+        // The app delivers every background wheel to its addressed window, so
+        // each message must reach the handler. A record only reports the
+        // boundary-clamped displacement, though, so rotations consumed at an
+        // edge legitimately produce partial or zero steps and must not fail
+        // the run.
+        if (wheelsSent is int sent && sent > 0 && scrolls < sent)
+            throw new InvalidDataException(
+                $"Wheel handling produced {scrolls} scroll records for {sent} wheels sent; "
+                + "the rest were rerouted or dropped before the audio display");
         var view = $"{(skia ? "Skia" : "wx")} {kind}";
         if (snapshots == 0)
             throw new InvalidDataException($"Audio scroll trace has no presented {view} snapshots");
@@ -3483,6 +3579,8 @@ sealed class AegisubSession : IDisposable
     private const ushort VirtualKeyHome = 0x24;
     private const ushort VirtualKeyUp = 0x26;
     private const ushort VirtualKeyDown = 0x28;
+    private const ushort VirtualKeyEscape = 0x1B;
+    private const uint GetAncestorRoot = 2;
 
     [Flags]
     private enum SetWindowPosFlags : uint { NoActivate = 0x0010, ShowWindow = 0x0040 }
@@ -3633,6 +3731,7 @@ sealed class AegisubSession : IDisposable
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SendMessageTimeout(nint hwnd, uint message, nint wParam, nint lParam, SendMessageTimeoutFlags flags, uint timeoutMs, out nint result);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref NativePoint point);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumWindowsProc callback, nint lParam);
