@@ -116,7 +116,7 @@ return await rootCommand.Parse(args).InvokeAsync();
 string Resolve(string path) =>
     Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(repoRoot, path));
 
-sealed class PackageTool(
+sealed partial class PackageTool(
     string repoRoot,
     Spec spec,
     string cacheRoot,
@@ -147,7 +147,7 @@ sealed class PackageTool(
         {
             Log("mode", "prepare-dependency", "green");
             await PrepareExternalSourcesAsync(spec.Dependency);
-            CopyItems(spec.Dependency, repoRoot);
+            CopyItems(spec.Dependency, repoRoot, CopyDependency);
             ShowWarnings();
             return;
         }
@@ -176,7 +176,7 @@ sealed class PackageTool(
             Directory.Delete(stageDir, true);
         Directory.CreateDirectory(stageDir);
 
-        CopyItems(spec.Package, stageDir);
+        CopyItems(spec.Package, stageDir, CopyFile);
 
         if (!skipZip)
         {
@@ -284,7 +284,7 @@ sealed class PackageTool(
         return archivePath;
     }
 
-    void CopyItems(IEnumerable<SourceItem> items, string targetRoot)
+    void CopyItems(IEnumerable<SourceItem> items, string targetRoot, Action<string, string> copyFile)
     {
         foreach (var item in items)
         {
@@ -292,7 +292,7 @@ sealed class PackageTool(
             Log("copy", $"{item.SourceType}:{item.Name ?? "-"}", "blue");
 
             foreach (var rule in item.Paths)
-                CopyRule(item, sourceRoot, targetRoot, rule);
+                CopyRule(item, sourceRoot, targetRoot, rule, copyFile);
         }
     }
 
@@ -335,7 +335,7 @@ sealed class PackageTool(
     string ArchiveCacheDirectory(string url) =>
         Path.Combine(archivesRoot, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))));
 
-    void CopyRule(SourceItem item, string sourceRoot, string targetRoot, PathRule rule)
+    void CopyRule(SourceItem item, string sourceRoot, string targetRoot, PathRule rule, Action<string, string> copyFile)
     {
         try
         {
@@ -354,7 +354,7 @@ sealed class PackageTool(
                 foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
                 {
                     var relative = Path.GetRelativePath(sourceDir, file);
-                    CopyFile(file, Path.Combine(targetDir, relative));
+                    copyFile(file, Path.Combine(targetDir, relative));
                 }
                 return;
             }
@@ -396,7 +396,7 @@ sealed class PackageTool(
                     // Versioned files have their own explicit copy rule.
                     if (item.Paths.Any(p => p.FileVersion != null &&
                         p.Source.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
-                    CopyFile(file, Path.Combine(targetDir, Path.GetFileName(file)));
+                    copyFile(file, Path.Combine(targetDir, Path.GetFileName(file)));
                 }
                 return;
             }
@@ -408,13 +408,42 @@ sealed class PackageTool(
                 return;
             }
 
-            CopyFile(sourceFile, Join(targetRoot, rule.Target));
+            copyFile(sourceFile, Join(targetRoot, rule.Target));
         }
         catch (Exception ex)
         {
             var name = item.Name ?? "-";
             throw new InvalidOperationException($"Copy failed for {item.SourceType}:{name} {rule.Source} -> {rule.Target}{Environment.NewLine}{ex.Message}", ex);
         }
+    }
+
+    static void CopyDependency(string sourceFile, string targetFile)
+    {
+        if (File.Exists(targetFile) && SameContent(sourceFile, targetFile))
+            return;
+
+        CopyFile(sourceFile, targetFile);
+        // Archive timestamps can predate objects built against the previous headers.
+        File.SetLastWriteTimeUtc(targetFile, DateTime.UtcNow);
+    }
+
+    static bool SameContent(string sourceFile, string targetFile)
+    {
+        using var source = File.OpenRead(sourceFile);
+        using var target = File.OpenRead(targetFile);
+        if (source.Length != target.Length)
+            return false;
+
+        Span<byte> left = stackalloc byte[4096];
+        Span<byte> right = stackalloc byte[4096];
+        int count;
+        while ((count = source.Read(left)) > 0)
+        {
+            target.ReadExactly(right[..count]);
+            if (!left[..count].SequenceEqual(right[..count]))
+                return false;
+        }
+        return true;
     }
 
     static void CopyFile(string sourceFile, string targetFile)
