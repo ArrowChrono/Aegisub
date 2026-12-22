@@ -421,12 +421,13 @@ void AssProblemsDialog::Step(int direction) {
 		if (running) pending = direction;
 		return;
 	}
-	long item = direction > 0 ? 0 : count - 1;
+	long edge = direction > 0 ? 0 : count - 1;
+	long item = -1;
 	if (index >= 0)
-		item = (index + direction + count) % count;
+		item = index + direction;
 	else if (auto line = selection.GetActiveLine()) {
 		auto caret = std::pair{line->Row, static_cast<size_t>(editor.Caret())};
-		for (long i = item; i >= 0 && i < count; i += direction) {
+		for (long i = edge; i >= 0 && i < count; i += direction) {
 			auto at = std::pair{list->Source(i).row, list->Problem(i).issue.span.start};
 			if (direction > 0 ? at > caret : at < caret) {
 				item = i;
@@ -434,12 +435,14 @@ void AssProblemsDialog::Step(int direction) {
 			}
 		}
 	}
-	if (running && !CanNavigate(item)) {
+	// The active buffer can be the only published row until the first scan finishes.
+	bool wrap = item < 0 || item >= count;
+	if (running && (wrap || !CanNavigate(item))) {
 		pending = direction;
 		return;
 	}
 	pending = 0;
-	Navigate(item, false);
+	Navigate(wrap ? edge : item, false);
 }
 bool AssProblemsDialog::CanNavigate(long item) const {
 	auto const& line = list->Source(item);

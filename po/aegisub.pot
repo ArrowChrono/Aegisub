@@ -11056,11 +11056,6 @@ msgid " (unresolved)"
 msgstr ""
 
 #: ../src/ass_video_inspector.cpp
-#, c-format
-msgid "\nEffective anchor (%.12g, %.12g) from [%zu, %zu)"
-msgstr ""
-
-#: ../src/ass_video_inspector.cpp
 msgid "\nNo reliable anchor."
 msgstr ""
 
@@ -12120,10 +12115,6 @@ msgid "Event style  %s"
 msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp
-msgid "Event style unavailable"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp
 msgid "Needs video time"
 msgstr ""
 
@@ -12192,4 +12183,19 @@ msgstr ""
 
 #: ../src/ass_language_actions.cpp
 msgid "Change only the horizontal border"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nEffective anchor (%.12g, %.12g) from %s"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid "\nFrame %d at %d ms. The cross marks the original anchor."
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "Cannot resolve style %s. Check for a missing or ambiguous definition."
 msgstr ""

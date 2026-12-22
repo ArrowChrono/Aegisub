@@ -544,6 +544,15 @@ void TextHover() {
 	auto fade = hint(R"({\fad(1000,0)}ABC)", 1, 0);
 	Require(fade.Contains(wxS("255")) && fade.Contains(wxS("0 ms")), "composed alpha missing");
 	Require(hint(R"({\p1}m 0 0 l 10 20)", 1).empty(), "drawing received a text hover");
+	file.Styles.front().name = "Alt";
+	alt->outline_w = 5;
+	line.Style = "Alt2";
+	auto alias = hint("ABC", 1);
+	Require(alias.Contains(wxS("libass  Cannot resolve style Alt2")) && alias.Contains(wxS("VSFilter  Event style  Alt2")),
+		"target-specific style alias hidden: " + std::string(alias.utf8_str()));
+	line.Style = "Absent";
+	auto missing = hint("ABC", 1);
+	Require(missing.Contains(wxS("Cannot resolve style Absent")) && !missing.Contains(wxS("more fields")), "missing style repeated for every field");
 }
 
 void LanguageComparison() {
@@ -1904,6 +1913,26 @@ void ProblemNavigation() {
 		wxCommandEvent event(wxEVT_BUTTON, button->GetId());
 		button->GetEventHandler()->ProcessEvent(event);
 	};
+	text.SetSelection(27, 27);
+	dialog.Reload();
+	dialog.Step(1);
+	Require(control.GetSelectionStart() == 27, "F4 wrapped before the next event was scanned");
+	dialog.Drain();
+	Require(selection.GetActiveLine() == second && control.GetSelectionStart() == 17, "queued F4 missed the next event");
+	text.SetSelection(0, 0);
+	dialog.Reload();
+	dialog.Step(-1);
+	Require(control.GetSelectionStart() == 0, "reverse jump wrapped to a later issue during the first scan");
+	dialog.Drain();
+	Require(selection.GetActiveLine() == first && control.GetSelectionStart() == 17, "reverse jump missed the previous event");
+	text.SetSelection(0, 0);
+	dialog.Reload();
+	dialog.Step(1);
+	dialog.Step(1);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == second && control.GetSelectionStart() == 17, "second F4 reselected the only live issue");
+	selection.SetSelectionAndActive({first, second}, first);
+	text.SetSelection(0, 0);
 	dialog.Reload();
 	dialog.Step(1);
 	Require(control.GetSelectionStart() == 17, "first F4 waited despite a verified live result");

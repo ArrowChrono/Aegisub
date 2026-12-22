@@ -20,6 +20,7 @@
 #include "video_overlay_draw_context.h"
 
 #include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 #include <wx/app.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -105,12 +106,13 @@ wxString DescribeModel(Evaluation const& line, size_t byte) {
 	wxString text = TargetName(line.target);
 	if (auto hover = HoverAt(line, byte, HoverPosition::SourceByte)) {
 		auto span = hover->tree->Tags().at(hover->node).span;
-		text += wxString::Format(wxS("   %s   UTF-8 [%zu, %zu)"), to_wx(std::string(hover->tree->Slice(span))), span.start, span.End());
+		text += wxS("   ") + SourceFragment(line.tree->Source(), span);
+		if (hover->consumed != span) text += wxString::Format(_("\nRead as  %s"), SourceFragment(line.tree->Source(), hover->consumed));
 		text += FormatLanguageWrites(*hover);
 		if (hover->impact.state != ValueState::Known || (hover->impact.time_dependent && !line.relative_ms))
 			text += _("\nThe effect is only partially known.");
 		for (auto const& range : hover->impact.ranges) {
-			text += wxString::Format(wxS("\n%s [%zu, %zu)   %s"), to_wx(std::string(line.tree->Slice(range.text))), range.text.start, range.text.End(), to_wx(std::string(range.reason)));
+			text += wxS("\n") + SourceFragment(line.tree->Source(), range.text) + wxS("   ") + FieldLabel(range.field, false);
 			if (range.coverage == Coverage::Point) text += _(" (sample only)");
 			if (range.coverage == Coverage::Unresolved) text += _(" (unresolved)");
 			if (range.start_cs && range.end_cs) text += wxString::Format(wxS("   %.12g - %.12g cs"), *range.start_cs, *range.end_cs);
@@ -122,12 +124,12 @@ wxString DescribeModel(Evaluation const& line, size_t byte) {
 	}
 	if (auto p = line.position) {
 		auto span = line.tree->Tags().at(p->source).span;
-		text += wxString::Format(_("\nEffective anchor (%.12g, %.12g) from [%zu, %zu)"), p->x, p->y, span.start, span.End());
+		text += wxString::Format(_("\nEffective anchor (%.12g, %.12g) from %s"), p->x, p->y, SourceFragment(line.tree->Source(), span));
 	}
 	else if (!line.runs.empty()) {
 		auto p = line.Explain(line.runs.front().text.start, field::Position);
 		text += _("\nNo reliable anchor.");
-		if (p) text += wxS(" ") + to_wx(std::string(p->value.reason));
+		if (p && p->value.reason == "missing_time") text += wxS(" ") + _("Needs video time");
 	}
 	if (auto rect = line.RectangleClip()) {
 		auto [l, t, r, b] = rect->coordinates;
@@ -155,9 +157,71 @@ class PicturePanel final : public wxPanel {
 	wxButton *sample, *jump;
 	wxStaticBitmap *original, *candidate;
 	std::optional<VideoSubtitleCandidate> edit;
-	int event_start = 0;
 	bool expired = false;
 	bool same_anchor = false;
+
+	struct PendingJump {
+		uint64_t document;
+		int64_t revision;
+		int id, target;
+		std::string source;
+		std::vector<Target> targets;
+		std::pair<int, int> output;
+		std::shared_ptr<TransientFontSet const> fonts;
+		VisualGuideViewport viewport;
+		wxSize canvas;
+	};
+	std::optional<PendingJump> waiting;
+	agi::signal::Connection presented, viewport_changed;
+	bool own_seek = false;
+	size_t source_byte = 0;
+
+	[[nodiscard]] bool JumpCurrent() const {
+		if (!waiting || expired || !editor || editor->IsBeingDeleted() || !display || display->IsBeingDeleted()
+			|| display.get() != context.GetUI().videoDisplay || GetParent()->IsBeingDeleted() || !IsShownOnScreen()) return false;
+		auto const& request = *waiting;
+		auto state = editor->LanguageState();
+		auto *row = context.selectionController->GetActiveLine();
+		auto const& fps = context.project->Timecodes();
+		return state.document == request.document && state.revision == request.revision && row && row->Id == request.id
+			&& row->Text.get() == request.source && editor->HasLanguageSource(state.document, row->Id, request.source)
+			&& GetAssDialogueTimesForOutput(row->Start, row->End, output_mode, &fps) == request.output
+			&& SelectedLanguageTargets().Models() == request.targets && context.ass->GetTransientFonts() == request.fonts
+			&& display->GetClientSize() == request.canvas && display->GetVisualGuideViewport() == request.viewport;
+	}
+	void Jump() {
+		if (!Current() || context.videoController->IsPlaying()) return Expire();
+		auto *row = context.selectionController->GetActiveLine();
+		auto state = editor->LanguageState();
+		if (!row || !editor->HasLanguageSource(state.document, row->Id, row->Text.get())) return Expire();
+		auto output = GetAssDialogueTimesForOutput(row->Start, row->End, output_mode, &context.project->Timecodes());
+		int target = context.videoController->FrameAtTime(output.first, agi::vfr::START);
+		PendingJump request{.document = state.document, .revision = state.revision, .id = row->Id, .target = target,
+			.source = row->Text.get(), .targets = SelectedLanguageTargets().Models(), .output = output,
+			.fonts = frame->fonts, .viewport = frame->viewport, .canvas = frame->canvas};
+		Clear();
+		jump->Disable();
+		waiting = std::move(request);
+		// Cache hits can present inside JumpToFrame. Defer drawing until the swap callback unwinds.
+		presented = display->AddFramePresentedListener([this, token = generation, target](int number) {
+			if (number != target || token != generation || !waiting) return;
+			CallAfter([this, token] {
+				if (token != generation || !waiting || IsBeingDeleted()) return;
+				if (!JumpCurrent()) return Expire();
+				auto shown = display->PresentedSubtitle();
+				if (!shown || shown->packet.frame_number != waiting->target || !display->StillPresented(*shown)
+					|| shown->packet.time < waiting->output.first || shown->packet.time >= waiting->output.second) return Expire();
+				EventCapture capture(*context.ass);
+				ShowSource(source_byte, capture);
+			});
+		});
+		{
+			own_seek = true;
+			auto reset = agi::make_scope_exit([this] { own_seek = false; });
+			context.videoController->JumpToFrame(target);
+		}
+		if (waiting && context.videoController->GetFrameN() != target) Expire();
+	}
 
 	void DisableSample() {
 		// Otherwise disabling the focused button can advance focus to OK.
@@ -169,6 +233,8 @@ class PicturePanel final : public wxPanel {
 		sample->Disable();
 	}
 	void Clear() {
+		waiting.reset();
+		presented.Disconnect();
 		stop.request_stop();
 		++generation;
 		if (display && !display->IsBeingDeleted()) display->ClearSubtitleGeometry(owner);
@@ -266,15 +332,19 @@ class PicturePanel final : public wxPanel {
 		SetSizer(root);
 		layout.Add(this, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
 		sample->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Sample(); });
-		jump->Bind(wxEVT_BUTTON, [this, &parent](wxCommandEvent&) {
-			if (expired) return;
-			context.videoController->JumpToTime(event_start);
-			parent.EndModal(wxID_CLOSE);
-		});
+		jump->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Jump(); });
 		connections = agi::signal::make_vector({control.AddDiagnosticsListener([this] { Expire(); }),
 												c.ass->AddCommitDetailsListener([this] { Expire(); }), c.selectionController->AddSelectionListener([this] { Expire(); }),
-												c.project->AddVideoProviderListener([this] { Expire(); }), c.project->AddTimecodesListener([this] { Expire(); })});
+												c.project->AddVideoProviderListener([this] { Expire(); }), c.project->AddTimecodesListener([this] { Expire(); }),
+												c.selectionController->AddActiveLineListener([this] { Expire(); }),
+												c.videoController->AddSeekListener([this](int number) {
+			// Cache adoption can fall back to a fresh request and signal the same seek twice.
+			if (!own_seek || !waiting || number != waiting->target) Expire();
+		})});
+		for (auto key : {"App/ASS Language Hints", "App/ASS Language Targets/libass", "App/ASS Language Targets/VSFilter", "App/ASS Language Targets/VSFilterMod"})
+			connections.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) { Expire(); }));
 		Bind(wxEVT_IDLE, [this](wxIdleEvent& e) {
+			if (waiting && !JumpCurrent()) Expire();
 			if (frame && (!editor || editor->IsBeingDeleted() || !display || display->IsBeingDeleted() || !display->PresentationUnchanged(*frame))) Expire();
 			e.Skip();
 		});
@@ -283,6 +353,16 @@ class PicturePanel final : public wxPanel {
 		stop.request_stop();
 		if (display && !display->IsBeingDeleted()) display->ClearSubtitleGeometry(owner);
 	}
+	void CloseView() {
+		viewport_changed.Disconnect();
+		connections.clear();
+		Expire();
+	}
+	void Inspect(size_t byte) {
+		expired = false;
+		EventCapture capture(*context.ass);
+		ShowSource(byte, capture);
+	}
 	void ShowSource(size_t byte, EventCapture& capture, Snapshot const& next = {}) {
 		if (expired || !editor) return;
 		perf_trace::VideoUiDurationScope trace("ass_sources.preview");
@@ -290,15 +370,19 @@ class PicturePanel final : public wxPanel {
 		auto row = context.selectionController->GetActiveLine();
 		auto source = editor->Text();
 		if (!row || row->Comment || !editor->HasLanguageSource(editor->LanguageState().document, row->Id, source) || byte > source.size()) return Expire();
+		viewport_changed.Disconnect();
 		display = context.GetUI().videoDisplay;
-		if (display) frame = display->PresentedSubtitle();
+		source_byte = byte;
+		if (display) {
+			frame = display->PresentedSubtitle();
+			viewport_changed = display->AddBaseViewportChangedListener([this] { Expire(); });
+		}
 		auto const& fps = context.project->Timecodes();
 		auto output = GetAssDialogueTimesForOutput(row->Start, row->End, output_mode, &fps);
 		bool pending = source != row->Text.get();
 		int ms = frame ? static_cast<int>(frame->packet.time) : 0;
 		bool visible = frame && IsAssDialogueVisibleAtTimeForOutput(row->Start, row->End, ms, output_mode, &fps);
-		event_start = output.first;
-		jump->Enable(frame && !visible && output.first < output.second);
+		jump->Enable(frame && !visible && !pending && !context.videoController->IsPlaying() && output.first < output.second);
 		auto text = wxString::Format(_("Style %s   Event [%d, %d) ms   Output [%d, %d) ms"), to_wx(row->Style.get()), row->Start.GetMillisecond(), row->End.GetMillisecond(), output.first, output.second);
 		if (pending)
 			text += _("\nUncommitted buffer. Source model only.");
@@ -306,8 +390,10 @@ class PicturePanel final : public wxPanel {
 			text += _("\nNo verified presentation. Showing static sources only.");
 		else if (!visible)
 			text += _("\nThe presented frame is outside this event.");
-		else
+		else if (next)
 			text += wxString::Format(_("\nFrame %d at %d ms. Cross = original, circle = candidate."), frame->packet.frame_number, ms);
+		else
+			text += wxString::Format(_("\nFrame %d at %d ms. The cross marks the original anchor."), frame->packet.frame_number, ms);
 		auto targets = SelectedLanguageTargets().Models();
 		auto tree = ParseDialogueText(source);
 		std::vector<Geometry> shapes;
@@ -338,7 +424,7 @@ class PicturePanel final : public wxPanel {
 			}
 		}
 		model->ChangeValue(text);
-		if (!shapes.empty()) {
+		if (!shapes.empty() && Current()) {
 			owner = display->ShowSubtitleGeometry(*frame, [shapes = std::move(shapes), canvas = frame->canvas](VideoOverlayDrawContext& dc, VisualGuideViewport const& viewport) {
 				for (auto const& shape : shapes) shape.Draw(dc, viewport, canvas);
 			});
@@ -346,6 +432,25 @@ class PicturePanel final : public wxPanel {
 			sample->Enable(frame->packet.subtitle_sample_source && std::ranges::find(targets, Target::Libass) != targets.end() && !context.videoController->IsPlaying());
 			if (!sample->IsEnabled()) evidence->SetLabel(_("No isolated sample is available for this frame or renderer."));
 		}
+	}
+};
+
+class PictureDialog final : public wxDialog {
+	PicturePanel *panel;
+public:
+	explicit PictureDialog(agi::Context *context)
+	: wxDialog(context->GetUI().parent, wxID_ANY, _("View in video"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER) {
+		auto *layout = new wxBoxSizer(wxVERTICAL);
+		panel = new PicturePanel(*this, *layout, *context, *context->GetUI().subsEditBox->LanguageActions(), false);
+		layout->Add(CreateSeparatedButtonSizer(wxCLOSE), 0, wxEXPAND | wxALL, FromDIP(8));
+		SetSizerAndFit(layout);
+		Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Close(); }, wxID_CLOSE);
+		PlaceAssDialogBesideVideo(*this, *context);
+	}
+	void Inspect(size_t byte) { panel->Inspect(byte); }
+	bool Destroy() override {
+		panel->CloseView();
+		return wxDialog::Destroy();
 	}
 };
 
@@ -381,13 +486,6 @@ class SourceList final : public wxListCtrl {
 			case 0: return TargetName(row.target);
 			case 1: return wxString::Format(wxS("%d"), row.row + 1);
 			case 2: return Basis(row.match);
-			case 3: {
-				wxString sources;
-				for (auto span : {row.match.anchor, row.match.clip}) {
-					if (span) sources += wxString::Format(wxS("[%zu, %zu) "), span->start, span->End());
-				}
-				return sources;
-			}
 			default: return to_wx(row.tree->Source());
 		}
 	}
@@ -395,7 +493,7 @@ class SourceList final : public wxListCtrl {
 	public:
 	std::vector<Candidate> rows;
 	explicit SourceList(wxWindow *parent) : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, parent->FromDIP(wxSize(800, 250)), wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_VIRTUAL) {
-		for (auto const& [name, width] : std::initializer_list<std::pair<wxString, int>>{{_("Target"), 100}, {_("Line number"), 85}, {_("Evidence"), 235}, {wxS("UTF-8"), 135}, {_("Text"), 330}})
+		for (auto const& [name, width] : std::initializer_list<std::pair<wxString, int>>{{_("Target"), 100}, {_("Line number"), 85}, {_("Evidence"), 235}, {_("Text"), 465}})
 			AppendColumn(name, wxLIST_FORMAT_LEFT, FromDIP(width));
 	}
 };
@@ -628,21 +726,11 @@ void BindAssVideoInspector(AssLanguageActions& editor, agi::Context& context) {
 		auto panel = new PicturePanel(dialog, layout, context, editor, true);
 		return [panel, byte](aegisub::ass::EventCapture& capture, aegisub::ass::Snapshot const& candidate) { panel->ShowSource(byte, capture, candidate); };
 	};
-	editor.SetVideoInspector([&context, &editor](wxWindow& parent, std::optional<size_t> byte) {
+	editor.SetVideoInspector([&context](wxWindow&, std::optional<size_t> byte) {
 		if (!byte) {
 			context.GetUI().dialog->ShowOnce<SourceDialog>(&context);
 			return;
 		}
-		wxDialog dialog(&parent, wxID_ANY, _("View in video"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
-		auto layout = new wxBoxSizer(wxVERTICAL);
-		auto panel = new PicturePanel(dialog, *layout, context, editor, false);
-		{
-			aegisub::ass::EventCapture capture(*context.GetCore().ass);
-			panel->ShowSource(*byte, capture);
-		}
-		layout->Add(dialog.CreateSeparatedButtonSizer(wxCLOSE), 0, wxEXPAND | wxALL, dialog.FromDIP(8));
-		dialog.SetSizerAndFit(layout);
-		PlaceAssDialogBesideVideo(dialog, context);
-		dialog.ShowModal();
+		if (auto *dialog = context.GetUI().dialog->ShowOnce<PictureDialog>(&context)) dialog->Inspect(*byte);
 	}, std::move(compare));
 }

@@ -25,6 +25,7 @@ struct VisualGuideViewport {
 	double canvas_height = 0.0;
 	double script_width = 0.0;
 	double script_height = 0.0;
+	bool operator==(VisualGuideViewport const&) const = default;
 };
 
 /// Return whether canvas geometry and script resolution can be mapped without

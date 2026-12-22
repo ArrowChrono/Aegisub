@@ -1592,7 +1592,14 @@ wxString FormatTextHover(std::vector<aegisub::ass::Evaluation> const& models, ae
 		std::vector<TextSpan> sources;
 		bool operator==(Reading const&) const = default;
 	};
-	wxString tip = events.front().event_style < 0 ? _("Event style unavailable") : wxString::Format(_("Event style  %s"), to_wx(events.front().style));
+	bool separate_styles = std::ranges::any_of(events, [&](auto const& event) { return event.event_style != events.front().event_style; });
+	wxString tip;
+	for (auto const& event : events) {
+		if (!tip.empty()) tip += wxS("\n");
+		if (separate_styles) tip += TargetName(event.context.target) + wxS("  ");
+		tip += wxString::Format(event.event_style < 0 ? _("Cannot resolve style %s. Check for a missing or ambiguous definition.") : _("Event style  %s"), to_wx(event.style));
+		if (!separate_styles) break;
+	}
 	if (models.front().relative_ms) tip += wxString::Format(_("  Event time %d ms"), *models.front().relative_ms);
 	std::vector<wxString> priority, changed;
 	for (Fields key = 1; key <= field::Style; key <<= 1) {
@@ -1613,7 +1620,8 @@ wxString FormatTextHover(std::vector<aegisub::ass::Evaluation> const& models, ae
 			for (auto node : fact->inputs)
 				if (!value.source || node != *value.source) reading.sources.push_back(model.tree->Tags().at(node).span);
 			differs |= key == field::Font ? reading.family != baseline.family : reading.number != baseline.Number(key);
-			unknown |= value.state != ValueState::Known;
+			// Missing event styles are explained once above. Keep explicit failed writes.
+			unknown |= value.state != ValueState::Known && (events[i].event_style >= 0 || value.reason != "missing_style" || !reading.sources.empty());
 			readings.push_back(std::move(reading));
 		}
 		bool split = std::ranges::any_of(readings, [&](auto const& r) { return r != readings.front(); });

@@ -15,6 +15,10 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{}甲😀{\rAlt}乙{\rAlt}丙
 3. Open **Subtitle → ASS Problems** with the whole document and all filters selected. Expect four results. Activate the second result on line 1. Check that the dotted warning selects the ignored position, and that the details show both position tags. Open **Quick fix**. Compare the [two position choices](ass-language.md#quick-fix-and-video-sources) using **Sample paused frame**. Cancel first. Reopen, explicitly confirm the second position and check that the count falls to three. One undo should restore both positions and leave line 5 unchanged.
 4. With the original line restored, open **Video → Find subtitle sources** at the same frame. Enter `(240, 80)`. Expect six candidates across the two targets, with `Moving` nearest for each. Select it and use **Go to source** to visit `\move`. The results describe possible sources, including transparent events.
 
+## Verify the modeless inspector
+
+On line 1 choose **View in video**. Check the original cross and sample the paused frame. Keep the window open and edit the line. Check that the cross disappears, then undo. On line 4 at frame 12, check that the inspector shows static sources until **Jump to event start**. Check the presented time against the output interval. Repeat after visiting the destination to exercise cached delivery. Repeat with an immediate second seek, edit or close. No old cross should appear. With video closed or uncommitted text, check that the source explanation remains available without a sample. The reverse lookup list shows target, line, evidence and text.
+
 ## Verify source window focus
 
 Open ASS Problems, focus **Find subtitle sources...** and activate it. Close the source window using the title bar, Alt+F4 and Cancel in separate runs. Each time, check that the original button regains keyboard focus. Repeat with Problems closed while the source window stays open. After the frame is presented, search at (80, 80) and use **Go to source** on a candidate. The editor should receive focus and select the source text.

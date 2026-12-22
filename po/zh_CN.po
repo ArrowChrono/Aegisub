@@ -12333,10 +12333,6 @@ msgstr " （仅限采样时刻）"
 msgid " (unresolved)"
 msgstr " （无法确定）"
 
-#, c-format
-msgid "\nEffective anchor (%.12g, %.12g) from [%zu, %zu)"
-msgstr "\n生效锚点 (%.12g, %.12g)，来自 [%zu, %zu)"
-
 msgid "\nNo reliable anchor."
 msgstr "\n无法确定锚点。"
 
@@ -12895,9 +12891,6 @@ msgstr "\n原稿  %s\n候选  %s"
 msgid "Event style  %s"
 msgstr "事件样式  %s"
 
-msgid "Event style unavailable"
-msgstr "无法确定事件样式"
-
 msgid "Needs video time"
 msgstr "需要视频时间"
 
@@ -12948,3 +12941,15 @@ msgstr "设置两个方向的描边"
 
 msgid "Change only the horizontal border"
 msgstr "只改水平描边"
+
+#, c-format
+msgid "\nEffective anchor (%.12g, %.12g) from %s"
+msgstr "\n生效锚点 (%.12g, %.12g)，来自 %s"
+
+#, c-format
+msgid "\nFrame %d at %d ms. The cross marks the original anchor."
+msgstr "\n第 %d 帧，%d 毫秒。十字标记原稿锚点。"
+
+#, c-format
+msgid "Cannot resolve style %s. Check for a missing or ambiguous definition."
+msgstr "无法解析样式 %s。请检查样式定义是否缺失或有歧义。"
