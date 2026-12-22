@@ -11717,9 +11717,6 @@ msgstr "無法判斷位置。"
 msgid "Evaluation needs the script resolution."
 msgstr "求值需要腳本解析度。"
 
-msgid "Cannot return because the source changed"
-msgstr "原始內容已變更，無法返回"
-
 msgid "Next style reference"
 msgstr "下一處樣式參照"
 
@@ -11989,18 +11986,11 @@ msgstr "優先保留可編輯性"
 msgid "Smallest verified copy"
 msgstr "已驗證的最小副本"
 
-msgid "Export optimized ASS copy"
-msgstr "匯出最佳化的 ASS 副本"
-
 msgid "Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)"
 msgstr "每行各段模糊半徑變化絕對值總和的上限（像素，依目標分別計算）"
 
 msgid "Enter a finite non-negative blur budget."
 msgstr "請輸入有限的非負模糊誤差上限。"
-
-#, c-format
-msgid "%s. Export all events to a new file. Only the rows below may change. Static values checked per target, no pixel or speed comparison. Blur budget per line: %g px."
-msgstr "%s。將所有事件匯出至新檔案。只有下列行可能變更。已依目標檢查靜態值，未比較像素或速度。每行模糊誤差上限為 %g 像素。"
 
 msgid "\nAllow repeated static values to be removed and isolated adjacent events to merge. This may reduce the event count."
 msgstr "\n允許移除重複靜態值並合併孤立的相鄰事件。事件數可能減少。"
@@ -12036,10 +12026,6 @@ msgstr "無法驗證所有目標的靜態值"
 #, c-format
 msgid " (%d-%d ms -> %d-%d ms)"
 msgstr " （%d–%d 毫秒 → %d–%d 毫秒）"
-
-#, c-format
-msgid "\n\n#%zu %s (%zu candidates, %zu -> %zu bytes, blur error %g px)\n%s"
-msgstr "\n\n#%zu %s（%zu 個候選，%zu → %zu 位元組，模糊誤差 %g 像素）\n%s"
 
 msgid "Choose a new ASS file"
 msgstr "選擇新的 ASS 檔案"
@@ -12154,15 +12140,6 @@ msgstr "\n\n第 %d 行\n%s\n%s\n建議內文\n%s\n%s"
 #, c-format
 msgid "Line %d cannot be verified. Each selected dialogue must have a single static \\bord followed by \\xbord, one text run, a resolved style and no effect. No lines were changed."
 msgstr "無法驗證第 %d 行。每條選取的對白須有一個靜態 \\bord，後接 \\xbord，內文為單一片段，樣式可解析且無特效。未修改任何行。"
-
-msgid "Change only the source \\bord value"
-msgstr "只修改來源標籤 \\bord 的值"
-
-msgid "Set both border axes"
-msgstr "設定水平與垂直外框"
-
-msgid "Set only the horizontal border"
-msgstr "僅設定水平外框"
 
 #, c-format
 msgid "\nPosition (%.12g, %.12g) from %s"
@@ -12320,3 +12297,32 @@ msgstr "\n另有 %zu 個欄位"
 
 msgid "No automatic fix is available for this problem."
 msgstr "此問題沒有自動修復方式。"
+
+msgid "Export optimized copy..."
+msgstr "匯出最佳化副本..."
+
+msgid "Merged"
+msgstr "已合併"
+
+msgid "Unverified"
+msgstr "未通過驗證"
+
+msgid "Status"
+msgstr "狀態"
+
+#, c-format
+msgid "#%zu %s  %s\n%zu candidates, %zu -> %zu bytes, blur error %g px, limit %g px\n%s"
+msgstr "#%zu %s  %s\n%zu 個候選，%zu -> %zu 位元組，模糊誤差 %g 像素，上限 %g 像素\n%s"
+
+#, c-format
+msgid "%s. Export all events to a new file. Only selected lines may change.\nSelected text (%zu lines)  %zu -> %zu UTF-8 bytes"
+msgstr "%s。匯出全部事件到新檔案。只有選取的行可能變動。\n選取文字（%zu 行）  %zu -> %zu 個 UTF-8 位元組"
+
+msgid "Change only the numeric value of \\bord"
+msgstr "只改 \\bord 的數值"
+
+msgid "Set horizontal and vertical borders"
+msgstr "設定兩個方向的外框"
+
+msgid "Change only the horizontal border"
+msgstr "只改水平外框"

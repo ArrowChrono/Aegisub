@@ -17,6 +17,9 @@
 #include <wx/choice.h>
 #include <wx/filedlg.h>
 #include <wx/menu.h>
+#include <wx/listctrl.h>
+#include <wx/statbox.h>
+#include <wx/stattext.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/stc/stc.h>
@@ -84,7 +87,7 @@ void AssLanguageActions::BindPlayback(agi::signal::UnscopedConnection seek, agi:
 
 void AssLanguageActions::OptionsChanged() {
 	InvalidateLanguageActions();
-	if (!OPT_GET("App/ASS Language Hints")->GetBool()) ClearNavigation(false);
+	if (!OPT_GET("App/ASS Language Hints")->GetBool()) ClearNavigation();
 	else if (navigation) InvalidateReferences();
 	refresh();
 }
@@ -159,7 +162,7 @@ bool AssLanguageActions::IsTemplateLine() const {
 
 void AssLanguageActions::BindLanguageDocument(AssFile& file, SelectionController& selection, std::function<LanguageViewState()> state) {
 	InvalidateLanguageActions();
-	ClearNavigation(false);
+	ClearNavigation();
 	buffer_line = -1;
 	language_file = &file;
 	language_selection = &selection;
@@ -170,7 +173,7 @@ void AssLanguageActions::BindLanguageDocument(AssFile& file, SelectionController
 			// next SyncBuffer to refresh even when the text is unchanged.
 			if (commit.type == AssFile::COMMIT_NEW) buffer_line = -1;
 			InvalidateLanguageActions();
-			if (navigation) ClearNavigation(true);
+			if (navigation) ClearNavigation();
 		}),
 		selection.AddActiveLineListener([this] {
 			InvalidateLanguageActions();
@@ -202,6 +205,15 @@ std::function<bool()> AssLanguageActions::LanguageActionGuard(bool edit, bool ba
 		if (edit && ((!batch && selected.size() != 1) || !selected.contains(line))) return false;
 		auto buffer = editor.GetTextRaw();
 		return std::string_view(buffer.data(), buffer.length()) == source->Source();
+	};
+}
+
+std::function<bool()> AssLanguageActions::ReportExpired(std::function<bool()> guard) {
+	return [view = wxWeakRef<AssLanguageActions>(this), guard = std::move(guard)] {
+		if (!view || view->IsBeingDeleted()) return false;
+		if (guard()) return true;
+		if (view->context) view->context->ShowStatus(from_wx(_("The selected subtitles changed. Open a new preview.")));
+		return false;
 	};
 }
 
@@ -240,10 +252,9 @@ void AssLanguageActions::AppendLanguageActions(wxMenu& menu) {
 	}
 }
 
-void AssLanguageActions::ClearNavigation(bool expired) {
+void AssLanguageActions::ClearNavigation() {
 	++navigation_epoch;
 	navigation.reset();
-	return_expired = expired;
 }
 
 void AssLanguageActions::InvalidateReferences() {
@@ -270,11 +281,7 @@ bool AssLanguageActions::CanBrowseReferences() {
 void AssLanguageActions::AddNavigationActions(wxMenu& menu) {
 	if (navigation) {
 		auto state = view_state();
-		if (state.document != navigation->origin.document || state.revision != navigation->origin.revision) ClearNavigation(true);
-	}
-	if (return_expired) {
-		menu.Append(wxID_ANY, _("Cannot return because the source changed"))->Enable(false);
-		return;
+		if (state.document != navigation->origin.document || state.revision != navigation->origin.revision) ClearNavigation();
 	}
 	if (!CanBrowseReferences()) return;
 	auto add = [&](wxString const& label, bool back) {
@@ -298,7 +305,6 @@ void AssLanguageActions::RememberOrigin(wxWindow *focus) {
 	navigation->caret = editor.GetCurrentPos();
 	navigation->focus = focus;
 	for (auto row : language_selection->GetSelectedSet()) navigation->selected.insert(row->Id);
-	return_expired = false;
 }
 
 void AssLanguageActions::NavigateVideoSource(int id, std::string const& source, aegisub::ass::TextSpan span, wxWindow *focus) {
@@ -350,24 +356,24 @@ void AssLanguageActions::NavigateSource(int id, std::string const& source, int a
 		auto state = view_state();
 		return navigation && epoch == navigation_epoch && origin.document == state.document && origin.revision == state.revision;
 	};
-	if (!valid()) return ClearNavigation(true);
+	if (!valid()) return ClearNavigation();
 	Selection selected;
 	if (back) {
 		for (auto& row : language_file->Events)
 			if (navigation->selected.contains(row.Id)) selected.insert(&row);
-		if (selected.size() != navigation->selected.size()) return ClearNavigation(true);
+		if (selected.size() != navigation->selected.size()) return ClearNavigation();
 	}
 	auto row = language_selection->GetDialogueById(id);
 	if (!row || row->Text.get() != source || anchor < 0 || caret < 0 || static_cast<size_t>(std::max(anchor, caret)) > source.size())
-		return ClearNavigation(true);
+		return ClearNavigation();
 	if (!back) selected.insert(row);
 	// Normal selection notifications rebind the editor and own video synchronization.
 	language_selection->SetSelectionAndActive(std::move(selected), row);
-	if (!valid() || row != language_selection->GetActiveLine() || row != language_selection->GetDialogueById(id) || !HasLanguageSource(origin.document, id, source)) return ClearNavigation(true);
+	if (!valid() || row != language_selection->GetActiveLine() || row != language_selection->GetDialogueById(id) || !HasLanguageSource(origin.document, id, source)) return ClearNavigation();
 	SelectSource(anchor, caret);
 	if (back && valid()) {
 		auto focus = navigation->focus;
-		ClearNavigation(false);
+		ClearNavigation();
 		if (focus && !focus->IsBeingDeleted())
 			focus->SetFocus();
 		else
@@ -400,7 +406,7 @@ void AssLanguageActions::AddStyleActions(wxMenu& menu, aegisub::ass::EventCaptur
 	menu.AppendSeparator();
 	if (open_style && !editor.GetReadOnly()) {
 		auto edit = menu.Append(wxID_ANY, _("Open referenced style...") + suffix);
-		menu.Bind(wxEVT_MENU, [this, current, index](wxCommandEvent&) {
+		menu.Bind(wxEVT_MENU, [this, current = ReportExpired(current), index](wxCommandEvent&) {
 			if (!current() || editor.GetReadOnly()) return;
 			wxWeakRef<wxWindow> focus(wxWindow::FindFocus());
 			auto anchor = editor.GetAnchor(), caret = editor.GetCurrentPos();
@@ -410,7 +416,7 @@ void AssLanguageActions::AddStyleActions(wxMenu& menu, aegisub::ass::EventCaptur
 			if (focus && !focus->IsBeingDeleted()) focus->SetFocus(); }, edit->GetId());
 	}
 	auto find = menu.Append(wxID_ANY, _("Select all lines referencing this style") + suffix);
-	menu.Bind(wxEVT_MENU, [this, current, index, target = model.target](wxCommandEvent&) {
+	menu.Bind(wxEVT_MENU, [this, current = ReportExpired(current), index, target = model.target](wxCommandEvent&) {
 		if (!current()) return;
 		auto state = view_state();
 		RememberOrigin(wxWindow::FindFocus());
@@ -422,7 +428,6 @@ void AssLanguageActions::AddStyleActions(wxMenu& menu, aegisub::ass::EventCaptur
 			if (matches.contains(line.Id)) selected.insert(&line);
 		if (!current() || !navigation || !navigation->workspace.Current(snapshot) || selected.size() != ids.size()) return;
 		++navigation_epoch;
-		return_expired = false;
 		navigation->references = std::move(snapshot);
 		navigation->style = index;
 		navigation->next_row = navigation->next_match = 0;
@@ -539,7 +544,7 @@ void AssLanguageActions::AddOutputPreview(wxMenu& menu) {
 	if (name != "bord" && name != "xbord" && name != "ybord" && name != "blur" && name != "c" && name != "1c") return;
 	auto label = _("Compare optimized output copies");
 	auto item = menu.Append(wxID_ANY, label + wxS("..."));
-	menu.Bind(wxEVT_MENU, [this, valid, label](wxCommandEvent&) {
+	menu.Bind(wxEVT_MENU, [this, valid = ReportExpired(valid), label](wxCommandEvent&) {
 		if (!valid()) return;
 		auto row = language_selection->GetActiveLine();
 		if (row->Comment) return;
@@ -572,6 +577,64 @@ void AssLanguageActions::AddOutputPreview(wxMenu& menu) {
 		ShowPreview(&editor, label, message, wxOK); }, item->GetId());
 }
 
+namespace {
+using namespace aegisub::ass;
+wxString OutputState(OutputStatus status) {
+	switch (status) {
+		case OutputStatus::Merged: return _("Merged");
+		case OutputStatus::Changed: return _("Changed");
+		case OutputStatus::Unchanged: return _("Unchanged");
+		case OutputStatus::Comment: return _("Skipped comment");
+		case OutputStatus::Effect: return _("Skipped effect");
+		case OutputStatus::Animation: return _("Skipped animation");
+		case OutputStatus::Karaoke: return _("Skipped karaoke");
+		case OutputStatus::Drawing: return _("Skipped drawing");
+		case OutputStatus::Unsupported: return _("Unverified");
+	}
+	throw std::logic_error("unknown output status");
+}
+
+class OutputList final : public wxListCtrl {
+	std::span<OutputRow const> rows;
+public:
+	explicit OutputList(wxWindow *parent)
+	: wxListCtrl(parent, wxID_ANY, wxDefaultPosition, parent->FromDIP(wxSize(800, 225)), wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_VIRTUAL) {
+		AppendColumn(_("Line number"), wxLIST_FORMAT_LEFT, FromDIP(90));
+		AppendColumn(_("Status"), wxLIST_FORMAT_LEFT, FromDIP(145));
+		AppendColumn(_("Original"), wxLIST_FORMAT_LEFT, FromDIP(265));
+		AppendColumn(_("Candidate"), wxLIST_FORMAT_LEFT, FromDIP(265));
+	}
+	void SetRows(std::span<OutputRow const> value) {
+		rows = value;
+		SetItemCount(static_cast<long>(rows.size()));
+		Refresh();
+	}
+	[[nodiscard]] wxString OnGetItemText(long item, long column) const override {
+		if (item < 0 || static_cast<size_t>(item) >= rows.size()) return {};
+		auto const& row = rows[item];
+		if (column == 0) return wxString::Format(wxS("#%zu"), row.ordinal);
+		if (column == 1) return OutputState(row.status);
+		if (column == 2) return to_wx(row.before);
+		if (row.status == OutputStatus::Merged) return wxString::Format(_("Merged into #%zu"), row.merged_into);
+		return to_wx(row.after);
+	}
+};
+
+wxString OutputDetails(OutputRow const& row, wxString const& targets, double budget) {
+	auto reason = OutputState(row.status);
+	if (row.status == OutputStatus::Merged) reason = wxString::Format(_("Merged into #%zu"), row.merged_into);
+	if (row.status == OutputStatus::Unsupported)
+		reason = row.failure ? ExplainFailure(*row.failure) : _("Cannot verify static values for all targets");
+	if (row.end_ms != row.output_end_ms)
+		reason += wxString::Format(_(" (%d-%d ms -> %d-%d ms)"), row.start_ms, row.end_ms, row.start_ms, row.output_end_ms);
+	auto bytes = row.status == OutputStatus::Merged ? size_t{} : row.after.size();
+	auto text = wxString::Format(_("#%zu %s  %s\n%zu candidates, %zu -> %zu bytes, blur error %g px, limit %g px\n%s"),
+		row.ordinal, reason, targets, row.candidates, row.before.size(), bytes, row.error, budget, to_wx(row.before));
+	if (row.before != row.after && row.status != OutputStatus::Merged) text += wxS("\n") + to_wx(row.after);
+	return text;
+}
+}
+
 void AssLanguageActions::AddOutputExport(wxMenu& menu) {
 	using namespace aegisub::ass;
 	if (!language_selection || !language_file || language_selection->GetSelectedSet().empty()) return;
@@ -583,75 +646,117 @@ void AssLanguageActions::AddOutputExport(wxMenu& menu) {
 			if (language_selection->GetSelectedSet().contains(&row)) ids.push_back(row.Id);
 		return ids;
 	};
-	auto group = new wxMenu;
-	menu.AppendSubMenu(group, _("Export optimized ASS copy"));
-	auto add = [&](wxString const& label, OutputPreset preset, bool approximate = false) {
-		auto item = group->Append(wxID_ANY, label + wxS("..."));
-		group->Bind(wxEVT_MENU, [this, valid, label, selection, preset, approximate](wxCommandEvent&) {
-			if (!valid()) return;
-			auto state = view_state();
-			LineVersion version{.document = state.document, .revision = state.revision, .line = buffer_line, .context = language_epoch};
-			ExportSettings settings{.preset = preset};
-			for (auto const& model : language) settings.targets.push_back(model.target);
-			if (approximate) {
-				wxTextEntryDialog input(&editor, _("Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)"), label, wxS("0"));
-				if (input.ShowModal() != wxID_OK || !valid()) return;
+	auto label = _("Export optimized copy...");
+	auto *item = menu.Append(wxID_ANY, label);
+	menu.Bind(wxEVT_MENU, [this, valid = ReportExpired(valid), label, selection](wxCommandEvent&) {
+		if (!valid()) return;
+		auto version = EditVersion();
+		auto ids = selection();
+		auto targets = TargetNames(language);
+		ExportSettings settings;
+		for (auto const& model : language) settings.targets.push_back(model.target);
+		std::optional<OutputExport> plan;
+		wxDialog dialog(&editor, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+		auto *layout = new wxBoxSizer(wxVERTICAL);
+		auto *details = new wxTextCtrl(&dialog, wxID_ANY, {}, wxDefaultPosition, dialog.FromDIP(wxSize(650, 115)), wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+		auto *choice = new wxChoice(&dialog, wxID_ANY);
+		for (auto const& name : {_("Editability first"), _("Smallest verified copy"), _("Keep all tag sources"), _("Compact with a blur budget"), _("Reuse static values and merge isolated events")}) choice->Append(name);
+		choice->SetSelection(0);
+		auto *advanced = new wxStaticBoxSizer(wxHORIZONTAL, &dialog, _("Advanced"));
+		auto *box = advanced->GetStaticBox();
+		auto *budget = new wxTextCtrl(box, wxID_ANY, wxS("0"));
+		budget->SetName(wxS("blur-budget"));
+		advanced->Add(new wxStaticText(box, wxID_ANY, _("Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)")), 1, wxALIGN_CENTER_VERTICAL);
+		advanced->Add(budget);
+		auto *summary = new wxStaticText(&dialog, wxID_ANY, {}, wxDefaultPosition, dialog.FromDIP(wxSize(760, 110)), wxST_NO_AUTORESIZE);
+		auto *list = new OutputList(&dialog);
+		int pad = dialog.FromDIP(6);
+		layout->Add(choice, 0, wxEXPAND | wxALL, pad);
+		layout->Add(advanced, 0, wxEXPAND | wxLEFT | wxRIGHT, pad);
+		layout->Add(summary, 0, wxEXPAND | wxALL, pad);
+		layout->Add(list, 2, wxEXPAND | wxLEFT | wxRIGHT, pad);
+		layout->Add(details, 1, wxEXPAND | wxALL, pad);
+		layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, pad);
+		dialog.SetSizerAndFit(layout);
+		auto *ok = dialog.FindWindow(wxID_OK);
+		int reviewed = wxNOT_FOUND;
+		wxString reviewed_budget;
+		auto show = [&](long index) {
+			if (plan && index >= 0 && static_cast<size_t>(index) < plan->Rows().size())
+				details->ChangeValue(OutputDetails(plan->Rows()[index], targets, settings.budget.limit));
+		};
+		auto rebuild = [&] {
+			ok->Disable();
+			list->SetRows({});
+			plan.reset();
+			details->Clear();
+			auto index = choice->GetSelection();
+			budget->Enable(index == 3);
+			if (!valid()) return summary->SetLabel(_("The selected subtitles changed. Open a new preview."));
+			constexpr std::array presets{OutputPreset::Editable, OutputPreset::Compact, OutputPreset::PreserveSources, OutputPreset::Compact, OutputPreset::Consolidate};
+			settings.preset = presets.at(index);
+			settings.budget = {};
+			if (index == 3) {
 				settings.budget.metric = OutputMetric::TotalBlurPixels;
-				if (!input.GetValue().ToDouble(&settings.budget.limit) || !std::isfinite(settings.budget.limit) || settings.budget.limit < 0) {
-					wxMessageBox(_("Enter a finite non-negative blur budget."), label, wxOK | wxICON_WARNING, &editor);
-					return;
-				}
+				if (!budget->GetValue().ToDouble(&settings.budget.limit) || !std::isfinite(settings.budget.limit) || settings.budget.limit < 0)
+					return summary->SetLabel(_("Enter a finite non-negative blur budget."));
 			}
 			try {
-				OutputExport plan(*language_file, version, selection(), settings);
-				auto message = wxString::Format(_("%s. Export all events to a new file. Only the rows below may change. Static values checked per target, no pixel or speed comparison. Blur budget per line: %g px."), TargetNames(language), settings.budget.limit);
-				if (preset == OutputPreset::Consolidate) message += _("\nAllow repeated static values to be removed and isolated adjacent events to merge. This may reduce the event count.");
-				for (auto const& row : plan.Rows()) {
-					wxString reason;
-					switch (row.status) {
-						case OutputStatus::Merged: reason = wxString::Format(_("Merged into #%zu"), row.merged_into); break;
-						case OutputStatus::Changed: reason = _("Changed"); break;
-						case OutputStatus::Unchanged: reason = _("Unchanged"); break;
-						case OutputStatus::Comment: reason = _("Skipped comment"); break;
-						case OutputStatus::Effect: reason = _("Skipped effect"); break;
-						case OutputStatus::Animation: reason = _("Skipped animation"); break;
-						case OutputStatus::Karaoke: reason = _("Skipped karaoke"); break;
-						case OutputStatus::Drawing: reason = _("Skipped drawing"); break;
-						case OutputStatus::Unsupported:
-							reason = row.failure ? ExplainFailure(*row.failure) : _("Cannot verify static values for all targets");
-							break;
-					}
-					if (row.end_ms != row.output_end_ms)
-						reason += wxString::Format(_(" (%d-%d ms -> %d-%d ms)"), row.start_ms, row.end_ms, row.start_ms, row.output_end_ms);
-					message += wxString::Format(_("\n\n#%zu %s (%zu candidates, %zu -> %zu bytes, blur error %g px)\n%s"), row.ordinal, reason, row.candidates, row.before.size(), row.after.size(), row.error, to_wx(row.before));
-					if (row.before != row.after) message += wxS("\n") + to_wx(row.after);
-				}
-				if (!ShowPreview(&editor, label, message, wxOK | wxCANCEL) || !valid()) return;
-				auto title = _("Choose a new ASS file");
-				auto filter = _("ASS subtitles (*.ass)|*.ass");
-				agi::fs::path path;
-				if (context) {
-					path = context->RequestSaveFile({.title = from_wx(title), .default_extension = ".ass", .wildcard = from_wx(filter), .prompt_overwrite = false});
-				}
-				else {
-					wxFileDialog output(&editor, title, {}, {}, filter, wxFD_SAVE);
-					if (output.ShowModal() != wxID_OK) return;
-					path = agi::fs::PathFromString(from_wx(output.GetPath()));
-				}
-				if (!path.empty() && valid()) plan.Publish(*language_file, version, selection(), path);
+				plan.emplace(*language_file, version, ids, settings);
 			}
-			catch (agi::Exception const& error) {
-				wxMessageBox(to_wx(error.GetMessage()), label, wxOK | wxICON_ERROR, &editor);
+			catch (std::invalid_argument const&) {
+				return summary->SetLabel(_("The selected subtitles changed. Open a new preview."));
 			}
-			catch (std::exception const& error) {
-				wxMessageBox(wxString::Format(_("Could not export the ASS copy. Choose a new path and check that the script survives saving and reloading.\n%s"), to_wx(std::string(error.what()))), label, wxOK | wxICON_ERROR, &editor);
-			} }, item->GetId());
-	};
-	add(_("Editability first"), OutputPreset::Editable);
-	add(_("Smallest verified copy"), OutputPreset::Compact);
-	add(_("Keep all tag sources"), OutputPreset::PreserveSources);
-	add(_("Compact with a blur budget"), OutputPreset::Compact, true);
-	add(_("Reuse static values and merge isolated events"), OutputPreset::Consolidate);
+			std::map<OutputStatus, size_t> counts;
+			size_t before = 0, after = 0;
+			for (auto const& row : plan->Rows()) {
+				++counts[row.status];
+				before += row.before.size();
+				if (row.status != OutputStatus::Merged) after += row.after.size();
+			}
+			auto message = wxString::Format(_("%s. Export all events to a new file. Only selected lines may change.\nSelected text (%zu lines)  %zu -> %zu UTF-8 bytes"), targets, ids.size(), before, after);
+			message += wxS("\n");
+			for (auto [status, count] : counts) message += wxString::Format(wxS("%s %zu   "), OutputState(status), count);
+			if (settings.preset == OutputPreset::Consolidate) message += _("\nAllow repeated static values to be removed and isolated adjacent events to merge. This may reduce the event count.");
+			summary->SetLabel(message);
+			summary->Wrap(summary->GetClientSize().x);
+			list->SetRows(plan->Rows());
+			list->SetItemState(0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+			show(0);
+			reviewed = index;
+			reviewed_budget = budget->GetValue();
+			ok->Enable();
+		};
+		list->Bind(wxEVT_LIST_ITEM_SELECTED, [&](wxListEvent& event) { show(event.GetIndex()); });
+		choice->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) { rebuild(); });
+		budget->Bind(wxEVT_TEXT, [&](wxCommandEvent&) { rebuild(); });
+		agi::signal::Connection changes = invalidated.Connect([&] {
+			ok->Disable();
+			summary->SetLabel(_("The selected subtitles changed. Open a new preview."));
+		});
+		FocusCancelOnOpen(dialog);
+		try {
+			rebuild();
+			if (dialog.ShowModal() != wxID_OK || !valid() || !ok->IsEnabled() || !plan || reviewed != choice->GetSelection() || reviewed_budget != budget->GetValue()) return;
+			auto title = _("Choose a new ASS file");
+			auto filter = _("ASS subtitles (*.ass)|*.ass");
+			agi::fs::path path;
+			if (context) {
+				path = context->RequestSaveFile({.title = from_wx(title), .default_extension = ".ass", .wildcard = from_wx(filter), .prompt_overwrite = false});
+			}
+			else {
+				wxFileDialog output(&editor, title, {}, {}, filter, wxFD_SAVE);
+				if (output.ShowModal() != wxID_OK) return;
+				path = agi::fs::PathFromString(from_wx(output.GetPath()));
+			}
+			if (!path.empty() && valid()) plan->Publish(*language_file, EditVersion(), selection(), path);
+		}
+		catch (agi::Exception const& error) {
+			wxMessageBox(to_wx(error.GetMessage()), label, wxOK | wxICON_ERROR, &editor);
+		}
+		catch (std::exception const& error) {
+			wxMessageBox(wxString::Format(_("Could not export the ASS copy. Choose a new path and check that the script survives saving and reloading.\n%s"), to_wx(std::string(error.what()))), label, wxOK | wxICON_ERROR, &editor);
+		} }, item->GetId());
 }
 
 void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
@@ -660,7 +765,7 @@ void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
 	auto label = _("Change shared style font");
 	menu.AppendSeparator();
 	auto item = menu.Append(wxID_ANY, label + wxS("..."));
-	menu.Bind(wxEVT_MENU, [this, valid, label](wxCommandEvent&) {
+	menu.Bind(wxEVT_MENU, [this, valid = ReportExpired(valid), label](wxCommandEvent&) {
 		if (!valid()) return;
 		wxTextEntryDialog input(&editor, _("Enter the font family for the active line's shared style. To override only selected lines, use Set final property with \\fn instead."), label);
 		if (input.ShowModal() != wxID_OK || !valid()) return;
@@ -699,7 +804,7 @@ void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
 			}
 		}
 		if (!authorized) {
-			ShowPreview(&editor, label, message + _("\n\nSelect every referenced dialogue or use a line override. Comment references prevent shared edits."), wxOK);
+			wxMessageBox(message + _("\n\nSelect every referenced dialogue or use a line override. Comment references prevent shared edits."), label, wxOK | wxICON_INFORMATION, &editor);
 			return;
 		}
 		if (!ShowPreview(&editor, label, message, wxOK | wxCANCEL) || !valid()) return;
@@ -720,7 +825,7 @@ void AssLanguageActions::AddTransformPreview(wxMenu& menu) {
 	auto label = _("Edit blur transform");
 	menu.AppendSeparator();
 	auto item = menu.Append(wxID_ANY, label + wxS("..."));
-	menu.Bind(wxEVT_MENU, [this, tree, valid, label](wxCommandEvent&) {
+	menu.Bind(wxEVT_MENU, [this, tree, valid = ReportExpired(valid), label](wxCommandEvent&) {
 		if (!valid()) return;
 		wxTextEntryDialog input(&editor, _("Enter start ms, end ms, acceleration and final blur, e.g. 200,1000,2,8."), label);
 		if (input.ShowModal() != wxID_OK || !valid()) return;
@@ -733,7 +838,7 @@ void AssLanguageActions::AddTransformPreview(wxMenu& menu) {
 		catch (std::invalid_argument const&) {
 			auto warning = wxString::Format(_("%s\n%s\nBlur may vary across the entire event. Only one explicit blur transform with increasing integer times inside the event can be edited. Nested or overlapping transforms require manual review."),
 				TargetNames(language), to_wx(tree->Source()));
-			ShowPreview(&editor, label, warning, wxOK);
+			wxMessageBox(warning, label, wxOK | wxICON_INFORMATION, &editor);
 			return;
 		}
 		if (candidate->Source() == tree->Source()) return;
@@ -757,7 +862,7 @@ void AssLanguageActions::AddPropertyPreviews(wxMenu& menu) {
 	auto label = local ? _("Set final property in selection") : _("Set final property on selected lines");
 	menu.AppendSeparator();
 	auto item = menu.Append(wxID_ANY, label + wxS("..."));
-	menu.Bind(wxEVT_MENU, [this, valid, label, start, local](wxCommandEvent&) {
+	menu.Bind(wxEVT_MENU, [this, valid = ReportExpired(valid), label, start, local](wxCommandEvent&) {
 		if (!valid()) return;
 		wxTextEntryDialog input(&editor, _("Enter one absolute ASS tag, e.g. \\1c&H0000FF&, \\alpha&H80&, \\blur2, \\xbord3, \\fs40 or \\i1."), label);
 		if (input.ShowModal() != wxID_OK || !valid()) return;
@@ -824,7 +929,7 @@ void AssLanguageActions::AddBorderPreviews(wxMenu& menu) {
 	menu.AppendSeparator();
 	auto add = [&](wxString const& label, BorderIntent intent) {
 		auto item = menu.Append(wxID_ANY, label + wxS("..."));
-		menu.Bind(wxEVT_MENU, [this, valid, label, intent](wxCommandEvent&) {
+		menu.Bind(wxEVT_MENU, [this, valid = ReportExpired(valid), label, intent](wxCommandEvent&) {
 			if (!valid()) return;
 			if (!agi::util::strings::iequals(language_file->GetScriptInfo("ScaledBorderAndShadow"), "yes")) {
 				wxMessageBox(_("Border previews in script pixels require ScaledBorderAndShadow=yes. No lines were changed."), label, wxOK | wxICON_WARNING, &editor);
@@ -859,9 +964,9 @@ void AssLanguageActions::AddBorderPreviews(wxMenu& menu) {
 			if (!ShowPreview(&editor, label, message, wxOK | wxCANCEL) || !valid()) return;
 			PublishCandidates(batch, label); }, item->GetId());
 	};
-	add(_("Change only the source \\bord value"), BorderIntent::Source);
-	add(_("Set both border axes"), BorderIntent::Both);
-	add(_("Set only the horizontal border"), BorderIntent::Horizontal);
+	add(_("Change only the numeric value of \\bord"), BorderIntent::Source);
+	add(_("Set horizontal and vertical borders"), BorderIntent::Both);
+	add(_("Change only the horizontal border"), BorderIntent::Horizontal);
 }
 
 namespace {
@@ -941,7 +1046,7 @@ wxString AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, w
 		return reject(_("The selected subtitles changed. Open a new preview."));
 	if (checking) return {};
 	auto options = std::array{_("Remove ignored position and keep current anchor"), _("Use the second position for the whole line")};
-	auto open = [this, valid, tree, options, edits = std::move(*preview), consumed = false](int intent) mutable {
+	auto open = [this, valid = ReportExpired(valid), tree, options, edits = std::move(*preview), consumed = false](int intent) mutable {
 		if (consumed || !valid()) return;
 		consumed = true;
 		wxDialog dialog(&editor, wxID_ANY, _("Review whole-line position"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);

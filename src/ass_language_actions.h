@@ -45,8 +45,7 @@ class AssLanguageActions final : public wxTrackable {
 	struct StyleNavigation;
 	std::unique_ptr<StyleNavigation> navigation;
 	uint64_t navigation_epoch = 0;
-	bool return_expired = false;
-	void ClearNavigation(bool expired);
+	void ClearNavigation();
 	void InvalidateReferences();
 	bool CanBrowseReferences();
 	void NavigateStyle(bool back);
@@ -73,6 +72,7 @@ class AssLanguageActions final : public wxTrackable {
 	wxString PositionActions(aegisub::ass::Diagnostic problem, wxMenu *menu, std::function<bool()> current);
 	void AddOutputPreview(wxMenu& menu);
 	void AddOutputExport(wxMenu& menu);
+	std::function<bool()> ReportExpired(std::function<bool()> guard);
 
 	public:
 	AssLanguageActions(wxStyledTextCtrl& editor, agi::Context *context, std::function<bool()> composing, std::function<bool()> code_mode, std::function<void()> reset_view, std::function<void()> refresh);

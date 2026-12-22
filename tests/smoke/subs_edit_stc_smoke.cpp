@@ -1,6 +1,7 @@
 #include "../support/ass_language_cases.h"
 #include "options.h"
 #include "ass/workspace.h"
+#include "ass/output_export.h"
 #include "ass_diagnostics.h"
 #include "dialog_ass_problems.h"
 #include <wx/listctrl.h>
@@ -65,6 +66,10 @@ wxIMPLEMENT_APP_NO_MAIN(SubsEditSmokeApp);
 
 // Null-context SetTextTo must never invoke application commands. Keep this
 // boundary fail-fast instead of hosting the unrelated application controllers.
+void agi::Context::ShowStatus(std::string const&, int) const {
+	throw std::runtime_error("unexpected application status in null-context STC smoke");
+}
+
 agi::fs::path agi::Context::RequestSaveFile(agi::SaveFileDialogRequest const&) const {
 	throw std::runtime_error("unexpected application save dialog in null-context STC smoke");
 }
@@ -1008,13 +1013,14 @@ struct PreviewDialogs final : wxModalDialogHook {
 	wxString value = wxS("3"), preview, warning;
 	int answer = wxID_OK;
 	int warnings = 0;
-	std::function<void()> on_confirm;
+	std::function<void()> on_confirm, on_path;
 	std::function<void(wxDialog&)> before_close;
 	wxString destination;
 	int Enter(wxDialog *dialog) override {
 		if (auto file = dynamic_cast<wxFileDialog *>(dialog)) {
 			if (destination.empty()) return wxID_CANCEL;
 			file->SetPath(destination);
+			if (on_path) on_path();
 			return wxID_OK;
 		}
 		if (auto input = dynamic_cast<wxTextEntryDialog *>(dialog)) {
@@ -1239,17 +1245,40 @@ void BorderActions() {
 	auto destination = std::filesystem::temp_directory_path() / agi::fs::UniquePath("output-%%%%%%%%%%%%.ass");
 	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove(destination); });
 	dialogs.destination = wxString::FromUTF8(agi::fs::PathToString(destination));
-	auto export_copy = [&](size_t preset = 1) {
+	auto export_copy = [&](int preset = 1) {
 		wxMenu menu;
 		control.Language().AppendLanguageActions(menu);
-		for (auto item : menu.GetMenuItems()) {
-			if (!item->IsSubMenu() || !item->GetItemLabelText().StartsWith(wxS("Export optimized"))) continue;
-			auto group = item->GetSubMenu();
-			wxCommandEvent event(wxEVT_MENU, group->FindItemByPosition(preset)->GetId());
-			group->ProcessEvent(event);
-			return;
-		}
-		Require(false, "missing export command");
+		auto id = menu.FindItem(wxS("Export optimized copy..."));
+		Require(id != wxNOT_FOUND, "missing export command");
+		dialogs.before_close = [&](wxDialog& review) {
+			wxChoice *choice = nullptr;
+			wxListCtrl *list = nullptr;
+			wxTextCtrl *details = nullptr;
+			for (auto child : review.GetChildren()) {
+				if (auto *box = dynamic_cast<wxChoice *>(child)) choice = box;
+				if (auto *rows = dynamic_cast<wxListCtrl *>(child)) list = rows;
+				if (auto *text = dynamic_cast<wxTextCtrl *>(child)) details = text;
+			}
+			Require(choice && choice->GetCount() == 5 && choice->GetSelection() == 0 && list && details && !details->IsEditable(), "missing export controls");
+			choice->SetSelection(preset);
+			wxCommandEvent change(wxEVT_CHOICE, choice->GetId());
+			choice->GetEventHandler()->ProcessEvent(change);
+			if (preset == 3) {
+				auto *budget = dynamic_cast<wxTextCtrl *>(wxWindow::FindWindowByName(wxS("blur-budget"), &review));
+				Require(budget && budget->IsEnabled(), "missing blur budget");
+				budget->SetValue(wxS("-1"));
+				Require(!review.FindWindow(wxID_OK)->IsEnabled() && !list->GetItemCount(), "invalid budget retained export");
+				budget->SetValue(wxS("1"));
+				Require(review.FindWindow(wxID_OK)->IsEnabled() && details->GetValue().Contains(wxS("limit 1 px")), "budget did not rebuild preview");
+			}
+			Require(list->GetItemCount() == 2 && list->GetItemText(0) == wxS("#1"), "missing selected events");
+			dialogs.preview = choice->GetStringSelection() + details->GetValue();
+			list->SetItemState(1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+			dialogs.preview += details->GetValue();
+		};
+		wxCommandEvent event(wxEVT_MENU, id);
+		menu.ProcessEvent(event);
+		dialogs.before_close = {};
 	};
 	dialogs.answer = wxID_CANCEL;
 	auto saved_text = second->Text;
@@ -1263,10 +1292,48 @@ void BorderActions() {
 	first->End = saved_end;
 	second->Start = 0;
 	second->Text = saved_text;
+	export_copy(2);
+	export_copy(3);
 	export_copy();
 	Require(!std::filesystem::exists(destination) && dialogs.preview.Contains(wxS("#2")), "cancelled selection export");
 	dialogs.answer = wxID_OK;
+	dialogs.on_confirm = [&] { selection.SetSelectedSet({first}); };
 	export_copy();
+	Require(!std::filesystem::exists(destination), "stale selection wrote a file");
+	dialogs.on_confirm = {};
+	selection.SetSelectedSet({first, second});
+	dialogs.on_path = [&] { selection.SetSelectedSet({first}); };
+	export_copy();
+	Require(!std::filesystem::exists(destination), "selection change in path chooser wrote a file");
+	dialogs.on_path = {};
+	selection.SetSelectedSet({first, second});
+	{
+		using namespace aegisub::ass;
+		auto reference = std::filesystem::temp_directory_path() / agi::fs::UniquePath("reference-%%%%%%%%%%%%.ass");
+		auto remove_reference = agi::make_scope_exit([&] { std::filesystem::remove(reference); });
+		auto bytes = [](auto const& path) {
+			std::ifstream input(path, std::ios::binary);
+			Require(input.good(), "missing output file");
+			return std::string(std::istreambuf_iterator<char>(input), {});
+		};
+		std::vector<int> ids{first->Id, second->Id};
+		for (int i : {0, 2, 3, 4, 1}) {
+			ExportSettings settings{.targets = {Target::Libass, Target::VSFilter}};
+			if (i == 1 || i == 3) settings.preset = OutputPreset::Compact;
+			if (i == 2) settings.preset = OutputPreset::PreserveSources;
+			if (i == 3) settings.budget = {.metric = OutputMetric::TotalBlurPixels, .limit = 1};
+			if (i == 4) settings.preset = OutputPreset::Consolidate;
+			OutputExport(file, {}, ids, settings).Publish(file, {}, ids, reference);
+			export_copy(i);
+			Require(bytes(reference) == bytes(destination), "dialog changed export bytes for preset " + std::to_string(i));
+			std::filesystem::remove(reference);
+			if (i != 1) std::filesystem::remove(destination);
+		}
+		auto saved = bytes(destination);
+		auto warnings = dialogs.warnings;
+		export_copy(0);
+		Require(dialogs.warnings == warnings + 1 && bytes(destination) == saved, "existing destination overwritten");
+	}
 	Require(std::filesystem::exists(destination), "missing exported file");
 	auto exported = ReadAssFileForCore(destination, "UTF-8");
 	Require(exported.Events.size() == file.Events.size() && exported.Events.front().Text.get() == R"({\bord3\blur0.5\c&H12ABEF&}ABC)", "wrong exported copy");
@@ -1326,7 +1393,7 @@ void BorderActions() {
 	dialogs.value = wxS("Courier New");
 	auto font = [&] { property(1, 1, wxS("Change shared style font")); };
 	font();
-	Require(file.Styles.front().font == "Arial" && dialogs.preview.Contains(wxS("DEF")), "unselected reset reference changed or omitted");
+	Require(file.Styles.front().font == "Arial" && dialogs.warning.Contains(wxS("DEF")) && dialogs.warning.Contains(wxS("\\rDefault")) && dialogs.preview.empty(), "unselected reset reference changed or omitted");
 	selection.SetSelectedSet({first, second});
 	dialogs.on_confirm = [&] { second->Text = "changed"; };
 	font();
@@ -1704,6 +1771,46 @@ void PositionActions() {
 		selection.SetSelectionAndActive({restored}, restored);
 		control.SetTextTo(restored->Text.get());
 	}) && file.Events.front().Text.get() == source && !history.CanUndo(), "one undo did not restore the position source");
+}
+
+void LargeOutputReview() {
+	AssFile file;
+	file.LoadDefault();
+	Selection rows{&file.Events.front()};
+	for (int i = 1; i < 1000; ++i) {
+		auto *row = new AssDialogue;
+		row->Text = ass_cases::Optimize;
+		file.Events.push_back(*row);
+		rows.insert(row);
+	}
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive(rows, &file.Events.front());
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(file.Events.front().Text.get());
+	PreviewDialogs dialogs;
+	dialogs.Register();
+	auto unregister = agi::make_scope_exit([&] { dialogs.Unregister(); });
+	dialogs.answer = wxID_CANCEL;
+	dialogs.before_close = [&](wxDialog& review) {
+		for (auto child : review.GetChildren()) {
+			auto *list = dynamic_cast<wxListCtrl *>(child);
+			if (!list) continue;
+			Require(list->IsVirtual() && list->GetItemCount() == 1000, "large selection lost rows");
+			list->SetItemState(999, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+			auto *details = dynamic_cast<wxTextCtrl *>(review.GetChildren().front());
+			Require(details && details->GetValue().Contains(wxS("#1000")), "last row details unavailable");
+			dialogs.preview = details->GetValue();
+		}
+	};
+	wxMenu menu;
+	control.Language().AppendLanguageActions(menu);
+	wxCommandEvent event(wxEVT_MENU, menu.FindItem(wxS("Export optimized copy...")));
+	menu.ProcessEvent(event);
+	Require(dialogs.preview.Contains(wxS("#1000")), "missing large review");
 }
 
 void ProblemTiming() {
@@ -2411,6 +2518,7 @@ int main(int argc, char **argv) {
 								 std::pair{"LanguageComparison", LanguageComparison},
 								 std::pair{"TextHover", TextHover},
 								 std::pair{"DiagnosticSources", DiagnosticSources},
+								 std::pair{"LargeOutputReview", LargeOutputReview},
 								 std::pair{"ProblemTiming", ProblemTiming},
 								 std::pair{"ProblemNavigation", ProblemNavigation},
 								 std::pair{"PositionActions", PositionActions},

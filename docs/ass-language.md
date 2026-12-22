@@ -472,9 +472,9 @@ With the same preference enabled, place the caret inside `\bord` or `\xbord` and
 
 | Command | Proposed source | X | Y |
 |---|---|---|---|
-| Change only the source `\bord` value | `{\bord3\xbord5}ABC` | 5 | 3 |
-| Set both border axes | `{\bord3\xbord3}ABC` | 3 | 3 |
-| Set only the horizontal border | `{\bord2\xbord3}ABC` | 3 | 2 |
+| Change only the numeric value of `\bord` | `{\bord3\xbord5}ABC` | 5 | 3 |
+| Set horizontal and vertical borders | `{\bord3\xbord3}ABC` | 3 | 3 |
+| Change only the horizontal border | `{\bord2\xbord3}ABC` | 3 | 2 |
 
 The first command promises a source edit. The others require exact effective values in every selected model. Each dialogue needs one static override containing just these two tags in order, followed by one text run, a resolved style, positive duration and no effect. Separate leading comments survive. Empty values, suffixes, duplicate tags, resets, transforms, unknown extensions, damaged blocks and split runs prevent publication. The editor never deletes the explicit X override. Only the authorized numeric bytes may change. Lua still writes only `blur`, `bord` and `alpha`.
 
@@ -532,7 +532,7 @@ Ranking follows the requested priority list. Editability minimizes unused writes
 
 ### Exporting an optimized ASS copy
 
-With ASS hints enabled, select events in the grid and choose **Export optimized ASS copy** in the styled editor. Choose libass, VSFilter or both. An empty target set or a selection containing VSFilterMod leaves export disabled. Each target checks its own original. No provider, video or renderer DLL is required.
+With ASS hints enabled, select events in the grid and choose **Export optimized copy...** in the styled editor. Choose libass, VSFilter or both. An empty target set or a selection containing VSFilterMod leaves export disabled. Each target checks its own original. No provider, video or renderer DLL is required.
 
 | Preset | Rules and ranking |
 |---|---|
@@ -542,7 +542,7 @@ With ASS hints enabled, select events in the grid and choose **Export optimized 
 | Compact with a blur budget | Use the smallest-copy order and optionally round blur radii to whole pixels. Enter a finite, non-negative limit. Zero keeps exact behavior. |
 | Reuse static values and merge isolated events | Compare bytes first with exact values. Permit removal of repeated colors, alpha and blur and a reduction in event count. |
 
-The preview lists the selected rows in script order with original text, changed text, sizes, verified candidate count, error and skip reason. Skipped and unverified rows report zero candidates. `OutputRow::failure` preserves a target-specific refusal, including its reason and any known channel and numeric values. Other unsupported inputs have no target failure. Cancel to compare a different preset. For each target, sum the absolute changes in effective blur radius over all text runs in one event relative to the original. The largest target sum must fit the limit. Two changes of 0.25 px each exceed a 0.3 px limit. This measures a model parameter. The [renderer controls](../tests/README.md#perspective-renderers) compare the five saved presets separately, including a 0.5 px radius change with a visible effect. All other checked values must match exactly.
+The preview lists the selected rows in script order with original text, changed text, sizes, verified candidate count, error and skip reason. Skipped and unverified rows report zero candidates. `OutputRow::failure` preserves a target-specific refusal, including its reason and any known channel and numeric values. Other unsupported inputs have no target failure. The dialog starts with Editability first. Change the preset or the advanced blur limit to rebuild the review. The summary counts selected rows by status and compares their Text bytes, excluding absorbed events from the output total. Select a row to inspect its targets, timing, error and any refusal. For each target, sum the absolute changes in effective blur radius over all text runs in one event relative to the original. The largest target sum must fit the limit. Two changes of 0.25 px each exceed a 0.3 px limit. This measures a model parameter. The [renderer controls](../tests/README.md#perspective-renderers) compare the five saved presets separately, including a 0.5 px radius change with a visible effect. All other checked values must match exactly.
 
 The multi-run grant extends the single-block rules to all four color and alpha channels, global alpha, resolved style resets and compatible static properties. It keeps block delimiters, visible text and reset sources. It checks the surviving border prefix across runs and restarts it at resets. Each rule applies to the entire authorized range. At most 16 rule combinations (32 with rounding or static reuse) are examined per event, including the original. Search is bounded to 256 blocks and 256 tags. This does not guarantee the shortest possible ASS. Unsupported lines, effects, comments, animations, karaoke and drawings stay unchanged. Motion fitting and animation simplification remain experimental and unavailable in export.
 

@@ -10988,10 +10988,6 @@ msgstr ""
 msgid "Return to original position"
 msgstr ""
 
-#: ../src/ass_language_actions.cpp
-msgid "Cannot return because the source changed"
-msgstr ""
-
 #: ../src/subs_edit_ctrl_stc.cpp
 msgid "  Static"
 msgstr ""
@@ -11802,20 +11798,11 @@ msgid "Smallest verified copy"
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
-msgid "Export optimized ASS copy"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
 msgid "Maximum sum of absolute blur radius changes across text runs per line (pixels, per target)"
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
 msgid "Enter a finite non-negative blur budget."
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-#, c-format
-msgid "%s. Export all events to a new file. Only the rows below may change. Static values checked per target, no pixel or speed comparison. Blur budget per line: %g px."
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
@@ -11862,11 +11849,6 @@ msgstr ""
 #: ../src/ass_language_actions.cpp
 #, c-format
 msgid " (%d-%d ms -> %d-%d ms)"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-#, c-format
-msgid "\n\n#%zu %s (%zu candidates, %zu -> %zu bytes, blur error %g px)\n%s"
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
@@ -12015,18 +11997,6 @@ msgstr ""
 #: ../src/ass_language_actions.cpp
 #, c-format
 msgid "Line %d cannot be verified. Each selected dialogue must have a single static \\bord followed by \\xbord, one text run, a resolved style and no effect. No lines were changed."
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-msgid "Change only the source \\bord value"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-msgid "Set both border axes"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-msgid "Set only the horizontal border"
 msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp
@@ -12184,4 +12154,42 @@ msgstr ""
 
 #: ../src/dialog_ass_problems.cpp
 msgid "No automatic fix is available for this problem."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Export optimized copy..."
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Merged"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Unverified"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Status"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "#%zu %s  %s\n%zu candidates, %zu -> %zu bytes, blur error %g px, limit %g px\n%s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "%s. Export all events to a new file. Only selected lines may change.\nSelected text (%zu lines)  %zu -> %zu UTF-8 bytes"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Change only the numeric value of \\bord"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Set horizontal and vertical borders"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+msgid "Change only the horizontal border"
 msgstr ""
