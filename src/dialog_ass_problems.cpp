@@ -191,6 +191,8 @@ AssProblemsDialog::AssProblemsDialog(wxWindow *parent, AssFile& file, SelectionC
 		Restart(true, change.type == AssFile::COMMIT_DIAG_TEXT && !change.changed_lines.empty());
 	}),
 											selection.AddActiveLineListener([this] { BufferChanged(); }),
+											selection.AddSelectionListener([this] { if (!dirty && selected) ShowDetails(); }),
+											text.AddSelectionListener([this] { if (!dirty && selected) ShowDetails(); }),
 											editor.AddDiagnosticsListener([this] { BufferChanged(); })});
 	for (auto key : {"App/ASS Language Hints", "App/ASS Language Targets/libass", "App/ASS Language Targets/VSFilter", "App/ASS Language Targets/VSFilterMod"})
 		connections.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) {
@@ -375,7 +377,7 @@ void AssProblemsDialog::ShowDetails() {
 	bool valid = index >= 0 && index < count;
 	go->Enable(valid && !editor.IsComposing());
 	related->Enable(valid && !editor.IsComposing() && list->Problem(index).issue.related.has_value());
-	fix->Enable(valid && !editor.IsComposing());
+	fix->Disable();
 	video->Enable(valid && !editor.IsComposing() && editor.CanInspect());
 	selected.reset();
 	if (!valid) {
@@ -399,6 +401,14 @@ void AssProblemsDialog::ShowDetails() {
 	}
 	if (issue.related) value += wxString::Format(_("\nRelated source  %s"), SourceFragment(source, *issue.related));
 	if (d.consumed && *d.consumed != issue.span) value += wxString::Format(_("\nRead as  %s"), SourceFragment(source, *d.consumed));
+	auto const& line = list->Source(index);
+	wxString reason;
+	if (issue.code != "occupied_position") reason = _("No automatic fix is available for this problem.");
+	else if (!line.buffer) reason = _("Use Go to problem first, then review the active line.");
+	else if (dirty || !Current(request) || !CanNavigate(index)) reason = _("The source changed. Refreshing problems...");
+	else reason = editor.QuickFix(d);
+	if (reason.empty()) fix->Enable();
+	else value += wxS("\n") + reason;
 	details->ChangeValue(value);
 }
 
@@ -461,9 +471,10 @@ void AssProblemsDialog::ReviewProblem(bool in_video) {
 		if (editor.CanInspect()) editor.InspectVideo(*this, list->Problem(index).issue.span.start);
 		return;
 	}
-	editor.QuickFix(list->Problem(index), [view = wxWeakRef<AssProblemsDialog>(this), token = request, item = selected] {
+	auto reason = editor.QuickFix(list->Problem(index), [view = wxWeakRef<AssProblemsDialog>(this), token = request, item = selected] {
 		return view && !view->IsBeingDeleted() && view->Current(token) && !view->dirty && view->selected == item;
 	});
+	if (!reason.empty()) status->SetLabel(reason);
 }
 
 void AssProblemsDialog::Navigate(long item, bool origin) {
@@ -492,4 +503,5 @@ void AssProblemsDialog::Navigate(long item, bool origin) {
 	if (!Current(token) || !selection.GetActiveLine() || selection.GetActiveLine() != selection.GetDialogueById(id) || !editor.HasLanguageSource(document, id, source)) return stale();
 	text.SetSelection(static_cast<long>(span.start), static_cast<long>(span.End()));
 	editor.Reveal(static_cast<int>(span.start));
+	if (!dirty && Current(token)) ShowDetails();
 }

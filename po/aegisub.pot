@@ -11336,10 +11336,6 @@ msgid "The candidate failed the whole-line position check."
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
-msgid "Quick fix unavailable"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
 msgid "Only a second static position has a quick fix."
 msgstr ""
 
@@ -12184,4 +12180,8 @@ msgstr ""
 #: ../src/subs_edit_ctrl_stc.cpp
 #, c-format
 msgid "\n%zu more fields"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+msgid "No automatic fix is available for this problem."
 msgstr ""

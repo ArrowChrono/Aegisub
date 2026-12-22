@@ -11602,9 +11602,6 @@ msgstr "無法確定生效的定位。"
 msgid "The candidate failed the whole-line position check."
 msgstr "候選未通過整行定位檢查。"
 
-msgid "Quick fix unavailable"
-msgstr "無法快速修復"
-
 msgid "Only a second static position has a quick fix."
 msgstr "只有第二個靜態定位可快速修復。"
 
@@ -12320,3 +12317,6 @@ msgstr "需要更多上下文"
 #, c-format
 msgid "\n%zu more fields"
 msgstr "\n另有 %zu 個欄位"
+
+msgid "No automatic fix is available for this problem."
+msgstr "此問題沒有自動修復方式。"

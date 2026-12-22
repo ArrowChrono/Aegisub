@@ -894,21 +894,22 @@ wxString PositionReason(aegisub::ass::TargetFailure const& failure) {
 }
 }
 
-void AssLanguageActions::QuickFix(aegisub::ass::Diagnostic problem, std::function<bool()> current) {
-	PositionActions(std::move(problem), nullptr, std::move(current));
+wxString AssLanguageActions::QuickFix(aegisub::ass::Diagnostic problem, std::function<bool()> current) {
+	return PositionActions(std::move(problem), nullptr, std::move(current));
 }
 
-void AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMenu *menu, std::function<bool()> current) {
+wxString AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMenu *menu, std::function<bool()> current) {
 	using namespace aegisub::ass;
 	auto reject = [&](wxString const& reason) {
 		if (menu)
 			menu->Append(wxID_ANY, reason)->Enable(false);
-		else
-			ShowPreview(&editor, _("Quick fix unavailable"), reason, wxOK);
+		return reason;
 	};
 	auto const span = problem.issue.span;
 	if (problem.issue.code != "occupied_position" || !problem.issue.related)
 		return reject(_("Only a second static position has a quick fix."));
+	bool const checking = !current;
+	if (checking) current = [] { return true; };
 	if (!current() || !language_file || !language_selection || !view_state || language.empty() || buffer_line < 0 || std::ranges::find(diagnostics, problem) == diagnostics.end())
 		return reject(_("The selected subtitles changed. Open a new preview."));
 	auto active = language_selection->GetActiveLine();
@@ -938,6 +939,7 @@ void AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMen
 	}
 	if (!preview || preview->ignored != span || preview->effective != *problem.issue.related)
 		return reject(_("The selected subtitles changed. Open a new preview."));
+	if (checking) return {};
 	auto options = std::array{_("Remove ignored position and keep current anchor"), _("Use the second position for the whole line")};
 	auto open = [this, valid, tree, options, edits = std::move(*preview), consumed = false](int intent) mutable {
 		if (consumed || !valid()) return;
@@ -992,10 +994,14 @@ void AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMen
 		if (reviewed == wxNOT_FOUND || reviewed != choice->GetSelection()) return;
 		PublishCandidates(reviewed ? edits.adopt : edits.keep, options.at(reviewed));
 	};
-	if (!menu) return open(0);
+	if (!menu) {
+		open(0);
+		return {};
+	}
 	menu->AppendSeparator();
 	for (int i : {0, 1}) {
 		auto item = menu->Append(wxID_ANY, options[i] + wxS("..."));
 		menu->Bind(wxEVT_MENU, [open, i](wxCommandEvent&) mutable { open(i); }, item->GetId());
 	}
+	return {};
 }

@@ -1624,12 +1624,16 @@ void PositionActions() {
 		control.GotoPos(start - 1);
 		problems.Step(1);
 		problems.Drain();
-		Require(button->IsEnabled() && control.GetSelectionStart() == start && control.GetSelectionEnd() == end, "filtered list lost position source");
+		Require(button->IsEnabled() == !(mask & 4) && control.GetSelectionStart() == start && control.GetSelectionEnd() == end, "filtered list lost position source or authorization");
 		dialogs.preview.clear();
 		wxCommandEvent click(wxEVT_BUTTON, button->GetId());
 		button->GetEventHandler()->ProcessEvent(click);
-		if (mask & 4)
-			Require(dialogs.preview.Contains(wxS("without other targets")) && !dialogs.preview.Contains(wxS("Candidate")), "filter authorized a Mod edit");
+		if (mask & 4) {
+			bool explained = false;
+			for (auto child : problems.GetChildren())
+				if (auto *details = dynamic_cast<wxTextCtrl *>(child)) explained = details->GetValue().Contains(wxS("without other targets"));
+			Require(explained && dialogs.preview.empty(), "filter authorized a Mod edit or lost the refusal");
+		}
 		else {
 			Require(dialogs.preview.Contains(wxS("An earlier alignment")) && !dialogs.preview.Contains(wxS("occupied_alignment")), "filtered list omitted the preview");
 			if (mask == 3) Require(dialogs.preview.Contains(wxS("libass / VSFilter")), "filter narrowed preview targets");
@@ -1695,6 +1699,11 @@ void PositionActions() {
 	dialogs.answer = wxID_OK;
 	click();
 	Require(row.Text.get() == R"(甲😀A{\an7\pos(80,80)}B{\an3}C)" && history.CanUndo(), "list confirmation did not keep first anchor");
+	Require(history.Undo(file, [&](SubtitleHistoryBookmark const&) {
+		auto *restored = &file.Events.front();
+		selection.SetSelectionAndActive({restored}, restored);
+		control.SetTextTo(restored->Text.get());
+	}) && file.Events.front().Text.get() == source && !history.CanUndo(), "one undo did not restore the position source");
 }
 
 void ProblemTiming() {
@@ -1795,12 +1804,16 @@ void ProblemNavigation() {
 	Require(list->GetItemCount() == 4 && control.GetSelectionStart() == 17 && control.GetSelectionEnd() == 26,
 		"first scan did not navigate to the rejected position");
 	Require(selection.GetSelectedSet().size() == 2, "same-row navigation changed the grid selection");
+	Require(!wxWindow::FindWindowByLabel(wxS("Quick fix..."), &dialog)->IsEnabled(), "multi-selection allowed a repair");
 	click(wxS("Related source"));
 	Require(control.GetSelectionStart() == 8 && control.GetSelectionEnd() == 17, "wrong related position");
 	filter(1, 2);
 	Require(list->GetItemCount() == 2, "warning filter did not retain both events");
 	list->SetItemState(1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
-	click(wxS("Quick fix..."));
+	auto *fix = wxWindow::FindWindowByLabel(wxS("Quick fix..."), &dialog);
+	Require(fix && !fix->IsEnabled(), "inactive row enabled a quick fix");
+	wxCommandEvent attempt(wxEVT_BUTTON, fix->GetId());
+	fix->GetEventHandler()->ProcessEvent(attempt);
 	Require(selection.GetActiveLine() == first && selection.GetSelectedSet() == Selection{first, second}
 		&& control.GetSelectionStart() == 8 && control.GetSelectionEnd() == 17 && history.CurrentRevision() == baseline,
 		"reviewing an inactive problem navigated or edited the selection");

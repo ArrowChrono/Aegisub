@@ -70,7 +70,7 @@ class AssLanguageActions final : public wxTrackable {
 	void AddTransformPreview(wxMenu& menu);
 	void AddSharedFontPreview(wxMenu& menu);
 	void AddBorderPreviews(wxMenu& menu);
-	void PositionActions(aegisub::ass::Diagnostic problem, wxMenu *menu, std::function<bool()> current);
+	wxString PositionActions(aegisub::ass::Diagnostic problem, wxMenu *menu, std::function<bool()> current);
 	void AddOutputPreview(wxMenu& menu);
 	void AddOutputExport(wxMenu& menu);
 
@@ -105,7 +105,8 @@ class AssLanguageActions final : public wxTrackable {
 	std::function<bool()> LanguageActionGuard(bool edit, bool batch = false);
 	void AddNavigationActions(wxMenu& menu);
 	void AppendLanguageActions(wxMenu& menu);
-	void QuickFix(aegisub::ass::Diagnostic problem, std::function<bool()> current);
+	// Without a current-item guard, only check eligibility and return any refusal.
+	wxString QuickFix(aegisub::ass::Diagnostic problem, std::function<bool()> current = {});
 	void NavigateVideoSource(int id, std::string const& source, aegisub::ass::TextSpan span, wxWindow *focus);
 	using Inspect = std::function<void(wxWindow&, std::optional<size_t>)>;
 	// Installed by the desktop host. A new candidate replaces the previous observation.
