@@ -958,7 +958,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         if (!Native.Highlighted(menu, selected.Position)) throw new InvalidOperationException("Actual popup did not highlight the exact observed target item");
         ScreenCapture.SaveWindowPng(popup, Path.Combine(artifacts, label + "-highlighted.png"));
         Write(label + "-selection.json", new { itemLabel, verified_highlight_before_enter = true, initial, maximum_down_steps = items.Length, steps });
-        Native.Post(popup, 0x100, 0x0D, 1); Native.Post(popup, 0x101, 0x0D, unchecked((int)0xC0000001));
+        // Enter can destroy the popup on keydown, before a keyup can be posted.
+        Native.Post(popup, 0x100, 0x0D, 1);
         Wait(() => !Windows().Any(IsNativeMenuPopup), "Actual highlighted menu action completes"); return true;
     }
 

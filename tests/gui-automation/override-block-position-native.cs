@@ -285,8 +285,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 Thread.Sleep(50);
             }
             Require(Native.Highlighted(edit, item.Position), "Actual popup highlights the exact observed history item");
+            // Enter can destroy the popup on keydown, before a keyup can be posted.
             Native.Post(popup, 0x100, 0x0D, 1);
-            Native.Post(popup, 0x101, 0x0D, unchecked((int)0xC0000001));
             Wait(() => !Windows().Any(IsPopup), "Actual history popup command completed");
         }
         finally

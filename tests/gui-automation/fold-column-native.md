@@ -127,7 +127,23 @@ after restart.
 `result.json` records the final result and each actual assertion. `driver.log`
 and `actions.ndjson` preserve the interaction chain. Menu inventories record
 actual item order, labels, enabled states and checkmarks; focused menu PNGs
-show header and existing folding submenu UI. State-specific `*-grid.png` and
+show header and existing folding submenu UI. Each Save As completion also
+writes a `*-menuhost.json` snapshot of the menu host's enabled state and
+activation/menu-mode ownership, and the whole run keeps one chronological
+`menu-trace.ndjson` of the host process's menu-window create/show/hide/destroy
+WinEvents plus the activation polls taken while real menus were opening, so a
+popup that appears and dies between polls or a host that stops answering
+`MN_GETHMENU` (as observed once under parallel desktop probes) leaves direct
+evidence instead of a bare timeout.
+
+Each trace write replaces the file with the full in-memory history. If an
+intermediate write fails, including during a host restart or while recording
+an existing failure, the driver logs the path and error in `driver.log` and
+preserves the scenario outcome. After the last host exits, the final trace
+write must succeed before the driver can report a pass. A failed final write
+produces exit code 1 and `passed: false` with the write error in `result.json`.
+
+State-specific `*-grid.png` and
 `*-geometry.json` record the painted grid, capture validation, client origin,
 DPI and measured boundaries. The generated ASS fixtures and each native Save
 As output preserve the complete document evidence. The isolated profile's
@@ -147,6 +163,10 @@ termination as persistence evidence.
 The complete English scenario was verified against the actual wx
 `RelWithDebInfo` application on 2026-10-10, with **202/202 assertions passed**,
 driver exit code **0**, and all three bounded normal host exits returning **0**.
+It was re-verified on 2026-12-21 at native window DPI 120 with the 74rs
+menu-trace instrumentation, passing serially and in parallel runs with up to
+four driver instances on separate private desktops; the retained final run
+reports 202 assertions and a populated menu trace.
 The fresh run artifact directory was
 `build-dir/artifacts/fold-column-native-20261010-r5`. At native window DPI 120,
 the visible header boundaries were `25,44,61,134,207,240` pixels and the hidden

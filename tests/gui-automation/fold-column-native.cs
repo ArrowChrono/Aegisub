@@ -36,10 +36,15 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     int launch, observation;
     int[] hiddenEdges = [], visibleEdges = [];
     string[] baselineFields = [];
+    internal nint Main => main;
+    internal string ArtifactPath(string name) => Path.Combine(artifacts, name);
 
     public int Run()
     {
         Directory.CreateDirectory(artifacts); isolation.RecordDriver();
+        // Task 74rs: keep one chronological menu trace for the whole run so parallel-vs-serial
+        // popup losses can be compared against the same evidence.
+        MenuTrace.Begin(artifacts);
         using var log = new StreamWriter(Path.Combine(artifacts, "driver.log")) { AutoFlush = true };
         Console.SetOut(log); Console.SetError(log);
         using var watchdog = new Timer(_ => {
@@ -107,13 +112,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Require(Capture("redo-clear").SequenceEqual(hiddenEdges), "Redo removing the last groups removes the column");
             History("Undo"); SaveAs("restored-after-history");
             NormalExit(); VerifyPreference(true, "final-preference");
+            MenuTrace.Record(this, "run", "passed");
+            MenuTrace.Shutdown(final: true);
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = true, checks }, Json));
             return 0;
         }
         catch (Exception error)
         {
+            MenuTrace.Record(this, "run", "failed " + error.GetType().Name + ": " + error.Message);
             if (app is not null && !app.HasExited)
-                try { Dump("failure"); Capture("failure"); } catch (Exception evidenceError) { Console.Error.WriteLine(evidenceError); }
+                try { Dump("failure"); Capture("failure"); MenuHostDump("failure"); } catch (Exception evidenceError) { Console.Error.WriteLine(evidenceError); }
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = false, checks, error = error.ToString() }, Json));
             Console.Error.WriteLine(error); return 1;
         }
@@ -155,16 +163,70 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     void History(string action)
     {
         var edit = Native.Items(Native.GetMenu(main)).Single(item => item.Label == "Edit").Submenu;
-        isolation.VerifyWindow(main, app!); Action("native-menu-mnemonic", "Edit"); Native.Post(main, 0x112, 0xF100, 'e');
-        nint popup = 0;
-        Wait(() => {
-            popup = Windows().Where(h => ClassName(h) == "#32768").SingleOrDefault(h => (nint)Native.Send(h, 0x1E1) == edit);
-            return popup != 0;
-        }, "Actual Edit menu opened and dynamic history labels refreshed");
+        isolation.VerifyWindow(main, app!); Action("native-menu-mnemonic", "Edit");
+        // Task 74rs: a missing #32768 after this mnemonic used to leave only a bare timeout, so the
+        // menu session runs inside one chronological trace (WinEvents + activation polls) shared by
+        // the whole scenario. Assertions, timeouts and the real-menu contract are unchanged.
+        MenuTrace.Record(this, "history", "mnemonic-post " + action + " edit=0x" + edit.ToString("X"));
+        Native.Post(main, 0x112, 0xF100, 'e');
+        var popup = FindEditPopup(edit, "Actual Edit menu opened and dynamic history labels refreshed");
+        MenuTrace.Record(this, "history", "edit-popup-found 0x" + popup.ToString("X"));
         var item = Native.Items(edit).Single(item => item.Label == action || item.Label.StartsWith(action + " ", StringComparison.Ordinal));
         Require(item.Enabled, "Actual history menu command is enabled: " + item.Label);
         ClickPopup(popup, edit, item.Position);
-        Wait(() => !Windows().Any(h => ClassName(h) == "#32768"), "Actual history menu command completed"); Thread.Sleep(150);
+        WaitMenuClosed("Actual history menu command completed");
+        MenuTrace.Record(this, "history", "popup-closed");
+        Thread.Sleep(150);
+    }
+    nint FindEditPopup(nint edit, string description) =>
+        FindMatchingPopup(h => ProbeMenuHandle(h, description) == edit, description);
+    nint ProbeMenuHandle(nint popup, string description)
+    {
+        var menuWatch = Stopwatch.StartNew();
+        while (menuWatch.ElapsedMilliseconds < 10_000)
+        {
+            try { return (nint)Native.Send(popup, 0x1E1); }
+            catch (TimeoutException error)
+            {
+                MenuTrace.Record(this, "probe", "mn-gethmenu-timeout popup=0x" + popup.ToString("X") + " at " + menuWatch.ElapsedMilliseconds + "ms: " + error.Message);
+                isolation.VerifyCurrent();
+                if (app is { HasExited: true }) throw new InvalidOperationException("Host exited while reading the popup menu");
+            }
+        }
+        throw new TimeoutException(description + " (menu handle stayed unavailable)");
+    }
+    nint FindMatchingPopup(Func<nint, bool> matches, string description)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 10_000)
+        {
+            isolation.VerifyCurrent();
+            if (app is { HasExited: true }) throw new InvalidOperationException("Host exited: " + description);
+            nint popup;
+            try { popup = Windows().Where(h => ClassName(h) == "#32768").SingleOrDefault(matches); }
+            catch (Exception error)
+            {
+                MenuTrace.Record(this, "probe", "popup-probe-error " + error.GetType().Name + ": " + error.Message);
+                throw;
+            }
+            if (popup != 0) return popup;
+            MenuTrace.Poll(this, description, watch.ElapsedMilliseconds);
+            Thread.Sleep(50);
+        }
+        throw new TimeoutException(description);
+    }
+    void WaitMenuClosed(string description)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 10_000)
+        {
+            isolation.VerifyCurrent();
+            if (app is { HasExited: true }) throw new InvalidOperationException("Host exited: " + description);
+            if (!Windows().Any(h => ClassName(h) == "#32768")) return;
+            MenuTrace.Poll(this, description, watch.ElapsedMilliseconds);
+            Thread.Sleep(50);
+        }
+        throw new TimeoutException(description);
     }
     (nint Window, nint Menu) Popup(bool header)
     {
@@ -172,10 +234,23 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var point = Native.ClientPoint(grid, 8, header ? 4 : 45);
         Action("native-context-menu", header ? "grid/header" : "grid/rows");
         Native.Post(grid, 0x7B, grid.ToInt64(), Native.Position(point.X, point.Y));
-        nint popup = 0;
-        Wait(() => { popup = Windows().SingleOrDefault(h => ClassName(h) == "#32768"); return popup != 0; }, "Actual native grid popup opened");
+        var popup = FindMatchingPopup(_ => true, "Actual native grid popup opened");
         isolation.VerifyWindow(popup, app!);
-        var menu = (nint)Native.Send(popup, 0x1E1);
+        // Task 74rs evidence: after a parallel probe disturbed the host thread the popup window
+        // existed while the host stopped answering MN_GETHMENU within its one-second bound; the
+        // same observation is recorded here and the wait resumes instead of ending the run early.
+        nint menu = 0;
+        var menuWatch = Stopwatch.StartNew();
+        while (menuWatch.ElapsedMilliseconds < 10_000)
+        {
+            try { menu = (nint)Native.Send(popup, 0x1E1); break; }
+            catch (TimeoutException error)
+            {
+                MenuTrace.Record(this, "probe", "mn-gethmenu-timeout popup=0x" + popup.ToString("X") + " at " + menuWatch.ElapsedMilliseconds + "ms: " + error.Message);
+                isolation.VerifyCurrent();
+                if (app is { HasExited: true }) throw new InvalidOperationException("Host exited while reading the popup menu");
+            }
+        }
         Require(menu != 0, "The actual popup exposes its native HMENU");
         var label = $"{++observation:00}-{phase}-{(header ? "header-menu" : "row-menu")}";
         File.WriteAllText(Path.Combine(artifacts, label + ".json"), JsonSerializer.Serialize(Native.Inventory(menu), Json));
@@ -209,7 +284,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Native.Post(popup, 0x100, 0x28, 1); Native.Post(popup, 0x101, 0x28, unchecked((int)0xC0000001)); Thread.Sleep(50);
         }
         Require(Native.Highlighted(menu, position), "Native popup keyboard navigation highlights the exact observed item");
-        Native.Post(popup, 0x100, 0x0D, 1); Native.Post(popup, 0x101, 0x0D, unchecked((int)0xC0000001));
+        // Enter can destroy the popup on keydown, before a keyup can be posted.
+        Native.Post(popup, 0x100, 0x0D, 1);
     }
     void FoldCommand(string label)
     {
@@ -291,7 +367,15 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Command("File", "Save Subtitles as..."); var dialog = FileDialog("Save");
         var path = Path.Combine(artifacts, label + ".ass"); EnterFile(dialog, path, false);
         Wait(() => File.Exists(path) && !Text(main).StartsWith('*'), "Native Save As wrote a clean document: " + label);
+        // Task 74rs: record the menu-host enabled state, window activation and delivered messages
+        // after each Save As so a parallel probe that left the host deactivated cannot silently
+        // swallow a later keyboard-opened menu.
+        File.WriteAllText(Path.Combine(artifacts, label + "-menuhost.json"), JsonSerializer.Serialize(MenuProbe.Describe(main, app!.Id), Json));
         return File.ReadAllLines(path);
+    }
+    void MenuHostDump(string label)
+    {
+        File.WriteAllText(Path.Combine(artifacts, label + "-menuhost.json"), JsonSerializer.Serialize(MenuProbe.Describe(main, app!.Id), Json));
     }
     void Open(string path)
     {
@@ -374,6 +458,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var start = new ProcessStartInfo(Path.GetFullPath(args[0])) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var argument in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture }) start.ArgumentList.Add(argument);
         app = isolation.Start(start, "fold-column-" + launch);
+        MenuTrace.Attach(app);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(host, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10); isolation.VerifyWindow(main, app);
         Require(Native.SetWindowPos(main, 0, 0, 0, 1100, 760, 0x16), "Main window receives a repeatable non-activating native size");
@@ -430,4 +515,190 @@ static class Native
     public static long Send(nint window, uint message, long wp = 0, long lp = 0) { if (SendMessage(window, message, (nint)wp, (nint)lp, 0x22, 1000, out var result) == 0) throw new TimeoutException("Native control message"); return result.ToInt64(); }
     public static void SetText(nint window, string value) { if (SendText(window, 0xC, 0, value, 0x22, 1000, out _) == 0) throw new TimeoutException("Native text entry"); }
     public static void Post(nint window, uint message, long wp = 0, long lp = 0) { if (!PostMessage(window, message, (nint)wp, (nint)lp)) throw new InvalidOperationException("Native message post failed"); }
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    public static uint WindowThreadOf(nint window) { var thread = GetWindowThreadProcessId(window, out _); return thread; }
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(nint window);
+    public static bool Enabled(nint window) => IsWindowEnabled(window);
+    [StructLayout(LayoutKind.Sequential)] public struct ThreadInfo
+    {
+        public uint Size;
+        public GuiThreadState Flags;
+        public nint HwndActive, HwndFocus, HwndCapture, HwndMenuOwner, HwndMoveSize, HwndCaret;
+        public Rect CaretRect;
+    }
+    [Flags] public enum GuiThreadState : uint { CaretBlinking = 1, InMoveSize = 2, InMenuMode = 4, SystemMenuMode = 8, PopupMenuMode = 0x10 }
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetGUIThreadInfo(uint thread, ref ThreadInfo info);
+    public static bool TryGetGuiThreadInfo(uint thread, out ThreadInfo? info)
+    {
+        var value = new ThreadInfo { Size = (uint)Marshal.SizeOf<ThreadInfo>() };
+        if (GetGUIThreadInfo(thread, ref value)) { info = value; return true; }
+        info = null; return false;
+    }
+    public static ThreadInfo GetGuiThreadInfo(uint thread)
+    {
+        var info = new ThreadInfo { Size = (uint)Marshal.SizeOf<ThreadInfo>() };
+        if (!GetGUIThreadInfo(thread, ref info)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "GetGUIThreadInfo failed");
+        return info;
+    }
+    public static ThreadInfo GetGUIThreadInfo() => GetGuiThreadInfo(0);
+}
+
+/// <summary>
+/// Task 74rs: snapshot of the Save As completion-time menu-host state - enabled window plus the
+/// activation/capture/menu owners and in-menu flags of its GUI thread and input queue, readable
+/// when permitted - used to compare parallel and serial scenarios.
+/// </summary>
+static class MenuProbe
+{
+    public static object Describe(nint window, int processId)
+    {
+        var guiThread = Native.WindowThreadOf(window);
+        // GetGUIThreadInfo rejects the caller thread without a message queue in some sessions; a
+        // probe must degrade to what is readable instead of failing the scenario it only observes.
+        Native.TryGetGuiThreadInfo(guiThread, out var host);
+        Native.TryGetGuiThreadInfo(0, out var input);
+        return new
+        {
+            host_enabled = Native.Enabled(window),
+            hwnd = window.ToString("X"),
+            process_id = processId,
+            gui_thread_id = guiThread,
+            observed_utc = DateTime.UtcNow,
+            thread_input = new
+            {
+                read = host is not null,
+                active_hwnd = host?.HwndActive.ToString("X") ?? "",
+                capture_hwnd = host?.HwndCapture.ToString("X") ?? "",
+                menu_owner = host?.HwndMenuOwner.ToString("X") ?? "",
+                focus_hwnd = host?.HwndFocus.ToString("X") ?? "",
+                in_menu = host?.Flags.HasFlag(Native.GuiThreadState.InMenuMode),
+                system_menu = host?.Flags.HasFlag(Native.GuiThreadState.SystemMenuMode),
+                popup_menu = host?.Flags.HasFlag(Native.GuiThreadState.PopupMenuMode)
+            },
+            desktop_input = new
+            {
+                read = input is not null,
+                active_hwnd = input?.HwndActive.ToString("X") ?? "",
+                capture_hwnd = input?.HwndCapture.ToString("X") ?? "",
+                in_menu = input?.Flags.HasFlag(Native.GuiThreadState.InMenuMode),
+                system_menu = input?.Flags.HasFlag(Native.GuiThreadState.SystemMenuMode),
+                popup_menu = input?.Flags.HasFlag(Native.GuiThreadState.PopupMenuMode)
+            }
+        };
+    }
+}
+
+/// <summary>
+/// Task 74rs: one chronological per-desktop menu trace for the whole scenario - desktop-scoped
+/// WinEvents for the host process plus activation/menu-mode polls recorded whenever a real menu
+/// wait is running. WinEvents are published synchronously by the caller thread, so the trace is
+/// complete for this private desktop regardless of what other desktop probes do on theirs.
+/// </summary>
+static class MenuTrace
+{
+    delegate void WinEventProc(nint hook, uint events, nint window, int idObject, int idChild, uint thread, uint time);
+    [DllImport("user32.dll", SetLastError = true)] static extern nint SetWinEventHook(uint minEvent, uint maxEvent, nint modWinEventProc, WinEventProc callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
+
+    const uint EventObjectCreate = 0x8000, EventObjectDestroy = 0x8001, EventObjectShow = 0x8002, EventObjectHide = 0x8003;
+    const uint EventSystemStart = 0x0003;
+    const uint WineventSkipownthread = 2, WineventOutofcontext = 0;
+
+    static readonly object Gate = new();
+    static readonly List<string> lines = [];
+    static nint createHook, showHook;
+    static string path = "";
+    static long start;
+
+    public static void Begin(string artifacts)
+    {
+        path = Path.Combine(artifacts, "menu-trace.ndjson");
+        start = Stopwatch.GetTimestamp();
+    }
+
+    public static void Attach(Process process)
+    {
+        // The hooks are process-scoped and the scenario restarts its host, so re-attach for every
+        // launch instead of keeping hooks that point at the exited process.
+        Shutdown(final: false);
+        createHook = SetWinEventHook(EventSystemStart, EventObjectDestroy, 0, Record, (uint)process.Id, 0, WineventSkipownthread | WineventOutofcontext);
+        showHook = SetWinEventHook(EventObjectShow, EventObjectHide, 0, Record, (uint)process.Id, 0, WineventSkipownthread | WineventOutofcontext);
+        if (createHook == 0 || showHook == 0) throw new Win32Exception(Marshal.GetLastPInvokeError(), "SetWinEventHook failed for the menu trace");
+    }
+
+    public static void Shutdown(bool final)
+    {
+        if (createHook != 0 && !UnhookWinEvent(createHook)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "UnhookWinEvent failed for the menu trace");
+        if (showHook != 0 && !UnhookWinEvent(showHook)) throw new Win32Exception(Marshal.GetLastPInvokeError(), "UnhookWinEvent failed for the menu trace");
+        createHook = showHook = 0;
+        Flush(final);
+    }
+
+    static void Record(nint _, uint event_, nint window, int idObject, int idChild, uint thread, uint time)
+    {
+        // OBJID_WINDOW covers the popup itself; the object column keeps client/outline events apart.
+        lock (Gate) lines.Add(JsonSerializer.Serialize(new { ms = ElapsedMs(), kind = "winevent", events = event_.ToString("X4"), window = window.ToString("X"), idObject, thread, at = time }));
+    }
+
+    static long ElapsedMs() => (Stopwatch.GetTimestamp() - start) * 1000 / Stopwatch.Frequency;
+
+    public static void Record(Scenario owner, string scope, string marker)
+    {
+        DrainWinEvents();
+        var probe = PollState(owner);
+        lock (Gate) lines.Add(JsonSerializer.Serialize(new { ms = ElapsedMs(), kind = "marker", scope, marker, probe }));
+        Flush();
+    }
+
+    public static void Poll(Scenario owner, string why, long waitedMs)
+    {
+        var probe = PollState(owner);
+        lock (Gate) lines.Add(JsonSerializer.Serialize(new { ms = ElapsedMs(), kind = "poll", why, waitedMs, probe }));
+        DrainWinEvents();
+        if (lines.Count % 20 == 0) Flush();
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Msg
+    {
+        public nint Hwnd; public uint Message; public nint WParam, LParam; public uint Time; public int PtX, PtY;
+    }
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Msg message, nint window, uint minimum, uint maximum, uint remove);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref Msg message);
+    [DllImport("user32.dll")] static extern nint DispatchMessage(ref Msg message);
+    static void DrainWinEvents()
+    {
+        // WINEVENT_OUTOFCONTEXT callbacks are delivered only while this thread pumps messages, so
+        // drain what arrived without blocking the bounded wait itself.
+        while (PeekMessage(out var message, 0, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessage(ref message); }
+    }
+
+    static string PollState(Scenario owner)
+    {
+        try
+        {
+            var thread = Native.WindowThreadOf(owner.Main);
+            Native.TryGetGuiThreadInfo(thread, out var info);
+            return "hostEnabled=" + Native.Enabled(owner.Main)
+                + " active=0x" + (info?.HwndActive ?? 0).ToString("X")
+                + " capture=0x" + (info?.HwndCapture ?? 0).ToString("X")
+                + " menuOwner=0x" + (info?.HwndMenuOwner ?? 0).ToString("X")
+                + " inMenu=" + (info?.Flags.HasFlag(Native.GuiThreadState.InMenuMode))
+                + " sysMenu=" + (info?.Flags.HasFlag(Native.GuiThreadState.SystemMenuMode))
+                + " popupMenu=" + (info?.Flags.HasFlag(Native.GuiThreadState.PopupMenuMode));
+        }
+        catch (Exception error) { return "probe-error " + error.GetType().Name + ": " + error.Message; }
+    }
+
+    static void Flush(bool final = false)
+    {
+        string[] snapshot;
+        lock (Gate) snapshot = [.. lines];
+        try { File.WriteAllLines(path, snapshot); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            var message = $"Failed to write menu trace '{path}'";
+            if (final) throw new IOException(message, error);
+            Console.Error.WriteLine($"{message}: {error.GetType().Name}: {error.Message}");
+        }
+    }
 }
