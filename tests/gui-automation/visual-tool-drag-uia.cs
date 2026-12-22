@@ -1514,9 +1514,7 @@ static int RunInputContract(DriverOptions options)
         var start = Pixel(scenario.Start);
         var middle = new PointI(start.X + 23, start.Y - 11);
         var terminal = new PointI(start.X + 47, start.Y + 18);
-        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
-        var initial = ContractDocument(fixturePath);
-        File.Copy(fixturePath, Path.Combine(options.Artifacts, "initial.ass"));
+        var initial = Save("initial");
         if (rapid)
         {
             ScreenCapture.SaveWindowPng(mainWindow, Path.Combine(options.Artifacts, "rapid-initial-window.png"));
@@ -1526,15 +1524,33 @@ static int RunInputContract(DriverOptions options)
         string Save(string name, bool requireEdit = false)
         {
             SendWindowMessage(canvas, WindowMessage.Null, 0, 0);
-            if (requireEdit && !IsModified(mainWindow))
+            void Record(string phase, string title, string? command)
             {
+                // MSVC steady_clock and Stopwatch both use the Windows performance counter.
+                var ticks = Stopwatch.GetTimestamp();
+                var disk = new FileInfo(fixturePath);
+                disk.Refresh();
                 process.Refresh();
-                throw new InvalidOperationException(
-                    $"{name}: expected a modified document before Save. Frame {mainHwnd} '{mainWindow.Current.Name}', process window {process.MainWindowHandle} '{process.MainWindowTitle}'");
+                var processTitle = process.MainWindowTitle;
+                File.AppendAllText(Path.Combine(options.Artifacts, "save-evidence.ndjson"),
+                    JsonSerializer.Serialize(new
+                    {
+                        name, phase, command, requireEdit, pid = process.Id,
+                        t_monotonic_ns = (long)((Int128)ticks * 1_000_000_000 / Stopwatch.Frequency),
+                        frame = $"0x{mainHwnd:X}", title, modified = HasModifiedMarker(title),
+                        frame_enabled = IsWindowEnabled(mainHwnd),
+                        process_window = $"0x{process.MainWindowHandle:X}", process_title = processTitle,
+                        process_modified = HasModifiedMarker(processTitle),
+                        write_utc = disk.Exists ? disk.LastWriteTimeUtc : (DateTime?)null,
+                        bytes = disk.Exists ? disk.Length : (long?)null,
+                    }) + Environment.NewLine);
             }
-            EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
+            EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds,
+                requireEdit ? name : null, Record);
             File.Copy(fixturePath, Path.Combine(options.Artifacts, name + ".ass"));
-            return ContractDocument(fixturePath);
+            var document = ContractDocument(fixturePath);
+            Record("reread", mainWindow.Current.Name, null);
+            return document;
         }
         void Restore(string name)
         {
@@ -2243,36 +2259,53 @@ static void AssertNear(double expected, double actual, string label)
 }
 
 // Keep checking the frame selected at startup even when another top-level window appears.
-static bool IsModified(AutomationElement mainWindow) =>
-    mainWindow.Current.Name.TrimStart().StartsWith("* ", StringComparison.Ordinal);
+static bool IsModified(AutomationElement mainWindow) => HasModifiedMarker(mainWindow.Current.Name);
+
+static bool HasModifiedMarker(string title) => title.TrimStart().StartsWith("* ", StringComparison.Ordinal);
 
 static void EnsureSaved(
     AutomationElement mainWindow,
     Process process,
     string projectPath,
-    int timeoutSeconds)
+    int timeoutSeconds,
+    string? requiredEdit = null,
+    Action<string, string, string?>? record = null)
 {
-    if (!IsModified(mainWindow))
+    var title = mainWindow.Current.Name;
+    if (!HasModifiedMarker(title))
+    {
+        record?.Invoke("skipped-clean", title, null);
+        if (requiredEdit != null)
+            throw new InvalidOperationException($"{requiredEdit}: expected a modified document before Save. See save-evidence.ndjson");
         return;
+    }
 
+    record?.Invoke("find-command", title, null);
     var save = UiaDriver.FindEnabledInvokableButton(
         mainWindow,
         "Save the current subtitles",
         "Save Subtitles",
         "Save")
         ?? throw new InvalidOperationException("Save Subtitles toolbar command was not found");
+    var command = record == null ? null : save.Current.Name;
     var previousWrite = File.GetLastWriteTimeUtc(projectPath);
+    record?.Invoke("invoke", mainWindow.Current.Name, command);
     UiaDriver.Invoke(save);
+    record?.Invoke("returned", mainWindow.Current.Name, command);
     var deadline = Deadline(timeoutSeconds);
     while (Stopwatch.GetTimestamp() < deadline)
     {
         ThrowIfProcessFailed(process);
-        if (!IsModified(mainWindow)
-            && File.GetLastWriteTimeUtc(projectPath) >= previousWrite)
+        title = mainWindow.Current.Name;
+        if (!HasModifiedMarker(title) && File.GetLastWriteTimeUtc(projectPath) > previousWrite)
+        {
+            record?.Invoke("saved", title, command);
             return;
+        }
         Thread.Sleep(50);
     }
-    throw new TimeoutException("Save Subtitles did not reach a clean state");
+    record?.Invoke("timeout", title, command);
+    throw new TimeoutException("Save Subtitles did not clear the modified marker and advance the file timestamp");
 }
 
 static void InvokeUndo(AutomationElement mainWindow, Process process, int timeoutSeconds)

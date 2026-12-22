@@ -25,6 +25,18 @@ failure as an explicit merge decision. No branch has been rewritten or
 merged. The historical acceptance below describes its recorded revision
 and older gate, not acceptance of the current convergence candidate.
 
+## Running the detached visual tools smoke on Windows
+
+With `WITH_SMOKE=ON` and PowerShell 7.2 or newer, run from the repository root
+
+```powershell
+cmake --build build-dir --config RelWithDebInfo --target run-detached-visual-tools-smoke
+```
+
+The target prints a fresh directory under `build-dir/artifacts/detached-visual-tools/<config>/` for each run. It copies the test executables there and writes the RGBA captures there. The regular build output and its `runtimes` directory stay in place.
+
+With `WITH_LIBPLACEBO=ON`, the target downloads the Windows x64 archive from `build/package-win-portable.thirdparty.json` on first use and caches it by URL. For offline runs, other architectures or custom headers, set `AEGISUB_SMOKE_LIBPLACEBO_DLL` to a matching local DLL before running the command. The isolated `placebo-runtime-smoke` checks the DLL against the compiled API and reports the loaded path and version before the visual test starts. An incompatible DLL fails the run. With `WITH_LIBPLACEBO=OFF`, the target runs only the OpenGL checks and needs no archive.
+
 ## Historical delivered baseline
 
 Accepted on Windows x64 RelWithDebInfo on 2026-10-29 (Asia/Shanghai). This

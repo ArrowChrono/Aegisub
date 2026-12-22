@@ -572,7 +572,19 @@ if(WIN32)
             src/video_renderer_placebo_gl.cpp
             src/video_renderer_placebo_runtime.cpp
         )
+        set(detached_runtime_args -RuntimeProbe "$<TARGET_FILE:placebo-runtime-smoke>")
+    else()
+        set(detached_runtime_args "")
     endif()
+    add_custom_target(run-detached-visual-tools-smoke
+        COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
+            "${PROJECT_SOURCE_DIR}/tests/smoke/detached_visual_tools.ps1"
+            -SmokeExe "$<TARGET_FILE:detached-visual-tools-smoke>"
+            -Artifacts "${PROJECT_BINARY_DIR}/artifacts/detached-visual-tools/$<CONFIG>"
+            ${detached_runtime_args}
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM
+    )
 
     if(WITH_FFMS2 AND WITH_LIBPLACEBO)
         add_executable(video-geometry-compare EXCLUDE_FROM_ALL
