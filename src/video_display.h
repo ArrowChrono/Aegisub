@@ -163,7 +163,8 @@ class VideoDisplay final : public VideoWindowHost {
 	int viewport_width = 0;
 	/// Screen pixels between the bottom of the canvas and the bottom of the video; used for glViewport
 	int viewport_bottom = 0;
-	/// Screen pixels between the bottom of the canvas and the top of the video; used for coordinate space conversion
+	/// Signed offset in screen pixels from the canvas top to the video top, positive down.
+	/// BuildVideoDisplayContentLayout derives viewport_bottom for glViewport after pan and zoom.
 	int viewport_top = 0;
 	/// The height of the video in screen pixels
 	int viewport_height = 0;

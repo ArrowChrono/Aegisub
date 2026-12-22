@@ -12,7 +12,8 @@ protocol, not an interchangeable result.
 `video_preview_pipeline` records numeric metadata, never subtitle text:
 
 - `provider_version`, `content_version`, `request_version`: the existing packet
-  delivery version. Join stages using the entire tuple, not just frame number.
+  delivery version. Forward playback requests share a version. Include the
+  frame number when matching packets within that version.
 - `delivery_class`: 0 = EveryFrame, 1 = VisualSubtitleIntermediate,
   2 = VisualSubtitleFinal. Submit events describe the incoming update options;
   worker and packet events describe the effective class after pending updates
@@ -44,7 +45,7 @@ The trace also distinguishes current/stale video and subtitle errors on the
 worker. `worker_render_deliver` does **not** mean GUI acceptance or presentation.
 An enqueue can be written after a dequeue by another thread: timestamps are
 captured at the relevant boundary, and trace writes occur outside business
-mutexes. Sort by `t_monotonic_ns` and join by version rather than NDJSON line order.
+mutexes. Sort by `t_monotonic_ns` before matching events.
 For renderer cost, use `duration_ms`; a begin-to-end stage span can also contain
 trace-lock/write overhead.
 
@@ -69,9 +70,10 @@ Join `submit_request.playback_callback_ns` in the pipeline payload to the
 callback's `t_monotonic_ns`. The submit event captures the queued playback
 request version. Follow the provider and request versions with the frame number
 if a concurrent subtitle update changes the content version before the worker
-takes the request. From the worker onward, use the full delivery tuple. A
-submission with no matching worker take in a complete trace can indicate that a
-new request or a cancellation displaced it before it started.
+takes the request. From the worker onward, match the full delivery tuple
+and frame number. A submission with no matching worker take in a complete
+trace can indicate that a new request or a cancellation displaced it before
+it started.
 
 `display_swap_buffers` and `display_dxgi_present_call` carry the displayed
 packet's version, CPU call entry timestamp and elapsed time to return. Failed

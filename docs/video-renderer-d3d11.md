@@ -95,6 +95,14 @@ Skipping `glFinish()` in an isolated build retained lock and unlock. The table g
 
 In a 60-second 1080p run with a mid-run resize, keeping and skipping finish presented 1440 and 1438 frames with 3 and 5 gaps. Playback took 24.16/43.71 and 23.86/45.66 ms. Unlock P95 rose from 0.04 to 18.80 ms without finish. Both versions passed 1280 color marker checks and 19 resizes with readback every 64 frames. The skipped version did not meet the tail latency goal, so full fault injection was not repeated.
 
+### Plain OpenGL playback under load
+
+In a subsequent Windows x64 RelWithDebInfo check for `tztc`, the phase two 4K setup with an x264 ultrafast clip and production tracing recorded 107 worker drops and 9 presentations for 120 requests. Forward clock ticks had invalidated every earlier request, including work already rendering. They now replace only queued work. A completed frame can advance the display without moving the clock target. Seeks still invalidate earlier work.
+
+With the same warmup and window, two fixed runs presented 117 and 120 distinct frames in increasing order for 118 and 120 requests. Neither recorded a worker render drop. Restricting the application to one logical processor raised worker render time to 52.87/60.11 ms and still presented 72 frames. In a separate slider test, the first `display_present` after each seek showed the requested frame (34 to 151, then 180 to 27). Neither segment presented a packet from the previous request version.
+
+A separate measurement called the staged LsmasNative DLL on 120 sequential frames after ten warmup frames, reusing the output buffer. BGRA layout queries took 0.01/0.01 ms and filling the buffer took 60.17/63.86 ms. Native packed output including the query took 2.50/7.00 ms. These calls include decoding and memory traffic. They do not isolate color conversion or measure the renderer's native frame acquisition path.
+
 ### Shared frame preparation
 
 Against each backend's own baseline, eight frame-zero subtitled viewport comparisons were byte-identical for 960×540 SDR, PQ, HLG and HDR10 with static metadata. Peak primary texture estimates remained 2,073,600 bytes, excluding driver caches. Three simulated GL mapping failures during Dolby Vision metadata processing each unmapped exactly once. An empty repaint did not increase texture estimates and the next upload passed. The test replaced mapping, unmapping and luminance callbacks and injected `std::bad_alloc`. No real Dolby Vision sample or second GPU was tested.

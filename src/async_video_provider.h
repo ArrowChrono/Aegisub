@@ -144,6 +144,9 @@ public:
 
 /// Asynchronous helper for video frame requests.
 ///
+/// Frame times are in milliseconds. ProcRenderPacket converts them to seconds
+/// when calling DrawSubtitles or RenderOverlay.
+///
 /// Drag/preview callers can supersede in-flight work. Inspection stepping is
 /// serialized by VideoController so at most one frame is in flight while later
 /// repeat input is coalesced to the newest target.

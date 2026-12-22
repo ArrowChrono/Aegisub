@@ -1004,8 +1004,11 @@ void VideoController::OnPlayTimer() {
 		next_frame = end_frame - 1;
 
 	if (next_frame != frame_n) {
+		// Forward ticks replace only queued work. Invalidating a render on every
+		// tick can starve presentation when decoding exceeds one frame interval.
+		bool const supersede = next_frame < frame_n || accept_late_preview_frames;
 		frame_n = next_frame;
-		RequestFrame(true, tick.callback_ns);
+		RequestFrame(supersede, tick.callback_ns);
 		tick.requested_frame = next_frame;
 		Seek(frame_n);
 		PlaybackFrameAdvanced(frame_n);
@@ -1151,7 +1154,11 @@ bool VideoController::TrySeekAndDeliverRecentRenderPacket(int frame) {
 }
 
 void VideoController::DeliverFrameReady(VideoRenderPacket packet, double time) {
-	if (packet.frame_number != frame_n) {
+	// The GUI sink already checked the request and content versions. Show a
+	// completed playback frame without moving the clock's target backwards.
+	bool const playback_progress = IsPlaying() && !playback_start_pending
+		&& presented_frame_n < packet.frame_number && packet.frame_number < frame_n;
+	if (packet.frame_number != frame_n && !playback_progress) {
 		if (!accept_late_preview_frames || !acceptable_late_preview_frames.count(packet.frame_number))
 			return;
 		acceptable_late_preview_frames.erase(packet.frame_number);
