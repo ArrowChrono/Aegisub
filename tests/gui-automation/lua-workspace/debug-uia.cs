@@ -1361,6 +1361,7 @@ static int Run(string[] args)
         AutomationElement? editor = null;
         AutomationDebugClient? remote = null;
         string? originalEditorSource = null;
+        string? cleanTitle = null;
         Task? localInvocation = null;
         PauseStatus? localPause = null;
         List<string>? pausedStack = null;
@@ -1389,13 +1390,14 @@ static int Run(string[] args)
                 SetPauseOnEntry(workspace, true);
                 editor = FindStyledText(workspace, insideNotebook: false)
                     ?? throw new InvalidOperationException("Workspace source editor is unavailable");
+                cleanTitle = workspace.Current.Name;
                 originalEditorSource = Normalize(CopySource(workspace, process));
                 File.WriteAllText(Path.Combine(artifacts, "dap-original-editor.lua"), originalEditorSource, new UTF8Encoding(false));
                 SaveEvidence(workspace, artifacts, "dap-workspace-opened");
             });
             Step("dap-edit-unapplied", () =>
             {
-                Native.ReplaceWithClipboard(editor!, process, edited);
+                Native.ReplaceWithClipboard(editor!, process, edited, artifacts);
                 Ensure(Normalize(CopySource(workspace!, process)) == edited, "DAP source edit did not remain in the Workspace buffer");
                 Ensure(EventLines(File.ReadAllText(input)).SequenceEqual(baseline), "Un-applied DAP source changed physical ASS");
                 File.WriteAllText(Path.Combine(artifacts, "dap-edited.lua"), edited, new UTF8Encoding(false));
@@ -1431,8 +1433,11 @@ static int Run(string[] args)
             {
                 Native.Focus(editor!, process);
                 Native.SendCtrlHome(editor!, process);
+                Native.WaitForDapEditor(editor!, process, artifacts, "home", row: 0);
                 Native.SendKey(editor!, process, 0x28);
+                var lineHeight = Native.WaitForDapEditor(editor!, process, artifacts, "down", row: 1);
                 InvokeButton(workspace!, "Toggle Breakpoint");
+                Native.WaitForDapBreakpoint(editor!, artifacts, lineHeight);
                 localInvocation = Task.Run(() => InvokeButton(workspace!, "Debug"));
                 WaitUntil(() => ParsePauseStatus(ReadRunStatus(workspace!)) is
                     { Reason: "entry", Sequence: 1 } pause
@@ -1521,8 +1526,11 @@ static int Run(string[] args)
             });
             Step("dap-loop-seed", () =>
             {
+                Ensure(workspace!.Current.Name == cleanTitle + " *", "DAP source was no longer dirty before Undo");
                 Native.Undo(editor!, process);
-                Ensure(Normalize(CopySource(workspace!, process)) == originalEditorSource,
+                WaitUntil(() => workspace.Current.Name == cleanTitle, TimeSpan.FromSeconds(3),
+                    "Workspace Undo did not clear the dirty marker before switching to the loop fixture");
+                Ensure(Normalize(CopySource(workspace, process)) == originalEditorSource,
                     "Workspace Undo did not restore the original code before switching to the loop fixture");
                 InvokeMenu(gui, process, "Workspace Debug Seed", TimeSpan.FromSeconds(8));
                 SaveMainAss(gui, input, seeded, artifacts, "dap-seeded.ass");
@@ -3328,6 +3336,63 @@ static class Native
         Type = 1, Union = new InputUnion { Keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = up ? 2u : 0u } }
     };
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int X, Y, Right, Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    // wxSTC exposes no UIA TextPattern. Both DAP buffers have three nonempty lines,
+    // and the first line fits in one display row in the test workspace.
+    public static int WaitForDapEditor(AutomationElement editor, Process host, string artifacts, string stage,
+        bool selected = false, int? row = null)
+    {
+        var hwnd = editor.Current.NativeWindowHandle;
+        var thread = GetWindowThreadProcessId(hwnd, out var owner);
+        Ensure(thread != 0 && owner == host.Id, "DAP editor is not owned by the host");
+        var height = 0;
+        var path = Path.Combine(artifacts, $"dap-input-{stage}.png");
+        WaitUntil(() =>
+        {
+            AssertFocus(editor, host);
+            ScreenCapture.SaveWindowPng(editor, path);
+            using var image = new Bitmap(path);
+            var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+            if (!GetGUIThreadInfo(thread, ref info))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+            height = info.Bottom - info.Y;
+            Ensure(info.Focus == hwnd && info.Caret == hwnd && height > 0, $"DAP editor lost its caret during {stage}");
+            Ensure(image.Height >= 3 * height, "DAP editor must display at least three rows");
+            var highlighted = Enumerable.Range(0, 3).Count(i =>
+                RowContains(image, i * height + height / 2, SystemColors.Highlight));
+            Console.WriteLine($"debug.dap stage={stage} focus={info.Focus} caret={info.X},{info.Y} height={height} selectedRows={highlighted}");
+            return highlighted == (selected ? 3 : 0) && (row is null || info.Y == row * height);
+        }, TimeSpan.FromSeconds(3), $"DAP editor did not reach {stage}");
+        return height;
+    }
+
+    private static bool RowContains(Bitmap image, int y, Color color) =>
+        Enumerable.Range(0, image.Width).Any(x => image.GetPixel(x, y).ToArgb() == color.ToArgb());
+
+    public static void WaitForDapBreakpoint(AutomationElement editor, string artifacts, int lineHeight)
+    {
+        // Toggle Breakpoint takes focus. Use the row height observed before invoking it.
+        var path = Path.Combine(artifacts, "dap-input-breakpoint.png");
+        var marker = Color.FromArgb(180, 30, 30); // LuaWorkspaceFrame marker 1
+        WaitUntil(() =>
+        {
+            ScreenCapture.SaveWindowPng(editor, path);
+            using var image = new Bitmap(path);
+            return RowContains(image, lineHeight + lineHeight / 2, marker)
+                && !RowContains(image, lineHeight / 2, marker);
+        }, TimeSpan.FromSeconds(3), "DAP breakpoint marker did not appear on line 2");
+    }
+
     private static void Send(AutomationElement editor, Process host, params Input[] inputs)
     {
         AssertFocus(editor, host);
@@ -3337,6 +3402,8 @@ static class Native
             throw new InvalidOperationException(released == 2 ? "Guarded input was partial; modifiers released"
                 : "Guarded input was partial and modifier release failed");
         }
+        var key = inputs[inputs.Length == 4 ? 1 : 0].Union.Keyboard.VirtualKey;
+        Console.WriteLine($"debug.input editor={editor.Current.NativeWindowHandle} events={inputs.Length} vk={key:X} sequence={ClipboardSequence()}");
     }
 
     private static void Chord(AutomationElement editor, Process host, ushort key) => Send(editor, host,
@@ -3454,7 +3521,7 @@ static class Native
         return copied;
     }
 
-    public static void ReplaceWithClipboard(AutomationElement editor, Process host, string text)
+    public static void ReplaceWithClipboard(AutomationElement editor, Process host, string text, string? dapArtifacts = null)
     {
         PrepareFocus(editor, host);
         ClipboardReceipt.VerifyCurrent();
@@ -3465,8 +3532,13 @@ static class Native
             "Published test paste source was not preserved before guarded input");
         AssertClipboardState(publishedSequence, Environment.ProcessId);
         Chord(editor, host, 'A');
+        if (dapArtifacts != null) WaitForDapEditor(editor, host, dapArtifacts, "select-original", selected: true);
+        AssertClipboardState(publishedSequence, Environment.ProcessId);
         Chord(editor, host, 'V');
+        if (dapArtifacts != null) WaitForDapEditor(editor, host, dapArtifacts, "pasted");
         Chord(editor, host, 'A');
+        if (dapArtifacts != null) WaitForDapEditor(editor, host, dapArtifacts, "select-pasted", selected: true);
+        AssertClipboardState(publishedSequence, Environment.ProcessId);
         Chord(editor, host, 'C');
         try
         {

@@ -4,6 +4,7 @@
 #include "../../../src/automation/lua_language_server_process.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/reader.h>
 
@@ -1033,8 +1034,20 @@ return unicode_prefix, completion_probe, selected_probe, called
 				}
 			}
 			WriteFile(release / "main.lua", mode);
-			auto const input_file = directory / "timeout-source.lua";
+			// LuaLS embeds the workspace URI in the log filename. Keep the artifact path
+			// out of that name so LuaLS can open the log even in a deep worktree.
+			auto const workspace = fs::temp_directory_path() / agi::fs::UniquePath("ls-%%%%%%%%");
+			Require(fs::create_directory(workspace), "Cannot create isolated LuaLS workspace");
+			auto cleanup = agi::make_scope_exit([&] {
+				std::error_code error;
+				fs::remove_all(workspace, error);
+				if (error) {
+					std::cerr << "Failed to remove " << workspace << ": " << error.message() << '\n';
+				}
+			});
+			auto const input_file = workspace / "timeout-source.lua";
 			WriteFile(input_file, switched_source);
+			agi::fs::Copy(input_file, directory / input_file.filename());
 			fs::create_directories(directory / "cache");
 			LuaLanguageServer timeout_server;
 			Observer timeout_observer(timeout_server, deadline, directory);

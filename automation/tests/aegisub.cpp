@@ -23,15 +23,13 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 
 using namespace agi::lua;
 
 namespace {
-void check(lua_State *L, int status) {
-	if (status && !lua_isnil(L, -1)) {
-		fprintf(stderr, "%s\n", get_string_or_default(L, -1).c_str());
-		exit(status);
-	}
+void print_error(lua_State *L) {
+	fprintf(stderr, "%s\n", get_string_or_default(L, -1).c_str());
 }
 
 int close_and_exit(lua_State *L) {
@@ -51,7 +49,8 @@ int main(int argc, char **argv) {
 	agi::log::log = new agi::log::LogSink;
 
 	// Init lua state
-	lua_State *L = luaL_newstate();
+	std::unique_ptr<lua_State, decltype(&lua_close)> state{luaL_newstate(), lua_close};
+	lua_State *L = state.get();
 	if (!L) {
 		fprintf(stderr, "Failed to create Lua state\n");
 		return 1;
@@ -79,16 +78,23 @@ int main(int argc, char **argv) {
 	lua_pushcfunction(L, add_stack_trace);
 
 	try {
-		check(L, !LoadFile(L, argv[1]));
+		if (!LoadFile(L, argv[1])) {
+			print_error(L);
+			return 1;
+		}
 	} catch (agi::Exception const& e) {
 		fprintf(stderr, "%s\n", e.GetMessage().c_str());
+		return 1;
 	}
 
 	for (int i = 2; i < argc; ++i)
 		lua_pushstring(L, argv[i]);
 
 	int base = lua_gettop(L) - argc + 1;
-	check(L, lua_pcall(L, argc - 2, LUA_MULTRET, base));
-	lua_close(L);
+	int status = lua_pcall(L, argc - 2, LUA_MULTRET, base);
+	if (status && !lua_isnil(L, -1)) {
+		print_error(L);
+		return status;
+	}
 }
 
