@@ -34,6 +34,7 @@
 #include "ass_style.h"
 #include "ass_language_options.h"
 #include "ass_diagnostics.h"
+#include <map>
 #include "project.h"
 #include "video_controller.h"
 #include "subs_controller.h"
@@ -114,6 +115,8 @@ namespace {
 	constexpr int ASS_DIAGNOSTIC_INDICATOR = 11;
 	constexpr int ASS_RELATED_INDICATOR = 12;
 	constexpr int ASS_SCOPE_INDICATOR = 13;
+	constexpr int ASS_WARNING_INDICATOR = 14;
+	constexpr int ASS_INCOMPLETE_INDICATOR = 16;
 	constexpr int CHAR_MARKER_DWELL_MS = 500;
 
 #ifdef __WXMSW__
@@ -1214,6 +1217,10 @@ void SubsStyledTextEditCtrl::SetStyles() {
 
 	ConfigureCharacterMarkerIndicator(this, ASS_DIAGNOSTIC_INDICATOR, wxSTC_INDIC_SQUIGGLE,
 		to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()), 80, 220);
+	ConfigureCharacterMarkerIndicator(this, ASS_WARNING_INDICATOR, wxSTC_INDIC_DOTS,
+		to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()), 80, 220);
+	ConfigureCharacterMarkerIndicator(this, ASS_INCOMPLETE_INDICATOR, wxSTC_INDIC_DASH,
+		to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 80, 220);
 	ConfigureCharacterMarkerIndicator(this, ASS_SCOPE_INDICATOR, wxSTC_INDIC_STRAIGHTBOX, to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 50, 180);
 	ConfigureCharacterMarkerIndicator(this, ASS_RELATED_INDICATOR, wxSTC_INDIC_ROUNDBOX,
 									  to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 40, 180);
@@ -1457,7 +1464,7 @@ wxString FormatLanguageWrites(aegisub::ass::LanguageHover const& hover) {
 	wxString tip;
 	auto source = [&](size_t node) {
 		auto span = hover.tree->Tags().at(node).span;
-		return wxString::Format(wxS("%s [%zu, %zu)"), to_wx(std::string(hover.tree->Slice(span))), span.start, span.End());
+		return SourceFragment(hover.tree->Source(), span);
 	};
 	if (hover.position) {
 		auto const& point = *hover.position;
@@ -1594,8 +1601,10 @@ static wxString FormatHints(std::vector<aegisub::ass::Evaluation> const& models,
 		auto describe = [&](LanguageParameter const& parameter) {
 			prototype = FormatSignature(parameter, pos);
 			if (!parameter.unit.empty()) prototype += wxS("  ") + to_wx(std::string(parameter.unit));
-			if (parameter.consumed != parameter.tree->Tags()[parameter.node].span)
-				prototype += wxString::Format(_("  Consumed bytes [%zu, %zu)"), parameter.consumed.start, parameter.consumed.End());
+			auto span = parameter.tree->Tags()[parameter.node].span;
+			prototype += wxS("  ") + SourceFragment(parameter.tree->Source(), span);
+			if (parameter.consumed != span)
+				prototype += wxString::Format(_("\nRead as  %s"), SourceFragment(parameter.tree->Source(), parameter.consumed));
 		};
 		if (info) describe(*info);
 		else if (signature && model.target != Target::Unspecified) {
@@ -1635,7 +1644,7 @@ static wxString FormatHints(std::vector<aegisub::ass::Evaluation> const& models,
 				previous = range.text;
 				fields = 0;
 				scope->push_back(range.text);
-				tip += wxString::Format(_("\nAffected bytes [%zu, %zu)"), range.text.start, range.text.End());
+				tip += wxString::Format(_("\nAffected text  %s"), SourceFragment(info->tree->Source(), range.text));
 			}
 			if (++fields % 10 == 0) tip += wxS("\n");
 			tip += wxS(" ") + FieldLabel(range.field, false);
@@ -1707,7 +1716,7 @@ void SubsStyledTextEditCtrl::UpdateLanguageHints() {
 	if (!actions.Models().empty()) {
 		CancelCompletion();
 		language_hover_active = false;
-		for (int indicator : {ASS_DIAGNOSTIC_INDICATOR, ASS_RELATED_INDICATOR, ASS_SCOPE_INDICATOR}) {
+		for (int indicator : {ASS_DIAGNOSTIC_INDICATOR, ASS_WARNING_INDICATOR, ASS_INCOMPLETE_INDICATOR, ASS_RELATED_INDICATOR, ASS_SCOPE_INDICATOR}) {
 			SetIndicatorCurrent(indicator);
 			IndicatorClearRange(0, GetTextLength());
 		}
@@ -1720,10 +1729,18 @@ void SubsStyledTextEditCtrl::UpdateLanguageHints() {
 		SetIndicatorCurrent(indicator);
 		IndicatorFillRange(static_cast<int>(span.start), static_cast<int>(span.length));
 	};
+	std::map<std::pair<size_t, size_t>, int> markers;
 	for (auto const& d : actions.Diagnostics()) {
-		if (auto marker = d.Marker(); marker.length) mark(marker, ASS_DIAGNOSTIC_INDICATOR);
+		auto severity = d.issue.Severity();
+		if (severity == "info") continue;
+		if (auto marker = d.Marker(); marker.length) {
+			int indicator = severity == "error" ? ASS_DIAGNOSTIC_INDICATOR : severity == "warning" ? ASS_WARNING_INDICATOR : ASS_INCOMPLETE_INDICATOR;
+			auto [it, inserted] = markers.try_emplace(std::pair{marker.start, marker.length}, indicator);
+			if (!inserted) it->second = std::min(it->second, indicator);
+		}
 		if (d.issue.span.length && d.issue.related) mark(*d.issue.related, ASS_RELATED_INDICATOR);
 	}
+	for (auto const& [span, indicator] : markers) mark({.start = span.first, .length = span.second}, indicator);
 	for (auto const& model : actions.Models()) {
 		if (std::ranges::any_of(model.issues, [](Issue const& issue) { return issue.code == "occupied_position"; })) {
 			for (auto const& run : model.runs) mark(run.text, ASS_RELATED_INDICATOR);

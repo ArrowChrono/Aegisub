@@ -544,9 +544,13 @@ void LanguageComparison() {
 	auto split = origin.find(wxS("VSFilter  "));
 	check(origin.substr(0, split), wxS("xbord = 5"), wxS("ybord = 5"));
 	Require(!origin.substr(split).Contains(wxS("xbord")), "VSFilter retained the reset as border source");
-	check(outer, wxS("VSFilterMod  "), wxS("fscx"));
-	Require(!outer.substr(0, outer.find(wxS("VSFilterMod  "))).Contains(wxS("fscx")), "transform crossed the first closing parenthesis");
+	auto mod_start = outer.find(wxS("VSFilterMod  "));
+	Require(mod_start != wxString::npos && outer.substr(mod_start).Contains(wxS(" fscx")), "Mod lost the affected scale field");
+	auto standard = outer.substr(0, mod_start);
+	Require(standard.Contains(wxS("\\fscx200")) && !standard.Contains(wxS(" fscx")) && standard.Contains(wxS("Read as")),
+		"transform source and affected fields disagree: " + std::string(outer.utf8_str()));
 	check(compatible, wxS("X = 100"), wxS("X = 150"));
+	Require(!compatible.Contains(wxS("bytes [")) && compatible.Contains(wxS("\\fsc")), "hover lost the tag source");
 	check(zero, wxS("libass / VSFilter  "), wxS("fe = 0"));
 	check(bad, wxS("libass / VSFilter  "), wxS("parameter format"));
 	auto reset = compare(ass_cases::ResetBorder, "bord", 500);
@@ -1428,7 +1432,7 @@ void DiagnosticSources() {
 	file.Commit("script", AssFile::COMMIT_SCRIPTINFO);
 	Require(std::ranges::any_of(control.Language().Diagnostics(), [](Diagnostic const& d) {
 		return d.issue.code == "unsupported_renderer_script" && d.targets == std::vector{Target::VSFilterMod};
-	}) && control.IndicatorValueAt(11, 2), "unchanged reset ignored the Mod script header");
+	}) && !control.IndicatorValueAt(11, 2), "unchanged reset ignored the Mod script header");
 	{
 		int updates = 0;
 		agi::signal::Connection observed = control.Language().AddDiagnosticsListener([&] { ++updates; });
@@ -1442,7 +1446,7 @@ void DiagnosticSources() {
 			&& !control.IndicatorValueAt(11, 2), "undo retained the script diagnostic on unchanged text");
 		updates = 0;
 		Require(history.Redo(file, restore) && updates == 1 && !control.Language().Diagnostics().empty()
-			&& control.IndicatorValueAt(11, 2), "redo lost the script diagnostic on unchanged text");
+			&& !control.IndicatorValueAt(11, 2), "redo lost the script diagnostic on unchanged text");
 	}
 	file.SetScriptInfo("Lua", "");
 	file.Commit("remove script", AssFile::COMMIT_SCRIPTINFO);
@@ -1456,7 +1460,7 @@ void DiagnosticSources() {
 	Require(control.Language().Diagnostics().size() == 1, "live text was replaced by committed text");
 	row->Effect = "Banner;10";
 	file.Commit("effect", AssFile::COMMIT_DIAG_META, -1, row);
-	Require(control.Language().Diagnostics().empty() && !control.IndicatorValueAt(11, 17), "effect commit retained stale markers");
+	Require(control.Language().Diagnostics().empty() && !control.IndicatorValueAt(14, 17), "effect commit retained stale markers");
 	row->Comment = true;
 	row->Effect = "";
 	control.SetTextTo(R"(甲😀{\bord2)");
@@ -1514,7 +1518,7 @@ public:
 		return event;
 	}
 	void Drain() {
-		for (int i = 0; i < 200; ++i) {
+		for (int i = 0; i < 2000; ++i) {
 			if (!queued.empty()) Take()->Execute();
 			wxIdleEvent idle;
 			GetEventHandler()->ProcessEvent(idle);
@@ -1560,7 +1564,7 @@ void PositionActions() {
 		dialogs.preview.clear();
 		wxCommandEvent event(wxEVT_MENU, id);
 		menu.ProcessEvent(event);
-		Require(dialogs.preview.Contains(wxS("occupied_alignment")) && dialogs.preview.Contains(wxS("ABC"))
+		Require(dialogs.preview.Contains(wxS("An earlier alignment")) && !dialogs.preview.Contains(wxS("occupied_alignment")) && dialogs.preview.Contains(wxS("ABC"))
 			&& dialogs.preview.Contains(wxS("500,300")), "position review omitted remaining issue, affected text or anchor");
 		Require(control.GetAnchor() == anchor && control.GetCurrentPos() == caret && !history.CanUndo() && row.Text.get() == source, "preview changed selection or history");
 	};
@@ -1594,7 +1598,7 @@ void PositionActions() {
 		if (mask & 4)
 			Require(dialogs.preview.Contains(wxS("without other targets")) && !dialogs.preview.Contains(wxS("Candidate")), "filter authorized a Mod edit");
 		else {
-			Require(dialogs.preview.Contains(wxS("occupied_alignment")), "filtered list omitted the preview");
+			Require(dialogs.preview.Contains(wxS("An earlier alignment")) && !dialogs.preview.Contains(wxS("occupied_alignment")), "filtered list omitted the preview");
 			if (mask == 3) Require(dialogs.preview.Contains(wxS("libass / VSFilter")), "filter narrowed preview targets");
 		}
 		Require(!history.CanUndo() && row.Text.get() == source, "list review modified history");
@@ -1654,10 +1658,46 @@ void PositionActions() {
 	};
 	dialogs.preview.clear();
 	click();
-	Require(dialogs.preview.Contains(wxS("occupied_alignment")) && row.Text.get() == source && !history.CanUndo(), "list preview changed the document");
+	Require(dialogs.preview.Contains(wxS("An earlier alignment")) && !dialogs.preview.Contains(wxS("occupied_alignment")) && row.Text.get() == source && !history.CanUndo(), "list preview changed the document");
 	dialogs.answer = wxID_OK;
 	click();
 	Require(row.Text.get() == R"(甲😀A{\an7\pos(80,80)}B{\an3}C)" && history.CanUndo(), "list confirmation did not keep first anchor");
+}
+
+void ProblemTiming() {
+	using Clock = std::chrono::steady_clock;
+	AssFile file;
+	file.LoadDefault();
+	auto& first = file.Events.front();
+	first.Text = ass_cases::S03;
+	for (int i = 1; i < 10000; ++i) {
+		auto *row = new AssDialogue;
+		row->Text = first.Text;
+		file.Events.push_back(*row);
+	}
+	file.Commit("initial", AssFile::COMMIT_NEW);
+	SelectionController selection(&file);
+	selection.SetSelectionAndActive({&first}, &first);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	TextSelectionController text;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(first.Text.get());
+	auto start = Clock::now();
+	PausedProblems dialog(control.GetParent(), file, selection, text, control.Language());
+	dialog.Drain();
+	auto loaded = Clock::now();
+	first.Text = "plain";
+	file.Commit("edit", AssFile::COMMIT_DIAG_TEXT, -1, &first);
+	control.SetTextTo(first.Text.get());
+	dialog.Drain();
+	auto updated = Clock::now();
+	dialog.Reload();
+	dialog.Drain();
+	auto ms = [](auto duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
+	std::cout << "10000 rows: initial ms=" << ms(loaded - start) << " live edit ms=" << ms(updated - loaded)
+		<< " manual rescan ms=" << ms(Clock::now() - updated) << '\n';
 }
 
 void ProblemNavigation() {
@@ -1743,15 +1783,21 @@ void ProblemNavigation() {
 	dialog.Drain();
 	Require(selection.GetActiveLine() == third && control.GetSelectionStart() == 14 && control.GetSelectionEnd() == 14,
 		"zero-width navigation selected a character");
+	wxTextCtrl *details = nullptr;
+	for (auto child : dialog.GetChildren())
+		if (auto view = dynamic_cast<wxTextCtrl *>(child)) details = view;
+	Require(details != nullptr, "missing problem details");
+	Require(details->GetValue().Contains(wxS("甲😀{\\bord2▏")) && details->GetValue().Contains(wxS("Related source  {"))
+		&& !details->GetValue().Contains(wxS("missing_close_brace")), "insertion context or opening delimiter missing");
 	click(wxS("Related source"));
 	Require(control.GetSelectionStart() == 7 && control.GetSelectionEnd() == 8, "opening delimiter not selected");
 	filter(2, 3);
-	Require(!list->GetItemCount() && control.IndicatorValueAt(11, 7), "target filter changed the active model");
+	Require(!list->GetItemCount() && control.IndicatorValueAt(16, 7), "target filter changed the active model");
 	filter(2, 0);
 	filter(0, 1);
 	control.SetTextTo(third->Text.get() + "}");
 	dialog.Drain();
-	Require(!list->GetItemCount() && !control.IndicatorValueAt(11, 7), "stale committed issue covered the live buffer");
+	Require(!list->GetItemCount() && !control.IndicatorValueAt(16, 7), "stale committed issue covered the live buffer");
 	selection.SetSelectionAndActive({first}, first);
 	dialog.Drain();
 	filter(0, 0);
@@ -1781,7 +1827,7 @@ void ProblemNavigation() {
 	old_revision->Execute();
 	old_document->Execute();
 	old_targets->Execute();
-	Require(!list->GetItemCount() && control.IndicatorValueAt(11, 17) && control.GetSelectionEnd() == 0
+	Require(!list->GetItemCount() && control.IndicatorValueAt(14, 17) && control.GetSelectionEnd() == 0
 		&& selection.GetActiveLine() == first && dialog.queued.empty(), "late result replaced the current view");
 	filter(1, 0);
 	dialog.Reload();
@@ -1813,10 +1859,11 @@ void ProblemNavigation() {
 	filter(0, 1);
 	dialog.Reload();
 	dialog.Drain();
-	Require(list->GetItemCount() == 1 && list->GetItemText(0, 5) == wxS("Invalid UTF-8 sequence"), "missing malformed byte diagnostic");
+	Require(list->GetItemCount() == 1 && list->GetItemText(0, 5) == wxS("The marked text (�) is not valid UTF-8."), "missing malformed byte diagnostic");
 	dialog.Step(1);
 	Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 2 && dialog.queued.empty(),
 		"isolated continuation byte triggered a stale-source refresh");
+	Require(details->GetValue().Contains(wxS("Affected text  �")), "invalid byte has no visible source");
 	control.SetTextTo(std::string("A\xC0\xAF"));
 	dialog.Drain();
 	Require(list->GetItemCount() == 2, "adjacent malformed bytes merged");
@@ -1833,6 +1880,9 @@ void ProblemNavigation() {
 
 void MissingDelimiterHints() {
 	using namespace aegisub::ass;
+	std::string long_text = std::string(39, 'a') + "😀甲";
+	Require(SourceFragment(long_text, {.length = long_text.size()}) == wxString(wxUniChar('a'), 39) + wxS("😀…"), "source cut through a character");
+	Require(SourceFragment(std::string_view("\xC0\xAF\0", 3), {.length = 3}) == wxS("��␀"), "damaged source lost a placeholder");
 	Fixture fixture;
 	auto& control = *fixture.control;
 	OPT_SET("App/ASS Language Hints")->SetBool(true);
@@ -1841,7 +1891,7 @@ void MissingDelimiterHints() {
 		auto line = Evaluate(ParseDialogueText(text), {.target = Target::Libass});
 		auto tip = FormatLanguageHints({line}, insertion, nullptr);
 		Require(!tip.empty() && FormatLanguageHints({line}, opening, nullptr) == tip, "marked delimiter lost its insertion hint");
-		Require(control.IndicatorValueAt(11, opening) != 0, "missing delimiter not marked");
+		Require(control.IndicatorValueAt(16, opening) != 0, "missing delimiter not marked");
 		wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
 		hover.SetPosition(static_cast<int>(opening));
 		control.GetEventHandler()->ProcessEvent(hover);
@@ -1851,7 +1901,7 @@ void MissingDelimiterHints() {
 	std::string const unfinished = R"(甲😀{\bord2)";
 	check(unfinished, unfinished.find('{'), unfinished.size());
 	control.SetTextTo(unfinished + "}");
-	Require(control.IndicatorValueAt(11, unfinished.find('{')) == 0, "completed block retained its marker");
+	Require(control.IndicatorValueAt(16, unfinished.find('{')) == 0, "completed block retained its marker");
 	std::string const position = R"({\pos(1,2}A)";
 	check(position, position.find('('), position.find('}'));
 	auto *libass = OPT_SET("App/ASS Language Targets/libass");
@@ -1864,7 +1914,7 @@ void MissingDelimiterHints() {
 	}), "the VSFilter delimiter did not reach the problem list source");
 	auto vs = Evaluate(ParseDialogueText(single), {.target = Target::VSFilter});
 	Require(!FormatLanguageHints({vs}, 1, nullptr).empty(), "VSFilter lost its opening delimiter hint");
-	bool const vs_marked = control.IndicatorValueAt(11, 1) != 0;
+	bool const vs_marked = control.IndicatorValueAt(16, 1) != 0;
 	libass->SetBool(true);
 	vsfilter->SetBool(false);
 	std::string const doubled = R"(\\{\bord2)";
@@ -1872,7 +1922,7 @@ void MissingDelimiterHints() {
 	Require(control.Language().Diagnostics().empty(), "libass produced a problem for an escaped brace");
 	auto lib = Evaluate(ParseDialogueText(doubled), {.target = Target::Libass});
 	Require(FormatLanguageHints({lib}, 2, nullptr).empty(), "libass treated an escaped brace as a delimiter");
-	bool const lib_marked = control.IndicatorValueAt(11, 2) != 0;
+	bool const lib_marked = control.IndicatorValueAt(16, 2) != 0;
 	vsfilter->SetBool(true);
 	Require(vs_marked && !lib_marked, "delimiter markers disagree with selected target hints");
 	auto duplicate = Evaluate(ParseDialogueText(ass_cases::S03), {.target = Target::Libass});
@@ -1895,21 +1945,23 @@ void LanguageHints() {
 	auto mod = OPT_SET("App/ASS Language Targets/VSFilterMod");
 	Require(libass->GetBool() && vsfilter->GetBool() && !mod->GetBool(), "wrong analysis defaults");
 	control.SetTextTo(R"({\pos()");
-	Require(!control.IndicatorValueAt(11, 0), "disabled diagnostic");
+	Require(!control.IndicatorValueAt(16, 0), "disabled diagnostic");
 	hints->SetBool(true);
-	Require(control.IndicatorValueAt(11, 0), "unfinished block has no diagnostic");
+	Require(control.IndicatorValueAt(16, 0), "unfinished block has no diagnostic");
 	control.GotoPos(control.GetTextLength());
 	for (auto c : std::string("1,2)}")) control.AddText(wxString(c));
 	fixture.DrainPaintWithoutRefresh();
-	Require(!control.IndicatorValueAt(11, 0), "completed input retains diagnostic");
+	Require(!control.IndicatorValueAt(16, 0), "completed input retains diagnostic");
 	control.SelectAll();
 	std::string const line = R"(A{\an7\pos(80,80)}B{\an3\pos(500,300)}C)";
 	control.PasteText(line);
 	auto check = [&] {
 		Require(Text(control) == line, "language hints changed source");
-		Require(control.IndicatorValueAt(11, line.rfind("pos")), "missing ignored position");
-		Require(control.IndicatorValueAt(11, line.rfind("an")), "missing ignored alignment");
-		Require(!control.IndicatorValueAt(11, line.find("an")), "effective alignment marked as a problem");
+		Require(control.IndicatorValueAt(14, line.rfind("pos")) && !control.IndicatorValueAt(11, line.rfind("pos")), "missing or misclassified ignored position");
+		Require(control.IndicatorGetStyle(11) == wxSTC_INDIC_SQUIGGLE && control.IndicatorGetStyle(14) == wxSTC_INDIC_DOTS
+			&& control.IndicatorGetStyle(16) == wxSTC_INDIC_DASH, "diagnostics depend on color alone");
+		Require(control.IndicatorValueAt(14, line.rfind("an")), "missing ignored alignment");
+		Require(!control.IndicatorValueAt(14, line.find("an")), "effective alignment marked as a problem");
 		Require(control.IndicatorValueAt(12, line.find("pos")), "missing effective position");
 		for (int index : {0, 18, 38}) Require(control.IndicatorValueAt(12, index), "incomplete line scope");
 	};
@@ -1917,7 +1969,7 @@ void LanguageHints() {
 	libass->SetBool(false);
 	check();
 	vsfilter->SetBool(false);
-	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "syntax-only mode retained a semantic diagnostic");
+	Require(!control.IndicatorValueAt(14, line.rfind("pos")), "syntax-only mode retained a semantic diagnostic");
 	control.SetTextTo(R"({\bord8px}A)");
 	Require(control.IndicatorValueAt(11, 7), "syntax-only mode lost malformed arguments");
 	control.SetTextTo(line);
@@ -1929,23 +1981,23 @@ void LanguageHints() {
 	mod->SetBool(false);
 	auto const prefixed = "Banner;10" + line;
 	control.SetTextTo(prefixed, "Banner;10");
-	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) != 0, "file prefix did not clear the effect");
+	Require(control.IndicatorValueAt(14, prefixed.rfind("pos")) != 0, "file prefix did not clear the effect");
 	control.RefreshEventMode("Banner;10", true);
-	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) == 0, "extradata prefix did not restore scrolling");
+	Require(control.IndicatorValueAt(14, prefixed.rfind("pos")) == 0, "extradata prefix did not restore scrolling");
 	control.SetTextTo(prefixed, "Banner;10", false);
-	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) != 0, "removing extradata retained scrolling");
+	Require(control.IndicatorValueAt(14, prefixed.rfind("pos")) != 0, "removing extradata retained scrolling");
 	control.SetCodeMode(true);
 	control.RefreshEventMode("Banner;10", true);
 	control.SetCodeMode(false);
-	Require(control.IndicatorValueAt(11, prefixed.rfind("pos")) == 0, "leaving code mode lost the extradata prefix");
+	Require(control.IndicatorValueAt(14, prefixed.rfind("pos")) == 0, "leaving code mode lost the extradata prefix");
 	control.SetTextTo(line, "Banner,20,1");
-	Require(control.IndicatorValueAt(11, line.rfind("pos")) == 0, "serialized effect retained a position conflict");
+	Require(control.IndicatorValueAt(14, line.rfind("pos")) == 0, "serialized effect retained a position conflict");
 	control.SetTextTo(line, "Banner;20;1");
-	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "same text retained the previous event effect");
+	Require(!control.IndicatorValueAt(14, line.rfind("pos")), "same text retained the previous event effect");
 	control.RefreshEventMode("");
 	check();
 	control.RefreshEventMode("Scroll up;0;100;20");
-	Require(!control.IndicatorValueAt(11, line.rfind("pos")), "effect edit retained a position conflict");
+	Require(!control.IndicatorValueAt(14, line.rfind("pos")), "effect edit retained a position conflict");
 	control.SetTextTo(line);
 	check();
 	control.SetSelection(29, 30);
@@ -1958,7 +2010,7 @@ void LanguageHints() {
 	check();
 	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
 	hints->SetBool(false);
-	Require(!control.IndicatorValueAt(11, line.rfind("pos")) && !control.IndicatorValueAt(12, 0), "disabled service retains hints");
+	Require(!control.IndicatorValueAt(14, line.rfind("pos")) && !control.IndicatorValueAt(12, 0), "disabled service retains hints");
 	hints->SetBool(true);
 	control.SetTextTo(R"({\bord8px}A)");
 	Require(!control.IndicatorValueAt(11, 6) && control.IndicatorValueAt(11, 7) && control.IndicatorValueAt(11, 8)
@@ -2294,6 +2346,7 @@ int main(int argc, char **argv) {
 								 std::pair{"TemplateCallTip", TemplateCallTip},
 								 std::pair{"LanguageComparison", LanguageComparison},
 								 std::pair{"DiagnosticSources", DiagnosticSources},
+								 std::pair{"ProblemTiming", ProblemTiming},
 								 std::pair{"ProblemNavigation", ProblemNavigation},
 								 std::pair{"PositionActions", PositionActions},
 								 std::pair{"StaticMotionDiagnostics", StaticMotionDiagnostics},

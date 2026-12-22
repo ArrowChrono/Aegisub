@@ -11634,10 +11634,6 @@ msgid "Whole-line position for %s. Anchor changes from %s to %s. Alignment is pr
 msgstr "%s 的整行定位。錨點從 %s 改為 %s，對齊方式不變。取樣結果僅適用於所示的算繪器和時刻。"
 
 #, c-format
-msgid "\nOriginal  %s\nCandidate  %s\nUTF-8 [%zu, %zu)   Related [%zu, %zu)"
-msgstr "\n原稿  %s\n候選  %s\nUTF-8 [%zu, %zu)   關聯來源 [%zu, %zu)"
-
-#, c-format
 msgid "\n%s   (%.12g, %.12g) to (%.12g, %.12g)   alignment %.0f\n%s   [%d, %d) ms"
 msgstr "\n%s   (%.12g, %.12g) 到 (%.12g, %.12g)   對齊 %.0f\n%s   [%d, %d) 毫秒"
 
@@ -11694,12 +11690,6 @@ msgstr "多餘的右括號"
 msgid "Unexpected opening brace inside a block"
 msgstr "區塊內出現多餘的左大括號"
 
-msgid "Embedded null character"
-msgstr "文字中含有空字元"
-
-msgid "Invalid UTF-8 sequence"
-msgstr "UTF-8 序列無效"
-
 msgid "The reset style is ambiguous."
 msgstr "重設標籤參照的樣式不明確。"
 
@@ -11729,10 +11719,6 @@ msgstr "無法判斷位置。"
 
 msgid "Evaluation needs the script resolution."
 msgstr "求值需要腳本解析度。"
-
-#, c-format
-msgid "ASS %s (%s)"
-msgstr "ASS %s（%s）"
 
 msgid "Cannot return because the source changed"
 msgstr "原始內容已變更，無法返回"
@@ -11824,18 +11810,6 @@ msgid "%ld matches   %s"
 msgstr "符合 %ld 項   %s"
 
 #, c-format
-msgid "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
-msgstr "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
-
-#, c-format
-msgid "   Related [%zu, %zu)"
-msgstr "   相關位置 [%zu, %zu)"
-
-#, c-format
-msgid "   Consumed [%zu, %zu)"
-msgstr "   讀取範圍 [%zu, %zu)"
-
-#, c-format
 msgid "Horizontal scale cannot be edited here. Check the animation on %d selected line(s)."
 msgstr "無法在此編輯水平縮放。請檢查所選字幕中 %d 行的動畫。"
 
@@ -11894,10 +11868,6 @@ msgstr "淡出結束時間"
 
 msgid "Acceleration"
 msgstr "加速度"
-
-#, c-format
-msgid "  Consumed bytes [%zu, %zu)"
-msgstr "  實際讀取位元組 [%zu, %zu)"
 
 #, c-format
 msgid "  Event time %d ms"
@@ -12116,10 +12086,6 @@ msgstr "樣式 %s，字型從 %s 改為 %s。將保留對白原始位元組和�
 msgid "\nLine %d (%s) %s"
 msgstr "\n第 %d 行（%s）%s"
 
-#, c-format
-msgid " (reset at byte %zu)"
-msgstr " （在位元組 %zu 處重設）"
-
 msgid " (outside authorization)"
 msgstr " （超出授權範圍）"
 
@@ -12279,6 +12245,49 @@ msgstr "某些受影響的值需要更多上下文或視訊時間。"
 msgid "Some affected values could not be evaluated."
 msgstr "部分受影響的值無法求出。"
 
+msgid "A null character (␀) may cut the line short."
+msgstr "空字元（␀）可能使本行提前結束。"
+
+msgid "The marked text (�) is not valid UTF-8."
+msgstr "標記處（�）的 UTF-8 編碼無效。"
+
+msgid "Choose a player to evaluate this line."
+msgstr "請選擇播放器以求出本行的值。"
+
+msgid "Check the font encoding number."
+msgstr "請檢查字型編碼編號。"
+
+msgid "This player needs more information to evaluate the line."
+msgstr "此播放器需要更多資訊才能求出本行的值。"
+
+msgid "Players may read this tag differently."
+msgstr "不同播放器對這個標籤的解讀可能不同。"
+
+msgid "Check the order of the tags."
+msgstr "請檢查標籤順序。"
+
+msgid "Check the value of this parameter."
+msgstr "請檢查此參數的值。"
+
+msgid "Check the syntax of the highlighted text."
+msgstr "請檢查醒目文字的語法。"
+
 #, c-format
-msgid "\nAffected bytes [%zu, %zu)"
-msgstr "\n受影響的位元組 [%zu, %zu)"
+msgid "\nInsert here  %s▏%s"
+msgstr "\n在此插入  %s▏%s"
+
+#, c-format
+msgid "\nRelated source  %s"
+msgstr "\n相關來源  %s"
+
+#, c-format
+msgid "\nRead as  %s"
+msgstr "\n實際讀取  %s"
+
+#, c-format
+msgid "\nAffected text  %s"
+msgstr "\n受影響文字  %s"
+
+#, c-format
+msgid "\nOriginal  %s\nCandidate  %s"
+msgstr "\n原稿  %s\n候選  %s"

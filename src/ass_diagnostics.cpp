@@ -3,6 +3,7 @@
 #include "automation/karaoke_line_classifier.h"
 #include "compat.h"
 #include <libaegisub/string_utils.h>
+#include <libaegisub/icu.h>
 #include <wx/translation.h>
 #include <algorithm>
 #include <tuple>
@@ -65,7 +66,20 @@ wxString SeverityName(std::string_view severity) {
 	if (severity == "info") return _("Information");
 	return _("Error");
 }
+wxString SourceFragment(std::string_view source, TextSpan span) {
+	auto text = source.substr(span.start, span.length);
+	wxString result;
+	size_t offset = 0;
+	for (int i = 0; i < 40 && offset < text.size(); ++i) {
+		auto cp = agi::unicode::next(text, offset);
+		result += wxUniChar(cp < 0 ? 0xfffd : cp == 0 ? 0x2400 : cp);
+	}
+	if (offset < text.size()) result += wxS("…");
+	return result;
+}
 wxString Explain(Issue const& issue) {
+	if (issue.code == "missing_target") return _("Choose a player to evaluate this line.");
+	if (issue.code == "invalid_encoding") return _("Check the font encoding number.");
 	if (issue.code == "trailing_characters") return _("Unexpected characters after the number. Use a number without a unit, for example 8 instead of 8px.");
 	if (issue.code == "invalid_coordinate") return _("Check the coordinates or vector clip scale.");
 	if (issue.code == "invalid_scalar") return _("The value does not match the parameter format for this tag.");
@@ -90,8 +104,8 @@ wxString Explain(Issue const& issue) {
 	if (issue.code == "depth_limit") return _("Tag nesting exceeds the analysis limit.");
 	if (issue.code == "unexpected_close_paren") return _("Unexpected closing parenthesis");
 	if (issue.code == "nested_open_brace") return _("Unexpected opening brace inside a block");
-	if (issue.code == "embedded_nul") return _("Embedded null character");
-	if (issue.code == "invalid_utf8") return _("Invalid UTF-8 sequence");
+	if (issue.code == "embedded_nul") return _(L"A null character (␀) may cut the line short.");
+	if (issue.code == "invalid_utf8") return _(L"The marked text (�) is not valid UTF-8.");
 	if (issue.code == "unknown_reset") return _("The reset style is ambiguous.");
 	if (issue.code == "incomplete_style_table") return _("The style table is incomplete.");
 	if (issue.code == "missing_time") return _("Evaluation needs timing information.");
@@ -102,6 +116,10 @@ wxString Explain(Issue const& issue) {
 	if (issue.code == "invalid_time") return _("Invalid timing parameters");
 	if (issue.code == "unknown_position") return _("The position cannot be determined.");
 	if (issue.code == "missing_resolution") return _("Evaluation needs the script resolution.");
-	return wxString::Format(_("ASS %s (%s)"), to_wx(std::string(issue.Category())), to_wx(std::string(issue.code)));
+	if (issue.Category() == "context") return _("This player needs more information to evaluate the line.");
+	if (issue.Category() == "compatibility") return _("Players may read this tag differently.");
+	if (issue.Category() == "order") return _("Check the order of the tags.");
+	if (issue.Category() == "value") return _("Check the value of this parameter.");
+	return _("Check the syntax of the highlighted text.");
 }
 }

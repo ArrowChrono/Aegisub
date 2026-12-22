@@ -11,6 +11,10 @@ Use the [language contract](ass-language.md) and [style identity rules](ass-styl
 | Which Windows interactions were checked? | [Problems](ass-archive.md#ass-problems-verification-on-windows), [completion and navigation](ass-archive.md#ass-completion-and-navigation-verification), [quick fixes and video](ass-archive.md#ass-quick-fixes-and-video-sources-on-windows) |
 | Which comparisons were measured or rolled back? | [Paired experiments](ass-archive.md#ass-performance-experiments-20-december-2026) and [earlier measurements](ass-archive.md#earlier-local-measurements) |
 
+## GUI checks, 22 December 2026
+
+Windows x64, Visual Studio 18, RelWithDebInfo. The diagnostic checks in `subs_edit_stc_smoke` distinguish the authored transform from the fields each player applies, and check insertion context and exact selections on damaged text. Both Chinese catalogs passed `msgfmt --check --check-format`.
+
 ## Candidate b3c5d2f3c
 
 Windows x64 RelWithDebInfo, 21 December 2026. The binaries identify production revision `b3c5d2f3c`. The Chinese catalogs were compiled separately from `e5ae86a76`. Evidence paths below are relative to `build-dir/7d/r2/` in the test worktree. The [6G tables](ass-archive.md#table-1--consumers) describe the supported scope. VSFilterMod `lua/*` and `pos/3` remain unknown and read-only.

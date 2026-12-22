@@ -11003,16 +11003,6 @@ msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp
 #, c-format
-msgid "  Consumed bytes [%zu, %zu)"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp
-#, c-format
-msgid "\nAffected bytes [%zu, %zu)"
-msgstr ""
-
-#: ../src/subs_edit_ctrl_stc.cpp
-#, c-format
 msgid "Writes %s = %s"
 msgstr ""
 
@@ -11388,11 +11378,6 @@ msgstr ""
 
 #: ../src/ass_language_actions.cpp
 #, c-format
-msgid "\nOriginal  %s\nCandidate  %s\nUTF-8 [%zu, %zu)   Related [%zu, %zu)"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
-#, c-format
 msgid "\n%s   (%.12g, %.12g) to (%.12g, %.12g)   alignment %.0f\n%s   [%d, %d) ms"
 msgstr ""
 
@@ -11463,14 +11448,6 @@ msgid "Unexpected opening brace inside a block"
 msgstr ""
 
 #: ../src/ass_diagnostics.cpp
-msgid "Embedded null character"
-msgstr ""
-
-#: ../src/ass_diagnostics.cpp
-msgid "Invalid UTF-8 sequence"
-msgstr ""
-
-#: ../src/ass_diagnostics.cpp
 msgid "The reset style is ambiguous."
 msgstr ""
 
@@ -11508,11 +11485,6 @@ msgstr ""
 
 #: ../src/ass_diagnostics.cpp
 msgid "Evaluation needs the script resolution."
-msgstr ""
-
-#: ../src/ass_diagnostics.cpp
-#, c-format
-msgid "ASS %s (%s)"
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
@@ -11623,21 +11595,6 @@ msgstr ""
 #: ../src/dialog_ass_problems.cpp
 #, c-format
 msgid "%ld matches   %s"
-msgstr ""
-
-#: ../src/dialog_ass_problems.cpp
-#, c-format
-msgid "%s   %s   %s\n%s   UTF-8 [%zu, %zu)"
-msgstr ""
-
-#: ../src/dialog_ass_problems.cpp
-#, c-format
-msgid "   Related [%zu, %zu)"
-msgstr ""
-
-#: ../src/dialog_ass_problems.cpp
-#, c-format
-msgid "   Consumed [%zu, %zu)"
 msgstr ""
 
 #: ../src/dialog_font_face.cpp
@@ -11972,11 +11929,6 @@ msgid "\nLine %d (%s) %s"
 msgstr ""
 
 #: ../src/ass_language_actions.cpp
-#, c-format
-msgid " (reset at byte %zu)"
-msgstr ""
-
-#: ../src/ass_language_actions.cpp
 msgid " (outside authorization)"
 msgstr ""
 
@@ -12133,4 +12085,65 @@ msgstr ""
 #: ../src/subs_edit_ctrl_stc.cpp
 #, c-format
 msgid "%s could not be evaluated."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "A null character (␀) may cut the line short."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "The marked text (�) is not valid UTF-8."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Choose a player to evaluate this line."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the font encoding number."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "This player needs more information to evaluate the line."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Players may read this tag differently."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the order of the tags."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the value of this parameter."
+msgstr ""
+
+#: ../src/ass_diagnostics.cpp
+msgid "Check the syntax of the highlighted text."
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "\nInsert here  %s▏%s"
+msgstr ""
+
+#: ../src/dialog_ass_problems.cpp
+#, c-format
+msgid "\nRelated source  %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nRead as  %s"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+#, c-format
+msgid "\nAffected text  %s"
+msgstr ""
+
+#: ../src/ass_language_actions.cpp
+#, c-format
+msgid "\nOriginal  %s\nCandidate  %s"
 msgstr ""

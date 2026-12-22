@@ -685,7 +685,12 @@ void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
 			message += wxS("\n\n") + TargetName(language[i].target);
 			for (auto const& row : plan->References(i)) {
 				message += wxString::Format(_("\nLine %d (%s) %s"), row.line, to_wx(row.style), to_wx(row.text));
-				for (auto offset : row.resets) message += wxString::Format(_(" (reset at byte %zu)"), offset);
+				if (!row.resets.empty()) {
+					auto view = TargetView(ParseDialogueText(row.text), language[i].target);
+					for (auto const& tag : view->Tags())
+						if (std::ranges::find(row.resets, tag.argument.start) != row.resets.end())
+							message += wxS("  ") + SourceFragment(row.text, tag.span);
+				}
 				if (!plan->Includes(row)) {
 					authorized = false;
 					message += _(" (outside authorization)");
@@ -954,7 +959,7 @@ void AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMen
 			auto const& candidate = (adopt ? edits.adopt : edits.keep).Text(0);
 			auto from = edits.effective, to = adopt ? edits.ignored : from;
 			auto message = wxString::Format(_("Whole-line position for %s. Anchor changes from %s to %s. Alignment is preserved. A frame sample only describes its renderer and time."), TargetNames(language), to_wx(std::string(tree->Slice(from))), to_wx(std::string(tree->Slice(to))));
-			message += wxString::Format(_("\nOriginal  %s\nCandidate  %s\nUTF-8 [%zu, %zu)   Related [%zu, %zu)"), to_wx(tree->Source()), to_wx(candidate), edits.ignored.start, edits.ignored.End(), from.start, from.End());
+			message += wxString::Format(_("\nOriginal  %s\nCandidate  %s"), to_wx(tree->Source()), to_wx(candidate));
 			auto row = language_selection->GetActiveLine();
 			auto next = ParseDialogueText(candidate);
 			EventCapture capture(*language_file);
@@ -963,7 +968,7 @@ void AssLanguageActions::PositionActions(aegisub::ass::Diagnostic problem, wxMen
 				std::string affected;
 				for (auto const& run : after.runs) affected += after.tree->Slice(run.text);
 				message += wxString::Format(_("\n%s   (%.12g, %.12g) to (%.12g, %.12g)   alignment %.0f\n%s   [%d, %d) ms"), TargetName(model.target), model.position.value().x, model.position->y, after.position.value().x, after.position->y, after.alignment.number.value(), to_wx(affected), row->Start.GetMillisecond(), row->End.GetMillisecond());
-				for (auto const& issue : after.issues) message += wxS("\n") + to_wx(std::string(issue.code)) + wxS(" — ") + Explain(issue);
+				for (auto const& issue : after.issues) message += wxS("\n") + Explain(issue);
 			}
 			text->ChangeValue(message);
 			if (compare) compare(capture, next);

@@ -375,9 +375,20 @@ void AssProblemsDialog::ShowDetails() {
 	auto const& d = list->Problem(index);
 	auto const& issue = d.issue;
 	selected = Item{.id = list->Source(index).id, .problem = d};
-	auto value = wxString::Format(_("%s   %s   %s\n%s   UTF-8 [%zu, %zu)"), SeverityName(issue.Severity()), Names(d), Explain(issue), to_wx(std::string(issue.code)), issue.span.start, issue.span.End());
-	if (issue.related) value += wxString::Format(_("   Related [%zu, %zu)"), issue.related->start, issue.related->End());
-	if (d.consumed && *d.consumed != issue.span) value += wxString::Format(_("   Consumed [%zu, %zu)"), d.consumed->start, d.consumed->End());
+	auto const& source = list->Source(index).source;
+	auto value = SeverityName(issue.Severity()) + wxS("   ") + Names(d) + wxS("\n") + Explain(issue);
+	if (issue.span.length) value += wxString::Format(_("\nAffected text  %s"), SourceFragment(source, issue.span));
+	else {
+		auto start = issue.span.start;
+		for (int i = 0; i < 20 && start; ++i) {
+			--start;
+			while (start && !ValidSpan(source, {.start = start})) --start;
+		}
+		value += wxString::Format(_(L"\nInsert here  %s▏%s"), SourceFragment(source, {.start = start, .length = issue.span.start - start}),
+			SourceFragment(source, {.start = issue.span.start, .length = source.size() - issue.span.start}));
+	}
+	if (issue.related) value += wxString::Format(_("\nRelated source  %s"), SourceFragment(source, *issue.related));
+	if (d.consumed && *d.consumed != issue.span) value += wxString::Format(_("\nRead as  %s"), SourceFragment(source, *d.consumed));
 	details->ChangeValue(value);
 }
 
