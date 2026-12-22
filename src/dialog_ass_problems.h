@@ -31,7 +31,7 @@ class AssProblemsDialog : public wxDialog {
 	struct Scan {
 		EntryList<AssDialogue>::iterator next;
 		aegisub::ass::EventCapture capture;
-		std::chrono::steady_clock::time_point published;
+		std::vector<Line> rows;
 	};
 	enum class State { Waiting,
 					   Scanning,
@@ -64,7 +64,9 @@ class AssProblemsDialog : public wxDialog {
 	wxStaticText *status;
 	wxTextCtrl *details;
 	bool Current(uint64_t token) const;
-	void Restart(bool defer);
+	void Restart(bool defer, bool retain = false);
+	std::vector<aegisub::ass::Diagnostic> Analyze(AssDialogue const& line, aegisub::ass::EventCapture& capture) const;
+	bool CanNavigate(long item) const;
 	void Batch(uint64_t token);
 	void BufferChanged();
 	void RefreshList();

@@ -187,7 +187,9 @@ AssProblemsDialog::AssProblemsDialog(wxWindow *parent, AssFile& file, SelectionC
 		if (state == State::Scanning) event.RequestMore();
 		event.Skip();
 	});
-	connections = agi::signal::make_vector({file.AddCommitDetailsListener([this] { Restart(true); }),
+	connections = agi::signal::make_vector({file.AddCommitDetailsListener([this](AssFileCommitDetails const& change) {
+		Restart(true, change.type == AssFile::COMMIT_DIAG_TEXT && !change.changed_lines.empty());
+	}),
 											selection.AddActiveLineListener([this] { BufferChanged(); }),
 											editor.AddDiagnosticsListener([this] { BufferChanged(); })});
 	for (auto key : {"App/ASS Language Hints", "App/ASS Language Targets/libass", "App/ASS Language Targets/VSFilter", "App/ASS Language Targets/VSFilterMod"})
@@ -218,6 +220,8 @@ void AssProblemsDialog::Stop(State reason) {
 	scan.reset();
 
 	list->Reset();
+	selected.reset();
+	index = -1;
 	rows.clear();
 	overlay.reset();
 }
@@ -228,20 +232,19 @@ bool AssProblemsDialog::Current(uint64_t token) const {
 	return now.document == document && now.revision == revision && targets == SelectedLanguageTargets().Models();
 }
 void AssProblemsDialog::Reload() { Restart(false); }
-void AssProblemsDialog::Restart(bool defer) {
+void AssProblemsDialog::Restart(bool defer, bool retain) {
 	if (state == State::Closed) return;
-	auto keep = selected;
-	auto position = index;
-	Stop(State::Waiting);
+	// Release borrowed iterators and styles synchronously, including during debounce.
+	scan.reset();
 	auto now = editor.LanguageState();
-	if (document == now.document) {
-		selected = std::move(keep);
-		index = position;
+	if (retain && now.document == document && targets == SelectedLanguageTargets().Models()) {
+		++request;
+		state = State::Waiting;
+		pending = 0;
+		dirty = false;
+		debounce.Stop();
 	}
-	else {
-		selected.reset();
-		index = -1;
-	}
+	else Stop(State::Waiting);
 	document = now.document;
 	revision = now.revision;
 	targets = SelectedLanguageTargets().Models();
@@ -262,6 +265,16 @@ void AssProblemsDialog::BufferChanged() {
 	dirty = true;
 	CallAfter([this, token = request] { if (Current(token) && dirty) RefreshList(); });
 }
+std::vector<Diagnostic> AssProblemsDialog::Analyze(AssDialogue const& line, EventCapture& capture) const {
+	if (ExcludedFromDiagnostics(line)) return {};
+	auto tree = ParseDialogueText(line.Text.get());
+	std::vector<Evaluation> models;
+	if (line.Comment)
+		models.push_back(Evaluate(tree, {.target = Target::Unspecified}, EvaluateMode::DiagnosticsOnly));
+	else
+		for (auto family : targets) models.push_back(capture.Capture(line, tree, family).At(std::nullopt, EvaluateMode::DiagnosticsOnly));
+	return CollectDiagnostics(models);
+}
 void AssProblemsDialog::Batch(uint64_t token) {
 	if (token != request || (state != State::Waiting && state != State::Scanning)) return;
 	if (!Current(token)) return Reload();
@@ -269,7 +282,7 @@ void AssProblemsDialog::Batch(uint64_t token) {
 		auto begin = Clock::now();
 		if (!scan) {
 			state = State::Scanning;
-			scan.emplace(file.Events.begin(), EventCapture(file), Clock::time_point{});
+			scan.emplace(file.Events.begin(), EventCapture(file));
 			wxWakeUpIdle();
 		}
 		// Only the cursor and style graph borrow the live document. Commit details
@@ -277,28 +290,14 @@ void AssProblemsDialog::Batch(uint64_t token) {
 		while (scan->next != file.Events.end()) {
 			auto const& line = *scan->next++;
 			++processed;
-			if (!ExcludedFromDiagnostics(line)) {
-				auto tree = ParseDialogueText(line.Text.get());
-				std::vector<Evaluation> models;
-				models.reserve(targets.size());
-				if (line.Comment)
-					models.push_back(Evaluate(tree, {.target = Target::Unspecified}, EvaluateMode::DiagnosticsOnly));
-				else
-					for (auto family : targets) models.push_back(scan->capture.Capture(line, tree, family).At(std::nullopt, EvaluateMode::DiagnosticsOnly));
-				auto problems = CollectDiagnostics(models);
-				if (!problems.empty()) rows.emplace_back(line, tree->Source(), std::move(problems));
-			}
+			auto problems = Analyze(line, scan->capture);
+			if (!problems.empty()) scan->rows.emplace_back(line, line.Text.get(), std::move(problems));
 			if (Clock::now() - begin >= std::chrono::milliseconds(5)) break;
 		}
 		if (token != request) return;
 		if (!Current(token)) return Reload();
 		if (scan->next == file.Events.end()) {
-			scan.reset();
 			state = State::Complete;
-			RefreshList();
-		}
-		else if (Clock::now() - scan->published >= std::chrono::milliseconds(60)) {
-			scan->published = Clock::now();
 			RefreshList();
 		}
 	}
@@ -313,7 +312,13 @@ void AssProblemsDialog::Batch(uint64_t token) {
 void AssProblemsDialog::RefreshList() {
 	if (state == State::Closed) return;
 	auto keep = selected;
-	auto old = index;
+	auto top = list->GetTopItem();
+	std::optional<Item> first;
+	if (top >= 0 && top < list->GetItemCount()) first = Item{.id = list->Source(top).id, .problem = list->Problem(top)};
+	if (state == State::Complete && scan) {
+		rows.swap(scan->rows);
+		scan.reset();
+	}
 	dirty = false;
 	auto line = selection.GetActiveLine();
 	overlay.reset();
@@ -330,7 +335,16 @@ void AssProblemsDialog::RefreshList() {
 				chosen = i;
 				break;
 			}
-	if (chosen < 0 && old >= 0 && count && state == State::Complete) chosen = std::min(old, count - 1);
+	if (first && count && list->GetCountPerPage() > 0) {
+		for (long i = 0; i < count; ++i) {
+			if (list->Source(i).id != first->id || list->Problem(i) != first->problem) continue;
+			if (i != list->GetTopItem()) {
+				list->EnsureVisible(std::min(count - 1, i + list->GetCountPerPage() - 1));
+				list->EnsureVisible(i);
+			}
+			break;
+		}
+	}
 	if (chosen >= 0)
 		list->SetItemState(chosen, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
 	else
@@ -338,10 +352,6 @@ void AssProblemsDialog::RefreshList() {
 	index = chosen;
 	ShowDetails();
 	bool running = state == State::Waiting || state == State::Scanning;
-	if (running && chosen < 0) {
-		selected = std::move(keep);
-		index = old;
-	}
 	cancel->Enable(running);
 	wxString message;
 	if (running)
@@ -359,7 +369,7 @@ void AssProblemsDialog::RefreshList() {
 
 void AssProblemsDialog::ShowDetails() {
 	auto count = list->GetItemCount();
-	bool ready = state == State::Complete && count && !editor.IsComposing();
+	bool ready = (state == State::Complete ? count > 0 : state == State::Waiting || state == State::Scanning) && !editor.IsComposing();
 	previous->Enable(ready);
 	next->Enable(ready);
 	bool valid = index >= 0 && index < count;
@@ -394,13 +404,13 @@ void AssProblemsDialog::ShowDetails() {
 
 void AssProblemsDialog::Step(int direction) {
 	if (!Current(request) || editor.IsComposing()) return;
-	if (state == State::Waiting || state == State::Scanning) {
-		pending = direction;
+	if (dirty) RefreshList();
+	bool running = state == State::Waiting || state == State::Scanning;
+	long count = list->GetItemCount();
+	if (!count) {
+		if (running) pending = direction;
 		return;
 	}
-	if (dirty) RefreshList();
-	long count = list->GetItemCount();
-	if (!count) return;
 	long item = direction > 0 ? 0 : count - 1;
 	if (index >= 0)
 		item = (index + direction + count) % count;
@@ -414,7 +424,27 @@ void AssProblemsDialog::Step(int direction) {
 			}
 		}
 	}
+	if (running && !CanNavigate(item)) {
+		pending = direction;
+		return;
+	}
+	pending = 0;
 	Navigate(item, false);
+}
+bool AssProblemsDialog::CanNavigate(long item) const {
+	auto const& line = list->Source(item);
+	auto row = selection.GetDialogueById(line.id);
+	if (!row) return false;
+	auto const& problem = list->Problem(item);
+	if (line.buffer) {
+		auto const& live = editor.Diagnostics();
+		return row == selection.GetActiveLine() && editor.BufferGeneration() == *line.buffer
+			&& editor.HasLanguageSource(document, line.id, line.source) && std::ranges::find(live, problem) != live.end();
+	}
+	if (row == selection.GetActiveLine() || row->Text.get() != line.source) return false;
+	EventCapture capture(file);
+	auto current = Analyze(*row, capture);
+	return std::ranges::find(current, problem) != current.end();
 }
 void AssProblemsDialog::ReviewProblem(bool in_video) {
 	if (!Current(request) || dirty || index < 0 || index >= list->GetItemCount()) {
@@ -450,7 +480,10 @@ void AssProblemsDialog::Navigate(long item, bool origin) {
 	if (!Current(token) || dirty || !ValidSpan(line.source, span)) return stale();
 	int id = line.id;
 	auto row = selection.GetDialogueById(id);
-	if (!row || (line.buffer ? editor.BufferGeneration() != *line.buffer || row != selection.GetActiveLine() : row->Text.get() != line.source)) return stale();
+	if (!CanNavigate(item)) {
+		if (state == State::Waiting || state == State::Scanning) return;
+		return stale();
+	}
 	auto source = line.source;
 	list->SetItemState(item, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
 	list->EnsureVisible(item);

@@ -1757,6 +1757,7 @@ void ProblemNavigation() {
 	};
 	dialog.Reload();
 	dialog.Step(1);
+	Require(control.GetSelectionStart() == 17, "first F4 waited despite a verified live result");
 	dialog.Drain();
 	Require(list->GetItemCount() == 4 && control.GetSelectionStart() == 17 && control.GetSelectionEnd() == 26,
 		"first scan did not navigate to the rejected position");
@@ -1830,6 +1831,7 @@ void ProblemNavigation() {
 	Require(!list->GetItemCount() && control.IndicatorValueAt(14, 17) && control.GetSelectionEnd() == 0
 		&& selection.GetActiveLine() == first && dialog.queued.empty(), "late result replaced the current view");
 	filter(1, 0);
+	control.SetTextTo("clean");
 	dialog.Reload();
 	dialog.Step(1);
 	control.SetTextTo("temporary");
@@ -1850,6 +1852,22 @@ void ProblemNavigation() {
 	list->GetEventHandler()->ProcessEvent(activate);
 	dialog.Drain();
 	Require(selection.GetActiveLine() == first && control.GetSelectionStart() == 17, "activation followed a stale row number");
+	control.SetTextTo("clean");
+	dialog.Reload();
+	dialog.Step(-1);
+	dialog.Drain();
+	Require(selection.GetActiveLine() == second && control.GetSelectionStart() == 17, "queued reverse jump missed the preceding event");
+	second->Text = "clean";
+	file.Commit("text", AssFile::COMMIT_DIAG_TEXT, -1, second);
+	control.SetTextTo(second->Text.get());
+	dialog.Drain();
+	Require(list->GetItemCount() == 1 && list->GetItemText(0, 0) == wxS("2"), "edit lost the unaffected event during debounce");
+	dialog.Step(1);
+	Require(selection.GetActiveLine() == first, "retained result was not navigable");
+	file.Styles.front().outline_w = 5;
+	file.Commit("style", AssFile::COMMIT_STYLES);
+	Require(!list->GetItemCount(), "style change retained stale results");
+	dialog.Drain();
 	dialog.Reload();
 	auto cancelled = dialog.Take();
 	click(wxS("Cancel scan"));

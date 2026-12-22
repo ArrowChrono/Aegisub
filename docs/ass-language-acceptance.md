@@ -15,6 +15,8 @@ Use the [language contract](ass-language.md) and [style identity rules](ass-styl
 
 Windows x64, Visual Studio 18, RelWithDebInfo. The diagnostic checks in `subs_edit_stc_smoke` distinguish the authored transform from the fields each player applies, and check insertion context and exact selections on damaged text. Both Chinese catalogs passed `msgfmt --check --check-format`.
 
+The STC smoke fixture measured 10,000 copies of S03 with the default targets, replacing the first event with plain text. Before and after retaining complete results, initial dialog construction and scanning took 77.8 and 68.4 ms, respectively. The edit through the queued live list update took 3.4 and 2.7 ms. A manual refresh took 127.9 and 99.6 ms. These single runs exclude timer debounce and use a synthetic idle loop. They do not measure desktop input latency. The navigation checks and all 3,794 unit tests passed.
+
 ## Candidate b3c5d2f3c
 
 Windows x64 RelWithDebInfo, 21 December 2026. The binaries identify production revision `b3c5d2f3c`. The Chinese catalogs were compiled separately from `e5ae86a76`. Evidence paths below are relative to `build-dir/7d/r2/` in the test worktree. The [6G tables](ass-archive.md#table-1--consumers) describe the supported scope. VSFilterMod `lua/*` and `pos/3` remain unknown and read-only.
