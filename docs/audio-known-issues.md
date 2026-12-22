@@ -13,13 +13,14 @@ The CH menu shows the channels available to the display. A mono decoder or
 `s16 mono` input temporarily disables per-channel controls. Returning to a
 multichannel source with `float32` input restores the saved mix method.
 
-At wide zoom levels the wx spectrum uses one FFT window per column, with its
-center aligned to the hop at or before the column's left edge. When neighboring
-windows leave a gap, a short sound can disappear from the spectrum. For
-example, a 1024-sample window covers about 21 ms at 48 kHz, leaving gaps at
-40 ms per column. Zoom in or check the waveform to locate short sounds. The
-Skia overview can combine multiple windows per column, so switching backends
-can change which sounds are visible.
+Both wx and Skia cover the full time span of each spectrum column. When a
+column spans more than one FFT window, wx divides it into contiguous segments,
+places a window over each segment, and keeps the highest power in each
+frequency bin across those windows.
+
+The two backends can center their FFT windows at different times. A short
+sound may therefore look brighter or fainter when you switch backends, even
+though both analyze the entire column.
 
 ## Output backend validation
 

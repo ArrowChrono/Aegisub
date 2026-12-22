@@ -452,8 +452,8 @@ public:
 		// Draw scale marks
 		int next_scale_mark_pos;
 		int last_text_right = -1;
-		int last_hour = -1, last_minute = -1;
-		if (duration < 3600) last_hour = 0; // Trick to only show hours if audio is longer than 1 hour
+		int last_hour = std::chrono::milliseconds(duration) < std::chrono::hours(1) ? 0 : -1;
+		int last_minute = -1;
 		do {
 			next_scale_mark_pos = int(next_scale_mark * scale_minor_divisor / ms_per_pixel) - pixel_left;
 			bool mark_is_major = next_scale_mark % scale_major_modulo == 0;

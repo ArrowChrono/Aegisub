@@ -41,9 +41,20 @@ class GateAudioProvider final : public agi::AudioProvider {
 	mutable bool released = true;
 	mutable std::atomic<std::uint64_t> fills { 0 };
 	mutable std::atomic<int> failed_fills_remaining{0};
+	// Steady-clock epoch microseconds of the first FillBuffer entry. Published
+	// before the fills increment, so a timeout report can never pair
+	// "source fills: 1" with "never entered FillBuffer".
+	mutable std::atomic<std::uint64_t> first_fill_us{0};
 
 	protected:
 	void FillBuffer(void *buffer, std::int64_t start, std::int64_t count) const override {
+		std::uint64_t expected_first = 0;
+		first_fill_us.compare_exchange_strong(
+			expected_first,
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now().time_since_epoch())
+				.count(),
+			std::memory_order_relaxed);
 		++fills;
 		{
 			std::unique_lock<std::mutex> lock(mutex);
@@ -96,6 +107,8 @@ public:
 	}
 
 	std::uint64_t FillCount() const { return fills.load(); }
+	// 0 means no thread ever entered FillBuffer.
+	std::uint64_t FirstFillTimeUS() const { return first_fill_us.load(); }
 	void FailNextFill(int count = 1) { failed_fills_remaining = count; }
 };
 
@@ -538,15 +551,50 @@ void ExpectSpectrumScrollRecoversPartialRead(bool memory_cache) {
 	auto *raw = source.get();
 	std::unique_ptr<agi::AudioProvider> provider = std::move(source);
 	std::unique_ptr<agi::AudioProvider> reference_provider = std::make_unique<GateAudioProvider>();
+	GateAudioProvider *reference_raw = nullptr;
 	if (memory_cache) {
+		using Clock = std::chrono::steady_clock;
+		// Microseconds on the steady clock's epoch, matching FirstFillTimeUS.
+		auto const setup_started_us = std::chrono::duration_cast<std::chrono::microseconds>(
+			Clock::now().time_since_epoch())
+			.count();
+		reference_raw = static_cast<GateAudioProvider *>(reference_provider.get());
 		raw->FailNextFill();
 		provider = agi::CreateRAMAudioProvider(agi::CreateConvertAudioProvider(std::move(provider)));
 		reference_provider = agi::CreateRAMAudioProvider(agi::CreateConvertAudioProvider(std::move(reference_provider)));
-		auto const deadline = std::chrono::steady_clock::now() + 2s;
+		auto const wait_started = Clock::now();
+		auto const deadline = wait_started + 2s;
 		while ((provider->GetDecodedSamples() != provider->GetNumSamples() || reference_provider->GetDecodedSamples() != reference_provider->GetNumSamples()) && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::sleep_for(1ms);
-		ASSERT_EQ(provider->GetNumSamples(), provider->GetDecodedSamples());
-		ASSERT_EQ(reference_provider->GetNumSamples(), reference_provider->GetDecodedSamples());
+		// Snapshot once at the deadline; diagnostics and assertions must agree.
+		auto const decoded_provider = provider->GetDecodedSamples();
+		auto const decoded_reference = reference_provider->GetDecodedSamples();
+		auto const describe_fill_start = [&](GateAudioProvider const& gate) {
+			auto const first = gate.FirstFillTimeUS();
+			testing::Message message;
+			if (!first) {
+				message << "never entered FillBuffer";
+			} else {
+				message << "first fill at +" << (first - setup_started_us) << "us";
+			}
+			return message.GetString();
+		};
+		auto const describe_wait = [&]() {
+			testing::Message message;
+			message << "wait: " << (Clock::now() - wait_started)
+				<< ", provider decoded: " << decoded_provider << '/' << provider->GetNumSamples()
+				<< ", source fills: " << raw->FillCount() << ", " << describe_fill_start(*raw)
+				<< ", reference provider decoded: " << decoded_reference << '/'
+				<< reference_provider->GetNumSamples()
+				<< ", reference source fills: " << reference_raw->FillCount() << ", "
+				<< describe_fill_start(*reference_raw);
+			return message.GetString();
+		};
+		std::string const decode_diagnostics = describe_wait();
+		ASSERT_EQ(provider->GetNumSamples(), decoded_provider)
+			<< "RAM background decode did not finish within 2s; " << decode_diagnostics;
+		ASSERT_EQ(reference_provider->GetNumSamples(), decoded_reference)
+			<< "RAM reference background decode did not finish within 2s; " << decode_diagnostics;
 	}
 	ReadyLatch ready;
 	ReadyLatch reference_ready;
