@@ -14,9 +14,9 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] != "--inspect"))
+if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--inspect" or "--toolbar-only")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect]");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect|--toolbar-only]");
     return 2;
 }
 
@@ -24,7 +24,8 @@ var executable = Path.GetFullPath(args[0]);
 var video = Path.GetFullPath(args[1]);
 var artifacts = Path.GetFullPath(args[2]);
 var provider = args.Length >= 4 ? args[3] : "libass";
-var inspect = args.Length == 5;
+var inspect = args.Length == 5 && args[4] == "--inspect";
+var toolbarOnly = args.Length == 5 && args[4] == "--toolbar-only";
 if (Directory.Exists(artifacts) && Directory.EnumerateFileSystemEntries(artifacts).Any())
     throw new ArgumentException("Artifacts directory must be empty");
 Directory.CreateDirectory(artifacts);
@@ -37,7 +38,7 @@ using var supervisor = new Timer(_ =>
 }, null, TimeSpan.FromSeconds(inspect ? 30 : 180), Timeout.InfiniteTimeSpan);
 
 var outcomes = new List<object>();
-var toolbar = new List<object>();
+var toolbar = new List<ToolbarAttempt>();
 try
 {
     var fixture = Path.Combine(artifacts, "scenario.ass");
@@ -83,6 +84,13 @@ try
     if (!Native.SetWindowPos(mainHwnd, 0, 20, 20, 1400, 950, 0x0050))
         throw new InvalidOperationException("Could not position main window");
     Thread.Sleep(1200);
+    if (toolbarOnly)
+    {
+        CloseDialog(OpenDialog(main, app, toolbar, invoke: true), app);
+        UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
+        File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbarOnly, toolbar, passed = true }));
+        return 0;
+    }
     var canvas = Native.Children(mainHwnd).FirstOrDefault(h => Native.ClassName(h) == "wxGLCanvas" && Native.IsWindowVisible(h));
     if (canvas == 0 || !Native.GetClientRect(canvas, out var rect) || rect.Right != 640 || rect.Bottom != 480)
         throw new InvalidOperationException("This exact-coordinate fixture requires a 640x480 video at 100% zoom");
@@ -95,7 +103,7 @@ try
             var label = kind + (terminalMotion ? "-reference" : "-release-gap");
             var dialog = OpenDialog(main, app, toolbar);
             var initial = ReadRoi(dialog, artifacts);
-            if (inspect) { CloseDialog(dialog); UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10)); return 2; }
+            if (inspect) { CloseDialog(dialog, app); UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10)); return 2; }
             if (initial != new Roi(40, 30, 24, 16))
                 throw new InvalidOperationException($"{label}: dialog did not reset its ROI: {initial}");
             if (kind != "band")
@@ -119,7 +127,7 @@ try
             var passed = actual == expected && (terminalMotion || kind == "resize-no-motion" || actual == reference);
             outcomes.Add(new { scenario = label, initial, expected, actual, reference, capture_released = Native.Capture(canvas) == 0, passed });
             if (!passed) failures.Add($"{label}: expected {expected}, actual {actual}");
-            CloseDialog(dialog);
+            CloseDialog(dialog, app);
         }
     }
 
@@ -139,7 +147,7 @@ try
     outcomes.Add(new { scenario = "capture-cancel-no-fabricated-endpoint", beforeCancel, afterCancel, passed = cancelPassed });
     if (!cancelPassed) failures.Add("Capture cancellation changed ROI");
     ScreenCapture.SaveWindowPng(cancelDialog, Path.Combine(artifacts, "cancel-dialog.png"));
-    CloseDialog(cancelDialog);
+    CloseDialog(cancelDialog, app);
 
     app.Refresh();
     if (app.MainWindowTitle.TrimStart().StartsWith("*", StringComparison.Ordinal) || !original.SequenceEqual(File.ReadAllBytes(fixture)))
@@ -162,7 +170,7 @@ try
 }
 catch (Exception error)
 {
-    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
+    File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbarOnly, toolbar, outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
     Console.Error.WriteLine(error);
     return 1;
 }
@@ -176,39 +184,70 @@ finally
     app?.Dispose();
 }
 
-static AutomationElement OpenDialog(AutomationElement main, Process app, List<object> toolbar)
+static AutomationElement OpenDialog(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, bool invoke = false)
 {
+    nint VisibleDialog() => Native.TopWindows(app.Id).FirstOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == "Motion Track");
+    if (VisibleDialog() != 0)
+        throw new InvalidOperationException("Motion Track was already visible before toolbar Invoke");
+
     var command = main.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
         .FirstOrDefault(e => e.Current.Name.Contains("Open the motion tracking dialog", StringComparison.OrdinalIgnoreCase)
             && e.TryGetCurrentPattern(InvokePattern.Pattern, out _))
         ?? throw new InvalidOperationException("Motion Track toolbar command is unavailable");
     var parent = TreeWalker.ControlViewWalker.GetParent(command);
     var button = command.Current;
-    toolbar.Add(new { button.Name, button.AutomationId, button.IsEnabled, button.IsOffscreen,
-        type = button.ControlType.ProgrammaticName, parent = parent?.Current.ControlType.ProgrammaticName });
+    var attempt = new ToolbarAttempt(button.Name, button.AutomationId, button.ProcessId, button.IsEnabled,
+        button.IsOffscreen, button.ControlType.ProgrammaticName, parent?.Current.ControlType.ProgrammaticName,
+        invoke ? "Invoke" : "Mouse");
+    toolbar.Add(attempt);
     if (button.ControlType != ControlType.Button || parent?.Current.ControlType != ControlType.ToolBar
         || button.ProcessId != app.Id || !button.IsEnabled || button.IsOffscreen)
         throw new InvalidOperationException("Motion Track requires a visible enabled toolbar button in the test process");
-    UiaDriver.Invoke(command);
+    var hwnd = new nint(parent.Current.NativeWindowHandle);
+    var bounds = button.BoundingRectangle;
+    if (hwnd == 0 || Native.ClassName(hwnd) != "ToolbarWindow32" || parent.Current.ProcessId != app.Id
+        || bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
+        throw new InvalidOperationException("Invalid native Motion Track toolbar or button bounds");
+    var point = new Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
+    attempt.CenterHitsToolbar = Native.WindowFromPoint(point) == hwnd;
+    if (invoke)
+        UiaDriver.Invoke(command);
+    else
+    {
+        if (!Native.ScreenToClient(hwnd, ref point) || !Native.GetClientRect(hwnd, out var client)
+            || point.X < 0 || point.X >= client.Right || point.Y < 0 || point.Y >= client.Bottom)
+            throw new InvalidOperationException("Motion Track button center is outside the toolbar");
+        Native.Mouse(hwnd, 0x0200, point, 0);
+        Native.Mouse(hwnd, 0x0201, point, 1);
+        Native.Mouse(hwnd, 0x0202, point, 0);
+    }
+    attempt.InputReturned = true;
     var deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
     while (Stopwatch.GetTimestamp() < deadline)
     {
-        var handle = Native.TopWindows(app.Id).FirstOrDefault(h => Native.Title(h) == "Motion Track");
+        var handle = VisibleDialog();
         if (handle != 0)
         {
+            attempt.DialogHandle = handle.ToInt64();
             Native.SetWindowPos(handle, 0, 950, 50, 0, 0, 0x0015);
             return AutomationElement.FromHandle(handle);
         }
-        Thread.Sleep(50);
+        if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while opening Motion Track");
     }
-    throw new TimeoutException("Motion Track toolbar Invoke returned but the dialog did not open; windows=" + string.Join("; ", Native.TopWindows(app.Id).Select(Native.Title)));
+    throw new TimeoutException($"Motion Track toolbar {attempt.Method} returned but the dialog did not open; windows=" + string.Join("; ", Native.TopWindows(app.Id).Select(Native.Title)));
 }
 
-static void CloseDialog(AutomationElement dialog)
+static void CloseDialog(AutomationElement dialog, Process app)
 {
     var button = UiaDriver.FindEnabledInvokableButton(dialog, "Close") ?? throw new InvalidOperationException("Close button unavailable");
+    var handle = new nint(dialog.Current.NativeWindowHandle);
     UiaDriver.Invoke(button);
-    Thread.Sleep(100);
+    var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+    while (Native.IsWindowVisible(handle))
+    {
+        if (Stopwatch.GetTimestamp() >= deadline) throw new TimeoutException("Motion Track remained visible after Close");
+        if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while closing Motion Track");
+    }
 }
 
 static Roi ReadRoi(AutomationElement dialog, string artifacts)
@@ -250,6 +289,14 @@ static void RequireCapture(nint canvas, bool captured)
 {
     if (captured ? Native.Capture(canvas) != canvas : Native.Capture(canvas) != 0)
         throw new InvalidOperationException(captured ? "ROI input did not retain capture" : "ROI input did not release capture");
+}
+
+sealed record ToolbarAttempt(string Name, string AutomationId, int ProcessId, bool IsEnabled, bool IsOffscreen,
+    string type, string? parent, string Method)
+{
+    public bool? CenterHitsToolbar { get; set; }
+    public bool InputReturned { get; set; }
+    public long? DialogHandle { get; set; }
 }
 
 readonly record struct Point(int X, int Y);
@@ -300,6 +347,8 @@ static class Native
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint window, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(nint window, ref Point point);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] public static extern bool GetClientRect(nint window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool ShowWindow(nint window, int command);

@@ -243,7 +243,14 @@ Artifacts include saved `before.ass`, `after.ass`, `undo.ass`, `redo.ass`,
 rendered `before-frame.png`/`after-frame.png` obtained through the real
 `video/frame/save` command and its native save dialog, precise HWND window
 screenshots, and `geometry-result.json`. Every frame path must be a new file
-inside its case artifacts. Rejection cases save
+inside its case artifacts. The driver holds a read handle that excludes writers
+through pixel inspection. `frame-timing.ndjson` records dialog closure, sharing
+conflicts, acquisition of that handle and completion of pixel reads using
+monotonic ticks. Acquisition bounds the writer's close time from above.
+Run `visual-tool-drag-uia.exe --check-frame-export` to exercise staged writes,
+corrupt input and missing-file timeout without launching the editor.
+
+Rejection cases save
 `rejected.ass`, the complete visible warning text, and a warning screenshot.
 Each rejection also checks the expected semantic reason, not just a generic
 failure or atomicity message.

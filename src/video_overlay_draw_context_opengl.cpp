@@ -317,23 +317,22 @@ void OpenGLVideoOverlayDrawContext::SubmitPerspectiveBatches(std::span<VideoOver
 	};
 	bool owned_changed = false;
 	bool colours_enabled = false;
-	bool const flatten_projection = !window_pass || window_pass->depth < 1;
+	bool const change_projection = !window_pass || window_pass->depth != 1;
 	bool attrib_pushed = false, projection_pushed = false, modelview_pushed = false, client_pushed = false;
 	auto restore = [&]() noexcept {
 		if (owned_changed) {
 			if (colours_enabled)
 				glDisableClientState(GL_COLOR_ARRAY);
 			glDisableClientState(GL_VERTEX_ARRAY);
-			if (flatten_projection) {
+			if (change_projection) {
 				glMatrixMode(GL_PROJECTION);
 				glLoadIdentity();
 				glOrtho(0, window_pass->logical_width, window_pass->logical_height, 0, -window_pass->depth, window_pass->depth);
 			}
 			glShadeModel(GL_FLAT);
-			if (flatten_projection)
+			if (change_projection)
 				glMatrixMode(GL_MODELVIEW);
 			glLoadIdentity();
-			glDisable(GL_CLIP_PLANE0);
 			owned_changed = false;
 			return;
 		}
@@ -373,18 +372,24 @@ void OpenGLVideoOverlayDrawContext::SubmitPerspectiveBatches(std::span<VideoOver
 		CheckPerspectivePush("attribute push");
 		attrib_pushed = true;
 	}
-	if (flatten_projection) {
+	// Eye Z is -1, so unit depth makes the canonical clip volume enforce W >= 1.
+	// Flattening Z and relying on a user clip plane loses rows on some AMD drivers
+	// when a smooth line crosses W = 0.
+	if (change_projection) {
 		glMatrixMode(GL_PROJECTION);
 		check("projection mode");
-		if (!window_pass) {
+		if (window_pass) {
+			glLoadIdentity();
+			glOrtho(0, window_pass->logical_width, window_pass->logical_height, 0, -1, 1);
+		}
+		else {
 			glPushMatrix();
 			CheckPerspectivePush("projection push");
 			projection_pushed = true;
+			projection[10] = -1;
+			glLoadMatrixf(projection.data());
+			check("projection depth");
 		}
-		glScalef(1, 1, 0);
-		check("projection flatten");
-	}
-	if (flatten_projection) {
 		glMatrixMode(GL_MODELVIEW);
 		check("modelview mode");
 	}
@@ -395,11 +400,6 @@ void OpenGLVideoOverlayDrawContext::SubmitPerspectiveBatches(std::span<VideoOver
 	}
 	glLoadIdentity();
 	check("identity");
-	GLdouble const near_plane[] = {0, 0, 1, 1};
-	glClipPlane(GL_CLIP_PLANE0, near_plane);
-	check("near plane");
-	glEnable(GL_CLIP_PLANE0);
-	check("enable near plane");
 	if (!window_pass) {
 		glMultMatrixf(modelview.data());
 		check("modelview composition");

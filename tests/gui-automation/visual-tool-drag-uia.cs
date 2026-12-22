@@ -20,6 +20,7 @@ using Aegisub.GuiAutomation.Driver;
 
 try
 {
+    if (args is ["--check-frame-export"]) return CheckFrameExport();
     var options = DriverOptions.Parse(args);
     return options.InputContract.StartsWith("geometry-", StringComparison.Ordinal)
         ? PrivateDesktop.Run(args, options.Artifacts, isolation => RunGeometryContract(options, isolation))
@@ -332,6 +333,99 @@ static int Run(DriverOptions options)
 }
 
 
+static void WaitForGeometry(Func<bool> condition, string description, int timeoutSeconds, Action checkAlive)
+{
+    var deadline = Deadline(timeoutSeconds);
+    while (Stopwatch.GetTimestamp() < deadline)
+    {
+        checkAlive();
+        if (condition()) return;
+        Thread.Sleep(50);
+    }
+    throw new TimeoutException(description);
+}
+
+static void ReadFrame(string destination, int timeoutSeconds, Action checkAlive, Action<string> trace, Action<System.Drawing.Bitmap> inspect)
+{
+    WaitForGeometry(() =>
+    {
+        // The dialog closes before wxImage saves. Deny writers through the last pixel read.
+        FileStream frame;
+        try
+        {
+            frame = File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) // ERROR_SHARING_VIOLATION
+        {
+            trace("sharing-violation");
+            return false;
+        }
+        using (frame)
+        {
+            if (frame.Length == 0) return false;
+            trace("writer-excluded");
+            using var image = new System.Drawing.Bitmap(frame);
+            inspect(image);
+            trace("pixels-read");
+            return true;
+        }
+    }, "Frame PNG was not exported or remained open for writing", timeoutSeconds, checkAlive);
+}
+
+static int CheckFrameExport()
+{
+    var directory = Directory.CreateTempSubdirectory();
+    var path = Path.Combine(directory.FullName, "frame.png");
+    void Trace(string phase) => Console.WriteLine($"{Stopwatch.GetTimestamp()} {phase}");
+    try
+    {
+        using var source = new System.Drawing.Bitmap(640, 480);
+        source.SetPixel(639, 479, System.Drawing.Color.Red);
+        using var png = new MemoryStream();
+        source.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+        var bytes = png.ToArray();
+        using var writer = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+        writer.Write(bytes, 0, 8);
+        writer.Flush();
+        Trace("signature-flushed");
+        // Advance the writer only after the reader has polled each intermediate state.
+        var poll = 0;
+        ReadFrame(path, 5, () =>
+        {
+            if (++poll == 2)
+            {
+                writer.Write(bytes, 8, bytes.Length - 8);
+                writer.Flush();
+                Trace("payload-flushed");
+            }
+            else if (poll == 3)
+            {
+                writer.Dispose();
+                Trace("writer-closed");
+            }
+        }, Trace, image =>
+        {
+            if (poll < 3 || image.Width != 640 || image.Height != 480 || image.GetPixel(639, 479).ToArgb() != System.Drawing.Color.Red.ToArgb())
+                throw new InvalidOperationException("Frame read before close or pixel mismatch");
+        });
+        File.WriteAllBytes(path, bytes[..8]);
+        try
+        {
+            ReadFrame(path, 1, () => { }, Trace, _ => throw new InvalidOperationException("Corrupt frame accepted"));
+        }
+        catch (ArgumentException) { Trace("corrupt-rejected"); }
+        File.Delete(path);
+        try
+        {
+            ReadFrame(path, 1, () => { }, Trace, _ => throw new InvalidOperationException("Missing frame accepted"));
+        }
+        catch (TimeoutException) { Trace("missing-timeout"); }
+        return 0;
+    }
+    finally { directory.Delete(true); }
+}
+
 static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
 {
     var name = options.InputContract[9..];
@@ -581,17 +675,8 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
             var code = isolation.ExitCode(process);
             if (code != 0) throw new InvalidOperationException("Private host exit code: " + code);
         }
-        void WaitUntil(Func<bool> condition, string description)
-        {
-            var deadline = Deadline(options.TimeoutSeconds);
-            while (Stopwatch.GetTimestamp() < deadline)
-            {
-                CheckAlive();
-                if (condition()) return;
-                Thread.Sleep(50);
-            }
-            throw new TimeoutException(description);
-        }
+        void WaitUntil(Func<bool> condition, string description) =>
+            WaitForGeometry(condition, description, options.TimeoutSeconds, CheckAlive);
         void Capture(string label)
         {
             var destination = Path.GetFullPath(Path.Combine(options.Artifacts, label + "-frame.png"));
@@ -599,14 +684,18 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
                 throw new InvalidOperationException("Frame destination must be a new file inside this case's artifacts");
             Command("Save Frame");
             SaveFrameDialog(destination);
-            WaitUntil(() => File.Exists(destination) && new FileInfo(destination).Length > 0, "Frame PNG was not exported");
-            using var image = new System.Drawing.Bitmap(destination);
-            if (image.Width != 640 || image.Height != 480) throw new InvalidOperationException("Exported frame dimensions differ from the fixture");
-            var colors = new HashSet<int>();
-            for (var y = 0; y < image.Height; ++y)
-                for (var x = 0; x < image.Width; ++x) colors.Add(image.GetPixel(x, y).ToArgb());
-            File.AppendAllText(Path.Combine(options.Artifacts, "frame-evidence.ndjson"), JsonSerializer.Serialize(new { label, image.Width, image.Height, distinct_colors = colors.Count, command = "video/frame/save", pid = process.Id, desktop = isolation.Name }) + Environment.NewLine);
-            if (name == "scale" && colors.Count < 8) throw new InvalidOperationException("Pixel-oracle frame is empty or background-only");
+            void Trace(string phase) => File.AppendAllText(Path.Combine(options.Artifacts, "frame-timing.ndjson"),
+                JsonSerializer.Serialize(new { label, phase, ticks = Stopwatch.GetTimestamp(), frequency = Stopwatch.Frequency }) + Environment.NewLine);
+            Trace("dialog-closed");
+            ReadFrame(destination, options.TimeoutSeconds, CheckAlive, Trace, image =>
+            {
+                if (image.Width != 640 || image.Height != 480) throw new InvalidOperationException("Exported frame dimensions differ from the fixture");
+                var colors = new HashSet<int>();
+                for (var y = 0; y < image.Height; ++y)
+                    for (var x = 0; x < image.Width; ++x) colors.Add(image.GetPixel(x, y).ToArgb());
+                File.AppendAllText(Path.Combine(options.Artifacts, "frame-evidence.ndjson"), JsonSerializer.Serialize(new { label, image.Width, image.Height, distinct_colors = colors.Count, command = "video/frame/save", pid = process.Id, desktop = isolation.Name }) + Environment.NewLine);
+                if (name == "scale" && colors.Count < 8) throw new InvalidOperationException("Pixel-oracle frame is empty or background-only");
+            });
             isolation.VerifyWindow(hwnd, process);
             ScreenCapture.SaveWindowPng(hwnd, Path.Combine(options.Artifacts, label + "-window.png"));
         }

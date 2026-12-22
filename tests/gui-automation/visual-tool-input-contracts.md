@@ -40,7 +40,9 @@ dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- `
   build-dir/artifacts/input-contract-roi-libass libass
 ```
 
-Each attempt records the selected UIA button and its parent, enabled state and visibility in the `toolbar` array of `result.json`. The driver requires the application’s own toolbar button and checks for the dialog after Invoke returns. A menu command cannot substitute for this step.
+Run the command again with a separate empty artifacts directory and `--toolbar-only` after the provider to check UIA Invoke independently. This run must open and close Motion Track once. The gesture run sends native mouse messages to the center of the same UIA button on the application's toolbar. Neither path retries through the menu.
+
+The `toolbar` array in `result.json` records the button, process, parent, enabled and offscreen states, input method and whether the button center hit the toolbar on the desktop. `InputReturned` records completion of the input call. Only a newly visible Motion Track window in the test process supplies `DialogHandle`. A timeout after Invoke alone cannot establish that the application received the command.
 
 The ROI driver uses actual native input and the MotionTrack dialog's UIA `RangeValuePattern` values. It checks Band, Move, crossing Resize, no-motion resize near a grip, return to start, release-capture and capture cancellation against independent exact rectangles. It verifies that the ASS document is unchanged; ROI edits are not subtitle Undo operations. It writes `result.json`, per-case dialog/window PNGs and UIA evidence, and has a 180-second total watchdog (30 seconds in `--inspect` mode).
 

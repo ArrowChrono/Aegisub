@@ -2322,10 +2322,10 @@ bool ValidateXYClippedGradient() {
 	struct Direction {
 		char const *name;
 		float angle, origin_y;
-		std::array<int, 3> samples;
+		std::array<int, 5> samples;
 	};
-	std::array<Direction, 2> const directions{{{.name = "outside-to-inside", .angle = 89.99f, .origin_y = 40.f, .samples = {103, 105, 107}},
-											   {.name = "inside-to-outside", .angle = -89.99f, .origin_y = 88.f, .samples = {24, 22, 20}}}};
+	std::array<Direction, 2> const directions{{{.name = "outside-to-inside", .angle = 89.99f, .origin_y = 40.f, .samples = {103, 104, 105, 106, 107}},
+											   {.name = "inside-to-outside", .angle = -89.99f, .origin_y = 88.f, .samples = {24, 23, 22, 21, 20}}}};
 	std::array<std::pair<char const *, double>, 2> const hosts{{{"wx", 1000.0}, {"gac", 1.0}}};
 	bool passed = true;
 	HiddenGLWindow window(width, height);
@@ -2366,14 +2366,26 @@ bool ValidateXYClippedGradient() {
 			aegisub::visual_transform::DrawRotateXYOverlay(target, state);
 			auto const actual = ReadXYRaster(window, context, dc);
 			SaveXYRaster("xy-clipped-gradient-" + label + "-actual.rgba", actual);
+
+			PrepareXYOverlayTarget(window, width, height, depth);
+			OpenGLWindowOverlayPass pass(width, height, width, height, depth, false, window.MaximumClipPlanes());
+			LegacyVideoOverlayDrawContext owned_target(gl, text, pass);
+			VideoOverlayPreparedPerspectiveBatches const prepared(aegisub::visual_transform::GetRotateXYOverlayGeometry(), state.secondary_colour);
+			aegisub::visual_transform::DrawRotateXYOverlay(owned_target, state, prepared);
+			pass.Finish();
+			auto const owned = ReadXYRaster(window, context, dc);
+			SaveXYRaster("xy-clipped-gradient-" + label + "-owned.rgba", owned);
+
 			bool samples_match = true;
 			for (int y : direction.samples) {
-				auto const offset = XYReferenceSampleOffset(reference, width, 80, y, 1);
+				// A neighbouring row can hide alternating gaps in a clipped vertical line.
+				auto const offset = (static_cast<std::size_t>(y) * width + 80) * 4;
 				samples_match = reference[offset + 1] >= 140 && reference[offset + 1] <= 180 &&
-								XYReferenceSampleMatches(reference, actual, offset) && samples_match;
+								XYReferenceSampleMatches(reference, actual, offset) && XYReferenceSampleMatches(reference, owned, offset) && samples_match;
 				std::cout << "xy_clipped_gradient/sample " << label << " y=" << y
 						  << " reference_green=" << static_cast<int>(reference[offset + 1])
-						  << " actual_green=" << static_cast<int>(actual[offset + 1]) << '\n';
+						  << " actual_green=" << static_cast<int>(actual[offset + 1])
+						  << " owned_green=" << static_cast<int>(owned[offset + 1]) << '\n';
 			}
 			std::cout << "xy_clipped_gradient/" << label << " match=" << samples_match << '\n';
 			passed = samples_match && passed;
