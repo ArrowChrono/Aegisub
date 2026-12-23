@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海风车站 · 平面贴字 | Aegisub</title>
+<link rel="stylesheet" href="editor.css">
+<script defer src="editor.js"></script>
+</head>
+<body>
+<header>
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9 27 4 29 23 5 28Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 22 15 10 18 9 24 19 21 20 19 17 14 18 13 21ZM15 16 18 15 16 12Z" fill-rule="evenodd" fill="currentColor"/><path d="M0 6h6v6H0zM24 1h6v6h-6zM26 20h6v6h-6zM2 25h6v6H2z" fill="currentColor"/></svg>
+  <strong>平面贴字</strong><span class="muted filename">海风车站.ass</span><span class="badge">交互原型</span>
+  <span class="space"></span>
+  <button id="undo" data-icon="undo" title="撤销 (Ctrl+Z)"></button><button id="redo" data-icon="redo" title="重做 (Ctrl+Shift+Z)"></button>
+  <i></i><button id="reset" data-icon="reset" title="恢复示例"><span>重置</span></button><button id="help" data-icon="help" title="操作指南与快捷键"></button>
+</header>
+<main>
+  <section id="workspace">
+    <div class="monitor">
+      <div class="row viewer-tools">
+        <span class="file"><b></b>海岸线 · 镜头 07</span><span class="muted meta">1280 × 720　24 fps</span><span class="space"></span>
+        <button id="lock" hidden data-icon="lock" title="锁定视角，仅影响预览">锁定视角</button>
+        <button id="grid" data-icon="grid" title="透视网格 (G)">网格</button>
+        <button id="eye" data-icon="eye" title="显示或隐藏辅助线 (H)">辅助线</button>
+        <button id="panel" data-icon="panel" title="展开或收起属性"></button>
+      </div>
+      <div class="well">
+        <div id="stage" tabindex="0" role="group" aria-label="贴字画布。拖动四角或框内移动。Tab 切换手柄，方向键微调。">
+          <img src="station.webp" id="photo" draggable="false" alt="黄昏的海边站台，正中悬挂车站标牌">
+          <div id="type"><span></span></div>
+          <svg id="guide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" aria-hidden="true"></svg>
+          <span id="scope"></span><span id="notice" role="status" hidden></span>
+        </div>
+      </div>
+      <div class="row actions">
+        <button id="object" data-icon="quad" title="选择字幕框">字幕框</button>
+        <button id="track" data-icon="target">添加跟踪</button>
+        <button id="useTrack" hidden></button>
+        <span id="hint" class="muted" aria-live="polite"></span>
+        <button id="apply" class="primary" data-icon="check">应用</button>
+      </div>
+    </div>
+    <aside id="inspector">
+      <div class="row title">字幕属性<span class="space"></span><span class="muted">第 1 行</span></div>
+      <section class="group">
+        <label for="caption">字幕文本</label>
+        <input id="caption" type="text" maxlength="18" autocomplete="off" value="海风车站">
+        <div class="row"><label for="weight">字重</label><select id="weight"><option value="500">常规</option><option value="700">粗体</option><option value="900">特粗</option></select></div>
+        <div class="row colors" id="colors"><span>颜色</span><span class="space"></span>
+          <button data-color="#182f3b" title="墨蓝"></button><button data-color="#00635e" title="松绿"></button><button data-color="#a63724" title="朱红"></button><button data-color="#f9efd3" title="米白"></button>
+          <input type="color" id="custom" aria-label="自定义颜色" title="自定义颜色">
+        </div>
+        <div class="row"><label for="size">字号</label><input type="range" id="size" min="36" max="108"><output id="sizeValue" for="size"></output></div>
+      </section>
+      <section class="group">
+        <div class="row"><strong>字框</strong><span class="space"></span><button class="link" id="restore" data-icon="reset">重置字框</button></div>
+        <div class="switch"><button id="fit">适配字框</button><button id="keep">保持字号</button></div>
+        <p class="muted" id="fitNote"></p>
+      </section>
+      <section class="group" id="trackInfo">
+        <div class="row"><strong>运动跟踪</strong><span class="space"></span><small id="trackState">未添加</small></div>
+        <p id="trackNote" class="muted"></p>
+        <button id="suggest" data-icon="target" class="wide">试用建议跟踪区</button>
+        <div class="row" id="regionTools" hidden><button id="pick">选中跟踪区</button><button id="draw">重画</button></div>
+        <button id="issue" hidden></button>
+      </section>
+    </aside>
+  </section>
+  <section class="timeline">
+    <div class="row playback">
+      <button id="play" data-icon="play" title="播放 / 暂停 (空格)"></button>
+      <button id="prev" data-icon="prev" title="上一帧"></button><button id="next" data-icon="next" title="下一帧"></button>
+      <span id="clock"></span><span class="muted duration">/ 00:00:06:00</span><i></i><span id="frame"></span>
+      <span class="space"></span>
+      <div class="row repairs" hidden id="repairTools"><span id="interval"></span><button id="repair">只修本行</button><button id="retrack">重跟此段</button></div>
+      <button id="loop" data-icon="loop" title="循环播放"></button>
+    </div>
+    <div class="strip">
+      <div id="ruler" role="slider" aria-label="视频进度" aria-valuemin="0" aria-valuemax="143" tabindex="0"><div id="ticks"></div><div id="film"></div></div>
+      <div id="coverage" hidden role="slider" tabindex="0" aria-label="跟踪范围，拖动选择区间，方向键移动起点，Shift 方向键移动终点"></div>
+      <div id="line"><span id="lineLabel"></span></div>
+      <div id="needle"></div>
+    </div>
+  </section>
+  <footer class="row muted"><span>演示镜头 · 模拟跟踪，应用仅在本页生效</span><span class="space"></span><span id="summary"></span></footer>
+</main>
+<dialog id="confirmBox"><form method="dialog"><strong>重跟选中区间</strong><button data-icon="close" value="cancel" title="取消"></button></form><p id="confirmText"></p><form method="dialog"><button value="cancel">取消</button><button class="primary" value="ok">确认重跟</button></form></dialog>
+<dialog id="guideBox"><form method="dialog"><strong>试试给站牌贴字</strong><button data-icon="close" title="关闭"></button></form>
+<ol><li>在站牌上拖角调整透视，拖框内移动整行。用字幕属性改译文。</li><li>点「添加跟踪」，框住左侧 07 图标，再点「开始跟踪」。也可以直接使用建议跟踪区。</li><li>播放检查。点击橙色区间，选择「只修本行」，在区间中间拖动字幕。也可直接重跟此段。</li></ol>
+<p>点「应用」后播放查看成片，点「继续编辑」返回。此页只演示一行字幕和预设镜头运动，取样区不会触发真实图像分析，也不会读写 ASS 文件。</p>
+<p class="muted">空格 播放　G 网格　H 辅助线　Esc 取消操作<br>画布内 Tab 选手柄，方向键微调，Shift 更细，Alt 大步。<br>Ctrl+Z 撤销　Ctrl+Shift+Z 重做　Enter 应用</p></dialog>
+</body></html>

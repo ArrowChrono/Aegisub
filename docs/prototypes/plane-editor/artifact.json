@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "01a2a0b3-3ddb-7731-881d-7aa7b843e6be",
+  "type": "page",
+  "typeVersion": 1,
+  "bridgeVersion": "1.0",
+  "entry": "index.html",
+  "card": {
+    "title": "\u5E73\u9762\u8D34\u5B57 \u00B7 \u6D77\u98CE\u8F66\u7AD9",
+    "description": "\u62D6\u52A8\u5B57\u6846\u3001\u6846\u9009\u7EB9\u7406\u548C\u4FEE\u6B63\u6F02\u79FB\u3002\u5728\u4E00\u6BB5\u6A21\u62DF\u955C\u5934\u4E2D\u4F53\u9A8C\u900F\u89C6\u4E0E\u8DDF\u8E2A\u7684\u7EDF\u4E00\u5165\u53E3\u3002",
+    "icon": "panel-top",
+    "color": "#1789c9",
+    "banner": "card/banner.jpg"
+  },
+  "labels": [
+    "\u4EA4\u4E92\u539F\u578B"
+  ],
+  "provenance": {
+    "createdAt": "2026-12-23T02:20:31.0672043+00:00",
+    "updatedAt": "2026-12-23T02:29:55.2672581+00:00",
+    "appVersion": "5.4.1"
+  }
+}
