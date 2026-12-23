@@ -75,6 +75,50 @@ PropertyPreview PreviewProperty(PropertyGrant const& grant, LineVersion current,
 // Four decimal inputs: start ms, end ms, acceleration and final blur.
 Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, Snapshot const& live, std::string_view values);
 
+enum class AssFadeEncoding {
+	Fad,
+	Fade,
+	AlphaTransform
+};
+
+struct AssFadeUpdate {
+	std::string text;
+	AssFadeEncoding encoding = AssFadeEncoding::Fad;
+};
+
+// Whole-line grants always protect both standard renderers. Only the leading
+// overall-alpha representation can be opted into, never individual channels.
+struct FadeGrant {
+	Snapshot source;
+	LineVersion version{};
+	int duration;
+	bool leading_alpha = false;
+};
+AssFadeUpdate PreviewFullFade(FadeGrant const& grant, LineVersion current, Snapshot const& live, int fade_in_ms, int fade_out_ms);
+Snapshot PreviewFade(FadeGrant const& grant, LineVersion current, Snapshot const& live, FadeEnvelope const& replacement);
+Snapshot PreviewRemoveFade(FadeGrant const& grant, LineVersion current, Snapshot const& live);
+std::pair<Snapshot, Snapshot> PreviewOutlineLayers(Snapshot const& source);
+
+// Rebase only original event-relative commands, before inserting geometry.
+class SourceAnimation {
+	struct Command {
+		enum class Kind : std::uint8_t { Fade,
+										 Transform,
+										 Move } kind;
+		TextSpan span;
+		std::array<std::int64_t, 7> values{};
+		std::string animated;
+		std::string acceleration = "1";
+		std::array<std::string, 4> coordinates;
+	};
+	Snapshot source;
+	std::vector<Command> tags;
+
+	public:
+	SourceAnimation(Snapshot snapshot, int duration);
+	[[nodiscard]] std::string Rebase(int offset, bool keep_move) const;
+};
+
 struct BlurWindow {
 	int start, end;
 	double value;

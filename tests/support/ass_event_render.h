@@ -3,6 +3,49 @@
 #include <gtest/gtest.h>
 
 namespace ass_cases {
+inline std::string FadeScript(std::string const& text, bool clipped) {
+	auto data = Script(text);
+	data.insert(data.find("WrapStyle"), "LayoutResX: 640\nLayoutResY: 360\n");
+	if (clipped) {
+		data.replace(data.find("0:00:00.00"), 10, "0:00:00.20");
+		data.replace(data.find("0:00:02.00"), 10, "0:00:01.80");
+	}
+	return data;
+}
+
+inline constexpr char FadeText[] = R"({\pos(200,100)\bord0\shad4}Test)";
+inline constexpr char Fitted[] = R"({\fade(128,0,128,0,200,1400,1600)\pos(200,100)\bord0\shad4}Test)";
+
+template <class Render, class Export>
+void CheckFade(Render frame, Export write, std::string const& fitted) {
+	auto original = FadeScript(R"({\fad(400,400)})" + std::string(FadeText), false);
+	auto full = FadeScript(R"({\fade(255,0,255,0,400,1600,2000)})" + std::string(FadeText), false);
+	auto shifted = FadeScript(R"({\fade(255,0,255,-200,200,1400,1800)})" + std::string(FadeText), true);
+	auto fit = FadeScript(fitted, true);
+	write("fad", original);
+	write("fade", full);
+	write("shifted", shifted);
+	write("fitted", fit);
+	struct Control {
+		int ms, alpha, fit_alpha;
+	};
+	for (auto [ms, alpha, fit_alpha] : {Control{0, 255, -1}, {199, 128, -1}, {200, 127, 128}, {201, 126, 127}, {300, 63, 64}, {400, 0, 0}, {1000, 0, 0}, {1600, 0, 0}, {1700, 63, 64}, {1799, 126, 127}, {1800, 127, -1}, {1999, 254, -1}}) {
+		SCOPED_TRACE(ms);
+		auto still = [&](int value) {
+			auto a = std::to_string(value);
+			return frame(FadeScript("{\\fade(" + a + "," + a + "," + a + ",0,0,0,0)}" + FadeText, false), ms);
+		};
+		auto reference = still(alpha);
+		EXPECT_TRUE(frame(original, ms) == reference);
+		EXPECT_TRUE(frame(full, ms) == reference);
+		if (fit_alpha >= 0) {
+			EXPECT_TRUE(frame(shifted, ms) == reference);
+			EXPECT_TRUE(frame(fit, ms) == still(fit_alpha));
+		}
+		if (ms == 200) EXPECT_TRUE(reference != still(128));
+	}
+}
+
 template <class Render>
 void CheckEventBoundaries(Render mask) {
 	auto split = [](std::string const& first, std::string const& second) {

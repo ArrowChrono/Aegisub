@@ -923,6 +923,9 @@ set(AEGISUB_CORE_SOURCES
     src/audio_spectrum_analysis_cache.cpp
     src/audio_spectrum_fftw3.cpp
     src/audio_waveform_summary_cache.cpp
+    src/align_video/apply.cpp
+    src/align_video/ramp.cpp
+    src/align_video/scan.cpp
     src/align_video_fade.cpp
     src/video_color_pick.cpp
     src/video_color_pick_preview.cpp

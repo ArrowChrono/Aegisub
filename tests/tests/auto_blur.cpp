@@ -1,6 +1,7 @@
 #include "../../src/video_analysis/auto_blur.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
+#include "../../src/align_video/apply.h"
 #include <gtest/gtest.h>
 #include <cmath>
 #include <limits>
@@ -98,6 +99,144 @@ TEST(auto_blur, checks_both_layer_numbers_in_document_order) {
 	source.Layer = INT_MAX;
 	EXPECT_EQ(INT_MAX, PlanLayers(file, source, true).fill);
 }
+TEST(auto_blur, alignment_keeps_single_ramp_and_removes_plateau_fade) {
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Text = R"({\fad(1,2)\i1}X)";
+	auto clipped = [&](int start, int end) {
+		line.Start = start;
+		line.End = end;
+		return aegisub::align_video::Plan(file, line, {.end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, {}, {.fade = true}).text;
+	};
+	EXPECT_EQ(R"({\fade(191,64,64,0,200,200,200)\i1}X)", clipped(100, 300));
+	EXPECT_EQ(R"({\i1}X)", clipped(400, 1600));
+	EXPECT_EQ(R"({\fade(64,64,191,0,0,0,200)\i1}X)", clipped(1700, 1900));
+	line.Text = R"({\t(\alpha&H00&)}X)";
+	EXPECT_THROW(clipped(100, 300), std::invalid_argument);
+}
+
+TEST(auto_blur, alignment_refuses_uncertain_fade_scope_without_editing_source) {
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Start = 0;
+	line.End = 2000;
+	for (auto source : {R"(A{\fad(100,200)}B)", R"({\fad(abc,20)}A)", R"({\fad(20,30}A)"}) {
+		line.Text = source;
+		EXPECT_THROW(aegisub::align_video::Plan(file, line, {.end_ms = 2000, .fade_in_ms = 400}, {}, {.fade = true}), std::invalid_argument) << source;
+		EXPECT_EQ(source, line.Text.get());
+	}
+}
+TEST(auto_blur, shared_window_interpolates_between_outside_samples_and_reports_first_error) {
+	std::vector<Sample> samples{Point(10, 0, 4), Point(11, 400, 0)};
+	auto curve = BuildCurve(samples, 0, 500, {});
+	auto tree = ass::ParseDialogueText("X");
+	auto clipped = PreviewCurve(tree, curve, samples, 100, 300, false);
+	EXPECT_EQ(R"({\blur3\t(0,200,\blur1)}X)", clipped->Source());
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Start = 100;
+	line.End = 300;
+	line.Text = "X";
+	EXPECT_EQ(clipped->Source(), aegisub::align_video::Plan(file, line, {.end_ms = 500}, samples, {.blur = true}).text);
+	curve.values[1] = .027;
+	try {
+		PreviewCurve(tree, curve, samples, 0, 500, false);
+		FAIL() << "Expected a readback error";
+	}
+	catch (BlurReadbackError const& error) {
+		EXPECT_EQ(ass::Target::Libass, error.target);
+		EXPECT_EQ(11, error.frame);
+		EXPECT_EQ(.027, error.expected);
+		EXPECT_EQ(0, error.actual);
+	}
+}
+
+TEST(auto_blur, alignment_clips_selected_effects_without_moving_the_row) {
+	AssFile file;
+	file.Events.push_back(*new AssDialogue);
+	auto& line = file.Events.front();
+	line.Start = 200;
+	line.End = 1800;
+	line.Text = R"({\blur3\fad(20,30)\t(10,100,\fs30)}x)";
+	std::vector<Sample> samples{Point(0, 0, 4), Point(1, 400, 0), Point(2, 1600, 0), Point(3, 1990, 4)};
+	using aegisub::align_video::Plan;
+	auto fade = Plan(file, line, {.start_ms = 0, .end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, samples, {.fade = true});
+	EXPECT_FALSE(fade.timing);
+	EXPECT_NE(std::string::npos, fade.text.find(R"(\fade(128,0,128,0,200,1400,1600))"));
+	EXPECT_NE(std::string::npos, fade.text.find(R"(\blur3)"));
+	auto blur = Plan(file, line, {.start_ms = 0, .end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, samples, {.blur = true});
+	EXPECT_NE(std::string::npos, blur.text.find(R"(\fad(20,30))"));
+	EXPECT_NE(std::string::npos, blur.text.find(R"(\blur4)"));
+	auto time = Plan(file, line, {.start_ms = 0, .end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, samples, {.timing = true});
+	EXPECT_EQ(line.Text.get(), time.text);
+	ASSERT_TRUE(time.timing);
+	EXPECT_EQ(0, time.timing->first);
+	EXPECT_EQ(2000, time.timing->second);
+}
+
+TEST(auto_blur, clipped_fade_keeps_moving_outline_and_blur_in_initial_block) {
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Start = 200;
+	line.End = 1800;
+	line.Text = R"({\move(10,20,30,40)\bord3\shad2\blur3\fad(20,30)}x)";
+	std::vector<Sample> samples{Point(0, 0, 4), Point(1, 400, 0), Point(2, 1600, 0), Point(3, 1990, 4)};
+	for (bool outline : {false, true}) {
+		auto output = aegisub::align_video::Plan(file, line, {.end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, samples, {.fade = true, .blur = true, .outline = outline});
+		EXPECT_FALSE(output.timing);
+		EXPECT_NE(std::string::npos, output.text.find(R"(\fade(128,0,128,0,200,1400,1600))"));
+		EXPECT_NE(std::string::npos, output.text.find(R"(\blur4)"));
+		EXPECT_EQ(outline, output.new_layer.has_value());
+		if (outline) EXPECT_EQ(1, output.new_layer);
+	}
+}
+
+TEST(auto_blur, moving_outline_uses_rounded_times_for_adjacent_layer) {
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Text = R"({\move(10,20,30,40)\bord3}x)";
+	auto& other = *new AssDialogue;
+	file.Events.push_back(other);
+	other.Start = 600;
+	using aegisub::align_video::OutlineLayers;
+	auto layers = OutlineLayers(file, line, {.start_ms = 103, .end_ms = 604}, true);
+	EXPECT_EQ(1, layers.fill);
+	EXPECT_TRUE(layers.overlapping_rows.empty());
+	line.Text = R"({\bord3}x)";
+	EXPECT_FALSE(OutlineLayers(file, line, {.start_ms = 103, .end_ms = 604}, true).fill);
+}
+
+TEST(auto_blur, alignment_commits_both_rows_once_or_neither) {
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Text = R"({\pos(10,20)\bord3\t(0,200,\alpha&HFF&)}x)";
+	int commits = 0;
+	agi::signal::Connection listener = file.AddCommitListener([&](int, AssDialogue const *) { ++commits; });
+	using aegisub::align_video::Plan;
+	std::vector<Sample> samples{Point(0, 100, 1), Point(1, 200, 0)};
+	aegisub::align_video::Options options{.timing = true, .fade = true, .blur = true, .outline = true};
+	EXPECT_THROW(Plan(file, line, {.start_ms = 100, .end_ms = 600, .fade_in_ms = 100}, samples, options), std::invalid_argument);
+	EXPECT_EQ(0, commits);
+	EXPECT_EQ(1, std::distance(file.Events.begin(), file.Events.end()));
+	EXPECT_EQ(0, int(line.Start));
+	line.Text = R"({\pos(10,20)\bord3}x)";
+	auto output = Plan(file, line, {.start_ms = 100, .end_ms = 600, .fade_in_ms = 100}, samples, options);
+	output.Commit(file, line, nullptr, "alignment");
+	EXPECT_EQ(1, commits);
+	EXPECT_EQ(2, std::distance(file.Events.begin(), file.Events.end()));
+	for (auto const& row : file.Events) {
+		EXPECT_EQ(100, int(row.Start));
+		EXPECT_EQ(600, int(row.End));
+		EXPECT_NE(std::string::npos, row.Text.get().find(R"(\fad(100,0))"));
+	}
+}
+
 TEST(auto_blur, layer_order_and_conflicts) {
 	auto pair = Split(ass::ParseDialogueText(R"({\pos(1,2)\bord3\shad2\1a&H40&}a)"));
 	auto lower = ass::Evaluate(pair.first, {.target = ass::Target::Libass}).runs.at(0);

@@ -172,3 +172,21 @@ std::string SerializeAssDialogueForOutput(
 		AssCompat::FormatTime(projected.first),
 		AssCompat::FormatTime(projected.second));
 }
+
+AssFadeTiming RoundAssFadeTimingToCentiseconds(AssFadeTiming timing) {
+	int64_t const start = std::max<int64_t>(timing.start_ms, 0);
+	int64_t const end = std::max<int64_t>(timing.end_ms, start);
+	int64_t const duration = end - start;
+	int64_t const fade_in = std::clamp<int64_t>(timing.fade_in_ms, 0, duration);
+	int64_t const fade_out = std::clamp<int64_t>(
+		timing.fade_out_ms,
+		0,
+		duration - fade_in);
+
+	int const rounded_start = round_cs(start);
+	int const rounded_fade_in_end = round_cs(start + fade_in);
+	int const rounded_fade_out_start = round_cs(end - fade_out);
+	int const rounded_end = round_cs(end);
+
+	return {.start_ms = rounded_start, .end_ms = rounded_end, .fade_in_ms = rounded_fade_in_end - rounded_start, .fade_out_ms = rounded_end - rounded_fade_out_start};
+}

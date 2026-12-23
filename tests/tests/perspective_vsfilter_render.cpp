@@ -443,6 +443,14 @@ TEST_F(perspective_vsfilter_render, language_frames_match_static_controls) {
 	check({.id = "C02", .input = ass_cases::Accelerated, .reference = R"({\c&H3F00BF&\alpha&H3F&}A)", .negative = R"({\c&H7F007F&\alpha&H7F&}A)", .ms = 500});
 }
 
+TEST_F(perspective_vsfilter_render, fade_quantization) {
+	if (RunParent()) return;
+	ass_cases::CheckFade([&](std::string const& data, int ms) {
+		auto pixels = renderer->RenderScript(data, ms);
+		for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 0;
+		return pixels; }, [](auto const&, auto const&) {}, ass_cases::Fitted);
+}
+
 TEST_F(perspective_vsfilter_render, output_timed_experiments_disagree_between_samples) {
 	if (RunParent()) return;
 	ass_cases::CheckEventBoundaries([&](std::string const& script, int time) {

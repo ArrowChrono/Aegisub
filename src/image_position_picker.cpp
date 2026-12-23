@@ -80,28 +80,17 @@ void ImagePositionPicker::render(wxDC& dc)
 	int neww, newh;
 	dc.GetSize(&neww, &newh);
 
-	if (neww != prevW || newh != prevH)
-	{
-		// keep the image proportionate
-		int ww, hh;
-		if (double(neww) / w >= double(newh) / h) // too long
-		{
-			ww = newh * w / h;
-			hh = newh;
-		}
-		else
-		{
-			ww = neww;
-			hh = neww * h / w;
-		}
-		resized = wxBitmap(image.Scale(ww, hh /*, wxIMAGE_QUALITY_HIGH*/));
+	dc.Clear();
+	if (neww <= 0 || newh <= 0) return;
+	double scale = std::min(static_cast<double>(neww) / w, static_cast<double>(newh) / h);
+	int ww = std::max(1, static_cast<int>(w * scale + .5));
+	int hh = std::max(1, static_cast<int>(h * scale + .5));
+	if (ww != prevW || hh != prevH) {
+		resized = wxBitmap(image.Scale(ww, hh));
 		prevW = ww;
 		prevH = hh;
-		dc.DrawBitmap(resized, 0, 0, false);
 	}
-	else {
-		dc.DrawBitmap(resized, 0, 0, false);
-	}
+	dc.DrawBitmap(resized, 0, 0, false);
 }
 
 /*
@@ -109,6 +98,7 @@ void ImagePositionPicker::render(wxDC& dc)
  * So when the user resizes the image panel the image should be resized too.
  */
 void ImagePositionPicker::OnSize(wxSizeEvent& event) {
+	prevW = prevH = -1;
 	Refresh();
 	//skip the event.
 	event.Skip();
@@ -117,14 +107,15 @@ void ImagePositionPicker::OnSize(wxSizeEvent& event) {
 void ImagePositionPicker::OnMouseEvent(wxMouseEvent& evt)
 {
 	wxPoint pos = evt.GetPosition();
-	if (evt.Dragging() || evt.LeftDown() || evt.LeftUp())
+	if (pos.x < 0 || pos.y < 0 || pos.x >= prevW || pos.y >= prevH) return;
+	if (evt.Dragging() || evt.LeftDown() || evt.LeftUp() || evt.LeftDClick())
 	{
 		int x = pos.x * w / prevW;
 		int y = pos.y * h / prevH;
 		if (x >= 0 && x < w && y >= 0 && y < h)
 			update(x, y, image.GetRed(x, y), image.GetGreen(x, y), image.GetBlue(x, y));
 	}
-	else if (evt.LeftDClick()) {
+	if (evt.LeftDClick()) {
 		// Propagate the double click event to submit
 		evt.ResumePropagation(wxEVENT_PROPAGATE_MAX);
 		evt.Skip();

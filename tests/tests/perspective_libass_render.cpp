@@ -1,4 +1,5 @@
 #include "../../src/ass_dialogue.h"
+#include "../../src/align_video/apply.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
 #include "../../src/ass_io_core.h"
@@ -462,6 +463,76 @@ TEST(perspective_libass_render, auto_blur_layers) {
 		ASSERT_EQ(640 * 360 * 4, actual.size());
 		EXPECT_EQ(255, actual[(180 * 640 + 320) * 4]);
 		EXPECT_NE(actual, frame("reverse" + suffix, ass_cases::BlurLayers(ass_cases::BlurAnimation, true), ms));
+	}
+}
+
+TEST(perspective_libass_render, fade_quantization) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	RecordProperty("version", libass::runtime::GetApi().ass_library_version());
+	auto session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Text = ass_cases::FadeText;
+	line.Start = 200;
+	line.End = 1800;
+	auto output = aegisub::align_video::Plan(file, line, {.end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, {}, {.fade = true});
+	ASSERT_EQ(ass_cases::Fitted, output.text);
+	ass_cases::CheckFade([&](std::string const& data, int ms) { return Render(session.library, session.renderer, data, ms, nullptr, true).composite; }, [](std::string name, std::string const& data) {
+		if (auto dir = std::getenv("AEGISUB_FADE_STUDY")) {
+			std::ofstream stream(std::filesystem::path(dir) / (name + ".ass"), std::ios::binary);
+			stream << data;
+			stream.close();
+			ASSERT_TRUE(stream);
+		} }, output.text);
+}
+
+TEST(perspective_libass_render, align_video_joint_layers) {
+	using namespace aegisub::video_analysis;
+	using namespace aegisub::align_video;
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	AssFile file;
+	file.LoadDefault();
+	auto& line = file.Events.front();
+	line.Text = R"({\an7\pos(200,100)\p1\shad0\bord24\3c&H404040&\blur1}m 0 0 l 240 0 240 160 0 160)";
+	auto script = [](Output const& output) {
+		auto data = ass_cases::Script(output.text);
+		data.insert(data.find("WrapStyle"), "LayoutResX: 640\nLayoutResY: 360\n");
+		if (output.new_layer) data += "Dialogue: 1,0:00:00.00,0:00:02.00,Default,,0,0,0,," + output.fill + "\n";
+		return data;
+	};
+	for (std::string name : {"joint", "middle", "fade", "outline"}) {
+		SCOPED_TRACE(name);
+		bool middle = name == "middle", split = name == "outline";
+		std::vector<Sample> samples;
+		for (int ms : {0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 1990}) {
+			double blur = middle ? (ms == 1000 ? 4 : 1) : 1 + std::max(0, 600 - std::min(ms, 2000 - ms)) / 200.;
+			samples.push_back({.frame = static_cast<int>(samples.size()), .ms = ms, .fit = {.width = std::sqrt(blur * blur - 1)}});
+		}
+		auto output = Plan(file, line, {.start_ms = 0, .end_ms = 2000, .fade_in_ms = 400, .fade_out_ms = 400}, samples, {.timing = true, .fade = !middle, .blur = name != "fade", .outline = split});
+		ASSERT_EQ(split, output.new_layer.has_value());
+		if (split) {
+			AssFile copy(file);
+			output.Install(copy, copy.Events.front(), nullptr);
+			ASSERT_EQ(2, std::distance(copy.Events.begin(), copy.Events.end()));
+			for (auto const& row : copy.Events) EXPECT_EQ(2000, int(row.End));
+		}
+		auto data = script(output);
+		if (auto dir = std::getenv("AEGISUB_ALIGN_STUDY")) {
+			std::ofstream stream(std::filesystem::path(dir) / (name + ".ass"), std::ios::binary);
+			stream << data;
+			stream.close();
+			ASSERT_TRUE(stream);
+		}
+		for (int ms : {200, 400, 600, 1000, 1400, 1600, 1800}) {
+			auto pixels = Render(session.library, session.renderer, data, ms, nullptr, true).composite;
+			ASSERT_EQ(640 * 360 * 4, pixels.size());
+			int alpha = pixels[(180 * 640 + 320) * 4 + 3];
+			EXPECT_NEAR(middle || (ms >= 400 && ms <= 1600) ? 255 : 128, alpha, 2) << ms;
+		}
 	}
 }
 

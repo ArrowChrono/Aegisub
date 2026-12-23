@@ -70,6 +70,19 @@ class subtitle_history : public testing::Test {
 
 }
 
+TEST_F(subtitle_history, single_animation_and_timing_undo_together) {
+	auto& first = file.Events.front();
+	int start = first.Start, end = first.End;
+	aegisub::video_analysis::Output output{.text = R"({\fad(200,300)}first)", .timing = {{200, 1800}}};
+	output.Commit(file, first, nullptr, "alignment");
+	EXPECT_EQ(200, int(first.Start));
+	EXPECT_EQ(output.text, first.Text.get());
+	ASSERT_TRUE(Undo());
+	EXPECT_EQ("original first", file.Events.front().Text.get());
+	EXPECT_EQ(start, int(file.Events.front().Start));
+	EXPECT_EQ(end, int(file.Events.front().End));
+}
+
 TEST_F(subtitle_history, auto_blur_split_and_pair_updates_are_single_undo_steps) {
 	using aegisub::video_analysis::Output;
 	auto& first = file.Events.front();

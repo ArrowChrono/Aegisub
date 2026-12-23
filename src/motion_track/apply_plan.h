@@ -122,14 +122,10 @@ struct ApplyPlanOptions {
 	/// all control points rounded to centiseconds with
 	/// RoundAssFadeTimingToCentiseconds conventions. A part lying entirely
 	/// in the fully-visible plateau gets no tag, and a window covering the
-	/// line's whole curve collapses to the simple \fad(in,out). This
-	/// per-part slicing deliberately goes beyond ApplyAssFade's
-	/// single-event shape (align_video_fade::StripClaimableFade strips the
-	/// representations ApplyAssFade would claim -- \fad/\fade everywhere
-	/// plus the leading overall-alpha \t form -- from every part, covered
-	/// or not; uncovered prefix/suffix parts never receive a new tag: they
-	/// render outside the tracked domain). Applied mode-agnostically (Exact
-	/// and Compact alike): the fade describes the event, not the
+	/// line's whole curve collapses to the simple \fad(in,out). The source fade
+	/// and eligible leading overall alpha animation are removed from every
+	/// part. Only covered parts receive a new fade. In both Exact and
+	/// Compact modes the fade describes the event independently of the
 	/// trajectory fit. When detection says no fade, or the option is off,
 	/// or the input carries no interval, output is byte-identical to the
 	/// pre-feature planner. Off by default; toggle in the apply dialog

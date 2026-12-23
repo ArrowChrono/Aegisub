@@ -52,3 +52,15 @@ std::string SerializeAssDialogueForOutput(
 	AssDialogue const& line,
 	AssTimeOutputMode mode,
 	agi::vfr::Framerate const* fps = nullptr);
+
+struct AssFadeTiming {
+	int start_ms = 0;
+	int end_ms = 0;
+	int fade_in_ms = 0;
+	int fade_out_ms = 0;
+};
+
+/// Round the absolute event and fade control points to the nearest 10 ms,
+/// with exact 5 ms ties rounded toward the later time. Invalid input is
+/// normalized to nonnegative, non-overlapping event and fade intervals first.
+AssFadeTiming RoundAssFadeTimingToCentiseconds(AssFadeTiming timing);

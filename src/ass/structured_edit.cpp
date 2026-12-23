@@ -1,7 +1,10 @@
 #include "structured_edit.h"
 #include "command_scan.h"
+#include "../ass_compat.h"
 
+#include <libaegisub/ass/text.h>
 #include <libaegisub/string_utils.h>
+#include <charconv>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -394,6 +397,423 @@ Snapshot PreviewBlurTransform(PropertyGrant const& grant, LineVersion current, S
 	return candidate;
 }
 
+namespace {
+// A later animated alpha makes the leading animation local styling. Motion
+// splits and the alignment tool must agree on which source ranges they own.
+struct FadeCommand {
+	bool padded = false;
+	bool removed = false;
+	bool kept_child = false;
+};
+
+struct ClaimableFade {
+	std::vector<FadeCommand> commands;
+	bool has_fade = false;
+	bool has_fad = false;
+	bool leading_alpha = false;
+	std::optional<int> middle_alpha;
+};
+
+ClaimableFade DetectClaimableFade(FadeGrant const& grant, LineVersion current, Snapshot const& live) {
+	if (!live || live != grant.source || current != grant.version) throw std::invalid_argument("stale_source");
+	auto const& tree = *live;
+	if (grant.duration <= 0 || std::ranges::any_of(tree.Diagnostics(), [](auto const& issue) { return issue.code != "command_padding"; })) throw std::invalid_argument("invalid_source");
+	ClaimableFade claim;
+	bool later_alpha = false;
+	claim.commands.reserve(tree.Tags().size());
+	for (auto const& tag : tree.Tags()) {
+		// Recognition of a padded command does not grant edits to its children.
+		auto& command = claim.commands.emplace_back();
+		command.padded = tag.name.start != tag.span.start + 1 || (tag.parent && claim.commands[*tag.parent].padded);
+		if (command.padded) {
+			continue;
+		}
+		auto name = tree.Slice(tag.name);
+		if (!tag.parent) {
+			claim.has_fade |= name == "fade";
+			claim.has_fad |= name == "fad";
+			command.removed = name == "fad" || name == "fade";
+		}
+		if (!grant.leading_alpha || name != "alpha") {
+			continue;
+		}
+		if (tag.block != 0) {
+			later_alpha |= tag.parent.has_value();
+			continue;
+		}
+		claim.leading_alpha |= tag.parent.has_value();
+		auto raw = tree.Slice(tag.argument);
+		raw.remove_prefix(CommandPadding(raw));
+		raw = ReadScalarArgument(raw.substr(0, raw.find_last_not_of(" \t") + 1));
+		if (!raw.empty()) {
+			auto value = ReadOverrideChannel(raw, false);
+			int alpha = 0;
+			if (value) {
+				alpha = static_cast<int>(*value);
+			}
+			else {
+				// Retain the alignment tool's legacy short hexadecimal forms.
+				AssCompat::ParseOverrideAlpha(raw, alpha);
+			}
+			claim.middle_alpha = std::min(claim.middle_alpha.value_or(255), alpha);
+		}
+	}
+	claim.leading_alpha &= !later_alpha;
+	return claim;
+}
+
+void MarkFadeCommands(SyntaxTree const& tree, ClaimableFade& claim) {
+	// Visit children first. Drop an enclosing transform only when this edit
+	// removed its last command, leaving mixed transforms in their original slots.
+	for (size_t i = tree.Tags().size(); i-- > 0;) {
+		auto const& tag = tree.Tags()[i];
+		auto& mark = claim.commands[i];
+		if (!mark.padded && claim.leading_alpha && tag.block == 0 && tree.Slice(tag.name) == "alpha") {
+			mark.removed = true;
+		}
+		if (mark.kept_child) {
+			mark.removed = false;
+		}
+		if (tag.parent) {
+			auto& parent = claim.commands[*tag.parent];
+			parent.removed |= mark.removed;
+			parent.kept_child |= !mark.removed;
+		}
+	}
+}
+
+Snapshot InsertInitial(Snapshot const& tree, std::string const& sequence, bool prepend) {
+	if (sequence.empty()) return tree;
+	std::string text(tree->Source());
+	if (!tree->Blocks().empty() && tree->Blocks().front().kind == BlockKind::Override) {
+		auto span = tree->Blocks().front().span;
+		text.insert(prepend ? span.start + 1 : span.End() - 1, sequence);
+	}
+	else
+		text.insert(0, "{" + sequence + "}");
+	return ParseDialogueText(std::move(text));
+}
+
+Snapshot RewriteFade(FadeGrant const& grant, ClaimableFade& claim, std::string const& replacement) {
+	auto const& tree = *grant.source;
+	MarkFadeCommands(tree, claim);
+	auto const& tags = tree.Tags();
+	std::string result;
+	size_t next = 0;
+	for (size_t i = 0; i < tree.Blocks().size(); ++i) {
+		auto const& block = tree.Blocks()[i];
+		if (block.kind != BlockKind::Override) {
+			result += tree.Slice(block.span);
+			continue;
+		}
+		auto start = result.size();
+		result += '{';
+		auto cursor = block.span.start + 1;
+		for (; next < tags.size() && tags[next].block == i; ++next) {
+			auto span = tags[next].span;
+			if (claim.commands[next].removed && span.start >= cursor) {
+				result.append(tree.Source(), cursor, span.start - cursor);
+				// The syntax span also owns trailing comment bytes. Function
+				// edits end at the closing parenthesis of the last slot.
+				auto const& slots = tags[next].slots;
+				cursor = slots.empty() ? span.End() : slots.back().End() + 1;
+			}
+		}
+		result.append(tree.Source(), cursor, block.span.End() - 1 - cursor);
+		if (result.size() == start + 1 && cursor != block.span.start + 1) {
+			result.pop_back();
+		}
+		else {
+			result += '}';
+		}
+	}
+	auto candidate = InsertInitial(ParseDialogueText(std::move(result)), replacement, true);
+	// A padded command is read-only. Legacy removal preserves it verbatim,
+	// but never insert a new fade alongside an uncertain representation.
+	bool const keep_padded = grant.leading_alpha && replacement.empty();
+	if (std::ranges::any_of(candidate->Diagnostics(), [keep_padded](auto const& issue) {
+			return !keep_padded || issue.code != "command_padding";
+		})) throw std::invalid_argument("invalid_candidate");
+	for (auto target : {Target::Libass, Target::VSFilter}) {
+		Context context{.target = target, .relative_ms = 0, .duration_ms = grant.duration};
+		auto before = Evaluate(grant.source, context), after = Evaluate(candidate, context);
+		if (before.runs.size() != after.runs.size()) throw std::invalid_argument("text_conflict");
+		if (!keep_padded && after.fade.has_value() != replacement.starts_with("\\fad")) throw std::invalid_argument("fade_slot");
+		for (auto const *line : {&before, &after}) {
+			if (HasUnmodeledMarkup(target, *line->tree)) throw std::invalid_argument("unsupported_markup");
+			if (line->Layout().late_fade) throw std::invalid_argument("late_fade");
+			for (auto const& op : line->operations) {
+				if (!(op.writes & field::Fade)) continue;
+				auto const& tag = line->tree->Tags().at(op.node);
+				if (keep_padded && tag.name.start != tag.span.start + 1) continue;
+				bool const suffix = op.binding == Binding::Compatible && !tag.slots.empty() &&
+									tag.name.start == tag.span.start + 1 && op.consumed.End() == tag.slots.back().End() + 1 &&
+									op.consumed.End() < tag.span.End() && op.parameters == tag.slots;
+				if ((!suffix && op.binding != Binding::Exact) || op.transform || op.definition != Lookup(line->tree->Slice(tag.name)) ||
+					op.parameters.size() != tag.slots.size())
+					throw std::invalid_argument("ambiguous_fade");
+				std::vector<std::string_view> args;
+				args.reserve(op.parameters.size());
+				for (auto slot : op.parameters) args.push_back(line->tree->Slice(slot));
+				if (ResolveFade(args, grant.duration).status != FadeStatus::Resolved) throw std::invalid_argument("invalid_fade");
+			}
+		}
+		for (size_t i = 0; i < before.runs.size(); ++i) {
+			auto const& a = before.runs[i];
+			auto const& b = after.runs[i];
+			if (tree.Slice(a.text) != candidate->Slice(b.text)) throw std::invalid_argument("text_conflict");
+			for (Fields bit = 1; bit <= field::Style; bit <<= 1)
+				if (bit != field::Fade && !(claim.leading_alpha && (bit & field::Alpha)) && !a.SameValue(b, bit))
+					throw std::invalid_argument("protected_field");
+		}
+	}
+	return candidate;
+}
+
+std::string AlphaTag(int alpha) {
+	return "\\alpha" + AssCompat::FormatOverrideAlpha(alpha);
+}
+
+std::string TransformAlphaTag(int start, int end, int alpha) {
+	return "\\t(" + std::to_string(start) + "," + std::to_string(end) + "," + AlphaTag(alpha) + ")";
+}
+
+}
+
+static std::string EncodeFade(FadeEnvelope const& fade) {
+	auto const& v = fade.values;
+	if (fade.status != FadeStatus::Resolved || UsesFadeDurations(v[3], v[6])) throw std::invalid_argument("ambiguous_fade");
+	std::string tag = "\\fade(";
+	for (size_t i = 0; i < v.size(); ++i) {
+		if (v[i] < INT32_MIN || v[i] > INT32_MAX || (i < 3 && (v[i] < 0 || v[i] > 255))) throw std::invalid_argument("fade_range");
+		if (i) tag += ',';
+		tag += std::to_string(v[i]);
+	}
+	return tag + ')';
+}
+
+Snapshot PreviewFade(FadeGrant const& grant, LineVersion current, Snapshot const& live, FadeEnvelope const& replacement) {
+	auto claim = DetectClaimableFade(grant, current, live);
+	return RewriteFade(grant, claim, EncodeFade(replacement));
+}
+
+Snapshot PreviewRemoveFade(FadeGrant const& grant, LineVersion current, Snapshot const& live) {
+	auto claim = DetectClaimableFade(grant, current, live);
+	return RewriteFade(grant, claim, {});
+}
+
+std::pair<Snapshot, Snapshot> PreviewOutlineLayers(Snapshot const& source) {
+	if (!source || !source->Diagnostics().empty()) throw std::invalid_argument("invalid_source");
+	return {InsertInitial(source, R"(\1a&HFF&\2a&HFF&)", false), InsertInitial(source, R"(\bord0\shad0)", false)};
+}
+
+AssFadeUpdate PreviewFullFade(FadeGrant const& grant, LineVersion current, Snapshot const& live,
+							  int fade_in_ms,
+							  int fade_out_ms) {
+	auto claim = DetectClaimableFade(grant, current, live);
+	int duration_ms = grant.duration;
+	fade_in_ms = std::clamp(fade_in_ms, 0, duration_ms);
+	fade_out_ms = std::clamp(fade_out_ms, 0, duration_ms - fade_in_ms);
+
+	auto encoding = AssFadeEncoding::Fad;
+	if (claim.has_fade) {
+		encoding = AssFadeEncoding::Fade;
+	}
+	else if (claim.leading_alpha && !claim.has_fad) {
+		encoding = AssFadeEncoding::AlphaTransform;
+	}
+	std::string inserted;
+	if (encoding == AssFadeEncoding::Fade) {
+		inserted = EncodeFade({.values = {255, 0, 255, 0, fade_in_ms, duration_ms - fade_out_ms, duration_ms}, .status = FadeStatus::Resolved});
+	}
+	else if (encoding == AssFadeEncoding::AlphaTransform) {
+		int const middle_alpha = claim.middle_alpha.value_or(0);
+		inserted.append(AlphaTag(fade_in_ms > 0 ? 255 : middle_alpha));
+		if (fade_in_ms > 0) {
+			inserted.append(TransformAlphaTag(0, fade_in_ms, middle_alpha));
+		}
+		if (fade_out_ms > 0) {
+			inserted.append(TransformAlphaTag(
+				duration_ms - fade_out_ms,
+				duration_ms,
+				255));
+		}
+	}
+	else {
+		inserted.append(
+			"\\fad(" + std::to_string(fade_in_ms) + "," + std::to_string(fade_out_ms) + ")");
+	}
+
+	return {.text = RewriteFade(grant, claim, inserted)->Source(), .encoding = encoding};
+}
+
+namespace {
+bool AnimationInteger(std::string_view text, std::int64_t& value) {
+	auto const parsed = ParseTagInteger(text);
+	if (!parsed) {
+		return false;
+	}
+	value = *parsed;
+	return true;
+}
+
+bool ColorAlphaTransform(std::string_view body) {
+	bool found = false, valid = true;
+	ScanRawTags(body, [&](auto const& tag) {
+		found = true;
+		auto const *def = RecognizeEditorPrefix(tag.name);
+		constexpr auto channels = field::Colors | field::Alpha;
+		valid = valid && def != nullptr && def->writes != 0 && (def->writes & ~channels) == 0 && NameIs(tag.name, def->name) && !tag.has_paren;
+	});
+	return found && valid;
+}
+
+}
+
+// Geometry animation, nested transforms and karaoke need more than a change of origin.
+SourceAnimation::SourceAnimation(Snapshot snapshot, int duration) : source(std::move(snapshot)) {
+	std::string error;
+	if (!source || duration <= 0) throw std::invalid_argument("invalid_source");
+	std::string_view const text = source->Source();
+	for (size_t cursor = 0;;) {
+		auto const [open, close] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Raw);
+		if (close == text.npos) break;
+		cursor = close + 1;
+		bool const escaped = agi::ass::LibassEscapesOpening(text, open);
+		ScanRawTags(text.substr(open + 1, close - open - 1), [&](auto const& raw) {
+			if (!error.empty())
+				return;
+			if (escaped && (raw.name.starts_with("pos") || raw.name.starts_with("move") ||
+							raw.name.starts_with("fad") || raw.name.starts_with('t') || ReadAlignment(raw.Command()))) {
+				error = "renderers disagree on escaped placement or animation";
+				return;
+			}
+			if (raw.name.starts_with("k") || raw.name.starts_with("K")) {
+				error = "make karaoke static before splitting the event";
+				return;
+			}
+			bool const fade = raw.name.starts_with("fad");
+			bool const transform = raw.name.starts_with("t");
+			bool const move = raw.name.starts_with("move");
+			bool const position = raw.name.starts_with("pos");
+			if (!fade && !transform && !move && !position)
+				return;
+			auto const args = move || position ? ExactPlacementArguments(raw.Command()) : SplitLibassArgs(raw.args);
+			if ((move || position) && args.empty()) {
+				error = "incomplete position or move arguments";
+				return;
+			}
+			if (position) return;
+			Command tag{.kind = Command::Kind::Fade, .span = {static_cast<size_t>(raw.bytes.data() - text.data()), raw.bytes.size()}};
+			auto const& nodes = source->Tags();
+			auto node = std::ranges::lower_bound(nodes, tag.span.start, {}, [](Tag const& item) { return item.span.start; });
+			// The renderer scanner skips padding and accepts prefixes. Only
+			// an exact, unpadded source command may be rewritten.
+			bool valid = node != nodes.end() && !node->parent && node->span.start == tag.span.start &&
+						 node->name.start == tag.span.start + 1 && source->Slice(node->name) == raw.name &&
+						 node->span.End() >= tag.span.End() && raw.has_paren && raw.bytes.back() == ')' &&
+						 text.substr(tag.span.End(), node->span.End() - tag.span.End()).find_first_not_of(" \t") == text.npos &&
+						 std::ranges::none_of(source->Diagnostics(), [&](Issue const& issue) {
+							 return issue.span.start >= node->span.start &&
+									(issue.span.start < node->span.End() || (issue.span.length == 0 && issue.span.start == node->span.End()));
+						 });
+			if (fade) {
+				valid = valid && (raw.name == "fad" || raw.name == "fade");
+				auto const envelope = ResolveFade(args, duration);
+				tag.values = envelope.values;
+				valid = valid && envelope.status == FadeStatus::Resolved;
+				if (args.size() == 2) {
+					valid = valid && tag.values[4] >= 0 && tag.values[5] <= duration;
+				}
+				else {
+					valid = valid && tag.values[3] < tag.values[6];
+				}
+			}
+			else if (transform) {
+				tag.kind = Command::Kind::Transform;
+				TransformArguments const form{.count = args.size()};
+				valid = valid && raw.name == "t" && form.Valid() && ColorAlphaTransform(args.back());
+				if (valid) {
+					tag.animated = args.back();
+					tag.values[0] = 0;
+					tag.values[1] = duration;
+					if (form.HasTimes()) {
+						valid = AnimationInteger(args[0], tag.values[0]) && AnimationInteger(args[1], tag.values[1]);
+						tag.values[1] = TransformEnd(tag.values[1], duration).value();
+					}
+					if (form.HasAcceleration()) {
+						tag.acceleration = args[args.size() - 2];
+						double acceleration = 0;
+						auto const& value = tag.acceleration;
+						auto const parsed = std::from_chars(value.data(), value.data() + value.size(), acceleration);
+						valid = valid && parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() &&
+								std::isfinite(acceleration) && acceleration > 0;
+					}
+					valid = valid && tag.values[0] <= tag.values[1];
+				}
+			}
+			else {
+				tag.kind = Command::Kind::Move;
+				if (valid) {
+					for (size_t i = 0; i < 4; ++i)
+						tag.coordinates[i] = args[i];
+					tag.values[1] = duration;
+					if (args.size() == 6) {
+						valid = AnimationInteger(args[4], tag.values[0]) && AnimationInteger(args[5], tag.values[1]);
+						auto const window = ResolveMotionWindow(static_cast<double>(tag.values[0]), static_cast<double>(tag.values[1]), duration).value();
+						tag.values[0] = static_cast<std::int64_t>(window.start);
+						tag.values[1] = static_cast<std::int64_t>(window.end);
+					}
+				}
+			}
+			if (!valid)
+				error = "unsupported event animation; expected standard fades and color/alpha transforms";
+			else
+				tags.push_back(std::move(tag));
+		});
+	}
+	if (!error.empty()) throw std::invalid_argument(error);
+}
+
+std::string SourceAnimation::Rebase(int offset, bool keep_move) const {
+	std::string output;
+	size_t consumed = 0;
+	auto shifted = [offset](std::int64_t time) {
+		auto value = time - offset;
+		if (value < INT32_MIN || value > INT32_MAX) throw std::invalid_argument("animation_time_range");
+		return std::to_string(value);
+	};
+	for (auto const& tag : tags) {
+		if (!keep_move && tag.kind == Command::Kind::Move) continue;
+		output.append(source->Source(), consumed, tag.span.start - consumed);
+		consumed = tag.span.End();
+		if (tag.kind == Command::Kind::Fade) {
+			FadeEnvelope envelope{.values = tag.values, .status = FadeStatus::Resolved};
+			for (size_t i = 3; i < envelope.values.size(); ++i) envelope.values[i] -= offset;
+			output += EncodeFade(envelope);
+		}
+		else if (tag.kind == Command::Kind::Transform) {
+			// End zero would restart the transform for the new event's duration.
+			if (tag.values[1] <= offset)
+				output += tag.animated;
+			else
+				output += "\\t(" + shifted(tag.values[0]) + "," + shifted(tag.values[1]) + "," + tag.acceleration + "," + tag.animated + ")";
+		}
+		else {
+			auto const& p = tag.coordinates;
+			// A simultaneous move still shows its start at the knot. A zero
+			// end selects the whole event, so use the next integer tick.
+			if (tag.values[1] <= offset && tag.values[0] < offset)
+				output += "\\pos(" + p[2] + "," + p[3] + ")";
+			else
+				output += "\\move(" + p[0] + "," + p[1] + "," + p[2] + "," + p[3] + "," + shifted(tag.values[0]) + "," +
+						  (tag.values[1] == offset ? "1" : shifted(tag.values[1])) + ")";
+		}
+	}
+	output.append(source->Source(), consumed);
+	return output;
+}
+
 Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
 						  std::span<BlurWindow const> windows, bool replace_animation) {
 	if (!source || duration <= 0 || !source->Diagnostics().empty()) throw std::invalid_argument("invalid_source");
@@ -429,11 +849,7 @@ Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
 	}
 	std::string text(source->Source());
 	for (auto it = remove.rbegin(); it != remove.rend(); ++it) text.erase(it->start, it->length);
-	if (!source->Blocks().empty() && source->Blocks().front().kind == BlockKind::Override)
-		text.insert(text.find('}'), sequence);
-	else
-		text.insert(0, "{" + sequence + "}");
-	auto result = ParseDialogueText(std::move(text));
+	auto result = InsertInitial(ParseDialogueText(std::move(text)), sequence, false);
 	for (auto target : {Target::Libass, Target::VSFilter}) {
 		for (auto const& tree : {source, result}) {
 			auto ops = Bind(*tree, target);

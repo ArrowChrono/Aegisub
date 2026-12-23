@@ -1,6 +1,8 @@
 #include <main.h>
 
 #include "../../src/align_video_fade.h"
+#include "../../src/ass/structured_edit.h"
+#include "../../src/align_video/ramp.h"
 
 #include <libaegisub/option.h>
 #include <libaegisub/option_value.h>
@@ -15,6 +17,70 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+TEST(align_video_fade, reject_mixed_cut_in_both_directions) {
+	using namespace aegisub::align_video;
+	for (int absent : {5, 8}) {
+		for (int direction : {-1, 1}) {
+			std::vector<Observation> samples;
+			for (int i = 0; i < 2 * absent; ++i) {
+				int frame = 20 + direction * i;
+				samples.push_back({.ms = static_cast<double>(direction * (frame - 20) * 40), .level = i < absent ? 0. : i == absent ? .5 : 1.});
+			}
+			EXPECT_EQ(-1, FitRamp(samples, 4).visible);
+		}
+	}
+}
+
+TEST(align_video_fade, short_weighted_ramps_match_direct_huber_search) {
+	using namespace aegisub::align_video;
+	for (int zero = 1; zero <= 5; ++zero) {
+		for (int length = 4; length <= 10; ++length) {
+			int full = zero + length;
+			std::vector<Observation> samples;
+			for (int i = 0; i < full + 4; ++i) {
+				double level = std::clamp((i - zero) / static_cast<double>(length), 0., 1.);
+				samples.push_back({.ms = 40. * i, .level = level + (i % 3 - 1) * .005, .weight = i == zero + 2 ? 0. : 1.});
+			}
+			double best = std::numeric_limits<double>::infinity();
+			int begin = -1, end = -1;
+			for (int a = 0; a < full; ++a) {
+				for (int b = a + 1; b <= full; ++b) {
+					double loss = 0;
+					for (auto sample : samples) {
+						double y = std::clamp((sample.ms / 40 - a) / (b - a), 0., 1.);
+						double error = std::abs(sample.level - y);
+						loss += sample.weight * (error <= .1 ? error * error : .2 * error - .01);
+					}
+					if (loss < best) {
+						best = loss;
+						begin = a;
+						end = b;
+					}
+				}
+			}
+			auto fit = FitRamp(samples, 4);
+			EXPECT_EQ(begin, fit.zero);
+			EXPECT_EQ(end, fit.full);
+		}
+	}
+}
+
+TEST(align_video_fade, recover_vfr_ramp_with_one_missing_observation) {
+	using namespace aegisub::align_video;
+	std::vector<Observation> samples;
+	for (int ms : {0, 35, 80, 100, 143, 190, 330, 350, 432, 500, 540, 580, 620})
+		samples.push_back({.ms = static_cast<double>(ms), .level = std::clamp((ms - 100) / 400., 0., 1.)});
+	for (int gap : {-1, 6}) {
+		if (gap >= 0) samples[gap] = {.ms = 330, .level = 0, .weight = 0};
+		auto fit = FitRamp(samples, 4);
+		EXPECT_EQ(3, fit.zero);
+		EXPECT_EQ(4, fit.visible);
+		EXPECT_EQ(9, fit.full);
+	}
+	for (auto& sample : samples) sample.weight = 0;
+	EXPECT_EQ(-1, FitRamp(samples, 4).visible);
+}
 
 namespace {
 
@@ -277,12 +343,7 @@ TEST(align_video_fade, rejects_end_past_last_representable_frame_index) {
 }
 
 TEST(align_video_fade, rounds_absolute_fade_control_points_to_centiseconds) {
-	auto const timing = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds({
-		101,
-		202,
-		24,
-		26
-	});
+	auto const timing = RoundAssFadeTimingToCentiseconds({.start_ms = 101, .end_ms = 202, .fade_in_ms = 24, .fade_out_ms = 26});
 
 	// S/P/Q/E are 101/125/176/202 ms and round to 100/130/180/200 ms.
 	EXPECT_EQ(100, timing.start_ms);
@@ -292,12 +353,7 @@ TEST(align_video_fade, rounds_absolute_fade_control_points_to_centiseconds) {
 }
 
 TEST(align_video_fade, rounds_half_centisecond_ties_toward_later_time) {
-	auto const timing = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds({
-		105,
-		205,
-		20,
-		20
-	});
+	auto const timing = RoundAssFadeTimingToCentiseconds({.start_ms = 105, .end_ms = 205, .fade_in_ms = 20, .fade_out_ms = 20});
 
 	EXPECT_EQ(110, timing.start_ms);
 	EXPECT_EQ(210, timing.end_ms);
@@ -306,12 +362,9 @@ TEST(align_video_fade, rounds_half_centisecond_ties_toward_later_time) {
 }
 
 TEST(align_video_fade, rounds_values_on_each_side_of_half_centisecond) {
-	auto const before = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds(
-		{ 0, 1000, 24, 0 });
-	auto const tie = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds(
-		{ 0, 1000, 25, 0 });
-	auto const after = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds(
-		{ 0, 1000, 26, 0 });
+	auto const before = RoundAssFadeTimingToCentiseconds({.start_ms = 0, .end_ms = 1000, .fade_in_ms = 24, .fade_out_ms = 0});
+	auto const tie = RoundAssFadeTimingToCentiseconds({.start_ms = 0, .end_ms = 1000, .fade_in_ms = 25, .fade_out_ms = 0});
+	auto const after = RoundAssFadeTimingToCentiseconds({.start_ms = 0, .end_ms = 1000, .fade_in_ms = 26, .fade_out_ms = 0});
 
 	EXPECT_EQ(20, before.fade_in_ms);
 	EXPECT_EQ(30, tie.fade_in_ms);
@@ -319,12 +372,7 @@ TEST(align_video_fade, rounds_values_on_each_side_of_half_centisecond) {
 }
 
 TEST(align_video_fade, normalizes_invalid_timing_before_rounding) {
-	auto const timing = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds({
-		-7,
-		34,
-		-3,
-		100
-	});
+	auto const timing = RoundAssFadeTimingToCentiseconds({.start_ms = -7, .end_ms = 34, .fade_in_ms = -3, .fade_out_ms = 100});
 
 	EXPECT_EQ(0, timing.start_ms);
 	EXPECT_EQ(30, timing.end_ms);
@@ -333,12 +381,7 @@ TEST(align_video_fade, normalizes_invalid_timing_before_rounding) {
 }
 
 TEST(align_video_fade, preserves_order_when_fades_would_overlap) {
-	auto const timing = aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds({
-		100,
-		149,
-		40,
-		40
-	});
+	auto const timing = RoundAssFadeTimingToCentiseconds({.start_ms = 100, .end_ms = 149, .fade_in_ms = 40, .fade_out_ms = 40});
 
 	EXPECT_EQ(100, timing.start_ms);
 	EXPECT_EQ(150, timing.end_ms);
@@ -347,67 +390,89 @@ TEST(align_video_fade, preserves_order_when_fades_would_overlap) {
 	EXPECT_LE(timing.fade_in_ms + timing.fade_out_ms, timing.end_ms - timing.start_ms);
 }
 
+namespace {
+namespace ass = aegisub::ass;
+ass::AssFadeUpdate ApplyFade(std::string const& text, int duration, int in, int out) {
+	auto tree = ass::ParseDialogueText(text);
+	return ass::PreviewFullFade({.source = tree, .duration = duration, .leading_alpha = true}, {}, tree, in, out);
+}
+std::string StripFade(std::string const& text) {
+	auto tree = ass::ParseDialogueText(text);
+	return ass::PreviewRemoveFade({.source = tree, .duration = 1000, .leading_alpha = true}, {}, tree)->Source();
+}
+}
+
 TEST(align_video_fade, alpha_animation_uses_the_rendered_hex_prefix) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade(
+	auto const update = ApplyFade(
 		R"({\alpha&HFF&\t(0,400,\alpha&h80&)}X)", 1000, 200, 0);
 	EXPECT_EQ(R"({\alpha&HFF&\t(0,200,\alpha&H00&)}X)", update.text);
 }
 
+TEST(align_video_fade, preserves_leading_comment_and_empty_block) {
+	auto update = ApplyFade(R"({note}{}{\fad(1,2)\fad(1,2)\i1}X)", 1000, 200, 300);
+	EXPECT_EQ(R"({\fad(200,300)}{note}{}{\i1}X)", update.text);
+}
+
+TEST(align_video_fade, removal_preserves_comment_after_closed_argument_list) {
+	EXPECT_EQ(R"({ note\i1}X)", StripFade(R"({\fad(10,20) note\i1}X)"));
+	EXPECT_EQ(R"({  \i1}X)", StripFade(R"({\t(0,100,\alpha&H40&)  \i1}X)"));
+}
+
 TEST(align_video_fade, replaces_only_fade_source_ranges) {
 	auto const *const text = R"({\fn Test \fad(10,20)\move(1, 2,3,4)}X{\i1\fad(2,3)}Y{}Z)";
-	auto const update = aegisub::align_video_fade::ApplyAssFade(text, 1000, 200, 300);
+	auto const update = ApplyFade(text, 1000, 200, 300);
 	EXPECT_EQ(R"({\fad(200,300)\fn Test \move(1, 2,3,4)}X{\i1}Y{}Z)", update.text);
-	EXPECT_EQ(R"({\fn Test \move(1, 2,3,4)}X{\i1}Y{}Z)", aegisub::align_video_fade::StripClaimableFade(text));
+	EXPECT_EQ(R"({\fn Test \move(1, 2,3,4)}X{\i1}Y{}Z)", StripFade(text));
 }
 
 TEST(align_video_fade, strips_only_overall_alpha_from_a_mixed_transform) {
 	auto const *const text = R"({\alpha&HFF&\t(0, 400,\alpha&H40&\bord02)\t(500, 900,\alpha&HFF&)}X{\1a&H80&}Y)";
-	EXPECT_EQ(R"({\t(0, 400,\bord02)}X{\1a&H80&}Y)", aegisub::align_video_fade::StripClaimableFade(text));
-	auto const update = aegisub::align_video_fade::ApplyAssFade(text, 1000, 200, 0);
+	EXPECT_EQ(R"({\t(0, 400,\bord02)}X{\1a&H80&}Y)", StripFade(text));
+	auto const update = ApplyFade(text, 1000, 200, 0);
 	EXPECT_EQ(R"({\alpha&HFF&\t(0,200,\alpha&H40&)\t(0, 400,\bord02)}X{\1a&H80&}Y)", update.text);
 }
 
 TEST(align_video_fade, later_alpha_animation_protects_both_blocks_when_stripping_fad) {
 	auto const *const text = R"({\fad(30,40)\t(0, 100,\alpha&H80&)}X{\t(50, 300,\alpha&HFF&)}Y)";
-	EXPECT_EQ(R"({\t(0, 100,\alpha&H80&)}X{\t(50, 300,\alpha&HFF&)}Y)", aegisub::align_video_fade::StripClaimableFade(text));
+	EXPECT_EQ(R"({\t(0, 100,\alpha&H80&)}X{\t(50, 300,\alpha&HFF&)}Y)", StripFade(text));
 }
 
 TEST(align_video_fade, stripping_never_claims_a_padded_transform_or_fade) {
 	auto const *const text = R"({\fad(10,20)\ t(0,200,\alpha&H40&)\ fad(30,40)}X)";
-	EXPECT_EQ(R"({\ t(0,200,\alpha&H40&)\ fad(30,40)}X)", aegisub::align_video_fade::StripClaimableFade(text));
+	EXPECT_EQ(R"({\ t(0,200,\alpha&H40&)\ fad(30,40)}X)", StripFade(text));
 }
 
 TEST(align_video_fade, inserts_fad_for_an_unstyled_line) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade("hello", 1000, 200, 300);
-	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::Fad, update.encoding);
+	auto const update = ApplyFade("hello", 1000, 200, 300);
+	EXPECT_EQ(ass::AssFadeEncoding::Fad, update.encoding);
 	EXPECT_EQ("{\\fad(200,300)}hello", update.text);
 }
 
 TEST(align_video_fade, updates_existing_fad_and_removes_duplicates) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade(
+	auto const update = ApplyFade(
 		"{\\fad(10,20)\\fad(30,40)\\fs20}hello", 1000, 200, 300);
-	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::Fad, update.encoding);
+	EXPECT_EQ(ass::AssFadeEncoding::Fad, update.encoding);
 	EXPECT_EQ(update.text.find("\\fad("), update.text.rfind("\\fad("));
 	EXPECT_TRUE(Contains(update.text, "\\fad(200,300)"));
 	EXPECT_TRUE(Contains(update.text, "\\fs20"));
 }
 
 TEST(align_video_fade, preserves_fade_encoding) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade(
+	auto const update = ApplyFade(
 		"{\\fade(255,0,255,0,100,500,800)\\bord2}hello", 1000, 200, 300);
-	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::Fade, update.encoding);
+	EXPECT_EQ(ass::AssFadeEncoding::Fade, update.encoding);
 	EXPECT_TRUE(Contains(update.text, "\\fade(255,0,255,0,200,700,1000)"));
 	EXPECT_TRUE(Contains(update.text, "\\bord2"));
 	EXPECT_FALSE(Contains(update.text, "\\fad("));
 }
 
 TEST(align_video_fade, updates_common_alpha_transform_without_losing_other_transforms) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade(
+	auto const update = ApplyFade(
 		"{\\alpha&H80&\\t(0,400,\\alpha&H00&)\\t(0,1000,\\frz5)}hello",
 		1000,
 		200,
 		300);
-	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::AlphaTransform, update.encoding);
+	EXPECT_EQ(ass::AssFadeEncoding::AlphaTransform, update.encoding);
 	EXPECT_TRUE(Contains(update.text, "\\alpha&HFF&"));
 	EXPECT_TRUE(Contains(update.text, "\\t(0,200,\\alpha&H00&)"));
 	EXPECT_TRUE(Contains(update.text, "\\t(700,1000,\\alpha&HFF&)"));
@@ -415,17 +480,17 @@ TEST(align_video_fade, updates_common_alpha_transform_without_losing_other_trans
 }
 
 TEST(align_video_fade, keeps_alpha_in_later_override_blocks) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade(
+	auto const update = ApplyFade(
 		"{\\alpha&HFF&\\t(0,400,\\alpha&H00&)}a{\\alpha&H80&}b",
 		1000,
 		200,
 		0);
-	EXPECT_EQ(aegisub::align_video_fade::AssFadeEncoding::AlphaTransform, update.encoding);
+	EXPECT_EQ(ass::AssFadeEncoding::AlphaTransform, update.encoding);
 	EXPECT_TRUE(Contains(update.text, "{\\alpha&H80&}"));
 }
 
 TEST(align_video_fade, clamps_fade_durations_to_line_duration) {
-	auto const update = aegisub::align_video_fade::ApplyAssFade("x", 100, 80, 80);
+	auto const update = ApplyFade("x", 100, 80, 80);
 	EXPECT_TRUE(Contains(update.text, "\\fad(80,20)"));
 }
 

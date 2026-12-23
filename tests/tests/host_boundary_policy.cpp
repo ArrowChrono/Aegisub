@@ -506,11 +506,18 @@ TEST(host_boundary_policy, geometry_reads_borrow_source_blocks_without_mutable_d
 
 TEST(host_boundary_policy, transform_argument_roles_are_shared_by_readers_and_editor) {
 	auto const src = ProjectRoot() / "src";
-	for (auto const *name : {"ass/tag_definition.cpp", "ass/binder.cpp", "ass/semantics.cpp", "motion_track/apply_plan.cpp"}) {
+	for (auto const *name : {"ass/tag_definition.cpp", "ass/binder.cpp", "ass/semantics.cpp", "ass/structured_edit.cpp"}) {
 		auto const path = src / name;
 		ASSERT_TRUE(std::filesystem::is_regular_file(path));
 		EXPECT_FALSE(FindLiteralHits(path, "TransformArguments").empty()) << name;
 	}
+}
+
+TEST(host_boundary_policy, motion_rebases_source_animation_through_structured_edits) {
+	auto const path = ProjectRoot() / "src" / "motion_track" / "apply_plan.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(path));
+	EXPECT_FALSE(FindLiteralHits(path, "ass::SourceAnimation").empty());
+	EXPECT_TRUE(FindLiteralHits(path, "TransformArguments").empty());
 }
 
 TEST(host_boundary_policy, perspective_and_geometry_share_target_reset_names) {

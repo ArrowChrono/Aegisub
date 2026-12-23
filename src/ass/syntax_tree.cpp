@@ -169,8 +169,9 @@ class SyntaxTree::Parser {
 				}
 				if (event == Event::Open) {
 					if (scan.Depth() == 1) {
-						if (open) {
+						if (close) {
 							damaged = true;
+							IssueAt("extra_argument_group", {.start = i, .length = 1});
 						}
 						open = i;
 						slot = i + 1;
@@ -184,11 +185,11 @@ class SyntaxTree::Parser {
 					damaged = true;
 					IssueAt("unexpected_close_paren", {.start = i, .length = 1});
 				}
-				else if (event == Event::Close && scan.Depth() == 0) {
+				else if (event == Event::Close && scan.Depth() == 0 && !close) {
 					close = i;
 					tag.slots.push_back({.start = slot, .length = i - slot});
 				}
-				else if (event == Event::Separator) {
+				else if (event == Event::Separator && !close) {
 					tag.slots.push_back({.start = slot, .length = i - slot});
 					slot = i + 1;
 				}

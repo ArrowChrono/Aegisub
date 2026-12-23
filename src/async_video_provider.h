@@ -17,6 +17,7 @@
 #pragma once
 
 #include "async_video_provider_host.h"
+#include "align_video/scan.h"
 #include "include/aegisub/video_provider.h"
 #include "motion_track/frame_reader.h"
 #include "source_frame_format_selection.h"
@@ -52,41 +53,6 @@ namespace agi {
 	class SingleChoiceInteractionSink;
 	namespace dispatch { class Queue; }
 }
-
-enum class KeyPointRangeScanStatus {
-	Success,
-	InvalidRequest,
-	FrameUnavailable,
-	AnchorMismatch
-};
-
-struct KeyPointRangeScanRequest {
-	int frame = -1;
-	int x = 0;
-	int y = 0;
-	unsigned char r = 0;
-	unsigned char g = 0;
-	unsigned char b = 0;
-	unsigned char tolerance = 0;
-	int scan_step = 2;
-	int bounds_tolerance = 5;
-	bool detect_fade = false;
-	int max_fade_frames = 0;
-};
-
-struct KeyPointRangeScanResult {
-	KeyPointRangeScanStatus status = KeyPointRangeScanStatus::InvalidRequest;
-	int left = -1;
-	int right = -1;
-	int strict_left = -1;
-	int strict_right = -1;
-	int fade_in_end = -1;
-	int fade_out_start = -1;
-	bool fade_in_detected = false;
-	bool fade_out_detected = false;
-	double fade_in_confidence = 0.0;
-	double fade_out_confidence = 0.0;
-};
 
 /// Process-unique identity of the raw source video behind a provider.
 /// Generation changes whenever a new provider is installed; a batch holding

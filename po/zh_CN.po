@@ -13110,3 +13110,65 @@ msgstr "帧时间重复或超出保存后的事件范围，请检查时间码。
 #: ../src/dialog_auto_blur.cpp
 msgid "Check for resets, mixed transforms, local blur or conflicting layer tags."
 msgstr "请检查样式重置、混合变换、局部模糊或分层标签冲突。"
+
+#: ../src/dialog_align.cpp
+msgid "Detect blur (pick a sharp frame)"
+msgstr "检测模糊（请选择清晰帧）"
+
+#: ../src/dialog_align.cpp
+msgid "The video, timing or subtitle changed. Reopen Align to Video."
+msgstr "视频、时间码或字幕已更改，请重新打开视频对齐工具。"
+
+#: ../src/dialog_align.cpp
+#, c-format
+msgid "Use timing %d–%d ms"
+msgstr "应用时间 %d–%d 毫秒"
+
+#: ../src/dialog_align.cpp
+#, c-format
+msgid "Use fade (%d ms in, %d ms out)"
+msgstr "应用淡变（淡入 %d 毫秒，淡出 %d 毫秒）"
+
+#: ../src/dialog_align.cpp
+msgid "No confirmed fade. Keep existing tags."
+msgstr "未确认淡变，保留原标签。"
+
+#: ../src/dialog_align.cpp
+msgid "Use measured blur"
+msgstr "应用检测到的模糊"
+
+#: ../src/dialog_align.cpp
+msgid "No confirmed blur. Keep existing tags."
+msgstr "未确认模糊，保留原标签。"
+
+#: ../src/dialog_align.cpp
+msgid "Blur outline only (create a fill layer)"
+msgstr "仅模糊描边（新建主体图层）"
+
+#: ../src/dialog_align.cpp
+msgid "Changing the start shifts retained animations with the line."
+msgstr "更改开始时间时，保留的动画会随字幕行一起平移。"
+
+#: ../src/dialog_align.cpp
+msgid "Animated overall alpha conflicts with Fade. Keep the existing alpha or apply timing alone."
+msgstr "整体透明度动画与淡变冲突。请保留原动画或仅应用时间。"
+
+#: ../src/dialog_align.cpp
+msgid "Cannot combine the selected results. Deselect the conflicting effect and retry."
+msgstr "无法合并所选结果。请取消勾选冲突的效果后重试。"
+
+#: ../src/dialog_align.cpp
+msgid "Calibrating the stroke..."
+msgstr "正在校准笔画…"
+
+#: ../src/dialog_align.cpp
+msgid "Checking fade-in..."
+msgstr "正在检测淡入…"
+
+#: ../src/dialog_align.cpp
+msgid "Checking fade-out..."
+msgstr "正在检测淡出…"
+
+#: ../src/dialog_align.cpp
+msgid "Select at least one result to preview."
+msgstr "请选择至少一项结果进行预览。"

@@ -102,6 +102,7 @@ wxString Explain(Issue const& issue) {
 	if (issue.code == "noncanonical_drawing_mode") return _("Players may interpret this drawing mode differently.");
 	if (issue.code == "command_padding") return _("Players may handle whitespace before a tag differently.");
 	if (issue.code == "depth_limit") return _("Tag nesting exceeds the analysis limit.");
+	if (issue.code == "extra_argument_group") return _("Unexpected extra argument group");
 	if (issue.code == "unexpected_close_paren") return _("Unexpected closing parenthesis");
 	if (issue.code == "nested_open_brace") return _("Unexpected opening brace inside a block");
 	if (issue.code == "embedded_nul") return _(L"A null character (␀) may cut the line short.");

@@ -8,6 +8,26 @@
 
 Base blur defaults to the static tag or zero. Replacing animation requires explicit confirmation of the displayed reference-time value or a manual base for each row. Use the same sharp reference when repeating an edit. Avoid applying Motion Track's blur scaling to the same property. The tool leaves Motion Track and Lua unchanged.
 
+## Align to Video
+
+Pause on a sharp, fully visible stroke of the original lettering. Select the subtitle row, open **Align subtitle to video by key point** and click the stroke. Enable fade detection for gradual appearance or disappearance. Blur detection starts off. For blur, choose a detailed area at least 32 storage pixels from each edge. A blank margin outside the displayed frame cannot submit a point.
+
+After scanning, select timing, fade and blur independently. A cut or a single mixed frame leaves existing fade tags alone. An uncertain blur estimate does not prevent using timing or fade. The default blur scope is the whole event. **Blur outline only** keeps the fill at its original blur on a separate layer. Review automatic placement and choose the fill layer when prompted. Existing blur transforms or conflicting alpha animation may require deselecting an effect.
+
+Select a preview frame, inspect the composite and the proposed event text, then choose **Apply** for one undo step. **Adjust** reuses the scan. Keeping the old event times clips new animation to that interval. Changing the start moves untouched animations with the row. Cancel or reopen after changing the video, timecodes or source row.
+
+The scanner reads BGRA patches and the full anchor cross in bounded batches. It fits each fade against actual frame times and compares the ramp with a hard cut and a cut with one mixed frame. Missing observations have zero weight. Decoding failure on a required frame aborts the scan. Motion Track keeps its own sample and endpoint rules. Both tools round newly fitted fade endpoints to the nearest integer. The [renderer study](ass-renderer-experiments.md#fade-quantization-and-clipping) shows why these can differ from a translated original fade.
+
+### Offline alignment check
+
+Build `gtest-run` and the Kasane Inspector described below. Run from the repository root in PowerShell. The test exports the planned events and checks libass. Inspector checks seven timestamps per event for a 400 ms fade with 600 ms blur transitions, mid-event defocus, fade alone and a separate outline. The JSON reports include effective paint opacity, layer order and coverage. RenderStudy also checks the A8 masks and the BGRA composite.
+
+```powershell
+$env:AEGISUB_ALIGN_STUDY = (New-Item -ItemType Directory -Force build-dir/align-study).FullName
+build-dir/RelWithDebInfo/gtest-run.exe --gtest_filter=perspective_libass_render.align_video_joint_layers
+dotnet run --project tests/render_study -- align-video
+```
+
 ## Measurement and limits
 
 Each 64 × 64 luminance patch comes from raw video. The central 32 × 32 region is registered with a four-pixel integer search and subpixel refinement. Gaussian templates cover additional widths through 4 storage pixels. A positive gain and offset absorb brightness changes. A poor reference, flat or periodic texture, a cut, displacement outside the search area, and inconsistent local matches can leave frames uncovered. Only one weak frame between similar reliable matches at most 120 ms apart is eligible for interpolation. Smoothing uses actual timestamps and stops at uncovered frames.
@@ -23,10 +43,10 @@ Use a trusted Kasane build containing the C++20 example in `examples/inspect`. B
 ~~~powershell
 $env:AEGISUB_BLUR_STUDY = (New-Item -ItemType Directory -Force build-dir/blur-study).FullName
 build-dir/RelWithDebInfo/gtest-run.exe --gtest_filter=perspective_libass_render.auto_blur_layers
-python tests/smoke/auto_blur_study.py build-dir/blur-study build-dir/kasane/examples/inspect/kasane-inspect.exe build-dir/kasane/kasane.dll --render-frames build-dir/kasane/render_frames.exe
+dotnet run --project tests/render_study -- auto-blur --render-frames build-dir/kasane/render_frames.exe
 ~~~
 
-The study uses the same ASS bytes and samples at 0, 150, 300, 900, 1350 and 1500 ms. Kasane Inspector records effective run values, paint order, source alpha and the composite. The script keeps the JSON reports alongside the inputs, compares A8 masks against static controls and checks the composite against reversed layers. The optional second executable checks BGRA equality. Each backend is compared with its own reference.
+The study uses the same ASS bytes and samples at 0, 150, 300, 900, 1350 and 1500 ms. Kasane Inspector records effective run values, paint order, source alpha and the composite. [RenderStudy](../tests/README.md#render-studies) targets .NET 10, keeps JSON reports under `build-dir/render-study`, compares A8 masks against static controls and checks the composite against reversed layers. The optional second executable checks BGRA equality. Each backend is compared with its own reference.
 
 At 640 × 360 output, storage, PlayRes and LayoutRes the observed edge widths were as follows.
 

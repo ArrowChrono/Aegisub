@@ -1,5 +1,6 @@
 #include "dialogs.h"
 #include "ass_dialogue.h"
+#include "ass_time_projection.h"
 #include "ass_file.h"
 #include "ass_style.h"
 #include "compat.h"
@@ -95,7 +96,7 @@ void Run(agi::Context *c) {
 		if (!line->Effect.get().empty()) throw _("Remove event effects before applying Auto Blur.");
 		captured.push_back(*line);
 	}
-	int start = first.Start, end = first.End;
+	auto [start, end] = GetAssDialogueTimesForOutput(first.Start, first.End, AssTimeOutputMode::LegacyRounding);
 	int frame = core.videoController->GetFrameN();
 	int from = std::max(0, fps.FrameAtTime(start, agi::vfr::START));
 	int to = std::min(identity.frame_count - 1, fps.FrameAtTime(end, agi::vfr::END));
@@ -202,11 +203,7 @@ void Run(agi::Context *c) {
 	auto fill = pair ? number(_("Second line base blur"), other.runs.front().blur.number.value_or(0), 100) : nullptr;
 	auto strength = number(_("Strength"), 1, 10);
 	file.GetResolution(ScriptResolutionType::LayoutRes, w, h);
-	// Least-squares straight-edge calibration, see docs/auto-blur.md.
-	auto backend = renderer->GetDebugName();
-	double units = backend == "libass" ? 1.133 : backend == "CSRI/Kasane" ? 1.126
-																		  : 1.;
-	auto scale = number(_("Manual blur units per pixel (Gaussian)"), units * h / identity.height, 100);
+	auto scale = number(_("Manual blur units per pixel (Gaussian)"), BlurScale(renderer->GetDebugName(), h, identity.height), 100);
 	scale->SetRange(.001, 100);
 	auto integer = [&](wxString const& name, int value, int min, int max) {
 		label(name);
@@ -254,14 +251,12 @@ void Run(agi::Context *c) {
 			continue;
 		}
 		auto make = [&](ass::Snapshot const& source, Curve const& output) {
-			auto result = ass::PreviewBlurCurve(source, end - start, output.initial, output.windows, replace->IsChecked());
-			for (auto target : {ass::Target::Libass, ass::Target::VSFilter})
-				for (size_t i = 0; i < samples.size(); i++) {
-					auto read = ass::Evaluate(result, {.target = target, .relative_ms = samples[i].ms - start, .duration_ms = end - start}, ass::EvaluateMode::ValuesOnly);
-					for (auto const& run : read.runs)
-						if (!run.blur.number || std::abs(*run.blur.number - output.values[i]) > .026) throw wxString::Format(_("Blur readback exceeds tolerance at frame %d."), samples[i].frame);
-				}
-			return std::string(result->Source());
+			try {
+				return PreviewCurve(source, output, samples, start, end, replace->IsChecked())->Source();
+			}
+			catch (BlurReadbackError const& error) {
+				throw wxString::Format(_("Blur readback exceeds tolerance at frame %d."), error.frame);
+			}
 		};
 		bool create = split->IsChecked();
 		auto sources = create ? Split(tree) : std::pair{tree, second};

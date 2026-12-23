@@ -12356,3 +12356,65 @@ msgstr ""
 #: ../src/dialog_auto_blur.cpp
 msgid "Check for resets, mixed transforms, local blur or conflicting layer tags."
 msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Detect blur (pick a sharp frame)"
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "The video, timing or subtitle changed. Reopen Align to Video."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+#, c-format
+msgid "Use timing %d–%d ms"
+msgstr ""
+
+#: ../src/dialog_align.cpp
+#, c-format
+msgid "Use fade (%d ms in, %d ms out)"
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "No confirmed fade. Keep existing tags."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Use measured blur"
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "No confirmed blur. Keep existing tags."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Blur outline only (create a fill layer)"
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Changing the start shifts retained animations with the line."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Animated overall alpha conflicts with Fade. Keep the existing alpha or apply timing alone."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Cannot combine the selected results. Deselect the conflicting effect and retry."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Calibrating the stroke..."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Checking fade-in..."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Checking fade-out..."
+msgstr ""
+
+#: ../src/dialog_align.cpp
+msgid "Select at least one result to preview."
+msgstr ""

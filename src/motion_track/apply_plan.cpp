@@ -2,7 +2,8 @@
 #include "compact_geometry.h"
 #include "geometry_apply.h"
 
-#include "../align_video_fade.h"
+#include "../ass_time_projection.h"
+#include "ass/structured_edit.h"
 #include "ass/geometry_source.h"
 #include "ass/command_scan.h"
 #include "../perspective_ass_state.h"
@@ -441,19 +442,6 @@ std::string ReplacePositionTag(std::string const& text, std::string const& tag) 
 
 namespace {
 
-// Inserts `tag` at the head of the text's first override block, creating a
-// leading block when the text starts with plain text -- the same placement
-// convention ApplyAssFade uses for its fade tags. The per-part \fade
-// emission below runs after every part's stale fade representation has been
-// stripped (align_video_fade::StripClaimableFade), so the inserted tag is
-// the only fade representation the part carries.
-std::string InsertTagAtBlockStart(std::string const& text,
-								  std::string const& tag) {
-	if (!text.empty() && text.front() == '{')
-		return "{" + tag + text.substr(1);
-	return "{" + tag + "}" + text;
-}
-
 struct ResolvedPoint {
 	int frame = -1;
 	double x = 0.0; // script px
@@ -489,187 +477,8 @@ std::string FormatCoord(double v, int decimals) {
 // centisecond, so nothing renderable is lost. Mirrors the rounding of
 // agi::Time::operator int(), which drives event serialization.
 int CentisecondRounded(int ms) {
-	return int(agi::Time(ms));
-}
-
-struct SourceTimeTag {
-	enum class Kind : std::uint8_t { Fade,
-									 Transform,
-									 Move } kind;
-	std::string bytes;
-	std::array<std::int64_t, 7> values{};
-	std::string animated;
-	std::string acceleration = "1";
-	std::array<std::string, 4> coordinates;
-};
-
-bool AnimationInteger(std::string_view text, std::int64_t& value) {
-	auto const parsed = ass::ParseTagInteger(text);
-	if (!parsed) {
-		return false;
-	}
-	value = *parsed;
-	return true;
-}
-
-bool ColorAlphaTransform(std::string_view body) {
-	bool found = false, valid = true;
-	ass::ScanRawTags(body, [&](auto const& tag) {
-		found = true;
-		auto const *def = ass::RecognizeEditorPrefix(tag.name);
-		constexpr auto channels = ass::field::Colors | ass::field::Alpha;
-		valid = valid && def != nullptr && def->writes != 0 && (def->writes & ~channels) == 0
-			&& ass::NameIs(tag.name, def->name) && !tag.has_paren;
-	});
-	return found && valid;
-}
-
-// Preserve source event-relative effects in every emitted event. The limited
-// supported transform bundle is deliberate: arbitrary ASS geometry animation,
-// nested transforms and karaoke require more than a change of event origin.
-std::string CollectSourceTimeTags(AssDialogue const& line, std::vector<SourceTimeTag>& tags) {
-	std::string error;
-	int const duration = static_cast<int>(line.End) - static_cast<int>(line.Start);
-	std::string_view const text = line.Text.get();
-	for (size_t cursor = 0;;) {
-		auto const [open, close] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Raw);
-		if (close == text.npos) break;
-		cursor = close + 1;
-		bool const escaped = agi::ass::LibassEscapesOpening(text, open);
-		ass::ScanRawTags(text.substr(open + 1, close - open - 1), [&](auto const& raw) {
-			if (!error.empty())
-				return;
-			if (escaped && (raw.name.starts_with("pos") || raw.name.starts_with("move") ||
-				raw.name.starts_with("fad") || raw.name.starts_with('t') || ass::ReadAlignment(raw.Command()))) {
-				error = "renderers disagree on escaped placement or animation";
-				return;
-			}
-			if (raw.name.starts_with("k") || raw.name.starts_with("K")) {
-				error = "make karaoke static before applying motion tracking";
-				return;
-			}
-			bool const fade = raw.name.starts_with("fad");
-			bool const transform = raw.name.starts_with("t");
-			bool const move = raw.name.starts_with("move");
-			bool const position = raw.name.starts_with("pos");
-			if (!fade && !transform && !move && !position)
-				return;
-			auto const args = move || position ? ass::ExactPlacementArguments(raw.Command()) : ass::SplitLibassArgs(raw.args);
-			if ((move || position) && args.empty()) {
-				error = "motion tracking requires complete position or move arguments";
-				return;
-			}
-			if (position) return;
-			SourceTimeTag tag{.kind = SourceTimeTag::Kind::Fade, .bytes = std::string(raw.bytes)};
-			bool valid = raw.has_paren && raw.bytes.back() == ')';
-			if (fade) {
-				auto const envelope = ass::ResolveFade(args, duration);
-				tag.values = envelope.values;
-				valid = valid && envelope.status == ass::FadeStatus::Resolved;
-				if (args.size() == 2) {
-					valid = valid && tag.values[4] >= 0 && tag.values[5] <= duration;
-				}
-				else {
-					valid = valid && tag.values[3] < tag.values[6];
-				}
-			}
-			else if (transform) {
-				tag.kind = SourceTimeTag::Kind::Transform;
-				ass::TransformArguments const form{.count = args.size()};
-				valid = valid && form.Valid() && ColorAlphaTransform(args.back());
-				if (valid) {
-					tag.animated = args.back();
-					tag.values[0] = 0;
-					tag.values[1] = duration;
-					if (form.HasTimes()) {
-						valid = AnimationInteger(args[0], tag.values[0]) && AnimationInteger(args[1], tag.values[1]);
-						tag.values[1] = ass::TransformEnd(tag.values[1], duration).value();
-					}
-					if (form.HasAcceleration()) {
-						tag.acceleration = args[args.size() - 2];
-						double acceleration = 0;
-						auto const& value = tag.acceleration;
-						auto const parsed = std::from_chars(value.data(), value.data() + value.size(), acceleration);
-						valid = valid && parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() &&
-								std::isfinite(acceleration) && acceleration > 0;
-					}
-					valid = valid && tag.values[0] <= tag.values[1];
-				}
-			}
-			else {
-				tag.kind = SourceTimeTag::Kind::Move;
-				if (valid) {
-					for (size_t i = 0; i < 4; ++i)
-						tag.coordinates[i] = args[i];
-					tag.values[1] = duration;
-					if (args.size() == 6) {
-						valid = AnimationInteger(args[4], tag.values[0]) && AnimationInteger(args[5], tag.values[1]);
-						auto const window = ass::ResolveMotionWindow(static_cast<double>(tag.values[0]), static_cast<double>(tag.values[1]), duration).value();
-						tag.values[0] = static_cast<std::int64_t>(window.start);
-						tag.values[1] = static_cast<std::int64_t>(window.end);
-					}
-				}
-			}
-			if (!valid)
-				error = "unsupported event animation; motion tracking supports standard fades and color/alpha transforms";
-			else
-				tags.push_back(std::move(tag));
-		});
-	}
-	return error;
-}
-
-std::string RetimeSourceTags(std::string_view text, std::vector<SourceTimeTag> const& tags,
-							 std::int64_t offset, bool covered) {
-	std::string output;
-	size_t consumed = 0;
-	for (size_t cursor = 0;;) {
-		auto const [open, end] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Raw);
-		if (end == std::string_view::npos)
-			break;
-		cursor = end + 1;
-		ass::ScanRawTags(text.substr(open + 1, end - open - 1), [&](auto const& raw) {
-			auto const found = std::ranges::find_if(tags, [&](auto const& tag) {
-				return tag.bytes == raw.bytes && (!covered || tag.kind != SourceTimeTag::Kind::Move);
-			});
-			if (found == tags.end())
-				return;
-			auto const& tag = *found;
-			std::string replacement;
-			if (tag.kind == SourceTimeTag::Kind::Fade) {
-				replacement = "\\fade(";
-				for (size_t i = 0; i < 7; ++i) {
-					if (i)
-						replacement += ',';
-					replacement += std::to_string(tag.values[i] - (i >= 3 ? offset : 0));
-				}
-				replacement += ')';
-			}
-			else if (tag.kind == SourceTimeTag::Kind::Transform) {
-				// A zero end time means the new event duration to ASS, so an
-				// already-completed transform must become its static target.
-				if (tag.values[1] <= offset)
-					replacement = tag.animated;
-				else
-					replacement = "\\t(" + std::to_string(tag.values[0] - offset) + "," +
-								  std::to_string(tag.values[1] - offset) + "," + tag.acceleration + "," + tag.animated + ")";
-			}
-			else {
-				auto const& p = tag.coordinates;
-				if (tag.values[1] <= offset)
-					replacement = "\\pos(" + p[2] + "," + p[3] + ")";
-				else
-					replacement = "\\move(" + p[0] + "," + p[1] + "," + p[2] + "," + p[3] + "," +
-								  std::to_string(tag.values[0] - offset) + "," + std::to_string(tag.values[1] - offset) + ")";
-			}
-			auto const start = static_cast<size_t>(raw.bytes.data() - text.data());
-			output.append(text.substr(consumed, start - consumed));
-			output += replacement;
-			consumed = start + raw.bytes.size();
-		});
-	}
-	output.append(text.substr(consumed));
-	return output;
+	auto time = agi::Time(ms);
+	return GetAssDialogueTimesForOutput(time, time, AssTimeOutputMode::LegacyRounding).first;
 }
 
 TrackSample const *FindOkAt(std::vector<TrackSample> const& samples, int frame) {
@@ -1655,8 +1464,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		if (!line || line->Comment)
 			continue;
 
-		auto const line_start = int(line->Start);
-		auto const line_end = int(line->End);
+		auto const [line_start, line_end] = GetAssDialogueTimesForOutput(line->Start, line->End, AssTimeOutputMode::LegacyRounding);
 		if (line_end <= line_start)
 			continue;
 
@@ -1682,27 +1490,32 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		if (dom_end_ms <= dom_start_ms)
 			continue;
 
-		std::vector<SourceTimeTag> source_time_tags;
-		std::string animation_error = CollectSourceTimeTags(*line, source_time_tags);
+		auto source = ass::ParseDialogueText(line->Text.get());
+		int duration = line_end - line_start;
+		ass::SourceAnimation animation(source, duration);
+		if (fade_active) {
+			// Claim the original representation before a completed transform
+			// becomes static. Rebind only the surviving source commands.
+			auto stripped = ass::PreviewRemoveFade({.source = source, .duration = duration, .leading_alpha = true}, {}, source);
+			if (stripped->Source() != source->Source()) animation = ass::SourceAnimation(stripped, duration);
+		}
+		auto part_source = [&](int start, bool keep_move) {
+			return animation.Rebase(CentisecondRounded(start) - line_start, keep_move);
+		};
 		auto const placement = ass::ReadSourcePlacement(line->Text.get());
 		SimilarityBase base;
 		ass::Fields written = 0;
-		if (animation_error.empty() && input.model == TrackModel::Similarity) {
+		if (input.model == TrackModel::Similarity) {
 			if (definitions == nullptr) {
 				throw std::logic_error("missing similarity style index");
 			}
 			auto const resolved = ResolveSimilarityBase(*line, input.options, written, *definitions);
-			if (resolved) {
-				base = *resolved;
+			if (!resolved) {
+				plan.status = ApplyPlanStatus::InvalidInput;
+				plan.message = "Similarity requires exact, consistent rotation, scale and selected compensation values across runs and renderers";
+				return plan;
 			}
-			else {
-				animation_error = "Similarity requires exact, consistent rotation, scale and selected compensation values across runs and renderers";
-			}
-		}
-		if (!animation_error.empty()) {
-			plan.status = ApplyPlanStatus::InvalidInput;
-			plan.message = std::move(animation_error);
-			return plan;
+			base = *resolved;
 		}
 		// The full geometry writer handles origins and clips after this
 		// planner has resolved temporal coverage and per-frame boundaries.
@@ -1908,9 +1721,6 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			// Merge consecutive frames whose rounded values coincide, but
 			// never across a hold boundary: the forced runs are hard cut
 			// points for fitting, so nothing interpolates across a gap hold.
-			// (A post-pass below still folds adjacent parts whose emitted
-			// text is identical, which renders the same at every frame
-			// time.)
 			// Similarity groups additionally require the rounded pose
 			// (\frz/\fscx/\fscy) to match.
 			auto rounded2 = [](double v) {
@@ -1989,10 +1799,29 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			PlannedLinePart prefix;
 			prefix.start_ms = line_start;
 			prefix.end_ms = dom_start_ms;
-			prefix.text = line->Text;
+			prefix.text = part_source(prefix.start_ms, true);
 			prefix.covered = false;
 			pl.parts.push_back(std::move(prefix));
 		}
+
+		// Hold boundaries split fitting runs. Compare the generated static pose
+		// before rebasing source animations, whose local times necessarily differ.
+		// Adapted from croni1012/Aegisub src/typesetting_motion.cpp (ISC license).
+		std::string previous_position, previous_pose;
+		auto extend_previous = [&](PlannedLinePart const& part, std::string const& position, std::string const& pose) {
+			if (input.options.mode != ApplyMode::Exact || frame_parts) return false;
+			if (!pl.parts.empty() && pl.parts.back().covered && pl.parts.back().end_ms == part.start_ms &&
+				previous_position == position && previous_pose == pose) {
+				auto& previous = pl.parts.back();
+				previous.end_ms = part.end_ms;
+				previous.x1 = part.x1;
+				previous.y1 = part.y1;
+				return true;
+			}
+			previous_position = position;
+			previous_pose = pose;
+			return false;
+		};
 
 		for (size_t p = 0; p < pieces.size(); ++p) {
 			auto const& piece = pieces[p];
@@ -2050,7 +1879,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				auto const pose_tags = CompactPoseTags(points, piece, input.timecodes,
 													   event_start_ms, event_end_ms, {style_angle, style_scale_x, style_scale_y}, inline_frz, inline_scale,
 													   file, input, compact_geometry, position_tag);
-				part.text = ReplaceTagsDropping(line->Text.get(), position_tag, pose_tags);
+				part.text = ReplaceTagsDropping(part_source(part.start_ms, false), position_tag, pose_tags);
 				part.covered = true;
 				part.x0 = ex0;
 				part.y0 = ey0;
@@ -2139,10 +1968,11 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				// The position component goes in ahead of any surviving
 				// stale position (first-wins); the transform components
 				// append after the kept bytes so they stay last-wins.
-				part.text = ReplaceTagsDropping(line->Text.get(), pos_tag, transforms, growth_drops);
 				part.x0 = part.x1 = pt.x;
 				part.y0 = part.y1 = pt.y;
 				part.covered = true;
+				if (extend_previous(part, pos_tag, transforms)) continue;
+				part.text = ReplaceTagsDropping(part_source(part.start_ms, false), pos_tag, transforms, growth_drops);
 				pl.parts.push_back(std::move(part));
 				continue;
 			}
@@ -2188,45 +2018,14 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 					tb - event_start_ms, t1 + 1, std::max(t1 + 1, dur));
 				tag = "\\move(" + x0s + "," + y0s + "," + FormatCoord(ex1, dec) + "," + FormatCoord(ey1, dec) + "," + std::to_string(t1) + "," + std::to_string(t2) + ")";
 			}
-			part.text = ReplacePositionTag(line->Text, tag);
 			part.covered = true;
 			part.x0 = ex0;
 			part.y0 = ey0;
 			part.x1 = ex1;
 			part.y1 = ey1;
+			if (extend_previous(part, tag, {})) continue;
+			part.text = ReplacePositionTag(part_source(part.start_ms, false), tag);
 			pl.parts.push_back(std::move(part));
-		}
-
-		// Output-side merge for Exact mode: adjacent covered parts whose
-		// emitted text is byte-identical become one part spanning both.
-		// Hold-separated runs stay hard cut points for FITTING (a piece
-		// must never interpolate across a gap hold), but the static parts
-		// they produce can still coincide — most often a pose held through
-		// an interior Failed gap that matches the tracked pose either side
-		// — and a duplicate event there changes nothing a renderer shows:
-		// both parts render the same constant tags, so the merged part
-		// renders identically at every frame time. The previous part keeps
-		// owning the shared knot's frame; the merged part just extends to
-		// the second part's end. Time adjacency is the exact tiling the
-		// part loop above already guarantees.
-		// Adapted from croni1012/Aegisub src/typesetting_motion.cpp
-		// (ISC license) -- extending the previous output event when the
-		// next frame's generated line is identical.
-		if (input.options.mode == ApplyMode::Exact && !frame_parts) {
-			size_t write = 1;
-			for (size_t read = 1; read < pl.parts.size(); ++read) {
-				PlannedLinePart& prev = pl.parts[write - 1];
-				if (prev.covered && pl.parts[read].covered && prev.end_ms == pl.parts[read].start_ms && prev.text == pl.parts[read].text) {
-					prev.end_ms = pl.parts[read].end_ms;
-					prev.x1 = pl.parts[read].x1;
-					prev.y1 = pl.parts[read].y1;
-					continue;
-				}
-				if (write != read)
-					pl.parts[write] = std::move(pl.parts[read]);
-				++write;
-			}
-			pl.parts.resize(write);
 		}
 
 		// Events are the covered parts that survive the merge.
@@ -2242,7 +2041,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			PlannedLinePart tail;
 			tail.start_ms = cursor;
 			tail.end_ms = dom_end_ms;
-			tail.text = line->Text;
+			tail.text = part_source(tail.start_ms, true);
 			tail.covered = false;
 			pl.parts.push_back(std::move(tail));
 		}
@@ -2250,24 +2049,10 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			PlannedLinePart suffix;
 			suffix.start_ms = dom_end_ms;
 			suffix.end_ms = line_end;
-			suffix.text = line->Text;
+			suffix.text = part_source(suffix.start_ms, true);
 			suffix.covered = false;
 			pl.parts.push_back(std::move(suffix));
 		}
-
-		// Claim the original fade representation before retiming can turn a
-		// completed alpha transform into a static tag which is no longer
-		// recognizable as the source fade. Uncovered parts are stripped too.
-		if (fade_active)
-			for (auto& part : pl.parts)
-				part.text = align_video_fade::StripClaimableFade(part.text);
-
-		// Remaining source effects use the source event clock, even in
-		// uncovered parts. The session fade written below is already local.
-		if (!source_time_tags.empty())
-			for (auto& part : pl.parts)
-				part.text = RetimeSourceTags(part.text, source_time_tags,
-											 CentisecondRounded(part.start_ms) - line_start, part.covered);
 
 		// Per-part fade slicing (options.apply_fad): the dialog turns each
 		// planned part into a SEPARATE ASS event, and an event's fade
@@ -2284,16 +2069,8 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			// conventions (which also enforce fade_in + fade_out <= the
 			// line duration, so the two ramps can never overlap).
 			auto const line_timing =
-				align_video_fade::RoundAssFadeTimingToCentiseconds(
-					align_video_fade::AssFadeTiming{
-						line_start,
-						line_end,
-						fade_anchors.has_in
-							? fade_anchors.in_full_ms - line_start
-							: 0,
-						fade_anchors.has_out
-							? line_end - fade_anchors.out_full_ms
-							: 0});
+				RoundAssFadeTimingToCentiseconds(
+					AssFadeTiming{.start_ms = line_start, .end_ms = line_end, .fade_in_ms = fade_anchors.has_in ? fade_anchors.in_full_ms - line_start : 0, .fade_out_ms = fade_anchors.has_out ? line_end - fade_anchors.out_full_ms : 0});
 			int const fade_in_ms = line_timing.fade_in_ms;
 			int const fade_out_ms = line_timing.fade_out_ms;
 			int const ramp_in_end = line_start + fade_in_ms;
@@ -2328,12 +2105,8 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				// ramps are clamped into the line's span and the covered
 				// parts tile a subset of it.
 				auto const part_timing =
-					align_video_fade::RoundAssFadeTimingToCentiseconds(
-						align_video_fade::AssFadeTiming{
-							part.start_ms,
-							part.end_ms,
-							ramp_in_end - part.start_ms,
-							part.end_ms - ramp_out_start});
+					RoundAssFadeTimingToCentiseconds(
+						AssFadeTiming{.start_ms = part.start_ms, .end_ms = part.end_ms, .fade_in_ms = ramp_in_end - part.start_ms, .fade_out_ms = part.end_ms - ramp_out_start});
 				int const dur_cs =
 					part_timing.end_ms - part_timing.start_ms;
 				int const t2 = part_timing.fade_in_ms;
@@ -2362,14 +2135,13 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				if (t3 >= dur_cs)
 					a3 = 255;
 
-				std::string tag;
-				if (a1 == 255 && a2 == 0 && a3 == 255) {
-					tag = "\\fad(" + std::to_string(t2) + "," + std::to_string(dur_cs - t3) + ")";
-				}
-				else {
-					tag = "\\fade(" + std::to_string(a1) + "," + std::to_string(a2) + "," + std::to_string(a3) + ",0," + std::to_string(t2) + "," + std::to_string(t3) + "," + std::to_string(dur_cs) + ")";
-				}
-				part.text = InsertTagAtBlockStart(part.text, tag);
+				if (dur_cs <= 0) continue;
+				auto tree = ass::ParseDialogueText(part.text);
+				ass::FadeGrant grant{.source = tree, .duration = dur_cs};
+				if (a1 == 255 && a2 == 0 && a3 == 255)
+					part.text = ass::PreviewFullFade(grant, {}, tree, t2, dur_cs - t3).text;
+				else
+					part.text = ass::PreviewFade(grant, {}, tree, {.values = {a1, a2, a3, 0, t2, t3, dur_cs}, .status = ass::FadeStatus::Resolved})->Source();
 			}
 		}
 
@@ -2469,8 +2241,7 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 	for (auto *line : targets) {
 		if (!line || line->Comment)
 			continue;
-		int const line_start = static_cast<int>(line->Start);
-		int const line_end = static_cast<int>(line->End);
+		auto const [line_start, line_end] = GetAssDialogueTimesForOutput(line->Start, line->End, AssTimeOutputMode::LegacyRounding);
 		if (input.options.mode == ApplyMode::Compact && line_end > line_start) {
 			int const first = std::max({0, input.direction_domain.first,
 										input.timecodes.FrameAtTime(line_start, agi::vfr::Time::START)});
@@ -2485,8 +2256,14 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 		if (!geometry && input.model == TrackModel::Similarity && !definitions) {
 			definitions.emplace(const_cast<AssFile&>(file));
 		}
-		auto part = geometry ? BuildGeometryApplyPlan(file, line, input)
-							 : BuildPositionApplyPlan(file, {line}, input, false, definitions ? &*definitions : nullptr);
+		MotionTrackApplyPlan part;
+		try {
+			part = geometry ? BuildGeometryApplyPlan(file, line, input)
+							: BuildPositionApplyPlan(file, {line}, input, false, definitions ? &*definitions : nullptr);
+		}
+		catch (std::invalid_argument const& error) {
+			return invalid(error.what());
+		}
 		if (part.status == ApplyPlanStatus::IncompleteCoverage) {
 			result.uncovered.insert(result.uncovered.end(), part.uncovered.begin(), part.uncovered.end());
 			continue;

@@ -45,7 +45,7 @@ struct Moments {
 };
 double Cubic(double a, double b, double c, double d, double t) { return b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
 struct Match {
-	double x = 0, y = 0, loss = 1;
+	double x = 0, y = 0, loss = 1, gain = 0;
 	std::array<double, 4> blocks{};
 };
 Match Compare(Patch const& ref, Patch const& target, double dx, double dy) {
@@ -66,6 +66,7 @@ Match Compare(Patch const& ref, Patch const& target, double dx, double dy) {
 			blocks[2 * (y >= 32) + (x >= 32)].Add(a, b);
 		}
 	Match result{.x = dx, .y = dy, .loss = all.Loss()};
+	if (result.loss < 1) result.gain = (all.xy - all.x * all.y / all.n) / (all.xx - all.x * all.x / all.n);
 	for (int i = 0; i < 4; i++) result.blocks[i] = blocks[i].Loss();
 	return result;
 }
@@ -125,12 +126,17 @@ Fit Reference::Measure(Patch const& patch) const {
 	// A broader template must explain substantially more than the residual
 	// noise floor. Compression alone can otherwise win the first nonzero bin.
 	bool sharp = index <= 1 || matches.front().loss <= 1.5 * peak->loss;
-	return {.width = sharp ? 0. : index * .2, .dx = best.x, .dy = best.y};
+	return {.width = sharp ? 0. : index * .2, .dx = best.x, .dy = best.y, .gain = sharp ? matches.front().gain : peak->gain};
 }
 
+double BlurScale(std::string_view backend, int layout_height, int storage_height) {
+	// Least-squares straight-edge calibration, see docs/auto-blur.md.
+	double units = backend == "libass" ? 1.133 : backend == "CSRI/Kasane" ? 1.126 : 1.;
+	return units * layout_height / storage_height;
+}
 Curve BuildCurve(std::span<Sample const> samples, int start, int end, Settings settings) {
 	if (samples.empty() || start < 0 || end <= start || settings.base < 0 || settings.strength < 0 || settings.scale <= 0 || settings.smoothing_ms < 0) throw std::invalid_argument("invalid_curve");
-	Curve curve;
+	Curve curve{.origin = start};
 	auto n = samples.size();
 	std::vector<double> widths(n);
 	for (size_t i = 0; i < n; i++) {
@@ -194,18 +200,39 @@ Curve BuildCurve(std::span<Sample const> samples, int start, int end, Settings s
 	}
 	return curve;
 }
+
+BlurReadbackError::BlurReadbackError(ass::Target model, int index, double value, std::optional<double> measured)
+	: std::invalid_argument("blur_readback"), target(model), frame(index), expected(value), actual(measured) {}
+
+ass::Snapshot PreviewCurve(ass::Snapshot const& tree, Curve const& curve, std::span<Sample const> samples,
+						   int start, int end, bool replace_animation, std::optional<double> reject_base) {
+	if (start < 0 || start >= end || samples.empty() || samples.size() != curve.values.size()) throw std::invalid_argument("invalid_curve");
+	// A ramp can cross the event even when both measured endpoints lie outside.
+	int origin = curve.origin;
+	double previous = curve.initial, initial = previous;
+	std::vector<ass::BlurWindow> windows;
+	for (auto w : curve.windows) {
+		int a = w.start + origin, b = w.end + origin;
+		auto at = [&](int ms) { return std::lerp(previous, w.value, static_cast<double>(std::clamp(ms, a, b) - a) / (b - a)); };
+		if (a <= start) initial = at(start);
+		if (b > start && a < end) windows.push_back({.start = std::max(a, start) - start, .end = std::min(b, end) - start, .value = at(end)});
+		previous = w.value;
+	}
+	if (reject_base && (!curve.changed || (windows.empty() && std::abs(initial - *reject_base) < .025))) throw std::invalid_argument("no_blur");
+	auto result = ass::PreviewBlurCurve(tree, end - start, initial, windows, replace_animation);
+	for (auto target : {ass::Target::Libass, ass::Target::VSFilter})
+		for (size_t i = 0; i < samples.size(); ++i) {
+			int ms = samples[i].ms;
+			if (ms < start || ms >= end) continue;
+			auto read = ass::Evaluate(result, {.target = target, .relative_ms = ms - start, .duration_ms = end - start}, ass::EvaluateMode::ValuesOnly);
+			for (auto const& run : read.runs)
+				if (!run.blur.number || std::abs(*run.blur.number - curve.values[i]) > .026) throw BlurReadbackError(target, samples[i].frame, curve.values[i], run.blur.number);
+		}
+	return result;
+}
+
 std::pair<ass::Snapshot, ass::Snapshot> Split(ass::Snapshot const& source) {
-	if (!source || !source->Diagnostics().empty()) throw std::invalid_argument("invalid_source");
-	auto append = [&](std::string const& tags) {
-		std::string text(source->Source());
-		if (!source->Blocks().empty() && source->Blocks().front().kind == ass::BlockKind::Override)
-			text.insert(text.find('}'), tags);
-		else
-			text.insert(0, "{" + tags + "}");
-		return ass::ParseDialogueText(std::move(text));
-	};
-	auto lower = append(R"(\1a&HFF&\2a&HFF&)");
-	auto upper = append(R"(\bord0\shad0)");
+	auto [lower, upper] = ass::PreviewOutlineLayers(source);
 	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
 		for (auto const& op : ass::Bind(*source, target)) {
 			auto const& tag = source->Tags().at(op.node);
@@ -222,6 +249,7 @@ std::pair<ass::Snapshot, ass::Snapshot> Split(ass::Snapshot const& source) {
 	return {lower, upper};
 }
 void Output::Install(AssFile& file, AssDialogue& first, AssDialogue *second) const {
+	if (timing && (second || timing->first < 0 || timing->first >= timing->second)) throw std::invalid_argument("invalid_timing");
 	if ((second && new_layer) || second == &first || (second || new_layer) != !fill.empty()) throw std::invalid_argument("invalid_layer_plan");
 	// Finish potentially allocating string interning before touching either row.
 	decltype(first.Text) primary(text), secondary(fill);
@@ -229,18 +257,26 @@ void Output::Install(AssFile& file, AssDialogue& first, AssDialogue *second) con
 		auto extra = std::make_unique<AssDialogue>(first);
 		extra->Text = secondary;
 		extra->Layer = *new_layer;
+		if (timing) {
+			extra->Start = timing->first;
+			extra->End = timing->second;
+		}
 		file.Events.insert(std::next(file.iterator_to(first)), *extra);
 		extra.release();
+	}
+	if (timing) {
+		first.Start = timing->first;
+		first.End = timing->second;
 	}
 	first.Text = primary;
 	if (second) second->Text = secondary;
 }
 void Output::Commit(AssFile& file, AssDialogue& first, AssDialogue *second, std::string const& description) const {
-	if (!new_layer && text == first.Text.get() && (!second || fill == second->Text.get())) return;
+	if (!timing && !new_layer && text == first.Text.get() && (!second || fill == second->Text.get())) return;
 	Install(file, first, second);
-	file.Commit(description, AssFile::COMMIT_DIAG_TEXT | (new_layer ? AssFile::COMMIT_DIAG_ADDREM : 0));
+	file.Commit(description, (timing ? AssFile::COMMIT_DIAG_TIME : 0) | AssFile::COMMIT_DIAG_TEXT | (new_layer ? AssFile::COMMIT_DIAG_ADDREM : 0));
 }
-LayerPlan PlanLayers(AssFile const& file, AssDialogue const& source, bool positioned) {
+LayerPlan PlanLayers(AssFile const& file, AssDialogue const& source, bool positioned, std::optional<std::pair<int, int>> timing) {
 	LayerPlan result;
 	bool crosses = source.Layer == std::numeric_limits<int>::max();
 	bool before = true;
@@ -249,7 +285,7 @@ LayerPlan PlanLayers(AssFile const& file, AssDialogue const& source, bool positi
 			before = false;
 			continue;
 		}
-		if (line.Comment || !line.CollidesWith(&source)) continue;
+		if (line.Comment || (timing ? line.End <= timing->first || line.Start >= timing->second : !line.CollidesWith(&source))) continue;
 		auto delta = static_cast<int64_t>(line.Layer) - source.Layer;
 		if (delta != 0 && delta != 1) continue;
 		result.overlapping_rows.emplace_back(line.Row, line.Layer);

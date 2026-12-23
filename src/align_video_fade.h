@@ -1,7 +1,7 @@
 #pragma once
 
+#include "ass_time_projection.h"
 #include <span>
-#include <string>
 
 namespace agi::vfr {
 class Framerate;
@@ -43,24 +43,6 @@ int FindConfirmedPlateauStart(
 	std::span<double const> platform_samples,
 	int confirmation_samples);
 
-enum class AssFadeEncoding {
-	Fad,
-	Fade,
-	AlphaTransform
-};
-
-struct AssFadeUpdate {
-	std::string text;
-	AssFadeEncoding encoding = AssFadeEncoding::Fad;
-};
-
-struct AssFadeTiming {
-	int start_ms = 0;
-	int end_ms = 0;
-	int fade_in_ms = 0;
-	int fade_out_ms = 0;
-};
-
 /// Project detected frame samples to ASS event and fade times. Event bounds
 /// use subtitle START/END semantics so the first and last visible samples are
 /// inside the event. Fade control points use EXACT sample times so the first
@@ -74,30 +56,5 @@ AssFadeTiming BuildAssFadeTiming(
 	int fade_out_full_frame,
 	bool fade_in_detected,
 	bool fade_out_detected);
-
-/// Round the absolute event and fade control points to the nearest 10 ms,
-/// with exact 5 ms ties rounded toward the later time. Invalid input is
-/// normalized to nonnegative, non-overlapping event and fade intervals first.
-AssFadeTiming RoundAssFadeTimingToCentiseconds(AssFadeTiming timing);
-
-/// Replace an existing line-wide fade representation, preserving \fad,
-/// \fade, or the common leading \alpha + \t form when possible. Lines with
-/// no existing representation receive \fad.
-AssFadeUpdate ApplyAssFade(
-	std::string const& text,
-	int duration_ms,
-	int fade_in_ms,
-	int fade_out_ms);
-
-/// Removes exactly the fade representations ApplyAssFade claims or replaces:
-/// every \fad/\fade tag, plus the leading overall-alpha \t animation of the
-/// initial override block (and its \alpha values) when no other block carries
-/// one. Non-claimable animations (overall alpha \t outside the initial block)
-/// are left alone -- ApplyAssFade would not claim them either. Text without
-/// any claimable representation is returned byte-identical, so callers can
-/// strip unconditionally. Exported so the motion-track apply planner can
-/// strip the same representations from its non-first split parts without the
-/// two predicates diverging.
-std::string StripClaimableFade(std::string const& text);
 
 } // namespace aegisub::align_video_fade

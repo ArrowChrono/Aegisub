@@ -2,6 +2,12 @@
 
 Historical observations apply to the named binaries, fixtures and sample times. For production decisions use the [renderer boundaries](../.github/Memories/ass-renderer-boundaries.md) and [language contract](ass-language.md). See the [verification index](ass-language-acceptance.md) for the other records.
 
+## Fade quantization and clipping
+
+The [fade study](../tests/README.md#render-studies) uses Arial 40 with a 4 px shadow and no border. Output, storage, PlayRes and LayoutRes are all 640 × 360. Kasane Inspector ABI 1.4.344.927 reported DLL SHA-256 `352066d1606195c288775b97660e1743a3c87821f26a8fd121429e50cbacc9ea`. The original two-second event uses 400 ms ramps. Both spellings yielded transparency 128, 127, 126 and 127 at 199, 200, 201 and 1800 ms. Primary and shadow paint opacities were 127, 128, 129 and 128.
+
+For the event clipped to [200, 1800) ms, translating the original knots by −200 ms preserved transparency, paint opacity, A8 and premultiplied BGRA at absolute times 200, 201, 300, 400, 1000, 1600, 1700 and 1799 ms. Align's nearest-integer endpoints first differed at 200 ms. The maximum differences were 1 for transparency and opacity, 2 for A8 and 2 for a BGRA channel. The libass 0.17.5 composite and pinterf 3.2.0.810 BGR matched their respective constant-fade controls, including the distinct fitted endpoint. These samples establish the rounding distinction without proving equivalence between samples.
+
 ## Renderer observations
 
 [Shared input and controls](../tests/support/ass_language_cases.h) specify exact event text, header, style, time, static reference and contrasting frame. The language fixture uses 640 × 360, WrapStyle 2, scaled borders, YCbCr Matrix None, Arial 40, alignment 7, no shadow, Default outline 2 and Alt outline 5. [libass](../tests/tests/perspective_libass_render.cpp) compares bitmap coverage and ordered image RGBA values before compositing. The Windows run recorded DirectWrite with GDI and ArialMT face 0. [CSRI](../tests/tests/perspective_vsfilter_render.cpp) compares BGR pixels on black, ignoring padding. It requests Arial without observing the selected face. Each reference and negative control must have coverage and differ. Only visible channels are tested. In particular O02 alone cannot establish secondary or shadow alpha. Reproduce with the [renderer commands](../tests/README.md#perspective-renderers).

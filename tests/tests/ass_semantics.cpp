@@ -403,6 +403,52 @@ TEST(ass_semantics, time_sampling_preserves_unknowns_and_unrelated_values) {
 	EXPECT_EQ(50, mod.Explain(byte, field::Karaoke)->value.number);
 }
 
+TEST(ass_semantics, translating_animation_preserves_horizontal_spacing) {
+	SourceAnimation source(ParseDialogueText("{\\fad(100,100) \t\\move(0,0,100,0)\t }X"), 1000);
+	EXPECT_EQ("{\\fade(255,0,255,-50,50,850,950) \t\\move(0,0,100,0,-50,950)\t }X", source.Rebase(50, true));
+}
+
+TEST(ass_semantics, translating_knots_checks_ranges_after_resolving_duration) {
+	SourceAnimation source(ParseDialogueText(R"({\fade(255,0,255,-1,400,400,-1)}X)"), 2000);
+	EXPECT_EQ(R"({\fade(255,0,255,-200,200,1400,1800)}X)", source.Rebase(200, true));
+	SourceAnimation extreme(ParseDialogueText(R"({\fade(255,0,255,-2147483648,0,400,500)}X)"), 2000);
+	EXPECT_THROW(static_cast<void>(extreme.Rebase(1, true)), std::invalid_argument);
+}
+
+TEST(ass_semantics, fade_grant_protects_source_version_and_channel_animation) {
+	auto tree = ParseDialogueText(R"({\fad(10,20)\alpha&H20&\t(0,30,\alpha&H80&\1a&H40&)}X)");
+	LineVersion version{.document = 1, .revision = 2, .line = 3, .context = 4};
+	FadeGrant grant{.source = tree, .version = version, .duration = 1000};
+	auto result = PreviewRemoveFade(grant, version, tree);
+	EXPECT_EQ(R"({\alpha&H20&\t(0,30,\alpha&H80&\1a&H40&)}X)", result->Source());
+	EXPECT_THROW(PreviewRemoveFade(grant, {}, tree), std::invalid_argument);
+	EXPECT_THROW(PreviewRemoveFade(grant, version, ParseDialogueText(tree->Source())), std::invalid_argument);
+	FadeEnvelope ambiguous{.values = {255, 0, 255, -1, 20, 30, -1}, .status = FadeStatus::Resolved};
+	EXPECT_THROW(PreviewFade(grant, version, tree, ambiguous), std::invalid_argument);
+	EXPECT_EQ(127, SampleFade({.values = {255, 0, 255, 0, 400, 1600, 2000}, .status = FadeStatus::Resolved}, 200).number);
+}
+
+TEST(ass_semantics, fade_quantization_and_clipped_origins) {
+	for (auto target : {Target::Libass, Target::VSFilter}) {
+		auto check = [target](char const *source, int start, int time, int expected) {
+			auto tree = ParseDialogueText(source);
+			auto line = Evaluate(tree, {.target = target, .relative_ms = time - start, .duration_ms = 2000 - 2 * start});
+			EXPECT_EQ(expected, line.Sample(tree->Source().size() - 1, field::Fade).value().value.number) << source << time;
+		};
+		for (auto source : {R"({\fad(400,400)}A)", R"({\fade(255,0,255,0,400,1600,2000)}A)"}) {
+			check(source, 0, 199, 128);
+			check(source, 0, 200, 127);
+			check(source, 0, 201, 126);
+			check(source, 0, 1800, 127);
+		}
+		check(R"({\fade(255,0,255,-200,200,1400,1800)}A)", 200, 200, 127);
+		check(R"({\fade(128,0,128,0,200,1400,1600)}A)", 200, 200, 128);
+		check(R"({\fade(255,0,255,-1,1,10,20)}A)", 0, 0, 127);
+		check(R"({\fade(255,0,255,0,0,10,10)}A)", 0, 10, 255);
+		check(R"({\fad(1600,1600)}A)", 0, 800, 127);
+	}
+}
+
 TEST(ass_semantics, paired_fade_sentinels_resolve_against_the_event_duration) {
 	auto tree = ParseDialogueText(R"({\fade(255,0,255,-1,200,400,-1)}A)");
 	auto const byte = tree->Source().size() - 1;

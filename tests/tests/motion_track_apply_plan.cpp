@@ -2405,6 +2405,32 @@ TEST(motion_track_apply_plan, original_seven_argument_fade_preserves_uncovered_p
 	}
 }
 
+TEST(motion_track_apply_plan, identical_exact_poses_share_the_original_animation_clock) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 950, R"({\pos(100,100)\fad(400,400)}X)");
+	auto input = BaseInput();
+	input.options.mode = ApplyMode::Exact;
+	input.samples = LinearSamples(0, 29, 0, 0, 0, 0);
+	MarkFailed(input.samples, 4, 5);
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	ASSERT_EQ(1u, plan.lines.front().parts.size()) << plan.event_count;
+	EXPECT_DOUBLE_EQ(127.5, WrittenFadeAlpha(plan.lines.front().parts.front(), 200));
+}
+
+TEST(motion_track_apply_plan, repeated_source_transforms_keep_both_ranges) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\pos(100,100)\t(2,\1a&H80&)\t(2,\1a&H80&)}X)");
+	auto input = BaseInput();
+	input.options.mode = ApplyMode::Exact;
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	auto part = RenderedPart(plan, 500);
+	ASSERT_NE(nullptr, part);
+	EXPECT_NE(std::string::npos, part->text.find(R"(\t(-450,550,2,\1a&H80&)\t(-450,550,2,\1a&H80&))"));
+}
+
 TEST(motion_track_apply_plan, source_color_alpha_transforms_keep_duration_acceleration_and_order) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 1000, R"({\pos(100,100)\c&HFFFFFF&\alpha&HFF&\t(2,\c&H0000FF&)\t(0,400,\alpha&H00&)\t(450,450,\3a&H20&)}color)");
@@ -2451,6 +2477,14 @@ TEST(motion_track_apply_plan, compact_hold_parts_keep_source_implicit_transform_
 TEST(motion_track_apply_plan, unsupported_source_animation_rejects_all_selected_mutations) {
 	for (auto const text : {R"({\t(0,1000,\frz90)}spin)", R"({\t(0,1000,\fscx150)}scale)",
 							R"({\t(0,1000,\t(\alpha&H00&))}nested)", R"({\kf50}karaoke)",
+							R"({\tfoo(0,500,\c&H0000FF&)}unknown)", R"({\t1(0,500,\c&H0000FF&)}invalid)",
+							R"({\ move(0,0,100,0)}padded)", R"({\t(0,500,\c&H0000FF&)tail}invalid)",
+							R"({\t(0,500,\c&H0000FF&)()}empty)", R"({\t(0,500,\c&H0000FF&)(foo)}extra)",
+							R"({\t(0,500,\c&H0000FF&)(\frz90)}extra)", R"({\t(0,500,\c&H0000FF&)(}open)",
+							R"({\fad(100,100)()}empty)", R"({\fad(100,100)(foo)}extra)", R"({\fad(100,100)(}open)",
+							R"({\fad(100,100)tail}text)", R"({\fade(255,0,255,0,100,900,1000)tail}text)",
+							R"({\move(0,0,100,0)()}empty)", R"({\move(0,0,100,0)(\frz90)}extra)",
+							R"({\move(0,0,100,0)(}open)", R"({\move(0,0,100,0)tail}text)",
 							R"({\move(100,80,300,80,+-200,1000)}move)", R"({\fade(255,0,255,+-200,1000,1500,2000)}fade)",
 							R"({\t(+-200,1000,\alpha&HFF&)}transform)", R"({\t(0,1000,-1,\alpha&H00&)}invalid)", R"({\fade(0,0,0,1,2,3,1)}invalid)"}) {
 		Fixture fx;
@@ -2501,6 +2535,29 @@ TEST(motion_track_apply_plan, similarity_preserves_font_color_and_reset_scope_wi
 	auto const& text = plan.lines.front().parts.front().text;
 	EXPECT_NE(std::string::npos, text.find(R"(A{\rAlt\b1\1c&H0000FF&\frz0.00\fscx120.00\fscy120.00}B)"));
 	EXPECT_NE(std::string::npos, text.find(R"(B{\r\frz0.00\fscx120.00\fscy120.00}C)"));
+}
+
+TEST(motion_track_apply_plan, simultaneous_move_at_suffix_boundary_keeps_start_for_one_tick) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\move(10,0,100,0,650,650)}move)");
+	auto input = BaseInput();
+	input.options.mode = ApplyMode::Exact;
+	input.direction_domain = {.first = 3, .last = 6};
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	auto const& suffix = plan.lines.front().parts.back();
+	ASSERT_FALSE(suffix.covered);
+	AssDialogue emitted(*line);
+	emitted.Start = suffix.start_ms;
+	emitted.End = suffix.end_ms;
+	emitted.Text = suffix.text;
+	ASSERT_EQ(650, int(emitted.Start));
+	for (int ms : {650, 651}) {
+		double x = 0, y = 0;
+		ASSERT_TRUE(ResolveDialogueOrigin(fx.file, emitted, ms, 1920, 1080, x, y));
+		EXPECT_DOUBLE_EQ(ms == 650 ? 10 : 100, x);
+	}
 }
 
 TEST(motion_track_apply_plan, uncovered_move_parts_retain_the_source_event_clock) {

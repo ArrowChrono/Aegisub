@@ -303,6 +303,7 @@ struct FadeEnvelope {
 	std::array<std::int64_t, 7> values{};
 	FadeStatus status = FadeStatus::InvalidArguments;
 };
+[[nodiscard]] Property SampleFade(FadeEnvelope const& fade, std::optional<int> time);
 [[nodiscard]] FadeEnvelope ResolveFade(std::span<std::string_view const> arguments, std::optional<int> duration);
 
 // Standard placement arguments borrow the command. An empty result forbids rewriting.

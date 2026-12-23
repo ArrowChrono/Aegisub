@@ -1858,27 +1858,36 @@ Property FadeAt(Evaluation const& line, Operation const& op) {
 		args[i] = line.tree->Slice(op.parameters[i]);
 	}
 	auto const fade = ResolveFade(std::span(args).first(op.parameters.size()), line.duration_ms);
+	return SampleFade(fade, line.relative_ms);
+}
+}
+
+Property SampleFade(FadeEnvelope const& fade, std::optional<int> time) {
 	switch (fade.status) {
-		case FadeStatus::InvalidArguments: return Value({}, "invalid_arguments", ValueState::Invalid);
-		case FadeStatus::AlphaOutOfRange: return Value({}, "fade_range", ValueState::Unsupported);
+		case FadeStatus::InvalidArguments: return {.reason = "invalid_arguments", .state = ValueState::Invalid};
+		case FadeStatus::AlphaOutOfRange: return {.reason = "fade_range", .state = ValueState::Unsupported};
 		case FadeStatus::MissingDuration: return {.reason = "missing_time"};
 		case FadeStatus::Resolved: break;
 	}
 	auto const& [a, b, c, t1, t2, t3, t4] = fade.values;
 	if (t3 < INT32_MIN || t3 > INT32_MAX || t2 - t1 > INT32_MAX || t4 - t3 > INT32_MAX)
-		return Value({}, "fade_range", ValueState::Unsupported);
-	if (!line.relative_ms) return {.reason = "missing_time"};
-	auto now = *line.relative_ms;
+		return {.reason = "fade_range", .state = ValueState::Unsupported};
+	if (!time) return {.reason = "missing_time"};
+	int now = *time;
 	auto interpolate = [now](double from, double to, double start, double end) {
 		auto f = (now - start) / (end - start);
 		return std::trunc(from * (1 - f) + to * f);
 	};
-	if (now < t1) return Value(static_cast<double>(a), "fade");
-	if (now < t2) return Value(interpolate(a, b, t1, t2), "fade");
-	if (now < t3) return Value(static_cast<double>(b), "fade");
-	if (now < t4) return Value(interpolate(b, c, t3, t4), "fade");
-	return Value(static_cast<double>(c), "fade");
-}
+	double alpha = c;
+	if (now < t1)
+		alpha = a;
+	else if (now < t2)
+		alpha = interpolate(a, b, t1, t2);
+	else if (now < t3)
+		alpha = b;
+	else if (now < t4)
+		alpha = interpolate(b, c, t3, t4);
+	return {.number = alpha, .reason = "fade", .state = ValueState::Known};
 }
 
 namespace {

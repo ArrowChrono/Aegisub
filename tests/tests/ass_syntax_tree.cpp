@@ -142,6 +142,16 @@ TEST(ass_syntax_tree, depth_limit_recovers_at_next_tag) {
 	}
 }
 
+TEST(ass_syntax_tree, extra_argument_group_is_diagnosed_at_its_opening) {
+	auto tree = ParseDialogueText(R"({\fad(100,100)(foo,bar)\blur1}X)");
+	ASSERT_EQ(2U, tree->Tags().size());
+	ASSERT_EQ(1U, tree->Diagnostics().size());
+	EXPECT_EQ("extra_argument_group", tree->Diagnostics().front().code);
+	EXPECT_EQ((TextSpan{14, 1}), tree->Diagnostics().front().span);
+	EXPECT_EQ(2U, tree->Tags().front().slots.size());
+	EXPECT_TRUE(tree->Tags().back().editable);
+}
+
 TEST(ass_syntax_tree, parenthesized_drawing_levels_preserve_source_boundaries) {
 	auto tree = ParseDialogueText(R"({\p0(1)}m{\p(,2,1)}n{\p2(0)}A)");
 	ASSERT_EQ(6U, tree->Blocks().size());

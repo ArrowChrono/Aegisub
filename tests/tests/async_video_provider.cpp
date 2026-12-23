@@ -96,6 +96,7 @@ class FakeVideoProvider final : public VideoProvider {
 	std::shared_ptr<VideoProviderState> state;
 
 public:
+	int frame_count = 100;
 	int frame_width = 2;
 	int frame_height = 2;
 	bool bgra_flipped = false;
@@ -145,7 +146,7 @@ public:
 	}
 
 	void SetColorSpace(std::string const& matrix) override { color_space = matrix; }
-	int GetFrameCount() const override { return 100; }
+	[[nodiscard]] int GetFrameCount() const override { return frame_count; }
 	int GetWidth() const override { return frame_width; }
 	int GetHeight() const override { return frame_height; }
 	double GetDAR() const override { return 1.0; }
@@ -3339,6 +3340,31 @@ TEST(async_video_provider, find_key_point_range_reanchors_a_partially_faded_sele
 	EXPECT_EQ(64, result.right);
 }
 
+TEST(async_video_provider, find_key_point_reanchors_inside_slow_ramps) {
+	for (int length : {72, 120}) {
+		SCOPED_TRACE(length);
+		auto video = std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>());
+		video->frame_count = 160;
+		video->frame_width = video->frame_height = 48;
+		auto channel = [length](int n) { return static_cast<unsigned char>(15 + 240 * std::clamp(n - 5, 0, length) / length); };
+		video->fill_frame = [&](int n, VideoFrame& frame) {
+			for (int y = 0; y < 48; ++y)
+				for (int x = 0; x < 48; ++x) {
+					auto v = x >= 16 && x < 30 && y >= 16 && y < 30 ? channel(n) : 15;
+					SetBgraPixel(frame, x, y, v, v, v);
+				}
+		};
+		AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+		agi::vfr::Framerate clock(60.);
+		int anchor = 5 + (length == 72 ? 62 : 60);
+		auto c = channel(anchor);
+		auto result = provider.FindKeyPointRange({.frame = anchor, .x = 20, .y = 20, .r = c, .g = c, .b = c, .tolerance = 12, .scan_step = 1, .detect_fade = true, .max_fade_frames = 120, .clock = &clock});
+		EXPECT_TRUE(result.fade_in_detected);
+		EXPECT_NEAR(6, result.left, 1);
+		EXPECT_NEAR(5 + length, result.fade_in_end, 1);
+	}
+}
+
 TEST(async_video_provider, find_key_point_range_tracks_white_text_across_three_scenes) {
 	auto state = std::make_shared<VideoProviderState>();
 	auto *video = new FakeVideoProvider(state);
@@ -3796,6 +3822,120 @@ TEST(async_video_provider, find_key_point_range_does_not_extend_beyond_fade_budg
 	EXPECT_EQ(17, result.strict_right);
 	EXPECT_GE(result.left, result.strict_left - 2);
 	EXPECT_LE(result.right, result.strict_right + 2);
+}
+
+TEST(async_video_provider, find_key_point_uses_both_edges_on_light_background) {
+	auto state = std::make_shared<VideoProviderState>();
+	auto video = std::make_unique<FakeVideoProvider>(state);
+	video->frame_width = video->frame_height = 64;
+	video->fill_frame = [](int n, VideoFrame& frame) {
+		double alpha = std::clamp(std::min(n - 5, 95 - n) / 10., 0., 1.);
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x) {
+				int radius = std::max(std::abs(x - 32), std::abs(y - 32));
+				int paint = radius < 8 ? 245 : radius < 12 ? 10 : 165;
+				auto v = static_cast<unsigned char>(std::lerp(165., static_cast<double>(paint), alpha));
+				SetBgraPixel(frame, x, y, v, v, v);
+			}
+	};
+	AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+	auto scan = provider.FindKeyPointRange({.frame = 50, .x = 32, .y = 32, .r = 245, .g = 245, .b = 245, .tolerance = 12, .scan_step = 1, .detect_fade = true, .max_fade_frames = 50});
+	ASSERT_EQ(KeyPointRangeScanStatus::Success, scan.status);
+	EXPECT_EQ(6, scan.left);
+	EXPECT_EQ(15, scan.fade_in_end);
+	EXPECT_EQ(85, scan.fade_out_start);
+	EXPECT_EQ(94, scan.right);
+}
+
+TEST(async_video_provider, find_key_point_crosses_one_unobservable_frame_inside_tolerant_fade) {
+	auto state = std::make_shared<VideoProviderState>();
+	auto video = std::make_unique<FakeVideoProvider>(state);
+	video->frame_width = 96;
+	video->frame_height = 64;
+	video->fill_frame = [](int n, VideoFrame& frame) {
+		int level = std::clamp(std::min(n - 5, 75 - n) * 10, 0, 100);
+		FillSyntheticWhiteGlyphFrame(frame, level, 34, 24, n == 12 || n == 68 ? 255 : 32);
+	};
+	AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+	auto scan = provider.FindKeyPointRange({.frame = 40, .x = 40, .y = 24, .r = 255, .g = 255, .b = 255, .tolerance = 20, .scan_step = 1, .detect_fade = true, .max_fade_frames = 40});
+	ASSERT_EQ(KeyPointRangeScanStatus::Success, scan.status);
+	EXPECT_EQ(6, scan.left);
+	EXPECT_EQ(15, scan.fade_in_end);
+	EXPECT_EQ(65, scan.fade_out_start);
+	EXPECT_EQ(74, scan.right);
+}
+
+TEST(async_video_provider, find_key_point_cancels_between_reads) {
+	auto state = std::make_shared<VideoProviderState>();
+	auto video = std::make_unique<FakeVideoProvider>(state);
+	video->frame_width = video->frame_height = 24;
+	std::atomic<int> reads{};
+	video->fill_frame = [&](int n, VideoFrame& frame) {
+		FillSyntheticFadeFrame(n, frame);
+		++reads;
+	};
+	AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+	KeyPointRangeScanRequest request{.frame = 12, .x = 10, .y = 10, .r = 100, .g = 148, .b = 196, .scan_step = 1};
+	request.cancelled = [&] { return reads >= 5; };
+	EXPECT_EQ(KeyPointRangeScanStatus::Cancelled, provider.FindKeyPointRange(request).status);
+	EXPECT_EQ(5, reads.load());
+}
+
+TEST(async_video_provider, find_key_point_measures_middle_defocus_without_inventing_a_fade) {
+	auto state = std::make_shared<VideoProviderState>();
+	auto video = std::make_unique<FakeVideoProvider>(state);
+	video->frame_width = video->frame_height = 72;
+	video->fill_frame = [](int n, VideoFrame& frame) {
+		if (n < 10 || n >= 31) return;
+		for (int y = 0; y < 72; ++y) {
+			for (int x = 0; x < 72; ++x) {
+				auto glyph = [](int x, int y) { return ((x + 4) % 13 < 6 || (y + 2) % 11 < 4) ? 240 : 30; };
+				int value = glyph(x, y);
+				if (n >= 18 && n <= 22) {
+					int sum = 0;
+					for (int j = -2; j <= 2; ++j)
+						for (int i = -2; i <= 2; ++i)
+							sum += (3 - std::abs(i)) * (3 - std::abs(j)) * glyph(x + i, y + j);
+					value = sum / 81;
+				}
+				auto c = static_cast<unsigned char>(value);
+				SetBgraPixel(frame, x, y, c, c, c);
+			}
+		}
+	};
+	AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+	agi::vfr::Framerate clock(25.);
+	KeyPointRangeScanRequest request{.frame = 14, .x = 36, .y = 36, .r = 240, .g = 240, .b = 240, .tolerance = 5, .scan_step = 1, .detect_fade = true, .max_fade_frames = 16};
+	request.detect_blur = true;
+	request.clock = &clock;
+	auto scan = provider.FindKeyPointRange(request);
+	ASSERT_EQ(KeyPointRangeScanStatus::Success, scan.status);
+	EXPECT_EQ(10, scan.left);
+	EXPECT_EQ(30, scan.right);
+	EXPECT_FALSE(scan.fade_in_detected || scan.fade_out_detected);
+	ASSERT_EQ(21u, scan.blur.size());
+	EXPECT_NEAR(1.15, scan.blur[10].fit.width, .25);
+	EXPECT_EQ(0, scan.blur[4].fit.width);
+}
+
+TEST(async_video_provider, find_key_point_range_reads_reverse_blocks_forward_and_defers_failures) {
+	auto state = std::make_shared<VideoProviderState>();
+	auto video = std::make_unique<FakeVideoProvider>(state);
+	video->frame_width = video->frame_height = 24;
+	int bad = 5;
+	video->fill_frame = [&](int n, VideoFrame& frame) {
+		FillSyntheticFadeFrame(n, frame, true);
+		if (n == bad) frame.data.clear();
+	};
+	AsyncVideoProvider provider(std::move(video), {}, AsyncVideoProviderEventSink{});
+	KeyPointRangeScanRequest request{.frame = 12, .x = 10, .y = 10, .r = 100, .g = 148, .b = 196, .scan_step = 1};
+	auto scan = provider.FindKeyPointRange(request);
+	ASSERT_EQ(KeyPointRangeScanStatus::Success, scan.status);
+	EXPECT_EQ(7, scan.left);
+	auto const& order = state->requested_frames;
+	EXPECT_LT(std::ranges::find(order, 5), std::ranges::find(order, 6));
+	bad = 6;
+	EXPECT_EQ(KeyPointRangeScanStatus::FrameUnavailable, provider.FindKeyPointRange(request).status);
 }
 
 TEST(async_video_provider, find_key_point_range_rejects_hard_cut_as_fade) {

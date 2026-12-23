@@ -28,6 +28,9 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "ass_dialogue.h"
+#include "align_video/apply.h"
+#include "include/aegisub/subtitles_provider.h"
+#include "subs_controller.h"
 #include "ass_file.h"
 #include "compat.h"
 #include "dialog_manager.h"
@@ -54,8 +57,11 @@
 #include <wx/checkbox.h>
 #include <wx/sizer.h>
 #include <wx/textctrl.h>
+#include <wx/spinctrl.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <stdexcept>
 
@@ -77,6 +83,11 @@ namespace {
 		wxTextCtrl* selected_y;
 		wxTextCtrl* selected_tolerance;
 		wxCheckBox* detect_fade;
+		wxCheckBox* detect_blur;
+		RawVideoIdentity identity;
+		bool expired = false;
+		std::atomic<bool> closing{false};
+		agi::signal::Connection timecodes_changed;
 		wxCheckBox* round_fade_times;
 		bool scan_in_progress = false;
 
@@ -87,6 +98,15 @@ namespace {
 	public:
 		DialogAlignToVideo(agi::Context* context);
 		~DialogAlignToVideo();
+		void GuardClose(wxCloseEvent& event) {
+			if (!scan_in_progress) { event.Skip(); return; }
+			closing = true;
+			if (event.CanVeto()) event.Veto();
+		}
+		void GuardCancel(wxCommandEvent& event) {
+			if (scan_in_progress) closing = true;
+			else event.Skip();
+		}
 	};
 
 	DialogAlignToVideo::DialogAlignToVideo(agi::Context* context)
@@ -104,6 +124,8 @@ namespace {
 		auto detect_fade_option = OPT_GET("Tool/Align to Video/Detect Fade")->GetBool();
 		auto round_fade_times_option = OPT_GET("Tool/Align to Video/Round Fade Times")->GetBool();
 
+		identity = provider->GetRawVideoIdentity();
+		timecodes_changed = core.project->AddTimecodesListener([this] { expired = true; });
 		current_n_frame = core.videoController->GetFrameN();
 		auto frame = provider->GetFrameBgra(
 			current_n_frame,
@@ -149,8 +171,10 @@ namespace {
 		add_with_label(right_sizer, _("Tolerance"), selected_tolerance);
 		right_sizer->Add(new wxStaticText(this, -1, _("Fade")), 0, wxLEFT | wxRIGHT | wxCENTER, 3);
 		auto fade_sizer = new wxBoxSizer(wxVERTICAL);
+		detect_blur = new wxCheckBox(this, -1, _("Detect blur (pick a sharp frame)"));
 		fade_sizer->Add(detect_fade);
 		fade_sizer->Add(round_fade_times, wxSizerFlags().Border(wxTOP, 2));
+		fade_sizer->Add(detect_blur, wxSizerFlags().Border(wxTOP, 4));
 		right_sizer->Add(fade_sizer, 1, wxLEFT | wxEXPAND);
 		right_sizer->AddGrowableCol(1, 1);
 
@@ -193,7 +217,7 @@ namespace {
 			return;
 
 		auto core = context->GetCore();
-		if (provider != core.project->VideoProvider()) {
+		if (expired || provider != core.project->VideoProvider() || !identity.Matches(provider->GetRawVideoIdentity())) {
 			wxMessageBox(_("The video has changed. Reopen the align tool and select the key point again."));
 			return;
 		}
@@ -252,20 +276,59 @@ namespace {
 		request.detect_fade = detect_fade_enabled;
 		request.max_fade_frames = max_fade_frames;
 
+		request.clock = &timecode;
+		request.detect_blur = detect_blur->GetValue();
+		auto line = core.selectionController->GetActiveLine();
+		if (!line) {
+			wxMessageBox(_("No active subtitle line is selected."));
+			return;
+		}
+		AssDialogueBase original = *line;
+		auto revision = core.subsController->GetDocumentRevision();
+		auto generation = core.subsController->GetDocumentGeneration();
+		auto current = [&] {
+			return !closing && !expired && provider == core.project->VideoProvider() && identity.Matches(provider->GetRawVideoIdentity())
+				&& revision == core.subsController->GetDocumentRevision() && generation == core.subsController->GetDocumentGeneration()
+				&& core.selectionController->GetActiveLine() == line && line->Id == original.Id && line->Row == original.Row
+				&& line->Text == original.Text && line->Style == original.Style && line->Start == original.Start && line->End == original.End
+				&& line->Layer == original.Layer && line->Margin == original.Margin && line->Comment == original.Comment && line->Effect == original.Effect;
+		};
 		KeyPointRangeScanResult scan;
 		scan_in_progress = true;
-		auto reset_scan_state = agi::make_scope_exit([this] { scan_in_progress = false; });
-		DialogProgress progress(
-			this,
-			_("Align subtitle to video"),
-			_("Scanning for the key point range..."),
-			false);
-		progress.Run([&](agi::ProgressSink *sink) {
-			sink->SetIndeterminate();
-			scan = provider->FindKeyPointRange(request);
+		auto reset_scan_state = agi::make_scope_exit([this] {
+			scan_in_progress = false;
+			if (closing) Close();
 		});
-		scan_in_progress = false;
-		reset_scan_state.release();
+		DialogProgress progress(this, _("Align subtitle to video"), _("Scanning for the key point range..."), true);
+		std::array stages{from_wx(_("Scanning for the key point range...")), from_wx(_("Calibrating the stroke...")),
+			from_wx(_("Checking fade-in...")), from_wx(_("Checking fade-out...")), from_wx(_("Measuring defocus..."))};
+		auto lease = core.project->AcquireVideoProviderLease();
+		if (!lease) return;
+		std::exception_ptr error;
+		auto source = provider;
+		try {
+			progress.Run([&](agi::ProgressSink *sink) {
+				auto guard = std::move(lease);
+				try {
+					request.cancelled = [&] { return closing || sink->IsCancelled() || guard.ChangeRequested(); };
+					request.stage = [&](int n) {
+						sink->SetMessage(stages.at(n - 1));
+						sink->SetProgress(n - 1, 5);
+					};
+					request.progress = [sink](int n, int total) { sink->SetProgress(4LL * total + n, 5LL * total); };
+					scan = source->FindKeyPointRange(request);
+				}
+				catch (...) { error = std::current_exception(); }
+			});
+			if (error) std::rethrow_exception(error);
+		}
+		catch (agi::UserCancelException const&) { return; }
+		catch (agi::Exception const& e) { wxMessageBox(to_wx(e.GetMessage())); return; }
+		catch (std::exception const& e) {
+			wxMessageBox(to_wx(e.what()));
+			return;
+		}
+		if (scan.status == KeyPointRangeScanStatus::Cancelled) return;
 		if (scan.status == KeyPointRangeScanStatus::FrameUnavailable) {
 			wxMessageBox(_("Could not retrieve a CPU-readable frame for key-point alignment."));
 			return;
@@ -279,12 +342,12 @@ namespace {
 			return;
 		}
 
-		auto line = core.selectionController->GetActiveLine();
-		if (!line) {
-			wxMessageBox(_("No active subtitle line is selected."));
+		auto stale = _("The video, timing or subtitle changed. Reopen Align to Video.");
+		if (!current()) {
+			wxMessageBox(stale);
 			return;
 		}
-		aegisub::align_video_fade::AssFadeTiming fade_timing;
+		AssFadeTiming fade_timing;
 		try {
 			fade_timing = aegisub::align_video_fade::BuildAssFadeTiming(
 				timecode,
@@ -300,31 +363,101 @@ namespace {
 			return;
 		}
 
-		auto updated_text = line->Text;
-		bool text_changed = false;
-		if (detect_fade_enabled && (scan.fade_in_detected || scan.fade_out_detected)) {
-			auto const tag_timing = round_fade_times->GetValue()
-				? aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds(fade_timing)
-				: fade_timing;
-			auto const updated = aegisub::align_video_fade::ApplyAssFade(
-				line->Text.get(),
-				static_cast<int>(std::max<int64_t>(int64_t{tag_timing.end_ms} - tag_timing.start_ms, 0)),
-				tag_timing.fade_in_ms,
-				tag_timing.fade_out_ms);
-			text_changed = updated.text != line->Text.get();
-			if (text_changed)
-				updated_text = updated.text;
+		using namespace aegisub::video_analysis;
+		auto title = _("Align subtitle to video");
+		wxDialog choices(this, -1, title);
+		auto layout = new wxBoxSizer(wxVERTICAL);
+		auto option = [&](wxString const& label, bool available) {
+			auto box = new wxCheckBox(&choices, -1, label);
+			box->Enable(available);
+			box->SetValue(available);
+			layout->Add(box, 0, wxALL, 5);
+			return box;
+		};
+		auto timing = option(wxString::Format(_("Use timing %d–%d ms"), fade_timing.start_ms, fade_timing.end_ms), true);
+		bool has_fade = scan.fade_in_detected || scan.fade_out_detected;
+		auto fade = option(has_fade ? wxString::Format(_("Use fade (%d ms in, %d ms out)"), fade_timing.fade_in_ms, fade_timing.fade_out_ms) : _("No confirmed fade. Keep existing tags."), has_fade);
+		bool has_blur = std::ranges::any_of(scan.blur, [](auto const& sample) { return sample.fit.failure == Failure::None && sample.fit.width > 0; });
+		auto blur = option(has_blur ? _("Use measured blur") : _("No confirmed blur. Keep existing tags."), has_blur);
+		auto outline = option(_("Blur outline only (create a fill layer)"), has_blur);
+		outline->SetValue(false);
+		blur->Bind(wxEVT_CHECKBOX, [=](wxCommandEvent&) { outline->Enable(blur->GetValue()); });
+		auto preview = new wxSpinCtrl(&choices, -1, {}, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, identity.frame_count - 1, current_n_frame);
+		layout->Add(new wxStaticText(&choices, -1, _("Preview frame")), 0, wxALL, 5);
+		layout->Add(preview, 0, wxALL | wxEXPAND, 5);
+		layout->Add(new wxStaticText(&choices, -1, _("Changing the start shifts retained animations with the line.")), 0, wxALL, 5);
+		layout->Add(choices.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
+		choices.FindWindow(wxID_OK)->SetLabel(_("Preview"));
+		choices.SetSizerAndFit(layout);
+		std::unique_ptr<SubtitlesProvider> renderer;
+		while (choices.ShowModal() == wxID_OK) {
+			if (!current()) { wxMessageBox(stale); return; }
+			if (!timing->IsChecked() && !fade->IsChecked() && !blur->IsChecked()) {
+				wxMessageBox(_("Select at least one result to preview."));
+				continue;
+			}
+			try {
+				if (!renderer) {
+					renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = core.ass->GetTransientFonts()});
+					renderer->OnActivated();
+					if (!current()) { wxMessageBox(stale); return; }
+				}
+				int width, height;
+				core.ass->GetResolution(ScriptResolutionType::LayoutRes, width, height);
+				aegisub::align_video::Options options{.timing = timing->IsChecked(), .fade = fade->IsChecked(), .blur = blur->IsChecked(),
+					.outline = outline->IsChecked(), .round = round_fade_times->GetValue(), .scale = BlurScale(renderer->GetDebugName(), height, identity.height)};
+				auto layers = options.blur && options.outline
+					? aegisub::align_video::OutlineLayers(*core.ass, *line, fade_timing, options.timing)
+					: LayerPlan{};
+				if (options.blur && options.outline && !layers.fill) {
+					wxString affected;
+					for (auto [row, layer] : layers.overlapping_rows) affected += wxString::Format(wxS(" #%d (L%d)"), row + 1, layer);
+					wxTextEntryDialog choose(this, wxString::Format(_("Automatic placement may collide. Outline layer %d. Enter the fill layer or cancel. Overlapping rows: %s"), original.Layer, affected), title, wxString::Format(wxS("%d"), original.Layer));
+					if (choose.ShowModal() != wxID_OK) continue;
+					if (!current()) { wxMessageBox(stale); return; }
+					long layer;
+					if (!choose.GetValue().ToLong(&layer) || layer < original.Layer || layer > INT_MAX) throw _("Invalid fill layer.");
+					options.fill_layer = static_cast<int>(layer);
+				}
+				auto output = aegisub::align_video::Plan(*core.ass, *line, fade_timing, scan.blur, options);
+				AssFile copy(*core.ass);
+				output.Install(copy, *std::next(copy.Events.begin(), original.Row), nullptr);
+				int n = preview->GetValue(), ms = timecode.CheckedTimeAtFrame(n);
+				auto raw = provider->GetFrameBgra(n, ms, true);
+				if (!raw || raw->data.empty()) throw _("Could not capture the requested video frame.");
+				auto image = *raw;
+				renderer->LoadSubtitles(&copy, ms, &timecode);
+				renderer->DrawSubtitles(image, ms / 1000.);
+				wxDialog confirm(this, -1, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+				auto content = new wxBoxSizer(wxVERTICAL);
+				auto composite = new ImagePositionPicker(&confirm, GetImage(image), [](auto...) {});
+				composite->SetMinSize(wxSize(640, 360));
+				content->Add(composite, 1, wxEXPAND);
+				content->Add(new wxTextCtrl(&confirm, -1, to_wx(output.text + "\n" + output.fill), wxDefaultPosition, wxSize(-1, 65), wxTE_MULTILINE | wxTE_READONLY), 0, wxEXPAND);
+				content->Add(confirm.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALIGN_RIGHT | wxALL, 6);
+				confirm.FindWindow(wxID_OK)->SetLabel(_("Apply"));
+				confirm.FindWindow(wxID_CANCEL)->SetLabel(_("Adjust"));
+				confirm.SetSizerAndFit(content);
+				if (confirm.ShowModal() != wxID_OK) continue;
+				if (!current()) { wxMessageBox(stale); return; }
+				output.Commit(*core.ass, *line, nullptr, from_wx(_("Align to video by key point")));
+				scan_in_progress = false;
+				reset_scan_state.release();
+				Close();
+				return;
+			}
+			catch (agi::UserCancelException const&) { return; }
+			catch (agi::Exception const& e) { wxMessageBox(to_wx(e.GetMessage())); }
+			catch (wxString const& message) { wxMessageBox(message); }
+			catch (std::string const& message) { wxMessageBox(to_wx(message)); }
+			catch (std::exception const& e) {
+				if (std::string_view(e.what()) == "animated_alpha") {
+					wxMessageBox(_("Animated overall alpha conflicts with Fade. Keep the existing alpha or apply timing alone."));
+					continue;
+				}
+				wxMessageBox(_("Cannot combine the selected results. Deselect the conflicting effect and retry.") + wxS("\n") + to_wx(e.what()));
+			}
 		}
-
-		line->Text = updated_text;
-		line->Start = fade_timing.start_ms;
-		line->End = fade_timing.end_ms;
-
-		int commit_flags = AssFile::COMMIT_DIAG_TIME;
-		if (text_changed)
-			commit_flags |= AssFile::COMMIT_DIAG_TEXT;
-		core.ass->Commit(from_wx(_("Align to video by key point")), commit_flags);
-		Close();
 	}
 	void DialogAlignToVideo::update_from_textbox()
 	{
@@ -353,5 +486,12 @@ namespace {
 
 void ShowAlignToVideoDialog(agi::Context * c)
 {
-	c->GetUI().dialog->Show<DialogAlignToVideo>(c);
+	auto& manager = c->GetUI().dialog;
+	bool existing = manager->Get<DialogAlignToVideo>() != nullptr;
+	if (auto dialog = manager->ShowOnce<DialogAlignToVideo>(c); dialog && !existing) {
+		// The manager installs its destroy handlers after construction. Intercept
+		// close first while the modal progress loop still owns the scan state.
+		dialog->Bind(wxEVT_CLOSE_WINDOW, &DialogAlignToVideo::GuardClose, dialog);
+		dialog->Bind(wxEVT_BUTTON, &DialogAlignToVideo::GuardCancel, dialog, wxID_CANCEL);
+	}
 }

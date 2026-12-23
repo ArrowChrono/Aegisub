@@ -8,7 +8,7 @@
 
 #include <main.h>
 
-#include "../../src/align_video_fade.h"
+#include "../../src/ass_time_projection.h"
 #include "../../src/motion_track/apply_plan.h"
 #include "../../src/motion_track/ncc.h"
 #include "../../src/motion_track/session.h"
@@ -1049,6 +1049,22 @@ TEST(motion_track_fade, apply_plan_without_interval_emits_no_fad) {
 		EXPECT_EQ(std::string::npos, part.text.find("\\fad")) << part.text;
 }
 
+TEST(motion_track_fade, apply_plan_refuses_to_claim_padded_animation) {
+	for (auto text : {R"({\pos(100,100)\fad(10,20)\ fad(30,40)}X)", R"({\pos(100,100)\fad(10,20)\ t(0,400,\alpha&H00&)}X)"}) {
+		ApplyFixture fx;
+		auto *line = fx.AddLine(0, 2000, text);
+		auto input = FadeApplyBaseInput();
+		AddSamples(input, 100, 100, 1.0);
+		input.origin_center_x = input.origin_center_y = 100;
+		input.fade_interval = FadeOutOnlyInterval(15, 10);
+		input.options.apply_fad = true;
+		auto plan = BuildApplyPlan(fx.file, {line}, input);
+		EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status) << text;
+		EXPECT_FALSE(plan.has_mutations());
+		EXPECT_EQ(text, line->Text.get());
+	}
+}
+
 TEST(motion_track_fade, apply_plan_replaces_existing_fad_not_duplicates) {
 	// C1 per-part slicing on a multi-part line: the moving trajectory
 	// splits into one Exact part per frame (part k spans [100k-50,
@@ -1143,12 +1159,7 @@ TEST(motion_track_fade, apply_plan_fade_in_slices_parts_starting_mid_ramp) {
 }
 
 TEST(motion_track_fade, apply_plan_alpha_transform_source_replaced_per_part) {
-	// M3: the source line's fade is the leading \alpha + \t representation
-	// -- exactly what ApplyAssFade would claim on a single event. No part
-	// may replay the original animation: the claimable representation is
-	// stripped everywhere (align_video_fade::StripClaimableFade shares the
-	// predicate), covered parts carry their own per-part slice instead,
-	// and the uncovered suffix keeps only the non-fade tags verbatim.
+	// Only covered parts receive a new slice. The suffix keeps unrelated tags.
 	ApplyFixture fx;
 	auto *line = fx.AddLine(
 		0, 2000, R"({\alpha&HFF&\t(0,700,\alpha&H00&)\pos(100,100)}x)");
@@ -1267,12 +1278,8 @@ TEST(motion_track_fade, session_interval_flows_into_apply_plan_fad) {
 	int const line_end = kFrames * 100;
 	auto const& interval = snap->fade_interval;
 	auto const line_timing =
-		aegisub::align_video_fade::RoundAssFadeTimingToCentiseconds(
-			aegisub::align_video_fade::AssFadeTiming{
-				0, line_end, 0,
-				line_end - input.timecodes.TimeAtFrame(
-							   interval.fade_out.full_visibility_frame,
-							   agi::vfr::Time::END)});
+		RoundAssFadeTimingToCentiseconds(
+			AssFadeTiming{.start_ms = 0, .end_ms = line_end, .fade_in_ms = 0, .fade_out_ms = line_end - input.timecodes.TimeAtFrame(interval.fade_out.full_visibility_frame, agi::vfr::Time::END)});
 	ASSERT_GT(line_timing.fade_out_ms, 4000); // ramp to the line end
 	ASSERT_LT(line_timing.fade_out_ms, 4400);
 	int const ramp_out_start = line_end - line_timing.fade_out_ms;

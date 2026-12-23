@@ -1,5 +1,24 @@
 # Tests
 
+## Render studies
+
+Run from the repository root in PowerShell with a .NET 10 compatible SDK and runtime, a built `gtest-run` with libass and a trusted Kasane build. RenderStudy is a standalone developer tool. The application, test targets and installers have no .NET dependency on it.
+
+```powershell
+dotnet build tests/render_study -c Release
+$env:AEGISUB_BLUR_STUDY = (New-Item -ItemType Directory -Force build-dir/blur-study).FullName
+$env:AEGISUB_ALIGN_STUDY = (New-Item -ItemType Directory -Force build-dir/align-study).FullName
+$env:AEGISUB_FADE_STUDY = (New-Item -ItemType Directory -Force build-dir/fade-study).FullName
+build-dir/RelWithDebInfo/gtest-run.exe '--gtest_filter=perspective_libass_render.auto_blur_layers:perspective_libass_render.align_video_joint_layers:perspective_libass_render.fade_quantization:perspective_vsfilter_render.fade_quantization'
+dotnet run --project tests/render_study -c Release -- auto-blur
+dotnet run --project tests/render_study -c Release -- align-video
+dotnet run --project tests/render_study -c Release -- fade
+```
+
+Use fresh export directories and check that the producers ran. For pinterf set `AEGISUB_XY_VSF_DLL` as described under [Perspective renderers](#perspective-renderers). Repeat any study against the same exported bytes with `--input <folder>`. Defaults use `build-dir/kasane/examples/inspect/kasane-inspect.exe` and `build-dir/kasane/kasane.dll`. Override them with `--inspect` and `--dll` only for trusted builds. Auto Blur also accepts `--render-frames build-dir/kasane/render_frames.exe` for a second BGRA comparison. Each run prints its report directory under `build-dir/render-study` and preserves Inspector JSON there. A missing input, failed process, timeout or mismatched control gives a nonzero exit.
+
+The [Fade controls](../docs/ass-renderer-experiments.md#fade-quantization-and-clipping) distinguish translating the original animation from fitting new endpoints. Only the translated clip must match the original at all shared timestamps. The fitted clip has its own fixed expectations.
+
 - `tests/` contains the GoogleTest suite built as `gtest-run` and executed by
   `test-aegisub`. With `WITH_TEST=ON`, missing GTest makes `test-aegisub`
   and `test-aegisub-all` fail when built. You can still build `test-automation`
