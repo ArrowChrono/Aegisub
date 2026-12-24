@@ -262,16 +262,6 @@ TEST(font_family_selection_model, compact_fallback_uses_live_gdi_vertical_capabi
 	EXPECT_TRUE(model.SupportsVerticalWriting(0, "Family"));
 }
 
-TEST(font_family_selection_model, compact_list_commit_preserves_vertical_intent) {
-	EXPECT_TRUE(UpdateVerticalWritingIntent(true, "Family", true));
-	EXPECT_FALSE(UpdateVerticalWritingIntent(false, "@Family", true));
-}
-
-TEST(font_family_selection_model, manual_edit_updates_vertical_intent_from_prefix) {
-	EXPECT_FALSE(UpdateVerticalWritingIntent(true, "Family", false));
-	EXPECT_TRUE(UpdateVerticalWritingIntent(false, "@Family", false));
-}
-
 TEST(font_family_selection_model, supports_vertical_writing_by_family_id) {
 	FontFamilySelectionModel model;
 	model.vertical_capable_family_ids.insert(3);

@@ -96,6 +96,48 @@ TEST(font_name_combo_box, contains_match_works_for_enumerator_fallback_zero_ids)
 }
 
 #ifdef __WXMSW__
+TEST(font_name_combo_box, compact_vertical_matches_bare_row_and_preserves_orientation) {
+	auto const initialize = wxApp::GetInitializerFunction();
+	wxApp::SetInitializerFunction([]() -> wxAppConsole * { return new wxApp; });
+	auto restore_initializer = agi::make_scope_exit([&] { wxApp::SetInitializerFunction(initialize); });
+	wxInitializer wx;
+	ASSERT_TRUE(wx.IsOk());
+	wxFrame parent(nullptr, wxID_ANY, wxS(""));
+	for (bool contains : {false, true}) {
+		FontNameComboBox combo(&parent, wxS("@FOT-TsukuMin Pr6N B"), wxDefaultSize,
+			{{.label = "Other", .family_id = 1},
+			 {.label = "FOT-TsukuMin Pr6N Bold", .family_id = 2},
+			 {.label = "FOT-TsukuMin Pr6N B", .family_id = 3}},
+			contains, false, VerticalFontUiMode::CompactToggle);
+		EXPECT_EQ(3U, combo.SelectedFamilyId());
+		combo.Popup();
+		wxTheApp->ProcessPendingEvents();
+		COMBOBOXINFO info{};
+		info.cbSize = sizeof(info);
+		ASSERT_TRUE(::GetComboBoxInfo(combo.GetHWND(), &info));
+		EXPECT_EQ(2, ::SendMessageW(info.hwndList, LB_GETCURSEL, 0, 0));
+		EXPECT_EQ(wxS("@FOT-TsukuMin Pr6N B"), combo.GetValue());
+		auto click_row = [&](int index) {
+			RECT rect{};
+			ASSERT_NE(LB_ERR, ::SendMessageW(info.hwndList, LB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect)));
+			auto const point = MAKELPARAM(rect.left + 2, rect.top + 2);
+			::SendMessageW(info.hwndList, WM_LBUTTONDOWN, MK_LBUTTON, point);
+			::SendMessageW(info.hwndList, WM_LBUTTONUP, 0, point);
+			wxTheApp->ProcessPendingEvents();
+		};
+		click_row(0);
+		EXPECT_EQ(wxS("@Other"), combo.GetValue());
+		combo.SetValue(wxS("Other"));
+		combo.Popup();
+		wxTheApp->ProcessPendingEvents();
+		click_row(2);
+		EXPECT_EQ(wxS("FOT-TsukuMin Pr6N B"), combo.GetValue());
+		combo.SetValue(wxS("@Other"));
+		combo.SetListChoice(wxS("FOT-TsukuMin Pr6N B"), 3);
+		EXPECT_EQ(wxS("@FOT-TsukuMin Pr6N B"), combo.GetValue());
+	}
+}
+
 TEST(font_name_combo_box, replacing_choices_keeps_an_explicit_family_and_invalidates_deferred_matching) {
 	auto const initialize = wxApp::GetInitializerFunction();
 	wxApp::SetInitializerFunction([]() -> wxAppConsole * { return new wxApp; });

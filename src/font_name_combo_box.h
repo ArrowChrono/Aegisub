@@ -100,8 +100,8 @@ inline std::size_t TypedQueryLength(
 
 /// Editable font selector with optional case-insensitive contains matching.
 ///
-/// When contains matching is off, the control is a plain editable combo: native
-/// prefix behaviour is left untouched.
+/// Compact lists omit '@' rows. Match the bare query there, but keep the
+/// orientation in the edit across list picks, including native prefix mode.
 ///
 /// When enabled, the intentional difference is the match predicate (contains
 /// instead of prefix). Opening the list or typing while it is open jumps the
@@ -125,6 +125,7 @@ class FontNameComboBox final : public wxComboBox {
 	/// which leave it unchanged must not reopen a dismissed list.
 	wxString last_text_query;
 	std::size_t match_revision = 0;
+	bool compact_vertical;
 	bool contains_matching = false;
 	bool auto_expand_on_input = false;
 	bool applying = false;
@@ -173,6 +174,14 @@ class FontNameComboBox final : public wxComboBox {
 		if (selection < 0 || static_cast<std::size_t>(selection) >= choices.size())
 			return std::nullopt;
 		return static_cast<std::size_t>(selection);
+	}
+
+	[[nodiscard]] bool HasCompactPrefix() const {
+		return compact_vertical && typed_query.StartsWith(wxS("@"));
+	}
+
+	[[nodiscard]] wxString ListQuery() const {
+		return HasCompactPrefix() ? typed_query.Mid(1) : typed_query;
 	}
 
 	std::optional<FontFamilyId> ExactListMatch(wxString const& value) const {
@@ -272,7 +281,7 @@ class FontNameComboBox final : public wxComboBox {
 
 	void OnSettleTimer(wxTimerEvent&) {
 		StopSettleTimer();
-		if (!contains_matching || !highlight_index || !IsDropDownOpen())
+		if (!highlight_index || !IsDropDownOpen())
 			return;
 		// Caret only — rewriting the edit here re-triggers native list search
 		// and looks like the list scrolling through items one by one.
@@ -296,39 +305,34 @@ class FontNameComboBox final : public wxComboBox {
 		StartSettleTimer();
 	}
 
-	void UpdateContainsHighlight(bool force_jump) {
-		if (!contains_matching || applying)
-			return;
-
-		auto index = ExactListIndex(typed_query);
-		if (!index) {
-			if (auto const match = font_name_combo_box_detail::FindContainsMatch(choices, typed_query))
-				index = match->index;
-		}
-		highlight_index = index;
-		if (index && (force_jump || IsDropDownOpen()))
-			JumpToMatch(*index, typed_query);
-		else {
-			if (!index)
-				StopSettleTimer();
-			if (GetValue() != typed_query)
-				ForceEditText(typed_query);
-		}
+	[[nodiscard]] std::optional<std::size_t> MatchIndex() const {
+		auto const query = ListQuery();
+		if (auto const exact = ExactListIndex(query))
+			return exact;
+		auto const match = contains_matching
+			? font_name_combo_box_detail::FindContainsMatch(choices, query)
+			: font_name_combo_box_detail::FindPrefixMatch(choices, query);
+		if (match)
+			return match->index;
+		return std::nullopt;
 	}
 
-	void AutoExpandForInput() {
-		if (!auto_expand_on_input || applying || IsDropDownOpen())
+	void UpdateHighlight() {
+		if (applying)
 			return;
 
-		auto const match = contains_matching
-							   ? font_name_combo_box_detail::FindContainsMatch(choices, typed_query)
-							   : font_name_combo_box_detail::FindPrefixMatch(choices, typed_query);
-		if (!match) {
-			highlight_index.reset();
+		highlight_index = MatchIndex();
+		if (!highlight_index) {
+			StopSettleTimer();
 			return;
 		}
-
-		highlight_index = match->index;
+		if (IsDropDownOpen()) {
+			if (contains_matching || HasCompactPrefix())
+				JumpToMatch(*highlight_index, typed_query);
+			return;
+		}
+		if (!auto_expand_on_input)
+			return;
 		Popup();
 #ifdef __WXMSW__
 		// Opening by keyboard does not generate mouse movement, so the newly shown
@@ -385,29 +389,27 @@ class FontNameComboBox final : public wxComboBox {
 		if (query == last_text_query)
 			return;
 		typed_query = last_text_query = query;
-		selected_family_id = ExactListMatch(query);
+		selected_family_id = ExactListMatch(ListQuery());
 		ResetMatching();
-		if (contains_matching || auto_expand_on_input) {
+		if (contains_matching || HasCompactPrefix() || auto_expand_on_input) {
 			auto const revision = match_revision;
 			CallAfter([this, revision] {
 				if (revision != match_revision)
 					return;
-				if (contains_matching)
-					UpdateContainsHighlight(/*force_jump=*/IsDropDownOpen());
-				AutoExpandForInput();
+				UpdateHighlight();
 			});
 		}
 	}
 
 	void OnDropDown(wxCommandEvent& event) {
 		drop_down_open = true;
-		if (contains_matching) {
+		if (contains_matching || HasCompactPrefix()) {
 			// Defer until the native list exists, and ignore this callback if
 			// the choices changed or the drop-down closed in the meantime.
 			auto const revision = match_revision;
 			CallAfter([this, revision] {
 				if (revision == match_revision && IsDropDownOpen())
-					UpdateContainsHighlight(/*force_jump=*/true);
+					UpdateHighlight();
 			});
 		}
 		event.Skip();
@@ -479,6 +481,16 @@ class FontNameComboBox final : public wxComboBox {
 		return result;
 	}
 
+	WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wp, WXLPARAM lp) override {
+		auto const result = wxComboBox::MSWWindowProc(message, wp, lp);
+		// Windows copies the bare row into the edit after CBN_SELENDOK,
+		// CBN_CLOSEUP and CBN_SELCHANGE, before returning from LBN_SELCHANGE.
+		if (message == WM_COMMAND && HIWORD(wp) == LBN_SELCHANGE && !applying &&
+			HasCompactPrefix() && !IsDropDownOpen() && GetValue() == ListQuery())
+			ForceEditText(typed_query);
+		return result;
+	}
+
 	bool MSWCommand(WXUINT param, WXWORD id) override {
 		if (param != CBN_SELCHANGE && param != CBN_SELENDOK)
 			return wxComboBox::MSWCommand(param, id);
@@ -510,7 +522,7 @@ class FontNameComboBox final : public wxComboBox {
 			auto const [label, id] = choices[static_cast<std::size_t>(index)];
 			auto const previous = std::exchange(committing_list_selection, true);
 			auto restore = agi::make_scope_exit([&] { committing_list_selection = previous; });
-			SetExplicitSelection(label, id);
+			SetListChoice(label, id);
 			return wxComboBox::ProcessEvent(event);
 		}
 		return wxComboBox::ProcessEvent(event);
@@ -523,11 +535,13 @@ public:
 		wxSize const& size,
 		std::vector<FontFamilyChoice> const& choices,
 		bool contains_matching,
-		bool auto_expand_on_input)
+		bool auto_expand_on_input,
+		VerticalFontUiMode mode = VerticalFontUiMode::SystemList)
 	: wxComboBox(parent, -1, value, wxDefaultPosition, size, ToWxChoices(choices),
 		wxCB_DROPDOWN | wxTE_PROCESS_ENTER)
 	, typed_query(value)
 	, last_text_query(value)
+	, compact_vertical(mode == VerticalFontUiMode::CompactToggle)
 	, contains_matching(contains_matching)
 	, auto_expand_on_input(auto_expand_on_input)
 	{
@@ -541,19 +555,19 @@ public:
 			Bind(wxEVT_KEY_UP, &FontNameComboBox::OnKeyUp, this);
 		}
 
-		if (contains_matching) {
+		if (contains_matching || compact_vertical) {
 			settle_timer.SetOwner(this);
 			Bind(wxEVT_TIMER, &FontNameComboBox::OnSettleTimer, this,
 				settle_timer.GetId());
 		}
 #if wxCHECK_VERSION(3, 1, 0)
-		if (contains_matching || auto_expand_on_input) {
+		if (contains_matching || compact_vertical || auto_expand_on_input) {
 			Bind(wxEVT_COMBOBOX_DROPDOWN, &FontNameComboBox::OnDropDown, this);
 			Bind(wxEVT_COMBOBOX_CLOSEUP, &FontNameComboBox::OnCloseUp, this);
 		}
 #endif
 
-		if (auto const exact = ExactListMatch(value))
+		if (auto const exact = ExactListMatch(ListQuery()))
 			selected_family_id = exact;
 	}
 
@@ -578,6 +592,11 @@ public:
 		StoreChoices(new_choices);
 		ChangeValue(value);
 		SetSelection(from, to);
+	}
+
+	void SetListChoice(wxString const& label, FontFamilyId family_id) {
+		// Native selection may already have overwritten GetValue() with the bare label.
+		SetExplicitSelection(HasCompactPrefix() ? wxS("@") + label : label, family_id);
 	}
 
 	void SetExplicitSelection(wxString const& label, FontFamilyId family_id) {

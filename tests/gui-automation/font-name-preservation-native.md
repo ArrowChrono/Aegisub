@@ -37,6 +37,10 @@ must expose `微软雅黑` and the false preference `Microsoft YaHei`. Each cand
 list must contain the preferred bare name and omit the other bare alias as a
 duplicate. The complete observed candidate lists are saved for inspection.
 
+A compact-list profile opens the vertical and horizontal English YaHei styles.
+It checks the visible highlighted row before scrolling, selects Arial, and
+verifies the checkbox and saved ASS spelling for each orientation.
+
 Two separate profiles run the entire scenario with **Prefer Localized Family
 Names = true** and **false**, respectively. Both use the custom selectors,
 contains matching and automatic list expansion; compact vertical-list mode is

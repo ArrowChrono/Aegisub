@@ -268,7 +268,7 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 	auto const auto_expand = OPT_GET("Subtitle/Font/Auto Expand List On Input")->GetBool();
 	FontName = new FontNameComboBox(
 		this, to_wx(style->font), wxSize(150, -1), font_model.choices,
-		contains_matching, auto_expand);
+		contains_matching, auto_expand, font_model.vertical_ui_mode);
 	FontStyle = new wxComboBox(
 		this, -1, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		0, nullptr, wxCB_READONLY);
@@ -282,7 +282,7 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 		BoxVertical = new wxCheckBox(this, -1, _("&Vertical"));
 		BoxVertical->SetToolTip(_(
 			"Write a leading '@' on the ASS font face (GDI vertical face). "
-			"Enabled only when GDI registered a vertical form of this family."));
+			"You can turn this on when GDI has a vertical form of this family."));
 	}
 	ColourButton *colorButton[] = {
 		new ColourButton(this, wxSize(55, 16), true, style->primary, ColorValidator(&work->primary)),
@@ -782,31 +782,14 @@ void DialogStyleEditor::SyncVerticalControl() {
 		id = *selected;
 	else if (auto const *record = SelectedFontRecord())
 		id = record->id;
-	BoxVertical->Enable(SupportsVerticalWriting(id, face));
+	BoxVertical->Enable(has_at || SupportsVerticalWriting(id, face));
 	updating = true;
 	BoxVertical->SetValue(has_at);
 	updating = false;
 }
 
 void DialogStyleEditor::CommitFontFamilyChange() {
-	// Compact mode: list labels are bare; preserve the toggle only when the
-	// newly selected family itself has a live GDI '@' face.
-	auto current = from_wx(FontName->GetValue());
-	FontFamilyId current_id = 0;
-	if (auto const selected = FontName->SelectedFamilyId())
-		current_id = *selected;
-	else if (auto const *record = SelectedFontRecord())
-		current_id = record->id;
-	if (BoxVertical && BoxVertical->IsChecked() &&
-	    SupportsVerticalWriting(current_id, current)) {
-		auto bare = FontFamilyCatalog::SplitVerticalPrefix(current).second;
-		auto const next = FontFamilyCatalog::JoinVerticalPrefix(true, bare);
-		if (next != current && !bare.empty()) {
-			FontName->SetExplicitSelection(to_wx(next), current_id);
-			current = next;
-		}
-	}
-	auto const& current_family = current;
+	auto const current_family = from_wx(FontName->GetValue());
 	auto const current_family_id = FontName->SelectedFamilyId();
 	if (current_family != committed_font_family || current_family_id != committed_font_family_id) {
 		committed_font_family = current_family;

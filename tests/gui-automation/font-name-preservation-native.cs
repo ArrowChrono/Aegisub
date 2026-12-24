@@ -55,6 +55,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             var currentDpi = Native.GetThreadDpiAwarenessContext();
             File.WriteAllText(Path.Combine(artifacts, "dpi-context.json"), JsonSerializer.Serialize(new { previous_context = previousDpi.ToString("X"), current_context = currentDpi.ToString("X"), per_monitor_v2 = Native.AreDpiAwarenessContextsEqual(currentDpi, -4) }, Json));
             Require(Native.AreDpiAwarenessContextsEqual(currentDpi, -4), "Scenario thread uses the host's PerMonitorV2 DPI context");
+            CheckCompactStyle();
             foreach (var preferLocalized in new[] { true, false }) RunProfile(preferLocalized);
             Result(true); return 0;
         }
@@ -222,6 +223,27 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         var old = manager; Click(Control(manager, "Close")); Wait(() => !Windows().Contains(old), "Styles Manager closed"); manager = 0;
     }
+    void CheckCompactStyle()
+    {
+        output = Path.Combine(artifacts, "compact");
+        Directory.CreateDirectory(output); Prepare(preferLocalized: false, compact: true); Start();
+        phase = "compact-baseline"; expected = SaveAs(phase);
+        foreach (var vertical in new[] { true, false })
+        {
+            var style = vertical ? "VerticalEnglish" : "Default";
+            phase = "compact-style-" + style;
+            OpenStyle(style);
+            ExpectFont(vertical ? "@" + English : English);
+            var toggle = Control(dialog, "Vertical");
+            long state = vertical ? 1 : 0;
+            Require(Send(toggle, 0xF0) == state, "Initial Vertical checkbox agrees with the ASS font");
+            SelectCandidate("Arial", vertical, expectedHighlight: English);
+            Require(Send(toggle, 0xF0) == state, "Selecting another family preserves the Vertical checkbox");
+            CloseDialog("OK"); CloseManager();
+            ChangeStyle(style, 1, vertical ? "@Arial" : "Arial"); Compare(phase);
+        }
+        NormalExit();
+    }
     void OpenStyle(string name, bool copy = false)
     {
         Command("Subtitle", "Styles Manager..."); manager = Window("Styles Manager");
@@ -229,7 +251,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var list = Children(manager).Single(h => PrivateDesktop.ClassName(h) == "ListBox" && group.Contains(Native.Bounds(h)));
         var items = Enumerable.Range(0, checked((int)Send(list, 0x18B))).Select(index => Native.ListText(list, index)).ToArray();
         File.WriteAllText(Path.Combine(output, phase + "-current-styles.json"), JsonSerializer.Serialize(items, Json));
-        var matches = Enumerable.Range(0, items.Length).Where(index => items[index] == name).ToArray();
+        var matches = Enumerable.Range(0, items.Length).Where(index => items[index] == $"{name}  #{index + 1}").ToArray();
         Require(matches.Length == 1, "Exactly one actual current-script ListBox item has the requested style name: " + name);
         var item = matches[0]; Send(list, 0x197, Math.Max(0, item - 2)); var rect = Native.ItemBounds(list, item);
         var point = Native.Position(Math.Max(1, rect.Left + 8), rect.CenterY);
@@ -279,7 +301,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         ExpectFont(original); Action("native-combo-collapse", original); Send(combo, 0x14F, 0);
         Wait(() => Send(combo, 0x157) == 0, "Candidate dropdown collapsed without selection"); ExpectFont(original);
     }
-    void SelectCandidate(string value)
+    void SelectCandidate(string value, bool vertical = false, string? expectedHighlight = null)
     {
         var deadline = Stopwatch.StartNew();
         Action("native-combo-expand-for-selection", value); Send(combo, 0x14F, 1);
@@ -312,6 +334,12 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         try
         {
             Wait(() => Settled(Observe(), false), "Dropdown opening-side layout and caret are stable for 200ms before the scenario scrolls", deadline);
+            if (expectedHighlight is not null)
+            {
+                int row = Array.IndexOf(choices, expectedHighlight);
+                Require(row >= 0 && latest!.Caret == row && Native.ClientBounds(list).Contains(Native.ItemBounds(list, row)),
+                    "Opening the compact font list highlights the visible bare family row");
+            }
             stage = "scrolled-layout"; Action("native-dropdown-scroll-once", value + "/index=" + index);
             Send(list, 0x197, Math.Max(0, index - 2)); previous = null; stable.Restart();
             Wait(() => Settled(Observe(), true), "Candidate layout is stable for 200ms and its real click point hits the requested item", deadline);
@@ -329,7 +357,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllText(Path.Combine(output, phase + "-selection-after.json"), JsonSerializer.Serialize(new {
             before = evidence, selected_index = Send(combo, 0x147), selected_label = Text(Native.ComboInfo(combo).Edit), dropped = Send(combo, 0x157) != 0
         }, Json));
-        Wait(() => Send(combo, 0x157) == 0, "Real candidate selection closes the dropdown"); ExpectFont(value);
+        Wait(() => Send(combo, 0x157) == 0, "Real candidate selection closes the dropdown"); ExpectFont(vertical ? "@" + value : value);
     }
     void TypeFont(string value)
     {
@@ -444,13 +472,14 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(isolation.ExitCode(app) == 0, "Normal host native exit code is zero");
         app.Dispose(); app = null; main = 0;
     }
-    void Prepare(bool preferLocalized)
+    void Prepare(bool preferLocalized, bool compact = false)
     {
         profile = Path.Combine(output, "profile"); Directory.CreateDirectory(Path.Combine(profile, "user"));
         var config = JsonNode.Parse("""
             {"Subtitle":{"Use STC":false,"Font":{"Prefer Localized Family Names":true,"Use Contains Matching":true,"Auto Expand List On Input":true,"Compact Vertical Font List":false}},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}}}
             """)!;
         config["Subtitle"]!["Font"]!["Prefer Localized Family Names"] = preferLocalized;
+        config["Subtitle"]!["Font"]!["Compact Vertical Font List"] = compact;
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString(Json));
         File.WriteAllText(Path.Combine(output, "initial-preferences.json"), config.ToJsonString(Json));
         fixture = Path.Combine(output, "fixture.ass");

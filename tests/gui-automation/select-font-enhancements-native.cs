@@ -398,9 +398,16 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         Require(Enabled(filter) && !Checked(filter), "Each dialog opens with the complete font catalog");
 
         FocusEdit(fontEdit);
+        Send(fontCombo, Native.ComboShow, 1);
+        var candidatesList = Native.ComboChildren(fontCombo).List;
+        int faceIndex = Array.IndexOf(all, Face);
+        Wait(() => Send(fontCombo, Native.ComboDropped) != 0 && Send(candidatesList, Native.ListSelection) == faceIndex,
+            "Opening a vertical face highlights its bare family row");
+        ClickPoint(candidatesList, ItemPoint(candidatesList, faceIndex));
+        ExpectFontAfterCallbacks(VerticalFace, vertical: true);
+        FocusEdit(fontEdit);
         TypeText(fontEdit, "YaHe");
         Wait(() => Send(fontCombo, Native.ComboDropped) != 0, "A substring query automatically opens the actual font dropdown");
-        var candidatesList = Native.ComboChildren(fontCombo).List;
         Wait(() =>
         {
             int index = checked((int)Send(candidatesList, Native.ListSelection));
@@ -474,6 +481,10 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         ExpectFontAfterCallbacks(VerticalFace, vertical: true);
         ExpectPreview("Quick family sample", (4, QuickVertical));
         ClickQuickItem(Face);
+        ExpectFontAfterCallbacks(VerticalFace, vertical: true);
+        ExpectPreview("Quick family sample", (4, QuickVertical));
+        ClickCheck(Control(dialog, "Vertical"), false);
+        ExpectFontAfterCallbacks(Face, vertical: false);
         TypeText(scaleX, LocalNumber("135.0"));
         const string combined = @"{\fnMicrosoft YaHei\fs32\b0\i0\u0\fscx135}Quick family sample";
         ExpectPreview("Quick family sample", (4, combined));
@@ -521,6 +532,9 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         ExpectFont(VerticalFace, vertical: true);
         ExpectQuickList("Recent Fonts", RecentFamilies);
         ClickQuickItem(Face);
+        ExpectFontAfterCallbacks(VerticalFace, vertical: true);
+        ExpectPreview("Quick family sample", (4, verticalScaled));
+        ClickCheck(Control(dialog, "Vertical"), false);
         ExpectFontAfterCallbacks(Face, vertical: false);
         ExpectPreview("Quick family sample", (4, combined));
         CloseDialog("Cancel");
@@ -597,7 +611,7 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         ExpectQuickList("Favorite Fonts", ["Tahoma"]);
         ChooseQuickPage("Recent Fonts");
         ClickQuickItem(CustomFace);
-        ExpectFontAfterCallbacks(CustomFace, vertical: false);
+        ExpectFontAfterCallbacks("@" + CustomFace, vertical: true);
         Click(Control(dialog, "Remove"));
         ExpectQuickList("Recent Fonts", [Face]);
         ExpectStoredFonts([Face], ["Tahoma"]);
@@ -612,7 +626,7 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         OpenFont();
         ExpectQuickList("Favorite Fonts", ["Tahoma"]);
         ClickQuickItem("Tahoma");
-        ExpectFontAfterCallbacks("Tahoma", vertical: false);
+        ExpectFontAfterCallbacks("@Tahoma", vertical: true);
         Click(Control(dialog, "Remove from Favorites"));
         ChooseQuickPage("Favorite Fonts");
         ExpectQuickList("Favorite Fonts", []);

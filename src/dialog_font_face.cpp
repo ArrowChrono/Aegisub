@@ -392,7 +392,6 @@ class FontFaceDialog final : public wxDialog {
 	std::vector<FontVariantChoice> variant_choices;
 	int effective_weight = 400;
 	int charset = 1;
-	bool vertical_requested = false;
 	bool variant_modified = false;
 	bool weight_modified = false;
 	bool italic_modified = false;
@@ -516,14 +515,13 @@ class FontFaceDialog final : public wxDialog {
 		// An exact bare-name match came from the same live GDI enumeration that
 		// supplied fallback choices, so it is sufficient installation evidence
 		// when the catalog is unavailable.
-		vertical->Enable(capable);
+		vertical->Enable(has_at || capable);
 		syncing_variant = true;
-		vertical->SetValue(has_at || (vertical_requested && capable));
+		vertical->SetValue(has_at);
 		syncing_variant = false;
 	}
 
 	void ApplyVerticalToggle(bool want_vertical) {
-		vertical_requested = want_vertical;
 		auto const current = from_wx(face_name->GetValue());
 		auto bare = FontFamilyCatalog::SplitVerticalPrefix(current).second;
 		if (bare.empty())
@@ -731,10 +729,9 @@ class FontFaceDialog final : public wxDialog {
 		if (face_selected && !face_input_pending && row->label == committed_family &&
 			row->family_id == committed_family_id.value_or(0))
 			return;
-		face_name->SetExplicitSelection(to_wx(row->label), row->family_id);
-		vertical_requested = FaceIsVertical();
+		face_name->SetListChoice(to_wx(row->label), row->family_id);
 		face_selected = true;
-		CommitFaceFamilyChange(false);
+		CommitFaceFamilyChange();
 	}
 
 	void ToggleQuickFavorite() {
@@ -815,11 +812,6 @@ class FontFaceDialog final : public wxDialog {
 			return;
 		face_input_pending = from_wx(face_name->GetValue()) != committed_family ||
 							 face_name->SelectedFamilyId() != committed_family_id;
-		if (vertical) {
-			vertical_requested = UpdateVerticalWritingIntent(
-				vertical_requested, from_wx(face_name->GetValue()),
-				face_name->IsCommittingListSelection());
-		}
 		// Refresh soft GDI-limit / match status while typing without committing.
 		UpdateVariantControls(false);
 		UpdateInformation();
@@ -827,32 +819,9 @@ class FontFaceDialog final : public wxDialog {
 		event.Skip();
 	}
 
-	void CommitFaceFamilyChange(bool preserve_vertical_intent = true) {
+	void CommitFaceFamilyChange() {
 		face_input_pending = false;
-		// Compact mode: list labels are bare; preserve the toggle only when the
-		// newly selected family itself has a live GDI '@' face. This avoids
-		// carrying '@' from the previous family onto an unsupported selection.
-		auto current = from_wx(face_name->GetValue());
-		FontFamilyId resolved_family_id = 0;
-		if (auto const selected = face_name->SelectedFamilyId())
-			resolved_family_id = *selected;
-		else if (auto const *record = font_model.ResolveRecord(current))
-			resolved_family_id = record->id;
-		bool const has_at = !FontFamilyCatalog::SplitVerticalPrefix(current).first.empty();
-		bool const vertical_capable =
-			font_model.SupportsVerticalWriting(resolved_family_id, current);
-		if (preserve_vertical_intent && vertical && vertical_requested && vertical_capable) {
-			auto bare = FontFamilyCatalog::SplitVerticalPrefix(current).second;
-			auto const next = FontFamilyCatalog::JoinVerticalPrefix(true, bare);
-			if (next != current && !bare.empty()) {
-				face_name->SetExplicitSelection(to_wx(next), face_name->SelectedFamilyId().value_or(0));
-				current = next;
-			}
-		}
-		else if (vertical && !has_at) {
-			// A bare selection without a live '@' face ends the previous intent.
-			vertical_requested = false;
-		}
+		auto const current = from_wx(face_name->GetValue());
 		auto const current_id = face_name->SelectedFamilyId();
 		if (current != committed_family || current_id != committed_family_id) {
 			committed_family = current;
@@ -951,7 +920,6 @@ public:
 		, variant_resolver(CreatePlatformFontVariantResolver())
 		, effective_weight(initial.effective_weight)
 		, charset(initial.charset)
-		, vertical_requested(!FontFamilyCatalog::SplitVerticalPrefix(initial.face_name).first.empty())
 		, initial_explicit_weight(initial.has_explicit_weight)
 		, initial_explicit_italic(initial.has_explicit_italic)
 		, initial_face_name(initial.face_name) {
@@ -963,7 +931,7 @@ public:
 		auto const auto_expand = OPT_GET("Subtitle/Font/Auto Expand List On Input")->GetBool();
 		face_name = new FontNameComboBox(
 			this, to_wx(initial.face_name), wxSize(400, -1),
-			font_model.choices, contains_matching, auto_expand);
+			font_model.choices, contains_matching, auto_expand, font_model.vertical_ui_mode);
 		committed_family = from_wx(face_name->GetValue());
 		committed_family_id = face_name->SelectedFamilyId();
 		face_name->SetToolTip(_("Font face; this exact name will be written to ASS"));
@@ -983,7 +951,7 @@ public:
 			vertical = new wxCheckBox(this, -1, _("&Vertical"));
 			vertical->SetToolTip(_(
 				"Write a leading '@' on the ASS font face (GDI vertical face). "
-				"Enabled only when GDI registered a vertical form of this family. "
+				"You can turn this on when GDI has a vertical form of this family. "
 				"The font text box shows the full name including '@' when on."));
 		}
 		allow_replace_explicit = new wxCheckBox(this, -1, _("Allow replacing explicit weight/italic"));
