@@ -57,7 +57,7 @@
 #include <wx/checkbox.h>
 #include <wx/sizer.h>
 #include <wx/textctrl.h>
-#include <wx/spinctrl.h>
+#include <wx/textdlg.h>
 
 #include <algorithm>
 #include <array>
@@ -374,38 +374,44 @@ namespace {
 			layout->Add(box, 0, wxALL, 5);
 			return box;
 		};
-		auto timing = option(wxString::Format(_("Use timing %d–%d ms"), fade_timing.start_ms, fade_timing.end_ms), true);
+		auto const [start, end] = GetAssDialogueTimesForOutput(fade_timing.start_ms, fade_timing.end_ms, AssTimeOutputMode::LegacyRounding);
+		auto *timing = option(wxString::Format(_("Use timing %d–%d ms (was %d–%d ms)"),
+			start, end, static_cast<int>(original.Start), static_cast<int>(original.End)), true);
 		bool has_fade = scan.fade_in_detected || scan.fade_out_detected;
 		auto fade = option(has_fade ? wxString::Format(_("Use fade (%d ms in, %d ms out)"), fade_timing.fade_in_ms, fade_timing.fade_out_ms) : _("No confirmed fade. Keep existing tags."), has_fade);
 		bool has_blur = std::ranges::any_of(scan.blur, [](auto const& sample) { return sample.fit.failure == Failure::None && sample.fit.width > 0; });
-		auto blur = option(has_blur ? _("Use measured blur") : _("No confirmed blur. Keep existing tags."), has_blur);
+		auto measured = std::ranges::count_if(scan.blur, [](auto const& sample) { return sample.fit.failure == Failure::None; });
+		auto *blur = option(has_blur
+			? wxString::Format(_("Use measured blur (%d/%d frames measured)"), static_cast<int>(measured), static_cast<int>(scan.blur.size()))
+			: _("No confirmed blur. Keep existing tags."), has_blur);
 		auto outline = option(_("Blur outline only (create a fill layer)"), has_blur);
 		outline->SetValue(false);
 		blur->Bind(wxEVT_CHECKBOX, [=](wxCommandEvent&) { outline->Enable(blur->GetValue()); });
-		auto preview = new wxSpinCtrl(&choices, -1, {}, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, identity.frame_count - 1, current_n_frame);
-		layout->Add(new wxStaticText(&choices, -1, _("Preview frame")), 0, wxALL, 5);
-		layout->Add(preview, 0, wxALL | wxEXPAND, 5);
 		layout->Add(new wxStaticText(&choices, -1, _("Changing the start shifts retained animations with the line.")), 0, wxALL, 5);
 		layout->Add(choices.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
-		choices.FindWindow(wxID_OK)->SetLabel(_("Preview"));
+		choices.FindWindow(wxID_OK)->SetLabel(_("Apply"));
 		choices.SetSizerAndFit(layout);
 		std::unique_ptr<SubtitlesProvider> renderer;
 		while (choices.ShowModal() == wxID_OK) {
 			if (!current()) { wxMessageBox(stale); return; }
 			if (!timing->IsChecked() && !fade->IsChecked() && !blur->IsChecked()) {
-				wxMessageBox(_("Select at least one result to preview."));
+				wxMessageBox(_("Select at least one result to apply."));
 				continue;
 			}
 			try {
-				if (!renderer) {
-					renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = core.ass->GetTransientFonts()});
-					renderer->OnActivated();
-					if (!current()) { wxMessageBox(stale); return; }
-				}
-				int width, height;
-				core.ass->GetResolution(ScriptResolutionType::LayoutRes, width, height);
 				aegisub::align_video::Options options{.timing = timing->IsChecked(), .fade = fade->IsChecked(), .blur = blur->IsChecked(),
-					.outline = outline->IsChecked(), .round = round_fade_times->GetValue(), .scale = BlurScale(renderer->GetDebugName(), height, identity.height)};
+					.outline = outline->IsChecked(), .round = round_fade_times->GetValue()};
+				if (options.blur) {
+					if (!renderer) {
+						renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = core.ass->GetTransientFonts()});
+						renderer->OnActivated();
+						if (!current()) { wxMessageBox(stale); return; }
+					}
+					int width;
+					int height;
+					core.ass->GetResolution(ScriptResolutionType::LayoutRes, width, height);
+					options.scale = BlurScale(renderer->GetDebugName(), height, identity.height);
+				}
 				auto layers = options.blur && options.outline
 					? aegisub::align_video::OutlineLayers(*core.ass, *line, fade_timing, options.timing)
 					: LayerPlan{};
@@ -420,25 +426,6 @@ namespace {
 					options.fill_layer = static_cast<int>(layer);
 				}
 				auto output = aegisub::align_video::Plan(*core.ass, *line, fade_timing, scan.blur, options);
-				AssFile copy(*core.ass);
-				output.Install(copy, *std::next(copy.Events.begin(), original.Row), nullptr);
-				int n = preview->GetValue(), ms = timecode.CheckedTimeAtFrame(n);
-				auto raw = provider->GetFrameBgra(n, ms, true);
-				if (!raw || raw->data.empty()) throw _("Could not capture the requested video frame.");
-				auto image = *raw;
-				renderer->LoadSubtitles(&copy, ms, &timecode);
-				renderer->DrawSubtitles(image, ms / 1000.);
-				wxDialog confirm(this, -1, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
-				auto content = new wxBoxSizer(wxVERTICAL);
-				auto composite = new ImagePositionPicker(&confirm, GetImage(image), [](auto...) {});
-				composite->SetMinSize(wxSize(640, 360));
-				content->Add(composite, 1, wxEXPAND);
-				content->Add(new wxTextCtrl(&confirm, -1, to_wx(output.text + "\n" + output.fill), wxDefaultPosition, wxSize(-1, 65), wxTE_MULTILINE | wxTE_READONLY), 0, wxEXPAND);
-				content->Add(confirm.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALIGN_RIGHT | wxALL, 6);
-				confirm.FindWindow(wxID_OK)->SetLabel(_("Apply"));
-				confirm.FindWindow(wxID_CANCEL)->SetLabel(_("Adjust"));
-				confirm.SetSizerAndFit(content);
-				if (confirm.ShowModal() != wxID_OK) continue;
 				if (!current()) { wxMessageBox(stale); return; }
 				output.Commit(*core.ass, *line, nullptr, from_wx(_("Align to video by key point")));
 				scan_in_progress = false;

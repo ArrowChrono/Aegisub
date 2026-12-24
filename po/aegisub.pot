@@ -12367,7 +12367,7 @@ msgstr ""
 
 #: ../src/dialog_align.cpp
 #, c-format
-msgid "Use timing %d–%d ms"
+msgid "Use timing %d–%d ms (was %d–%d ms)"
 msgstr ""
 
 #: ../src/dialog_align.cpp
@@ -12380,7 +12380,8 @@ msgid "No confirmed fade. Keep existing tags."
 msgstr ""
 
 #: ../src/dialog_align.cpp
-msgid "Use measured blur"
+#, c-format
+msgid "Use measured blur (%d/%d frames measured)"
 msgstr ""
 
 #: ../src/dialog_align.cpp
@@ -12416,5 +12417,5 @@ msgid "Checking fade-out..."
 msgstr ""
 
 #: ../src/dialog_align.cpp
-msgid "Select at least one result to preview."
+msgid "Select at least one result to apply."
 msgstr ""

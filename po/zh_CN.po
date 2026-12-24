@@ -13121,8 +13121,8 @@ msgstr "视频、时间码或字幕已更改，请重新打开视频对齐工具
 
 #: ../src/dialog_align.cpp
 #, c-format
-msgid "Use timing %d–%d ms"
-msgstr "应用时间 %d–%d 毫秒"
+msgid "Use timing %d–%d ms (was %d–%d ms)"
+msgstr "应用时间 %d–%d 毫秒（原为 %d–%d 毫秒）"
 
 #: ../src/dialog_align.cpp
 #, c-format
@@ -13134,8 +13134,9 @@ msgid "No confirmed fade. Keep existing tags."
 msgstr "未确认淡变，保留原标签。"
 
 #: ../src/dialog_align.cpp
-msgid "Use measured blur"
-msgstr "应用检测到的模糊"
+#, c-format
+msgid "Use measured blur (%d/%d frames measured)"
+msgstr "应用检测到的模糊（成功测量 %d/%d 帧）"
 
 #: ../src/dialog_align.cpp
 msgid "No confirmed blur. Keep existing tags."
@@ -13170,5 +13171,5 @@ msgid "Checking fade-out..."
 msgstr "正在检测淡出…"
 
 #: ../src/dialog_align.cpp
-msgid "Select at least one result to preview."
-msgstr "请选择至少一项结果进行预览。"
+msgid "Select at least one result to apply."
+msgstr "请至少选择一项要应用的结果。"
