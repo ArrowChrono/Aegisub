@@ -129,10 +129,9 @@ Fit Reference::Measure(Patch const& patch) const {
 	return {.width = sharp ? 0. : index * .2, .dx = best.x, .dy = best.y, .gain = sharp ? matches.front().gain : peak->gain};
 }
 
-double BlurScale(std::string_view backend, int layout_height, int storage_height) {
+double BlurScale(int layout_height, int storage_height) {
 	// Least-squares straight-edge calibration, see docs/auto-blur.md.
-	double units = backend == "libass" ? 1.133 : backend == "CSRI/Kasane" ? 1.126 : 1.;
-	return units * layout_height / storage_height;
+	return 1.13 * layout_height / storage_height;
 }
 Curve BuildCurve(std::span<Sample const> samples, int start, int end, Settings settings) {
 	if (samples.empty() || start < 0 || end <= start || settings.base < 0 || settings.strength < 0 || settings.scale <= 0 || settings.smoothing_ms < 0) throw std::invalid_argument("invalid_curve");

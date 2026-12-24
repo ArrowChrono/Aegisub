@@ -203,7 +203,7 @@ void Run(agi::Context *c) {
 	auto fill = pair ? number(_("Second line base blur"), other.runs.front().blur.number.value_or(0), 100) : nullptr;
 	auto strength = number(_("Strength"), 1, 10);
 	file.GetResolution(ScriptResolutionType::LayoutRes, w, h);
-	auto scale = number(_("Manual blur units per pixel (Gaussian)"), BlurScale(renderer->GetDebugName(), h, identity.height), 100);
+	auto scale = number(_("Manual blur units per pixel (Gaussian)"), BlurScale(h, identity.height), 100);
 	scale->SetRange(.001, 100);
 	auto integer = [&](wxString const& name, int value, int min, int max) {
 		label(name);

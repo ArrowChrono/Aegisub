@@ -29,7 +29,6 @@
 
 #include "ass_dialogue.h"
 #include "align_video/apply.h"
-#include "include/aegisub/subtitles_provider.h"
 #include "subs_controller.h"
 #include "ass_file.h"
 #include "compat.h"
@@ -391,7 +390,6 @@ namespace {
 		layout->Add(choices.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
 		choices.FindWindow(wxID_OK)->SetLabel(_("Apply"));
 		choices.SetSizerAndFit(layout);
-		std::unique_ptr<SubtitlesProvider> renderer;
 		while (choices.ShowModal() == wxID_OK) {
 			if (!current()) { wxMessageBox(stale); return; }
 			if (!timing->IsChecked() && !fade->IsChecked() && !blur->IsChecked()) {
@@ -402,15 +400,10 @@ namespace {
 				aegisub::align_video::Options options{.timing = timing->IsChecked(), .fade = fade->IsChecked(), .blur = blur->IsChecked(),
 					.outline = outline->IsChecked(), .round = round_fade_times->GetValue()};
 				if (options.blur) {
-					if (!renderer) {
-						renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = core.ass->GetTransientFonts()});
-						renderer->OnActivated();
-						if (!current()) { wxMessageBox(stale); return; }
-					}
 					int width;
 					int height;
 					core.ass->GetResolution(ScriptResolutionType::LayoutRes, width, height);
-					options.scale = BlurScale(renderer->GetDebugName(), height, identity.height);
+					options.scale = BlurScale(height, identity.height);
 				}
 				auto layers = options.blur && options.outline
 					? aegisub::align_video::OutlineLayers(*core.ass, *line, fade_timing, options.timing)

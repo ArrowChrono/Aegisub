@@ -27,7 +27,7 @@ struct Curve {
 	std::vector<Coverage> coverage;
 	std::vector<double> values;
 };
-double BlurScale(std::string_view backend, int layout_height, int storage_height);
+double BlurScale(int layout_height, int storage_height);
 Curve BuildCurve(std::span<Sample const> samples, int start, int end, Settings settings);
 struct BlurReadbackError : std::invalid_argument {
 	ass::Target target;
