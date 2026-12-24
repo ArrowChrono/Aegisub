@@ -203,7 +203,7 @@ struct time_snap_scene final : public validate_video_loaded {
 	}
 };
 
-struct time_align_subtitle_to_point final : public validate_video_loaded {
+struct time_align_subtitle_to_point : public validate_video_loaded {
 	CMD_NAME("time/align")
 	CMD_ICON(button_align)
 	STR_MENU("Align subtitle to video")
@@ -213,6 +213,11 @@ struct time_align_subtitle_to_point final : public validate_video_loaded {
 		c->GetCore().videoController->Stop();
 		ShowAlignToVideoDialog(c);
 	}
+};
+
+struct typesetting_align_video final : time_align_subtitle_to_point {
+	CMD_NAME("typesetting/align_video")
+	STR_HELP("Align subtitle to video by key points")
 };
 
 struct time_add_lead_both final : public Command {
@@ -374,6 +379,7 @@ namespace cmd {
 		reg(agi::make_unique<time_snap_scene>());
 		reg(agi::make_unique<time_snap_start_video>());
 		reg(agi::make_unique<time_align_subtitle_to_point>());
+		reg(agi::make_unique<typesetting_align_video>());
 		reg(agi::make_unique<time_start_decrease>());
 		reg(agi::make_unique<time_start_increase>());
 	}

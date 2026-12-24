@@ -11073,6 +11073,10 @@ msgid "&Subtitle"
 msgstr "字幕(&S)"
 
 #: default_menu.json:0
+msgid "T&ypesetting"
+msgstr "排版(&Y)"
+
+#: default_menu.json:0
 msgid "&Timing"
 msgstr "計時(&T)"
 

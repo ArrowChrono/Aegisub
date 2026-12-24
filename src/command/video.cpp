@@ -911,8 +911,8 @@ struct video_zoom_out final : public validator_video_attached {
 };
 }
 
-struct video_auto_blur final : validator_video_loaded {
-	CMD_NAME("video/auto_blur")
+struct typesetting_auto_blur final : validator_video_loaded {
+	CMD_NAME("typesetting/auto_blur")
 	STR_MENU("Auto &Blur...")
 	STR_DISP("Auto Blur")
 	STR_HELP("Measure defocus at a video point and preview animated blur")
@@ -968,7 +968,7 @@ namespace cmd {
 		reg(agi::make_unique<video_frame_prev_large>());
 		reg(agi::make_unique<video_frame_save>());
 		reg(agi::make_unique<video_frame_save_raw>());
-		reg(agi::make_unique<video_auto_blur>());
+		reg(agi::make_unique<typesetting_auto_blur>());
 		reg(agi::make_unique<video_tool_motion_track>());
 		reg(agi::make_unique<video_jump>());
 		reg(agi::make_unique<video_jump_end>());

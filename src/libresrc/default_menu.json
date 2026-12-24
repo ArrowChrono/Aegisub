@@ -34,6 +34,7 @@
         { "submenu" : "main/file",     "text" : "&File" },
         { "submenu" : "main/edit",     "text" : "&Edit" },
         { "submenu" : "main/subtitle", "text" : "&Subtitle" },
+        { "submenu" : "main/typesetting", "text" : "T&ypesetting" },
         { "submenu" : "main/timing",   "text" : "&Timing" },
         { "submenu" : "main/video",    "text" : "&Video" },
         { "submenu" : "main/audio",    "text" : "&Audio" },
@@ -81,7 +82,6 @@
         { "command" : "tool/translation_assistant" },
         { "command" : "tool/resampleres" },
         {},
-        { "command" : "tool/assdraw" },
         { "submenu" : "main/subtitle/insert lines", "text" : "&Insert Lines" },
         { "command" : "edit/line/duplicate" },
         { "command" : "edit/line/split/before" },
@@ -167,6 +167,12 @@
         { "command" : "grid/sort/text_stripped_length/selected" },
         { "command" : "grid/sort/layer/selected" }
     ],
+    "main/typesetting" : [
+        { "command" : "tool/assdraw" },
+        {},
+        { "command" : "typesetting/auto_blur" },
+        { "command" : "typesetting/align_video" }
+    ],
     "main/timing" : [
         { "command" : "time/shift" },
         { "command" : "tool/time/postprocess" },
@@ -209,7 +215,6 @@
         { "command" : "video/pan_reset" },
         {},
         { "command" : "tool/ass/sources" },
-        { "command" : "video/auto_blur" },
         { "command" : "video/jump" },
         { "command" : "video/jump/start" },
         { "command" : "video/jump/end" }

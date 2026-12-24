@@ -35,6 +35,7 @@
         { "submenu" : "main/edit",     "text" : "&Edit" },
         { "submenu" : "main/view",     "text" : "Vie&w" },
         { "submenu" : "main/subtitle", "text" : "&Subtitle" },
+        { "submenu" : "main/typesetting", "text" : "T&ypesetting" },
         { "submenu" : "main/timing",   "text" : "&Timing" },
         { "submenu" : "main/video",    "text" : "&Video" },
         { "submenu" : "main/audio",    "text" : "&Audio" },
@@ -164,6 +165,10 @@
         { "command" : "grid/sort/text_length/selected" },
         { "command" : "grid/sort/text_stripped_length/selected" },
         { "command" : "grid/sort/layer/selected" }
+    ],
+    "main/typesetting" : [
+        { "command" : "typesetting/auto_blur" },
+        { "command" : "typesetting/align_video" }
     ],
     "main/timing" : [
         { "command" : "time/shift" },

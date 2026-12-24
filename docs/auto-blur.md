@@ -1,6 +1,6 @@
 # Auto Blur
 
-1. Select a dialogue or two existing layers with the same start and end. Pause on a sharp frame inside the event and choose **Video → Auto Blur…**.
+1. Select a dialogue or two existing layers with the same start and end. Pause on a sharp frame inside the event and choose **Typesetting → Auto Blur…**.
 2. Click textured detail on the same focal plane, at least 32 storage pixels from each edge. The picker shows the original frame. For a moving point, enable the first row's `\move` displacement. Otherwise keep the point fixed. Reopen the tool to change the reference, point or path.
 3. Set base blur, strength, smoothing radius in milliseconds and preview frame. **Adjust** returns to these controls without decoding the sequence again. Choose a defocused frame to assess the peak. The reference frame stays at base blur.
 4. For ordinary bordered text, enable the two-layer option for a blurred fill and outline. Leaving it off keeps one row. With two existing rows, identify the outline and fill. The base controls follow document order. Each row keeps its own shadow, layer and placement.
@@ -10,7 +10,7 @@ Base blur defaults to the static tag or zero. Replacing animation requires expli
 
 ## Align to Video
 
-Pause on a sharp, fully visible stroke of the original lettering. Select the subtitle row, open **Align subtitle to video by key point** and click the stroke. Enable fade detection for gradual appearance or disappearance. Blur detection starts off. For blur, choose a detailed area at least 32 storage pixels from each edge. A blank margin outside the displayed frame cannot submit a point.
+Pause on a sharp, fully visible stroke of the original lettering. Select the subtitle row, choose **Typesetting → Align subtitle to video** and click the stroke. Enable fade detection for gradual appearance or disappearance. Blur detection starts off. For blur, choose a detailed area at least 32 storage pixels from each edge. A blank margin outside the displayed frame cannot submit a point.
 
 After scanning, select timing, fade and blur independently. A cut or a single mixed frame leaves existing fade tags alone. An uncertain blur estimate does not prevent using timing or fade. The default blur scope is the whole event. **Blur outline only** keeps the fill at its original blur on a separate layer. Review automatic placement and choose the fill layer when prompted. Existing blur transforms or conflicting alpha animation may require deselecting an effect.
 
