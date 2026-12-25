@@ -37,42 +37,45 @@ namespace aegisub::visual_edit {
 namespace {
 // A rectangle can be converted to an editable path when it is the only mask.
 // If both are present each tool must keep its own coordinates and direction.
-void ReadClips(Line& line, ass::SyntaxTree const& tree, ass::ClipSelection masks) {
+void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelection masks) {
 	auto const [rectangle, path, exact] = masks;
-	line.clip.editable = exact;
-	line.vector_clip.editable = exact;
+	clip.editable = exact;
 	if (rectangle) {
 		auto point = [&](size_t i) {
 			return Vector2D(static_cast<float>(ass::ArgToDouble(tree.Slice(rectangle->parameters[i]))),
 				static_cast<float>(ass::ArgToDouble(tree.Slice(rectangle->parameters[i + 1]))));
 		};
-		line.clip = {.first = point(0), .second = point(2), .inverse = rectangle->definition->name == "iclip", .editable = exact};
+		clip = {.first = point(0), .second = point(2), .inverse = rectangle->definition->name == "iclip", .editable = exact};
 	}
-	auto& vector = line.vector_clip;
+	else if (path) clip.inverse = path->definition->name == "iclip";
+}
+
+VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
+	auto const [rectangle, path, exact] = masks;
+	VectorClip vector;
+	vector.editable = exact;
 	if (path) {
 		vector.inverse = path->definition->name == "iclip";
-		if (!rectangle) {
-			line.clip.inverse = vector.inverse;
-		}
 		vector.drawing = tree.Slice(path->parameters.back());
 		if (path->parameters.size() == 2) {
 			auto const scale = ass::ParseVectorClipScale(tree.Slice(path->parameters.front()));
-			if (!scale) return;
+			if (!scale) return vector;
 			vector.scale = *scale;
 		}
 	}
 	else if (rectangle) {
-		vector.inverse = line.clip.inverse;
+		vector.inverse = rectangle->definition->name == "iclip";
 		std::array<int, 4> points{};
 		for (size_t i = 0; i < points.size(); ++i) {
 			auto const edge = ass::ParseIntegralClipEdge(tree.Slice(rectangle->parameters[i]));
-			if (!edge) return;
+			if (!edge) return vector;
 			points[i] = static_cast<int>(*edge);
 		}
 		auto point = [&](size_t x, size_t y) { return std::to_string(points[x]) + " " + std::to_string(points[y]); };
 		vector.drawing = "m " + point(0, 1) + " l " + point(2, 1) + " " + point(2, 3) + " " + point(0, 3);
 	}
 	vector.editable = vector.editable && visual_vector_clip::IsEditableDrawing(vector.drawing, vector.scale);
+	return vector;
 }
 
 void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue const& dialogue,
@@ -97,6 +100,22 @@ void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue 
 		line.origin = vector(*placement.origin);
 	}
 }
+}
+
+RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
+	RectClip clip{.first = {0, 0}, .second = script_size - 1};
+	if (source.find("clip") == std::string::npos) return clip;
+	ass::SyntaxTree const tree(source);
+	auto const operations = ass::Bind(tree, ass::Target::Libass);
+	ReadRectangle(clip, tree, ass::SelectClips(tree, operations));
+	return clip;
+}
+
+VectorClip ReadVectorClip(std::string const& source) {
+	if (source.find("clip") == std::string::npos) return {};
+	ass::SyntaxTree const tree(source);
+	auto const operations = ass::Bind(tree, ass::Target::Libass);
+	return ReadVector(tree, ass::SelectClips(tree, operations));
 }
 
 Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source) {
@@ -139,7 +158,9 @@ Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D scrip
 		ass::SyntaxTree const tree(line.text);
 		auto operations = ass::Bind(tree, ass::Target::Libass);
 		if (clips) {
-			ReadClips(line, tree, ass::SelectClips(tree, operations));
+			auto const masks = ass::SelectClips(tree, operations);
+			ReadRectangle(line.clip, tree, masks);
+			line.vector_clip = ReadVector(tree, masks);
 		}
 		if (pose_tags) {
 			pose = ass::LeadingPose(tree, std::move(operations), pose);
@@ -215,9 +236,7 @@ void SetOverride(AssDialogue& line, std::string const& tag, std::string const& v
 		AssOverrideTag const replacement(tag + value);
 		bool const rectangle = replacement.Params.size() == 4;
 		if (!rectangle && (masks.path || masks.rectangle)) {
-			Line current;
-			ReadClips(current, tree, masks);
-			if (!current.vector_clip.editable) return;
+			if (!ReadVector(tree, masks).editable) return;
 		}
 		auto const *slot = rectangle || !masks.path ? masks.rectangle : masks.path;
 		// Only collapse aliases in a leading block containing one kind of exact mask.

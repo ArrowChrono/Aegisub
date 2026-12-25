@@ -15,6 +15,9 @@ struct GeometrySource;
 
 namespace aegisub::visual_edit {
 
+[[nodiscard]] RectClip ReadRectClip(std::string const& source, Vector2D script_size);
+[[nodiscard]] VectorClip ReadVectorClip(std::string const& source);
+
 Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source = nullptr);
 Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, agi::vfr::Framerate const& timecodes);
 void RefreshGeometryFromText(Line& line, Vector2D script_size);

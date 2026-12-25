@@ -2723,6 +2723,25 @@ TEST(visual_edit_controller, vector_mode_selection_rejects_wrong_tool_invalid_va
 	EXPECT_EQ(VectorMode::Line, controller.VectorClipMode());
 }
 
+TEST(visual_ass_edit, clip_queries_match_line_geometry_and_admission) {
+	for (auto const *source : {"No clip", R"({\iclip(1,2,3,4)}A)", R"({\clip(3,m 0 0 l 30 40)\iclip(1,2,3,4)}A)",
+			R"({\iclip(m 1 2 l 3 4)\clip(m 5 6 l 7 8)}B)", R"({\t(\clip(1,2,3,4))}A)", R"({\clip(m 1 2 l 3)}A)",
+			R"({\iclip(2junk,m 1 2 l 3 4)}B)", R"(A\{\clip(1,2,3,4)}B)"}) {
+		SCOPED_TRACE(source);
+		auto const expected = VectorLine(1, 0, source);
+		auto const rect = ReadRectClip(source, {640, 480});
+		EXPECT_EQ(expected.clip.first, rect.first);
+		EXPECT_EQ(expected.clip.second, rect.second);
+		EXPECT_EQ(expected.clip.inverse, rect.inverse);
+		EXPECT_EQ(expected.clip.editable, rect.editable);
+		auto const path = ReadVectorClip(source);
+		EXPECT_EQ(expected.vector_clip.drawing, path.drawing);
+		EXPECT_EQ(expected.vector_clip.scale, path.scale);
+		EXPECT_EQ(expected.vector_clip.inverse, path.inverse);
+		EXPECT_EQ(expected.vector_clip.editable, path.editable);
+	}
+}
+
 TEST(visual_edit_controller, rectangular_and_vector_masks_keep_separate_order_and_direction) {
 	auto const vector = VectorLine(1, 0, R"({\iclip(210,85,280,170)\clip(m 110 90 l 155 90 155 160 110 160)\clip(110,90,155,160)}ABC)");
 	EXPECT_FALSE(vector.clip.inverse);

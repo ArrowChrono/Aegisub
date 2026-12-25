@@ -786,8 +786,8 @@ void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
 
 bool VisualToolBase::CanEditSelectedClips(bool vector) const {
 	auto editable = [&](AssDialogue const *line) {
-		auto const state = aegisub::visual_edit::ReadLine(*line, nullptr, script_res);
-		return vector ? state.vector_clip.editable : state.clip.editable;
+		return vector ? aegisub::visual_edit::ReadVectorClip(line->Text.get()).editable
+			: aegisub::visual_edit::ReadRectClip(line->Text.get(), script_res).editable;
 	};
 	auto const& selected = c->GetCore().selectionController->GetSelectedSet();
 	return active_line != nullptr && std::ranges::all_of(selected, editable) &&
@@ -795,14 +795,14 @@ bool VisualToolBase::CanEditSelectedClips(bool vector) const {
 }
 
 void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, bool& inverse) {
-	auto clip = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).clip;
+	auto clip = aegisub::visual_edit::ReadRectClip(diag->Text.get(), script_res);
 	p1 = clip.first;
 	p2 = clip.second;
 	inverse = clip.inverse;
 }
 
 std::string VisualToolBase::GetLineVectorClip(AssDialogue *diag, int& scale, bool& inverse) {
-	auto clip = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).vector_clip;
+	auto clip = aegisub::visual_edit::ReadVectorClip(diag->Text.get());
 	scale = clip.scale;
 	inverse = clip.inverse;
 	return std::move(clip.drawing);
