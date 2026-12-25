@@ -522,61 +522,29 @@ bool IsCommandAllowed(char command, HighlightState const& state) {
 	}
 }
 
-void MarkPairedCoordinates(std::vector<LexemeType>& styles,
-	std::size_t first,
-	std::size_t count,
-	bool mark_cubic_endpoints) {
-	for (std::size_t i = first; i < first + count; ++i) {
-		bool is_x = (i - first) % 2 == 0;
-		if (mark_cubic_endpoints && (i - first) % 6 >= 4)
-			styles[i] = is_x ? LexemeType::EndpointX : LexemeType::EndpointY;
-		else
-			styles[i] = is_x ? LexemeType::X : LexemeType::Y;
-	}
-}
-
 void StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
 	char command,
 	bool command_allowed,
 	std::vector<HighlightCoord> const& coords,
 	std::size_t trailing_whitespace,
 	HighlightState& state) {
-	std::vector<LexemeType> styles(coords.size(), LexemeType::Error);
 	std::size_t complete_coords = 0;
-
-	if (command_allowed) {
-		switch (command) {
-			case 'm':
-			case 'n':
-			case 'l':
-			case 'p':
-				complete_coords = coords.size() - coords.size() % 2;
-				MarkPairedCoordinates(styles, 0, complete_coords, false);
-				break;
-			case 'b':
-				complete_coords = coords.size() / 6 * 6;
-				MarkPairedCoordinates(styles, 0, complete_coords, true);
-				break;
-			case 's':
-				if (coords.size() >= 6) {
-					complete_coords = 6 + (coords.size() - 6) / 2 * 2;
-					MarkPairedCoordinates(styles, 0, complete_coords, false);
-				}
-				break;
-			case 'c':
-			default:
-				break;
-		}
+	if (command_allowed && (command != 's' || coords.size() >= 6)) {
+		auto const group = command == 'b' ? 6u : 2u;
+		complete_coords = coords.size() - coords.size() % group;
 	}
 
-	LexemeType previous_coord_style = LexemeType::Normal;
 	for (std::size_t i = 0; i < coords.size(); ++i) {
-		auto whitespace_style = previous_coord_style == LexemeType::EndpointX && styles[i] == LexemeType::EndpointY
-			? LexemeType::EndpointX
-			: LexemeType::Normal;
-		AddLexeme(lexemes, coords[i].whitespace_length, whitespace_style);
-		AddLexeme(lexemes, coords[i].number_length, styles[i]);
-		previous_coord_style = styles[i];
+		auto style = LexemeType::Error;
+		if (i < complete_coords) {
+			if (command == 'b' && i % 6 >= 4)
+				style = i % 2 == 0 ? LexemeType::EndpointX : LexemeType::EndpointY;
+			else
+				style = i % 2 == 0 ? LexemeType::X : LexemeType::Y;
+		}
+		auto const whitespace = style == LexemeType::EndpointY ? LexemeType::EndpointX : LexemeType::Normal;
+		AddLexeme(lexemes, coords[i].whitespace_length, whitespace);
+		AddLexeme(lexemes, coords[i].number_length, style);
 	}
 	AddLexeme(lexemes, trailing_whitespace, LexemeType::Normal);
 
@@ -615,7 +583,8 @@ void StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
 	}
 }
 
-char const* LexDrawingCommand(std::vector<Lexeme>& lexemes, char const* cursor, char const* end, HighlightState& state) {
+char const* LexDrawingCommand(std::vector<Lexeme>& lexemes, char const* cursor, char const* end, HighlightState& state,
+	std::vector<HighlightCoord>& coords) {
 	char command = *cursor++;
 	if (command == 'm')
 		state.saw_move = true;
@@ -629,7 +598,7 @@ char const* LexDrawingCommand(std::vector<Lexeme>& lexemes, char const* cursor, 
 		return cursor;
 	}
 
-	std::vector<HighlightCoord> coords;
+	coords.clear();
 	std::size_t trailing_whitespace = 0;
 	while (cursor < end) {
 		char const* whitespace_start = cursor;
@@ -721,6 +690,7 @@ void AppendCoordinate(std::string& output, std::string_view raw, std::string_vie
 std::vector<Lexeme> LexDrawing(std::string_view text) {
 	std::vector<Lexeme> lexemes;
 	HighlightState state;
+	std::vector<HighlightCoord> coords;
 
 	if (text.empty()) return {};
 	char const* cursor = text.data();
@@ -734,7 +704,7 @@ std::vector<Lexeme> LexDrawing(std::string_view text) {
 			AddLexeme(lexemes, static_cast<std::size_t>(cursor - whitespace_start), LexemeType::Normal);
 		}
 		else if (IsDrawingCommand(static_cast<unsigned char>(*cursor))) {
-			cursor = LexDrawingCommand(lexemes, cursor, end, state);
+			cursor = LexDrawingCommand(lexemes, cursor, end, state, coords);
 		}
 		else {
 			char const* number_end = nullptr;
