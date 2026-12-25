@@ -256,7 +256,7 @@ catch (agi::Exception const& error) {
 }
 
 bool PlaceboRendererD3D11::DrawWindow(void *window, RenderViewport const& viewport, int width, int height, float dpi,
-	DrawTools const& draw, std::span<unsigned char> capture_rgb) try {
+	DrawTools const& draw, std::span<unsigned char> capture_rgb, std::array<float, 9> const *warp) try {
 	if (!prepared || !prepared->HasFrame() || viewport.width <= 0 || viewport.height <= 0)
 		return false;
 	if (!presenter) {
@@ -264,6 +264,7 @@ bool PlaceboRendererD3D11::DrawWindow(void *window, RenderViewport const& viewpo
 		LogInfo("Using native D3D11 video window with Direct2D tools.");
 	}
 	Render(viewport, width, height);
+	if (warp) scene->Warp(*warp);
 	if (!tools)
 		tools = std::make_unique<video_d3d11::ToolContext>(scene->Output());
 	tools->Draw(dpi, draw);

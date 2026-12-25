@@ -54,7 +54,7 @@ class PlaceboRendererD3D11 final : public IVideoRenderer, public VideoPresentati
 	PlaceboRendererD3D11();
 	~PlaceboRendererD3D11() override;
 	bool DrawWindow(void *window, RenderViewport const& viewport, int width, int height, float dpi,
-		DrawTools const& draw, std::span<unsigned char> capture_rgb) override;
+		DrawTools const& draw, std::span<unsigned char> capture_rgb, std::array<float, 9> const *warp = nullptr) override;
 	bool PresentWindow() override;
 	void CaptureImage(int width, int height, std::span<unsigned char> rgb) override;
 

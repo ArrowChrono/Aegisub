@@ -177,7 +177,7 @@ VideoBox::VideoBox(
 	});
 }
 
-void VideoBox::ShowPlaneBar(wxWindow *bar, bool show) {
+void VideoBox::ShowVisualToolRow(wxWindow *bar, bool show) {
 	if (closing || IsBeingDeleted() || !GetSizer()) return;
 	auto *sizer = GetSizer();
 	int const height = videoDisplay->GetClientSize().GetHeight();

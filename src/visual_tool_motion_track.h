@@ -8,6 +8,7 @@
 
 #include <memory>
 
+struct VideoFrame;
 class VideoColorZoomPreview;
 class wxMouseEvent;
 class wxKeyEvent;
@@ -15,7 +16,7 @@ class VideoDisplay;
 class PlaneEditingSession;
 class PlaneTrackingTimeline;
 class wxButton;
-class wxPanel;
+class VisualToolBar;
 class wxStaticText;
 class wxComboBox;
 class wxToggleButton;
@@ -35,7 +36,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	friend class GuiTestWxBoundary;
 	agi::Context *context;
 	PlaneEditingSession *editor;
-	wxPanel *bar = nullptr;
+	VisualToolBar *bar = nullptr;
 	enum class Mode { Perspective, Sample, Layout };
 	Mode mode = Mode::Perspective;
 	bool StaticMode() const { return mode == Mode::Perspective; }
@@ -50,7 +51,11 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxToggleButton *current_frame = nullptr;
 	bool frame_only = false;
 	bool drag_frame_only = false;
+	wxToggleButton *template_refresh = nullptr;
 	wxButton *settings = nullptr;
+	wxComboBox *smooth = nullptr;
+	wxToggleButton *reduce_jitter = nullptr;
+	wxButton *export_data = nullptr;
 	wxButton *unbind = nullptr;
 	wxButton *restore = nullptr;
 	void RestoreTracking();
@@ -129,6 +134,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	// quads are almost never exactly representable, so the reachable shape is
 	// drawn alongside the target instead of only being reported on failure.
 	std::optional<perspective::Quad> perspective_preview;
+	std::shared_ptr<VideoFrame> snap_pixels;
+	int snap_frame = -1;
 	std::unique_ptr<VideoColorZoomPreview> magnifier;
 	void UpdateMagnifier();
 	wxButton *redraw = nullptr;
@@ -190,7 +197,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxStaticText *status = nullptr;
 	agi::signal::Connection changed;
 	void RefreshBar();
-	void ShowPlaneSettings();
+	void ShowOutputSettings();
 	aegisub::visual_motion_track::RoiController roi_controller;
 
 	[[nodiscard]] aegisub::visual_motion_track::OverlaySnapshot CaptureOverlay(int frame) const;

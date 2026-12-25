@@ -23,22 +23,24 @@ Set precision and shape tolerance in **Preferences → Visual Tools**. The reque
 corners stay editable even when the rendered subtitle can only approximate them.
 
 Drag a subtitle edge near a strong line or a corner near the intersection of two
-edges. A ring marks a snap. Hold Alt after starting the drag to bypass snapping.
-Shift axis locking and Ctrl (Command on macOS) symmetric dragging also bypass it.
+edges. A ring marks a snap. Ctrl-click (Command-click on macOS) a corner or edge
+to snap once without dragging. A weak match leaves the handle in place. Use the
+arrow keys to fine-tune the selected handle.
+Shift axis locking and Ctrl (Command on macOS) symmetric dragging bypass snapping.
 Alt-click an edge to keep its two endpoints aligned during fitting. For example,
 hold a sign’s top edge so the bottom absorbs the fitting error. You can still drag
-the held edge. Repeat Alt-click to release it. Snapping uses the presented
-subtitle-free BGRA image. Native, cropped, rotated or subtitle-baked frames
-retain manual dragging.
+the held edge. Repeat Alt-click to release it. Snapping uses the presented frame without subtitles. For native video or
+baked subtitles, the tool requests a clean BGRA image for the drag. If the
+presented frame cannot be matched to the editing coordinates, drag manually.
 
 ## Motion Track
 
-Choose **Sample region** to edit the dashed green region with round handles. Pause within
+Motion Track starts with a dashed green sampling region and round handles. Pause within
 the selected lines, draw a rectangle over textured detail and select **Start tracking**.
 To follow a tilted plane, hold Shift and drag a corner or edge handle of the
 sampling rectangle. Once reshaped, drag its handles directly. The region must
 stay convex. Drag inside to move it, or draw a new rectangle to clear the mask.
-Changing the ROI fields in **Tracking settings** also selects a rectangle. Tracking samples
+Before tracking, the toolbar shows the region’s origin and size. Tracking samples
 only the selected region. Editing it leaves subtitles and document undo unchanged.
 Analysis selects **All frames**. A dashed path follows the active subtitle from
 start to finish. The white dot marks the current frame beside the measured box.
@@ -51,9 +53,9 @@ Choose the editing object on the strip. Clicking the other outline leaves the se
 In **Text box**, Enter applies the verified track to the group. If an outline cannot
 be written, drag its corners back or press Escape to discard the rejected edit.
 Changing the layout reuses the track. Cancelling a new analysis keeps the accepted track.
-Use **Suggest region from text** in **Tracking settings** to start from the visible outline
-when its bounding box fits inside the frame and the sampling size limits.
-Choose textured detail on the same plane and adjust the rectangle as needed.
+Choose textured detail on the same plane as the text. For position-only tracking,
+**Template refresh** on the sampling toolbar lets the tracker update its reference
+as the appearance changes.
 Changing the model or direction disables Apply. Choose **Restore last track**
 to restore both settings without analyzing again. Adjusting the sampling
 rectangle leaves the previous results available.
@@ -65,8 +67,11 @@ Use **Unbind** in **Text box** to explicitly remove a line before publishing the
 Unbinding returns to sampling in Motion Track. Removing the last line clears the track.
 Published output rows stay bound to the original track.
 
-**Tracking settings** controls smoothing and jitter reduction. Expand **Advanced**
-for the sample coordinates, template refresh and debug export.
+Use the result toolbar to smooth positions over up to 15 frames on each side
+for position-only tracks. In Exact output, **Reduce jitter** can run after smoothing.
+For similarity tracks it stabilizes rotation and scale in both modes and positions
+in Exact output. Switching modes keeps your preferences. Narrow windows move
+secondary controls into **More**.
 **Output settings** controls compact or exact output,
 precision, effects and fades. Changing output settings rebuilds the subtitle plan
 without analyzing the video again. **Apply tracking** writes the tracked group.
@@ -103,13 +108,13 @@ the original layout at the current pose for that line. Hold H to hide guides.
 **Sample** shows the original subtitles while retaining the layout. Choose **Text box** to return. **Reset layout** clears the active line’s reference layout edit. A line without a
 measurable outline can only show a position preview.
 
-**Lock view** is available for paused OpenGL video when the composited scene
-cache includes subtitles. It maps the preview to the original seed and maps
-the pointer back to the video. Playback, native D3D11, separate subtitle passes
-and frames without an invertible pose use the ordinary view. The image and
-handles also return to ordinary view if the projection crosses the camera
-plane anywhere on the canvas, including the black bars. Locking the view
-does not change the sampled pixels or the ASS output.
+**Stabilize view** aligns paused video, subtitles and editing handles to the
+tracking seed. Drag normally to edit in this view. **Restore view** returns
+to the original camera motion. Both OpenGL renderers (including separate
+subtitle passes) and native D3D11 support this preview. OpenGL needs its
+scene cache. Playback and frames without a valid projection across the whole
+canvas, including black bars, use the ordinary view. Stabilization never
+changes the sampled video, exported frames or ASS output.
 
 To correct just part of the motion, drag across the tracking timeline or choose
 **Range** and set two fixed frames. On an interior frame, drag the white
@@ -191,7 +196,9 @@ Translation searches up to three grayscale levels by normalized correlation,
 then refines the peak with the same solver constrained to horizontal and vertical
 motion. Only Translation supports template refresh, duplicate-frame handling
 and fade detection. Exposure changes on a moving target use the compensated
-residual. A static fade holds the last accepted position until recovery.
+residual. A static fade holds the last accepted position until recovery. Scaling an existing
+`\blur` tag with the text does not measure video defocus. See the proposed
+[Align Video integration](motion-track-appearance.md) for the distinction.
 
 ## ASS output
 
@@ -256,7 +263,7 @@ An explicit Analyze after Apply starts from the currently selected subtitle line
 
 ## Debug data
 
-After Analyze, **Export debug data...** saves a single versioned JSON file without
+After tracking, **Export...** on the toolbar saves a single versioned JSON file without
 changing the subtitles. Export before or after Apply: it retains the original
 Analyze-time selected lines, not the generated replacement events, and includes
 the current apply settings and cached plan. Version 2 also records per-line

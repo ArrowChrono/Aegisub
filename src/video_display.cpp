@@ -715,8 +715,8 @@ bool VideoDisplay::IsSceneCacheUsableForCurrentPlayback() const noexcept {
 }
 
 bool VideoDisplay::CanLockPlaneView() const {
-	return videoRenderer && !dynamic_cast<VideoPresentation *>(videoRenderer.get()) && !last_frame_had_separate_overlay
-		&& scene_cache_enabled && !scene_cache_retry_blocked && !con->videoController->IsPlaying();
+	return videoRenderer && !con->videoController->IsPlaying()
+		&& (dynamic_cast<VideoPresentation *>(videoRenderer.get()) || (scene_cache_enabled && !scene_cache_retry_blocked));
 }
 
 bool VideoDisplay::ShouldUseSceneCacheForCurrentFrame() const noexcept {
@@ -1568,7 +1568,26 @@ void VideoDisplay::RenderBackendScene(int canvas_width, int canvas_height) {
 	}
 }
 
-bool VideoDisplay::RenderSceneToCache(wxSize const&, int canvas_width, int canvas_height) {
+std::optional<std::array<float, 9>> VideoDisplay::PrepareCanvasWarp(int width, int height, bool bottom_up) {
+	auto *tracking = dynamic_cast<VisualToolMotionTrack *>(tool.get());
+	if (!tracking || !CanLockPlaneView()) return {};
+	auto view = tracking->PrepareView(ComposingFrame());
+	if (!view) return {};
+	// Storage uses a top-left origin. GL scene textures start at the bottom left.
+	double const top = viewport_bottom + viewport_height;
+	perspective::Matrix3 const canvas({static_cast<double>(viewport_width) / view->width, 0, static_cast<double>(viewport_left),
+		0, (bottom_up ? -1.0 : 1.0) * viewport_height / view->height, bottom_up ? top : height - top, 0, 0, 1});
+	auto transform = aegisub::visual_motion_track::CanvasWarp(view->transform, canvas, width, height);
+	if (!transform) {
+		tracking->ResetView();
+		return {};
+	}
+	std::array<float, 9> result;
+	std::copy_n(transform->Values().begin(), result.size(), result.begin());
+	return result;
+}
+
+bool VideoDisplay::RenderSceneToCache(int canvas_width, int canvas_height, bool combine) {
 	if (!EnsureSceneCache(canvas_width, canvas_height))
 		return false;
 
@@ -1583,7 +1602,7 @@ bool VideoDisplay::RenderSceneToCache(wxSize const&, int canvas_width, int canva
 	// When the subtitle overlay is rendered by a separate pass (e.g. placebo
 	// backend), only cache the video layer so that subtitle-only commits can
 	// reuse the cache without a full video re-render.
-	if (last_frame_had_separate_overlay) {
+	if (last_frame_had_separate_overlay && !combine) {
 		videoRenderer->Render(
 			{ viewport_left, viewport_bottom, viewport_width, viewport_height },
 			canvas_width,
@@ -1596,7 +1615,7 @@ bool VideoDisplay::RenderSceneToCache(wxSize const&, int canvas_width, int canva
 	return true;
 }
 
-void VideoDisplay::DrawSceneCache(wxSize const&, int canvas_width, int canvas_height) {
+void VideoDisplay::DrawSceneCache(int canvas_width, int canvas_height, std::array<float, 9> const *transform) {
 	if (!scene_cache_valid || !scene_cache_texture || canvas_width <= 0 || canvas_height <= 0)
 		return;
 
@@ -1617,21 +1636,13 @@ void VideoDisplay::DrawSceneCache(wxSize const&, int canvas_width, int canvas_he
 	E(glLoadIdentity());
 	GLdouble matrix[16]{};
 	GLdouble const *warp = nullptr;
-	if (auto *tracking = dynamic_cast<VisualToolMotionTrack *>(tool.get()); tracking && CanLockPlaneView() && !viewport_capture) {
-		if (auto view = tracking->PrepareView(ComposingFrame())) {
-			// Scene textures have a bottom-left origin. Storage and tool overlays use top-left.
-			perspective::Matrix3 const canvas({static_cast<double>(viewport_width) / view->width, 0, static_cast<double>(viewport_left),
-				0, -static_cast<double>(viewport_height) / view->height, static_cast<double>(viewport_bottom + viewport_height), 0, 0, 1});
-			if (auto transform = aegisub::visual_motion_track::CanvasWarp(view->transform, canvas, canvas_width, canvas_height)) {
-				auto const& m = *transform;
-				matrix[0] = m(0, 0); matrix[4] = m(0, 1); matrix[12] = m(0, 2);
-				matrix[1] = m(1, 0); matrix[5] = m(1, 1); matrix[13] = m(1, 2);
-				matrix[3] = m(2, 0); matrix[7] = m(2, 1); matrix[15] = m(2, 2);
-				matrix[10] = 1;
-				warp = matrix;
-			}
-			else tracking->ResetView();
-		}
+	if (transform) {
+		auto const& m = *transform;
+		matrix[0] = m[0]; matrix[4] = m[1]; matrix[12] = m[2];
+		matrix[1] = m[3]; matrix[5] = m[4]; matrix[13] = m[5];
+		matrix[3] = m[6]; matrix[7] = m[7]; matrix[15] = m[8];
+		matrix[10] = 1;
+		warp = matrix;
 	}
 	legacy_gl::DrawTexturedQuad(static_cast<GLuint>(scene_cache_texture), canvas_width, canvas_height, warp);
 	if (GLenum err = glGetError())
@@ -1797,9 +1808,12 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 	else
 		attempt_scene_cache = true;
 
+	bool combined_overlay = false;
 	if (attempt_scene_cache) {
+		auto warp = PrepareCanvasWarp(canvas_width, canvas_height, true);
+		combined_overlay = warp && last_frame_had_separate_overlay;
 		try {
-			if (scene_cache_dirty
+			if (combined_overlay || scene_cache_dirty
 				|| !scene_cache_valid
 				|| scene_cache_width != canvas_width
 				|| scene_cache_height != canvas_height) {
@@ -1807,7 +1821,7 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 					"video_display.scene_cache.fill",
 					canvas_width,
 					canvas_height);
-				if (!RenderSceneToCache(client_size, canvas_width, canvas_height)) {
+				if (!RenderSceneToCache(canvas_width, canvas_height, combined_overlay)) {
 					LOG_W("video/display/scene_cache")
 						<< "Video scene cache could not be created for canvas "
 						<< canvas_width << "x" << canvas_height
@@ -1815,7 +1829,7 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 					BlockSceneCacheUntilRetry(canvas_width, canvas_height);
 				}
 				if (!scene_cache_retry_blocked) {
-					DrawSceneCache(client_size, canvas_width, canvas_height);
+					DrawSceneCache(canvas_width, canvas_height, warp ? &*warp : nullptr);
 					rendered_from_scene_cache = true;
 				}
 			}
@@ -1824,7 +1838,7 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 					"video_display.scene_cache.reuse",
 					canvas_width,
 					canvas_height);
-				DrawSceneCache(client_size, canvas_width, canvas_height);
+				DrawSceneCache(canvas_width, canvas_height, warp ? &*warp : nullptr);
 				rendered_from_scene_cache = true;
 			}
 		}
@@ -1843,6 +1857,9 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 				<< err.GetMessage();
 			BlockSceneCacheUntilRetry(canvas_width, canvas_height);
 		}
+		// A warped composite must never be reused as a video-only cache.
+		if (combined_overlay) InvalidateSceneCache();
+		if (!rendered_from_scene_cache && warp) static_cast<VisualToolMotionTrack *>(tool.get())->ResetView();
 		if (!rendered_from_scene_cache)
 			direct_render_phase = "video_display.scene_cache.direct.fallback";
 	}
@@ -1859,7 +1876,7 @@ void VideoDisplay::RenderGLScene(wxSize const& client_size, int canvas_width, in
 
 	// When the scene cache is video-only (separate overlay mode), the subtitle
 	// overlay pass was skipped during cache fill and must be applied now.
-	if (rendered_from_scene_cache && last_frame_had_separate_overlay && subtitleOverlayRenderer) {
+	if (rendered_from_scene_cache && !combined_overlay && last_frame_had_separate_overlay && subtitleOverlayRenderer) {
 		BindWindowFramebufferForDisplayRender();
 		subtitleOverlayRenderer->Render(
 			{ .x = viewport_left, .y = viewport_bottom, .width = viewport_width, .height = viewport_height },
@@ -2031,13 +2048,14 @@ void VideoDisplay::DoRender() try {
 		std::span<unsigned char> pixels;
 		if (viewport_capture && capture.Create(canvas_width, canvas_height, false))
 			pixels = {capture.GetData(), static_cast<size_t>(canvas_width) * canvas_height * 3};
+		auto warp = PrepareCanvasWarp(canvas_width, canvas_height, false);
 		bool const drawn = native->DrawWindow(GetHandle(),
 			{.x = viewport_left, .y = viewport_bottom, .width = viewport_width, .height = viewport_height},
 			canvas_width, canvas_height, 96.0f * scale_factor, [&](VideoOverlayDrawContext& target) {
 				DrawVisualGuides(target);
 				if ((mouse_pos || !autohideTools->GetBool()) && tool && tool->SubtitleRowsReady())
 					DrawToolOverlay(target);
-			}, pixels);
+			}, pixels, warp ? &*warp : nullptr);
 		if (!drawn) return;
 		if (viewport_capture) {
 			viewport_capture->image = std::move(capture);

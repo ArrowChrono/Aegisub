@@ -144,7 +144,6 @@ class PlaneEditingSession final {
 	void ExportDebug();
 	void UpdateLayout(bool automatic = false);
 	void BindCurrentFrame();
-	std::optional<aegisub::motion_track::RoiRect> SuggestedRegion() const;
 	bool fit_layout = false;
 	void CaptureOutlines(std::vector<AssDialogue *> const& targets, bool fit, std::vector<bool> const& dirty = {});
 	void SetOverlayRoi(aegisub::motion_track::SamplingRegion const& region, bool reanchor);

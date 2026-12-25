@@ -13,7 +13,7 @@ using namespace perspective;
 TrackingSettings ResolveTrackingSettings(TrackModel model, ApplyPlanOptions preferences, bool template_refresh) {
 	bool const translation = model == TrackModel::Translation;
 	bool const similarity = model == TrackModel::Similarity;
-	bool const stabilize = translation || similarity;
+	bool const stabilize = similarity || (translation && preferences.mode == ApplyMode::Exact);
 	bool const scale = similarity && preferences.mode == ApplyMode::Exact;
 	if (!translation) {
 		preferences.smooth_frames = 0;
@@ -133,8 +133,9 @@ PerspectiveQuadEditError PlaneEditSession::UpdateDrag(GestureContext context, Ve
 		return PerspectiveQuadEditError::NoGesture;
 	}
 	auto const error = quad_editor.UpdateGesture(point, modifiers);
-	snapped = error == PerspectiveQuadEditError::None && !modifiers.axis_locked && !modifiers.symmetric
-		&& quad_editor.GestureChanged() && TrySnap(frame);
+	// A stationary Ctrl-click requests one snap. Ctrl-drag still mirrors the opposite handle.
+	snapped = error == PerspectiveQuadEditError::None && !modifiers.axis_locked
+		&& (modifiers.symmetric ? !quad_editor.GestureChanged() : quad_editor.GestureChanged()) && TrySnap(frame);
 	return error;
 }
 

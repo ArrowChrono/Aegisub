@@ -510,6 +510,13 @@ void AegisubApp::StartGuiTest() {
 			result["physical_height"] = static_cast<int64_t>(capture.image.IsOk() ? capture.image.GetHeight() : 0);
 			if (capture.error.empty() && !capture.current)
 				capture.error = "captured frame is not the current provider delivery";
+			// An occluded DXGI window can still supply the pre-swap pixels on a
+			// private desktop. Keep the failed presentation distinct from a capture.
+			if (!capture.swapped && capture.current && capture.image.IsOk()) {
+				auto const diagnostic = name + "-unswapped.png";
+				if (capture.image.SaveFile(to_wx(agi::fs::PathToString(artifacts / agi::fs::PathFromString(diagnostic))), wxBITMAP_TYPE_PNG))
+					result["unswapped_image"] = diagnostic;
+			}
 			if (capture.error.empty()) {
 				auto const image_name = name + ".png";
 				if (capture.image.SaveFile(to_wx(agi::fs::PathToString(artifacts / agi::fs::PathFromString(image_name))), wxBITMAP_TYPE_PNG)) {

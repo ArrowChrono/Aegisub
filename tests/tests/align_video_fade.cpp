@@ -3,7 +3,6 @@
 #include "../../src/align_video_fade.h"
 #include "../../src/video_analysis/visibility.h"
 #include "../../src/ass/structured_edit.h"
-#include "../../src/align_video/ramp.h"
 
 #include <libaegisub/option.h>
 #include <libaegisub/option_value.h>
@@ -20,25 +19,29 @@
 #include <vector>
 
 TEST(align_video_fade, reject_mixed_cut_in_both_directions) {
-	using namespace aegisub::align_video;
+	using namespace aegisub::video_analysis;
 	for (int absent : {5, 8}) {
 		for (int direction : {-1, 1}) {
-			std::vector<Observation> samples;
+			std::vector<FadeObservation> samples;
 			for (int i = 0; i < 2 * absent; ++i) {
 				int frame = 20 + direction * i;
 				samples.push_back({.ms = static_cast<double>(direction * (frame - 20) * 40), .level = i < absent ? 0. : i == absent ? .5 : 1.});
 			}
 			EXPECT_EQ(-1, FitRamp(samples, 4).visible);
+			std::vector<double> visibility;
+			visibility.reserve(samples.size());
+			for (auto const& sample : samples) visibility.push_back(sample.level);
+			EXPECT_FALSE(aegisub::video_analysis::FitVisibilityCurve(visibility, 4).detected);
 		}
 	}
 }
 
 TEST(align_video_fade, short_weighted_ramps_match_direct_huber_search) {
-	using namespace aegisub::align_video;
+	using namespace aegisub::video_analysis;
 	for (int zero = 1; zero <= 5; ++zero) {
 		for (int length = 4; length <= 10; ++length) {
 			int full = zero + length;
-			std::vector<Observation> samples;
+			std::vector<FadeObservation> samples;
 			for (int i = 0; i < full + 4; ++i) {
 				double level = std::clamp((i - zero) / static_cast<double>(length), 0., 1.);
 				samples.push_back({.ms = 40. * i, .level = level + (i % 3 - 1) * .005, .weight = i == zero + 2 ? 0. : 1.});
@@ -68,8 +71,8 @@ TEST(align_video_fade, short_weighted_ramps_match_direct_huber_search) {
 }
 
 TEST(align_video_fade, recover_vfr_ramp_with_one_missing_observation) {
-	using namespace aegisub::align_video;
-	std::vector<Observation> samples;
+	using namespace aegisub::video_analysis;
+	std::vector<FadeObservation> samples;
 	for (int ms : {0, 35, 80, 100, 143, 190, 330, 350, 432, 500, 540, 580, 620})
 		samples.push_back({.ms = static_cast<double>(ms), .level = std::clamp((ms - 100) / 400., 0., 1.)});
 	for (int gap : {-1, 6}) {

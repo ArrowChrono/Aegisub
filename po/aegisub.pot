@@ -5378,22 +5378,6 @@ msgstr ""
 msgid " | Match %d of %d"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:126
-msgid "ROI X"
-msgstr ""
-
-#: ../src/dialog_motion_track.cpp:127
-msgid "ROI Y"
-msgstr ""
-
-#: ../src/dialog_motion_track.cpp:128
-msgid "ROI W"
-msgstr ""
-
-#: ../src/dialog_motion_track.cpp:129
-msgid "ROI H"
-msgstr ""
-
 #: ../src/dialog_motion_track.cpp:136
 msgid "Tracking"
 msgstr ""
@@ -5440,7 +5424,7 @@ msgid ""
 "plane. Compact fits the written ASS geometry in video pixels."
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:163
+#: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr ""
 
@@ -12428,7 +12412,11 @@ msgid "Undo repair"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:187
-msgid "Lock view"
+msgid "Stabilize view"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Stabilize the paused preview relative to the reference frame."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:188
@@ -12460,7 +12448,7 @@ msgid "Whole track"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:304
-msgid "Unlock view"
+msgid "Restore view"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:306
@@ -12563,8 +12551,45 @@ msgstr ""
 msgid "Fit new text to the previous outline"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:470
-msgid "Tracking settings"
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smooth frames"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smoothing off"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Smooth +/- %d"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smooth positions using this many frames on each side."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Reduce jitter"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Reduce trajectory jitter"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Ctrl+click a corner or edge to snap"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Ctrl+click to snap, Alt+click an edge to toggle hold"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp ../src/visual_tool_motion_track.cpp
+msgid "Output settings"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp
+msgid "Open tracking output settings"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:1568

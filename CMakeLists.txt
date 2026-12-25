@@ -806,6 +806,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/rewrite_policy.cpp
     src/ass/structured_edit.cpp
     src/video_analysis/auto_blur.cpp
+    src/video_analysis/blur_measurement.cpp
     src/video_analysis/gray_convert.cpp
     src/video_analysis/local_features.cpp
     src/video_analysis/ncc.cpp
@@ -927,7 +928,6 @@ set(AEGISUB_CORE_SOURCES
     src/audio_spectrum_fftw3.cpp
     src/audio_waveform_summary_cache.cpp
     src/align_video/apply.cpp
-    src/align_video/ramp.cpp
     src/align_video/scan.cpp
     src/align_video_fade.cpp
     src/video_color_pick.cpp
@@ -1328,6 +1328,7 @@ add_executable(Aegisub WIN32
     src/video_slider.cpp
     src/visual_feature.cpp
     src/visual_tool.cpp
+    src/visual_tool_bar.cpp
     src/visual_tool_clip.cpp
     src/visual_tool_cross.cpp
     src/visual_tool_drag.cpp

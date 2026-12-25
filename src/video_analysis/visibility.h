@@ -1,8 +1,19 @@
 #pragma once
 
+#include <functional>
 #include <span>
 
 namespace aegisub::video_analysis {
+
+struct FadeObservation {
+	double ms, level, weight = 1;
+};
+struct FadeRamp {
+	int visible = -1, zero = -1, full = -1;
+	double confidence = 0;
+};
+// Ordered outside to inside, with time increasing in that direction.
+FadeRamp FitRamp(std::span<FadeObservation const> samples, int plateau, std::function<bool()> const& cancelled = {});
 
 struct CurveFit {
 	bool detected = false;

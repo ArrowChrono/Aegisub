@@ -22,6 +22,7 @@
 #include "plane_editing_feedback.h"
 #include "compat.h"
 #include "video_box.h"
+#include "visual_tool_bar.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "options.h"
@@ -36,7 +37,6 @@
 #include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/menu.h>
-#include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/tglbtn.h>
@@ -53,12 +53,9 @@ constexpr auto kTagPolicy = "Tool/Visual/Perspective/Tag Policy";
 constexpr auto kPerspectiveDecimalPlacesOption = "Tool/Visual/Perspective/Decimal Places";
 constexpr auto kPerspectiveShapeToleranceOption = "Tool/Visual/Perspective/Shape Tolerance";
 
-aegisub::plane_edit::PlaneEditSession::SnapFrame SnapSource(SubtitlePresentation const& presentation, bool tracked) {
+aegisub::plane_edit::PlaneEditSession::SnapFrame SnapSource(SubtitlePresentation const& presentation, SourceFrame const& source, bool tracked) {
 	auto const& packet = presentation.packet;
-	auto const& source = packet.source_frame;
-	// Compatibility providers bake subtitles into the source. Never snap to
-	// the subtitle itself or reinterpret a transformed/native plane as BGRA.
-	if (!packet.allow_source_frame_upload_reuse || source.output_mode != SourceFrameOutputMode::Bgra8 || !source.IsValid()
+	if (source.output_mode != SourceFrameOutputMode::Bgra8 || !source.IsValid()
 		|| source.geometry.rotation != 0 || source.geometry.display_vflip) {
 		return {};
 	}
@@ -177,7 +174,7 @@ VisualToolMotionTrack::~VisualToolMotionTrack() {
 		timeline->SetTrack({}, {}, -1, false);
 		timeline->Destroy();
 		timeline = nullptr;
-		box->ShowPlaneBar(toolbar, false);
+		box->ShowVisualToolRow(toolbar, false);
 		toolbar->Destroy();
 	}
 }
@@ -216,16 +213,9 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	if (bar) return RefreshBar();
 	auto *box = dynamic_cast<VideoBox *>(parent->GetParent());
 	if (!box) return;
-	bar = new wxPanel(box);
-	auto *row = new wxBoxSizer(wxHORIZONTAL);
-	auto toggle = [&](wxString const& label, auto action) {
-		auto *control = new wxToggleButton(bar, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-		control->Bind(wxEVT_TOGGLEBUTTON, [action](wxCommandEvent&) { action(); });
-		row->Add(control, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 2);
-		return control;
-	};
-	sample = toggle(_("Sample region"), [this] { SelectMode(Mode::Sample); });
-	layout_mode = toggle(_("Text box"), [this] { SelectMode(Mode::Layout); });
+	bar = new VisualToolBar(box);
+	sample = bar->Toggle(_("Sample"), [this] { SelectMode(Mode::Sample); });
+	layout_mode = bar->Toggle(_("Text box"), [this] { SelectMode(Mode::Layout); });
 	auto scope = [this](bool single) {
 		CancelGesture();
 		interval.reset();
@@ -235,69 +225,71 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 		parent->SetFocus();
 		parent->Render();
 	};
-	whole = toggle(_("All frames"), [scope] { scope(false); });
-	current_frame = toggle(_("Frame"), [scope] { scope(true); });
+	whole = bar->Toggle(_("All frames"), [scope] { scope(false); });
+	current_frame = bar->Toggle(_("Frame"), [scope] { scope(true); });
 	whole->SetToolTip(_("Drag the box to move the whole line. Drag the white dot to adjust only this frame."));
 	current_frame->SetToolTip(_("Adjust the box on this frame without moving neighboring frames."));
-	row->AddSpacer(bar->FromDIP(6));
-	auto combo = [&](wxString const& label, std::initializer_list<wxString> values, int selection) {
-		auto *choice = new wxComboBox(bar, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
-		choice->SetName(label);
-		for (auto const& value : values) choice->Append(value);
-		choice->SetSelection(selection);
-		row->Add(choice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-		return choice;
-	};
-	model = combo(_("Model"), {_("Position only"), _("Similarity"), _("Affine"), _("Perspective")}, editor->model);
-	direction = combo(_("Direction"), {_("Forward"), _("Backward"), _("Both")}, editor->direction);
+	bar->GetSizer()->AddSpacer(bar->FromDIP(6));
+	model = bar->Choice(_("Model"), {_("Position only"), _("Similarity"), _("Affine"), _("Perspective")}, editor->model);
+	direction = bar->Choice(_("Direction"), {_("Forward"), _("Backward"), _("Both")}, editor->direction);
 	for (auto *choice : {model, direction}) {
 		choice->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { UpdateSettings(); });
 	}
-	auto button = [&](wxString const& label, auto action) {
-		auto *control = new wxButton(bar, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-		control->Bind(wxEVT_BUTTON, [action](wxCommandEvent&) { action(); });
-		row->Add(control, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-		return control;
-	};
-	restore = button(_("Restore last track"), [this] { RestoreTracking(); });
-	redraw = button(_("Redraw"), [this] { ResetOutline(false); });
-	reset_outline = button(_("Reset outline"), [this] { ResetOutline(true); });
-	fit = combo(_("Text fitting"), {_("Fit text"), _("Keep font size")}, fit_text_to_target ? 0 : 1);
-	policy = combo(_("Tag policy"), {_("Automatic"), _("In-plane only"), _("Best fit")}, best_fit ? 2 : fax_frz_only ? 1 : 0);
+	restore = bar->Button(_("Restore last track"), [this] { RestoreTracking(); });
+	redraw = bar->Button(_("Redraw"), [this] { ResetOutline(false); });
+	reset_outline = bar->Button(_("Reset outline"), [this] { ResetOutline(true); });
+	fit = bar->Choice(_("Text fitting"), {_("Fit text"), _("Keep font size")}, fit_text_to_target ? 0 : 1);
+	policy = bar->Choice(_("Tag policy"), {_("Automatic"), _("In-plane only"), _("Best fit")}, best_fit ? 2 : fax_frz_only ? 1 : 0);
 	policy->SetToolTip(_("In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."));
 	policy->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { OPT_SET(kTagPolicy)->SetInt(policy->GetSelection()); });
 	fit->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { OPT_SET(kPerspectiveFitTextOption)->SetBool(fit->GetSelection() == 0); });
-	repair = button(_("Repair range"), [this] { Run(PlaneAction::Repair); });
-	undo = button(_("Undo repair"), [this] { Run(PlaneAction::Undo); });
-	lock = button(_("Lock view"), [this] { Run(PlaneAction::Lock); });
-	previous = button(_("Previous issue"), [this] { Run(PlaneAction::Previous); });
-	next = button(_("Next issue"), [this] { Run(PlaneAction::Next); });
-	reset = button(_("Reset layout"), [this] { Run(PlaneAction::Reset); });
-	unbind = button(_("Unbind..."), [this] { Run(PlaneAction::Unbind); });
-	update = button(_("Update layout"), [this] { editor->UpdateLayout(); });
-	status = new wxStaticText(bar, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
-	status->SetMinSize(wxSize(1, -1));
-	row->Add(status, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 3);
-	settings = button(_("Tracking settings"), [this] { Run(PlaneAction::Settings); });
-	more = button(_("More actions"), [this] { ShowActions(); });
-	analyze = button(_("Start tracking"), [this] { Run(PlaneAction::Analyze); });
-	apply = button(_("Apply tracking"), [this] { Apply(); });
-	bar->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-		RefreshBar();
-		event.Skip();
+	repair = bar->Button(_("Repair range"), [this] { Run(PlaneAction::Repair); });
+	undo = bar->Button(_("Undo repair"), [this] { Run(PlaneAction::Undo); });
+	lock = bar->Button(_("Stabilize view"), [this] { Run(PlaneAction::Lock); });
+	previous = bar->Button(_("Previous issue"), [this] { Run(PlaneAction::Previous); });
+	next = bar->Button(_("Next issue"), [this] { Run(PlaneAction::Next); });
+	reset = bar->Button(_("Reset layout"), [this] { Run(PlaneAction::Reset); });
+	unbind = bar->Button(_("Unbind..."), [this] { Run(PlaneAction::Unbind); });
+	update = bar->Button(_("Update layout"), [this] { editor->UpdateLayout(); });
+	smooth = bar->Choice(_("Smooth frames"), {_("Smoothing off")}, 0);
+	for (int i = 1; i <= 15; ++i) smooth->Append(wxString::Format(_("Smooth +/- %d"), i));
+	smooth->SetToolTip(_("Smooth positions using this many frames on each side."));
+	smooth->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
+		auto& frames = editor->options.smooth_frames;
+		if (frames == smooth->GetSelection()) return;
+		frames = smooth->GetSelection();
+		OPT_SET("Tool/Motion Track/Smooth Frames")->SetInt(frames);
+		editor->RefreshPlan();
 	});
+	reduce_jitter = bar->Toggle(_("Reduce jitter"), [this] {
+		auto& enabled = editor->options.stabilization.enable;
+		enabled = reduce_jitter->GetValue();
+		OPT_SET("Tool/Motion Track/Stabilize")->SetBool(enabled);
+		editor->RefreshPlan();
+	});
+	reduce_jitter->SetToolTip(_("Reduce trajectory jitter"));
+	export_data = bar->Button(_("Export..."), [this] { editor->ExportDebug(); });
+	export_data->SetToolTip(_("Export debug data..."));
+	status = bar->Status();
+	template_refresh = bar->Toggle(_("Template refresh"), [this] {
+		editor->template_refresh = template_refresh->GetValue();
+		OPT_SET("Tool/Motion Track/Template Refresh")->SetBool(editor->template_refresh);
+	});
+	settings = bar->Button(_("Output settings"), [this] { Run(PlaneAction::Settings); });
+	more = bar->AddOverflow([this] { ShowActions(); });
+	analyze = bar->Button(_("Start tracking"), [this] { Run(PlaneAction::Analyze); });
+	apply = bar->Button(_("Apply tracking"), [this] { Apply(); });
 	timeline = new PlaneTrackingTimeline(*box, [this](int first, int last) { SetRange(first, last); });
 	connections.emplace_back(context->GetCore().videoController->AddFramePresentedListener([this](int frame) {
 		if (timeline) timeline->SetFrame(frame);
 	}));
-	bar->SetSizer(row);
-	bar->SetMinSize(wxSize(1, row->CalcMin().y));
+	bar->SetMinSize(wxSize(1, bar->GetSizer()->CalcMin().y));
 	changed = editor->changed.Connect(&VisualToolMotionTrack::RefreshBar, this);
 	if (StaticMode())
 		RebindPerspective(SelectedLineMatchesSource() && editor->edits.QuadEditor().IsModified()
 			? PerspectiveRebindMode::PreserveTarget : PerspectiveRebindMode::AcceptCurrent, true);
 	RefreshBar();
-	box->ShowPlaneBar(bar, true);
+	box->ShowVisualToolRow(bar, true);
 }
 
 void VisualToolMotionTrack::SelectMode(Mode next) {
@@ -338,10 +330,9 @@ void VisualToolMotionTrack::UpdateSettings() {
 	editor->direction = direction->GetSelection();
 	OPT_SET("Tool/Motion Track/Direction")->SetInt(editor->direction);
 	OPT_SET("Tool/Motion Track/Model")->SetInt(editor->model);
-	if (!editor->session) return;
 	// Model and direction describe the next analysis. Its settings alone
 	// cannot change the already verified output of the accepted track.
-	if (editor->plan) RefreshBar();
+	if (!editor->session || editor->plan) RefreshBar();
 	else editor->RefreshPlan();
 }
 
@@ -413,7 +404,7 @@ void VisualToolMotionTrack::CommitPerspective(bool nudge) {
 
 bool VisualToolMotionTrack::CanRun(PlaneAction action) const {
 	if (!bar || editor->analyze_running_) return false;
-	if (action == PlaneAction::Settings) return !StaticMode();
+	if (action == PlaneAction::Settings) return mode == Mode::Layout;
 	if (action == PlaneAction::Analyze) return mode == Mode::Sample;
 	if (mode != Mode::Layout || !editor->CaptureForOverlay()) return false;
 	auto const index = editor->apply_source_.BoundIndex(c->GetCore().selectionController->GetActiveLine());
@@ -434,7 +425,7 @@ bool VisualToolMotionTrack::CanRun(PlaneAction action) const {
 void VisualToolMotionTrack::Run(PlaneAction action) {
 	if (!CanRun(action)) return;
 	switch (action) {
-		case PlaneAction::Settings: return ShowPlaneSettings();
+		case PlaneAction::Settings: return ShowOutputSettings();
 		case PlaneAction::Timeline: return timeline->SetFocus();
 		case PlaneAction::Unbind:
 			CancelGesture();
@@ -481,7 +472,6 @@ void VisualToolMotionTrack::RefreshBar() {
 		subtoolbar->EnableTool(perspective_id, !running);
 		subtoolbar->EnableTool(tracking_id, !running);
 	}
-	sample->SetLabel(layout ? _("Sample") : _("Sample region"));
 	sample->SetValue(sampling);
 	layout_mode->SetValue(false);
 	whole->SetValue(layout && !interval && !frame_only);
@@ -490,7 +480,7 @@ void VisualToolMotionTrack::RefreshBar() {
 		control->SetFont(control->GetValue() ? bar->GetFont().Bold() : bar->GetFont());
 		control->Enable(!running);
 	}
-	sample->Show(!single);
+	sample->Show(!single && snapshot);
 	layout_mode->Show(sampling && snapshot);
 	whole->Show(layout && available && !interval);
 	current_frame->Show(layout && available && !interval);
@@ -501,12 +491,22 @@ void VisualToolMotionTrack::RefreshBar() {
 	reset_outline->Show(single);
 	fit->Show(single);
 	policy->Show(single);
-	settings->SetLabel(sampling ? _("Tracking settings") : _("Output settings"));
-	settings->Show(!single);
+	settings->Show(layout);
 	settings->Enable(CanRun(PlaneAction::Settings));
+	auto const filters = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), editor->options, editor->template_refresh);
+	bool const matched = snapshot && MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel());
+	template_refresh->Show(sampling && filters.translation);
+	template_refresh->SetValue(editor->template_refresh);
+	template_refresh->Enable(!running);
+	smooth->Show(layout && filters.translation);
+	smooth->SetSelection(editor->options.smooth_frames);
+	reduce_jitter->Show(layout && filters.can_stabilize);
+	reduce_jitter->SetValue(editor->options.stabilization.enable);
+	export_data->Show(!single && snapshot);
+	smooth->Enable(!running && matched);
+	reduce_jitter->Enable(!running && matched);
+	export_data->Enable(!running && matched && editor->plan && !editor->stale_layout);
 	more->Enable(!running);
-	more->SetLabel(_("More actions"));
-	more->Show(layout);
 	if (dragging && !GestureMatches(c->GetCore().videoController->GetPresentedFrameN())) CancelGesture();
 	repair->Show(layout && snapshot && available);
 	repair->Enable(CanRun(PlaneAction::Repair));
@@ -514,8 +514,8 @@ void VisualToolMotionTrack::RefreshBar() {
 	undo->Show(CanRun(PlaneAction::Undo));
 	lock->Show(layout && snapshot && available);
 	lock->Enable(CanRun(PlaneAction::Lock));
-	lock->SetLabel(locked ? _("Unlock view") : _("Lock view"));
-	lock->SetToolTip(_("Preview only. Requires paused OpenGL video with combined subtitles."));
+	lock->SetLabel(locked ? _("Restore view") : _("Stabilize view"));
+	lock->SetToolTip(_("Stabilize the paused preview relative to the reference frame."));
 	previous->Show(CanRun(PlaneAction::Previous));
 	next->Show(CanRun(PlaneAction::Next));
 	reset->Show(CanRun(PlaneAction::Reset));
@@ -526,19 +526,11 @@ void VisualToolMotionTrack::RefreshBar() {
 	update->Show(layout && editor->stale_layout && !editor->layout_timer.IsRunning());
 	apply->Show(layout);
 	apply->Enable(CanApply());
-	auto fits = [&] { return bar->GetSizer()->CalcMin().x <= bar->GetClientSize().x; };
-	if (!fits()) {
-		more->SetLabel(_("More"));
-		more->Show();
-		// Keep the exit for an active lock or repair visible as the available actions change.
-		wxWindow *secondary[]{previous, next, reset_outline, settings, unbind,
-			locked && !interval ? repair : lock, direction, model, restore,
-			locked && !interval ? lock : repair, reset, update, undo, fit, policy, redraw};
-		for (auto *item : secondary) {
-			if (fits()) break;
-			item->Hide();
-		}
-	}
+	// Keep the exit for an active stabilization or repair visible as space permits.
+	bar->Arrange(layout, {previous, next, reset_outline, template_refresh, export_data, unbind,
+		settings, reduce_jitter, smooth,
+		locked && !interval ? repair : lock, direction, model, restore,
+		locked && !interval ? lock : repair, reset, update, undo, fit, policy, redraw});
 	if (single) {
 		bool const editable = active_line && editor->edits.QuadEditor().IsEditable() && !IsPerspectiveInteractionActive();
 		redraw->Enable(editable && editor->edits.QuadEditor().HasTarget());
@@ -550,7 +542,7 @@ void VisualToolMotionTrack::RefreshBar() {
 		bool const bound = line && !editor->IndependentLine(*line);
 		wxString message = to_wx(LocalizedDiagnostic());
 		if (bound && message.empty()) message = _("Tracked line - draft only");
-		if (message.empty() && !best_fit) message = _("Alt+click edge to toggle hold");
+		if (message.empty()) message = best_fit ? _("Ctrl+click a corner or edge to snap") : _("Ctrl+click to snap, Alt+click an edge to toggle hold");
 		status->SetLabel(message);
 		status->SetToolTip(message);
 		bar->Layout();
@@ -564,7 +556,10 @@ void VisualToolMotionTrack::RefreshBar() {
 	}
 	if (message.empty()) {
 		if (running) message = _("Tracking...");
-		else if (!snapshot) message = wxString::Format(wxS("%d × %d"), editor->roi_draft.bounds.w, editor->roi_draft.bounds.h);
+		else if (!snapshot) {
+			auto const& bounds = editor->roi_draft.bounds;
+			message = wxString::Format(wxS("%d,%d  %d × %d"), bounds.x, bounds.y, bounds.w, bounds.h);
+		}
 		else if (editor->stale_layout) message = _("Subtitles changed. Update the layout to keep the track.");
 		else if (!MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel()))
 			message = _("Restore the previous model and direction or track again.");
@@ -602,77 +597,21 @@ void VisualToolMotionTrack::ShowActions() {
 	auto const selected = interval;
 	std::weak_ptr<void> lifetime = preview_lifetime;
 	wxMenu menu;
-	if (!StaticMode() && !settings->IsShown()) menu.Append(1, settings->GetLabel());
-	if (StaticMode()) {
-		if (!redraw->IsShown()) menu.Append(40, redraw->GetLabel())->Enable(redraw->IsEnabled());
-		if (!reset_outline->IsShown()) menu.Append(41, reset_outline->GetLabel())->Enable(reset_outline->IsEnabled());
-		if (!policy->IsShown()) {
-			auto *sub = new wxMenu;
-			for (int i = 0; i < 3; ++i)
-				sub->AppendRadioItem(44 + i, policy->GetString(i))->Check(i == policy->GetSelection());
-			menu.AppendSubMenu(sub, policy->GetName())->Enable(policy->IsEnabled());
-		}
-		if (!fit->IsShown()) {
-			menu.AppendRadioItem(42, fit->GetString(0))->Check(fit_text_to_target);
-			menu.AppendRadioItem(43, fit->GetString(1))->Check(!fit_text_to_target);
-		}
-	}
-	else if (mode == Mode::Sample) {
-		if (!restore->IsShown() && snapshot && !MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel()))
-			menu.Append(35, restore->GetLabel());
-		for (auto *choice : {model, direction}) {
-			if (choice->IsShown()) continue;
-			auto *sub = new wxMenu;
-			for (unsigned i = 0; i < choice->GetCount(); ++i)
-				sub->AppendRadioItem((choice == model ? 10 : 20) + i, choice->GetString(i))->Check(static_cast<int>(i) == choice->GetSelection());
-			menu.AppendSubMenu(sub, choice->GetName());
-		}
-	}
-	else {
-		if (editor->stale_layout && !editor->layout_timer.IsRunning() && !update->IsShown()) menu.Append(36, update->GetLabel());
+	if (mode == Mode::Layout) {
 		if (interval) menu.Append(3, _("Retrack range..."));
-		if (CanRun(PlaneAction::Previous)) {
-			menu.Append(4, previous->GetLabel());
-			menu.Append(5, next->GetLabel());
-		}
-		if (CanRun(PlaneAction::Undo)) menu.Append(6, undo->GetLabel());
-		if (!unbind->IsShown() && CanRun(PlaneAction::Unbind)) menu.Append(33, unbind->GetLabel());
-		if (CanRun(PlaneAction::Reset)) menu.Append(7, reset->GetLabel());
-		if (!lock->IsShown()) menu.Append(8, lock->GetLabel())->Enable(CanRun(PlaneAction::Lock));
-		if (!repair->IsShown() && CanRun(PlaneAction::Repair)) menu.Append(32, repair->GetLabel());
 		if (CanRun(PlaneAction::Timeline)) menu.Append(34, _("Focus tracking timeline"));
 		menu.Append(30, _("Use this frame as the line reference"))->Enable(CanRun(PlaneAction::Unbind));
 		if (!editor->apply_source_.Applied()) menu.AppendCheckItem(31, _("Fit new text to the previous outline"))->Check(editor->fit_layout);
 	}
-	int const id = bar->GetPopupMenuSelectionFromUser(menu);
+	int id;
+	auto action = bar->SelectAction(menu, id);
 	if (lifetime.expired() || current_mode != mode || !SubtitleRowsReady() || editor->analyze_running_ || generation != editor->plan_generation || snapshot != editor->CaptureForOverlay() || line != c->GetCore().selectionController->GetActiveLine() || selected.has_value() != interval.has_value() || (selected && (selected->first != interval->first || selected->last != interval->last))) return;
+	if (action) return action();
 	switch (id) {
-		case 1: return Run(PlaneAction::Settings);
 		case 3: if (interval) editor->Retrack(*interval, agreement); return;
-		case 4: return Run(PlaneAction::Previous);
-		case 5: return Run(PlaneAction::Next);
-		case 6: return Run(PlaneAction::Undo);
-		case 7: return Run(PlaneAction::Reset);
-		case 8: return Run(PlaneAction::Lock);
-		case 35: return RestoreTracking();
-		case 36: return editor->UpdateLayout();
-		case 40: return ResetOutline(false);
-		case 41: return ResetOutline(true);
-		case 44:
-		case 45:
-		case 46: return OPT_SET(kTagPolicy)->SetInt(id - 44);
-		case 42:
-		case 43: return OPT_SET(kPerspectiveFitTextOption)->SetBool(id == 42);
 		case 30: return editor->BindCurrentFrame();
 		case 31: editor->fit_layout = !editor->fit_layout; return;
-		case 32: return Run(PlaneAction::Repair);
-		case 33: return Run(PlaneAction::Unbind);
 		case 34: return Run(PlaneAction::Timeline);
-	}
-	if (id >= 10 && id < 23) {
-		auto *choice = id < 20 ? model : direction;
-		choice->SetSelection(id % 10);
-		UpdateSettings();
 	}
 }
 
@@ -738,14 +677,12 @@ void VisualToolMotionTrack::SelectInterval() {
 	parent->Render();
 }
 
-void VisualToolMotionTrack::ShowPlaneSettings() {
-	auto *video = context->GetCore().videoController.get();
-	video->Stop();
-	int const frame = video->GetPresentedFrameN();
+void VisualToolMotionTrack::ShowOutputSettings() {
+	context->GetCore().videoController->Stop();
 	std::weak_ptr<void> lifetime = preview_lifetime;
 	auto const generation = editor->analysis_generation;
 	auto const plan_generation = editor->plan_generation;
-	wxDialog dialog(wxGetTopLevelParent(bar), wxID_ANY, mode == Mode::Sample ? _("Tracking settings") : _("Output settings"));
+	wxDialog dialog(wxGetTopLevelParent(bar), wxID_ANY, _("Output settings"));
 	auto *layout = new wxBoxSizer(wxVERTICAL);
 	auto *fields = new wxFlexGridSizer(2, 5, 8);
 	auto label = [&](wxString const& name) {
@@ -771,12 +708,6 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 		return control;
 	};
 	layout->Add(fields, 0, wxALL, 10);
-	auto show = [&] {
-		layout->Add(dialog.CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
-		dialog.SetSizerAndFit(layout);
-		dialog.CenterOnParent();
-		return dialog.ShowModal();
-	};
 	auto& options = editor->options;
 	auto check = [&](wxString const& name, bool enabled) {
 		label(name);
@@ -785,130 +716,50 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 		fields->Add(control, 0, wxEXPAND);
 		return control;
 	};
-	if (mode == Mode::Layout) {
-		label(_("Output"));
-		auto *output = new wxComboBox(&dialog, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
-		output->Append(_("Compact"));
-		output->Append(_("Exact"));
-		output->SetSelection(options.mode == ApplyMode::Exact ? 1 : 0);
-		fields->Add(output, 0, wxEXPAND);
-		auto *epsilon = decimal(_("Allowed deviation (px)"), options.compact_epsilon, 0.01, 10, 2, 0.01);
-		auto *digits = spin(_("Position decimals"), options.position_decimals, 0, 6);
-		auto *growth = check(_("Scale border, shadow and blur"), options.scale_border);
-		auto *fade = check(_("Write fade tags"), options.apply_fad);
-		auto selected_mode = [&] { return output->GetSelection() == 1 ? ApplyMode::Exact : ApplyMode::Compact; };
-		auto availability = [&] {
-			auto pending = options;
-			pending.mode = selected_mode();
-			auto const available = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), pending, editor->template_refresh);
-			fade->Enable(available.translation);
-			epsilon->Enable(available.apply.mode == ApplyMode::Compact);
-			growth->Enable(available.can_scale_effects);
-		};
-		availability();
-		output->Bind(wxEVT_COMBOBOX, [&](wxCommandEvent&) { availability(); });
-		if (editor->plan && editor->plan->has_mutations()) {
-			size_t count = 0;
-			for (auto const& line : editor->plan->lines) count += line.parts.size();
-			layout->Add(new wxStaticText(&dialog, wxID_ANY, wxString::Format(_("Current output: %d lines"), static_cast<int>(count))), 0, wxLEFT, 10);
-		}
-		if (show() != wxID_OK || lifetime.expired() || generation != editor->analysis_generation || plan_generation != editor->plan_generation || editor->analyze_running_) return;
+	label(_("Output"));
+	auto *output = new wxComboBox(&dialog, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+	output->Append(_("Compact"));
+	output->Append(_("Exact"));
+	output->SetSelection(options.mode == ApplyMode::Exact ? 1 : 0);
+	fields->Add(output, 0, wxEXPAND);
+	auto *epsilon = decimal(_("Allowed deviation (px)"), options.compact_epsilon, 0.01, 10, 2, 0.01);
+	auto *digits = spin(_("Position decimals"), options.position_decimals, 0, 6);
+	auto *growth = check(_("Scale border, shadow and blur"), options.scale_border);
+	auto *fade = check(_("Write fade tags"), options.apply_fad);
+	auto selected_mode = [&] { return output->GetSelection() == 1 ? ApplyMode::Exact : ApplyMode::Compact; };
+	auto availability = [&] {
 		auto pending = options;
 		pending.mode = selected_mode();
-		pending.compact_epsilon = epsilon->GetValue();
-		pending.position_decimals = digits->GetValue();
-		pending.scale_border = growth->GetValue();
-		pending.apply_fad = fade->GetValue();
-		if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad) {
-			options = pending;
-			OPT_SET("Tool/Motion Track/Apply Mode")->SetInt(output->GetSelection());
-			OPT_SET("Tool/Motion Track/Compact Error")->SetDouble(options.compact_epsilon);
-			OPT_SET("Tool/Motion Track/Position Decimals")->SetInt(options.position_decimals);
-			OPT_SET("Tool/Motion Track/Scale Border Shadow Blur")->SetBool(options.scale_border);
-			OPT_SET("Tool/Motion Track/Apply Fad")->SetBool(options.apply_fad);
-			editor->RefreshPlan();
-		}
-		return;
-	}
-
-	auto mapped_region = editor->roi_draft;
-	if (auto snap = editor->CaptureForOverlay()) {
-		mapped_region = MapRegionToFrame(*snap, frame, mapped_region, editor->roi_anchor_);
-	}
-	auto const roi = mapped_region.bounds;
-	auto *smooth = spin(_("Smooth frames"), options.smooth_frames, 0, 15);
-	auto *stabilize = check(_("Reduce trajectory jitter"), options.stabilization.enable);
-	auto *advanced = new wxToggleButton(&dialog, wxID_ANY, _("Advanced"));
-	auto *details = new wxBoxSizer(wxVERTICAL);
-	fields = new wxFlexGridSizer(2, 5, 8);
-	details->Add(fields, 0, wxALL, 10);
-	auto *x = spin(_("ROI X"), roi.x, 0, 32767);
-	auto *y = spin(_("ROI Y"), roi.y, 0, 32767);
-	auto *w = spin(_("ROI W"), roi.w, roi::RoiMinSide, roi::RoiMaxSide);
-	auto *h = spin(_("ROI H"), roi.h, roi::RoiMinSide, roi::RoiMaxSide);
-	auto const initial_box = std::array{x->GetValue(), y->GetValue(), w->GetValue(), h->GetValue()};
-	auto *refresh = check(_("Template refresh"), editor->template_refresh);
-	auto const available = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), options, editor->template_refresh);
-	smooth->Enable(available.translation);
-	refresh->Enable(available.translation);
-	stabilize->Enable(available.can_stabilize);
-	auto show_details = [&] {
-		details->ShowItems(advanced->GetValue());
-		layout->Fit(&dialog);
-		dialog.Layout();
+		auto const available = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), pending, editor->template_refresh);
+		fade->Enable(available.translation);
+		epsilon->Enable(available.apply.mode == ApplyMode::Compact);
+		growth->Enable(available.can_scale_effects);
 	};
-	advanced->Bind(wxEVT_TOGGLEBUTTON, [&](wxCommandEvent&) { show_details(); });
-	bool suggested = false;
-	auto *suggest = new wxButton(&dialog, wxID_ANY, _("Suggest region from text"));
-	suggest->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
-		auto region = editor->SuggestedRegion();
-		if (!region) {
-			wxMessageBox(_("Choose a smaller textured area inside the video on the same plane as the text."),
-				_("Tracking settings"), wxOK | wxICON_INFORMATION, &dialog);
-			return;
-		}
-		advanced->SetValue(true);
-		show_details();
-		suggested = true;
-		x->SetValue(region->x);
-		y->SetValue(region->y);
-		w->SetValue(region->w);
-		h->SetValue(region->h);
-	});
-	layout->Add(suggest, 0, wxLEFT, 10);
-	layout->Add(advanced, 0, wxLEFT | wxTOP, 10);
-	layout->Add(details, 0, wxEXPAND);
-	auto *export_btn = new wxButton(&dialog, wxID_ANY, _("Export debug data..."));
-	auto const track = editor->CaptureForOverlay();
-	export_btn->Enable(editor->plan && track && MotionTrackSettingsMatch(*track, editor->SelectedDirection(), editor->SelectedModel()));
-	export_btn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { dialog.EndModal(wxID_SAVE); });
-	details->Add(export_btn, 0, wxLEFT, 10);
-	if (export_btn->IsEnabled()) details->Add(new wxStaticText(&dialog, wxID_ANY, _("Export uses the accepted track and settings. Unsaved changes are ignored.")), 0, wxALL, 10);
-	details->ShowItems(false);
-	int const result = show();
-	if (lifetime.expired() || generation != editor->analysis_generation || plan_generation != editor->plan_generation || editor->analyze_running_) return;
-	if (result == wxID_SAVE) return editor->ExportDebug();
-	if (result != wxID_OK) return;
-	if (frame < 0 || frame != video->GetPresentedFrameN()) return;
-	bool const region_changed = suggested || initial_box != std::array{x->GetValue(), y->GetValue(), w->GetValue(), h->GetValue()};
-	if (region_changed)
-		editor->SetOverlayRoi({.bounds = {.x = x->GetValue(), .y = y->GetValue(), .w = w->GetValue(), .h = h->GetValue()}}, true);
-	auto pending = options;
-	pending.smooth_frames = smooth->GetValue();
-	pending.stabilization.enable = stabilize->GetValue();
-	bool const tracking_changed = region_changed || editor->template_refresh != refresh->GetValue();
-	editor->template_refresh = refresh->GetValue();
-	OPT_SET("Tool/Motion Track/Template Refresh")->SetBool(editor->template_refresh);
-	if (options.smooth_frames != pending.smooth_frames || options.stabilization.enable != pending.stabilization.enable) {
-		options = pending;
-		OPT_SET("Tool/Motion Track/Smooth Frames")->SetInt(options.smooth_frames);
-		OPT_SET("Tool/Motion Track/Stabilize")->SetBool(options.stabilization.enable);
-		editor->RefreshPlan();
+	availability();
+	output->Bind(wxEVT_COMBOBOX, [&](wxCommandEvent&) { availability(); });
+	if (editor->plan && editor->plan->has_mutations()) {
+		size_t count = 0;
+		for (auto const& line : editor->plan->lines) count += line.parts.size();
+		layout->Add(new wxStaticText(&dialog, wxID_ANY, wxString::Format(_("Current output: %d lines"), static_cast<int>(count))), 0, wxLEFT, 10);
 	}
-	else if (tracking_changed) {
-		editor->diagnostic.clear();
-		RefreshBar();
-		if (region_changed) parent->Render();
+	layout->Add(dialog.CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
+	dialog.SetSizerAndFit(layout);
+	dialog.CenterOnParent();
+	if (dialog.ShowModal() != wxID_OK || lifetime.expired() || generation != editor->analysis_generation || plan_generation != editor->plan_generation || editor->analyze_running_) return;
+	auto pending = options;
+	pending.mode = selected_mode();
+	pending.compact_epsilon = epsilon->GetValue();
+	pending.position_decimals = digits->GetValue();
+	pending.scale_border = growth->GetValue();
+	pending.apply_fad = fade->GetValue();
+	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad) {
+		options = pending;
+		OPT_SET("Tool/Motion Track/Apply Mode")->SetInt(output->GetSelection());
+		OPT_SET("Tool/Motion Track/Compact Error")->SetDouble(options.compact_epsilon);
+		OPT_SET("Tool/Motion Track/Position Decimals")->SetInt(options.position_decimals);
+		OPT_SET("Tool/Motion Track/Scale Border Shadow Blur")->SetBool(options.scale_border);
+		OPT_SET("Tool/Motion Track/Apply Fad")->SetBool(options.apply_fad);
+		editor->RefreshPlan();
 	}
 }
 
@@ -1011,9 +862,31 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 	}
 	// Keep the packet owner alive until the synchronous update has finished.
 	auto const& quad = editor->edits.QuadEditor();
-	auto const presentation = (quad.ActiveCorner() || quad.ActiveEdge()) && !event.AltDown() && !event.ShiftDown() && !event.CmdDown()
-		&& (event.Dragging() || event.LeftUp()) ? parent->PresentedSubtitle() : std::nullopt;
-	auto const snap = presentation ? SnapSource(*presentation, quad.IsProjectedGesture()) : SnapFrame{};
+	auto const presentation = (quad.ActiveCorner() || quad.ActiveEdge()) && !event.ShiftDown()
+		&& (event.LeftUp() || (event.Dragging() && !event.CmdDown())) ? parent->PresentedSubtitle() : std::nullopt;
+	if (event.LeftDown()) snap_frame = -1;
+	SnapFrame snap;
+	if (presentation) {
+		auto const& packet = presentation->packet;
+		if (packet.allow_source_frame_upload_reuse && packet.source_frame.output_mode == SourceFrameOutputMode::Bgra8)
+			snap = SnapSource(*presentation, packet.source_frame, quad.IsProjectedGesture());
+		else {
+			// Native planes and baked subtitles need a clean CPU image. Read once per drag.
+			if (snap_frame != packet.frame_number) {
+				snap_frame = packet.frame_number;
+				snap_pixels.reset();
+				try {
+					snap_pixels = c->project->VideoProvider()->GetFrameBgra(packet.frame_number, packet.time, true);
+				}
+				catch (AsyncVideoProviderVideoError const& error) {
+					// Keep manual dragging available when the optional raw decode fails.
+					c->ShowStatus(error.GetMessage());
+				}
+			}
+			if (snap_pixels) snap = SnapSource(*presentation, MakeSourceFrameView(*snap_pixels, packet.source_frame), quad.IsProjectedGesture());
+		}
+	}
+	auto release_pixels = agi::make_scope_exit([&] { if (event.LeftUp()) snap_pixels.reset(); });
 	if (StaticMode()) {
 		shift_down = event.ShiftDown();
 		ctrl_down = event.CmdDown();
@@ -1183,6 +1056,7 @@ bool VisualToolMotionTrack::OnKeyDown(wxKeyEvent& event) {
 }
 
 void VisualToolMotionTrack::CancelGesture() {
+	snap_pixels.reset();
 	CancelPerspectiveInteraction(false);
 	dragging = false;
 	EndRoiDrag();

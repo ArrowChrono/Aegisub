@@ -2,6 +2,7 @@
 #include "../geometry/perspective_quad_geometry.h"
 #include "../video_analysis/gray_convert.h"
 #include "../video_analysis/ncc.h"
+#include "../video_analysis/photometric_moments.h"
 #include "../video_analysis/structure_tensor.h"
 
 #include <algorithm>
@@ -140,21 +141,7 @@ bool Project(Matrix const& h, double x, double y, double& px, double& py) {
 	return std::isfinite(px) && std::isfinite(py);
 }
 
-struct Moments {
-	double count = 0, t = 0, v = 0, tt = 0, tv = 0, vv = 0;
-	void Add(double a, double b, double weight = 1) {
-		count += weight;
-		t += weight * a;
-		v += weight * b;
-		tt += weight * a * a;
-		tv += weight * a * b;
-		vv += weight * b * b;
-	}
-	[[nodiscard]] double Correlation() const {
-		double const variance = ((count * tt) - (t * t)) * ((count * vv) - (v * v));
-		return variance > 1e-9 ? ((count * tv) - (t * v)) / std::sqrt(variance) : 0;
-	}
-};
+using Moments = video_analysis::PhotometricMoments;
 
 } // namespace
 PlanarTrackerBackend::PlanarTrackerBackend(TrackModel model) : model_(model) {
@@ -373,11 +360,11 @@ struct PlanarTrackerBackend::Fit {
 	Moments Reweight(Level const& reference, Moments fit, bool trim_blocks, double max_occlusion) {
 		auto const& points = reference.points;
 		auto const blocks = reference.blocks;
-		double const variance = (fit.count * fit.tt) - (fit.t * fit.t);
+		double const variance = fit.ReferenceEnergy();
 		if (variance < fit.count * fit.count || fit.count == 0) {
 			return {};
 		}
-		gain = std::clamp(((fit.count * fit.tv) - (fit.t * fit.v)) / variance, 0.25, 4.0);
+		gain = std::clamp(fit.Gain(), 0.25, 4.0);
 		bias = (fit.v - (gain * fit.t)) / fit.count;
 		absolute.clear();
 		for (size_t i = 0; i < points.size(); ++i) {

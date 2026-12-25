@@ -627,7 +627,9 @@ TEST(plane_edit_session, tracking_settings_preserve_preferences_across_models_an
 			EXPECT_EQ(translation, settings.template_refresh);
 			EXPECT_EQ(translation, settings.apply.apply_fad);
 			EXPECT_EQ(translation ? 5 : 0, settings.apply.smooth_frames);
-			EXPECT_EQ(translation || similarity, settings.apply.stabilization.enable);
+			bool const jitter = similarity || (translation && mode == ApplyMode::Exact);
+			EXPECT_EQ(jitter, settings.can_stabilize);
+			EXPECT_EQ(jitter, settings.apply.stabilization.enable);
 			EXPECT_EQ(growth, settings.apply.scale_border);
 			EXPECT_EQ(growth, settings.apply.scale_shadow);
 			EXPECT_EQ(growth, settings.apply.scale_blur);
@@ -779,6 +781,27 @@ TEST_F(plane_edit_snap, maps_the_intersection_back_to_script_coordinates) {
 	auto const& quad = session.QuadEditor();
 	EXPECT_NEAR(16, quad.Target()->front().x, .125);
 	EXPECT_NEAR(18, quad.Target()->front().y, .125);
+}
+
+TEST_F(plane_edit_snap, control_click_snaps_without_drag_and_allows_manual_adjustment) {
+	using namespace perspective;
+	Begin();
+	Update({});
+	auto& quad = session.QuadEditor();
+	ASSERT_EQ(PerspectiveQuadEditError::None, quad.FinishGesture());
+	ASSERT_EQ(PerspectiveQuadEditError::None, session.BeginDrag(current, PerspectiveQuadHandle::TopLeft, quad.Target()->front()));
+	Update(frame);
+	EXPECT_FALSE(quad.GestureChanged());
+	Update(frame, {.symmetric = true});
+	ASSERT_TRUE(session.SnapPoint());
+	EXPECT_NEAR(16, quad.Target()->front().x, .125);
+	EXPECT_NEAR(18, quad.Target()->front().y, .125);
+	EXPECT_DOUBLE_EQ(55, (*quad.Target())[2].x);
+	ASSERT_EQ(PerspectiveQuadEditError::None, quad.FinishGesture());
+	ASSERT_EQ(PerspectiveQuadEditError::None, session.BeginDrag(current, PerspectiveQuadHandle::TopLeft, quad.Target()->front()));
+	Update({});
+	EXPECT_DOUBLE_EQ(15, quad.Target()->front().x);
+	EXPECT_DOUBLE_EQ(16, quad.Target()->front().y);
 }
 
 TEST_F(plane_edit_snap, disabling_snap_restores_the_unmodified_pointer) {

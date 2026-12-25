@@ -49,6 +49,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <array>
 #include <optional>
 #include <string>
 #include <typeinfo>
@@ -275,8 +276,9 @@ class VideoDisplay final : public VideoWindowHost {
 	void DestroySceneCache() noexcept;
 	bool EnsureSceneCache(int canvas_width, int canvas_height);
 	void RenderBackendScene(int canvas_width, int canvas_height);
-	bool RenderSceneToCache(wxSize const& client_size, int canvas_width, int canvas_height);
-	void DrawSceneCache(wxSize const& client_size, int canvas_width, int canvas_height);
+	bool RenderSceneToCache(int canvas_width, int canvas_height, bool combine);
+	std::optional<std::array<float, 9>> PrepareCanvasWarp(int width, int height, bool bottom_up);
+	void DrawSceneCache(int canvas_width, int canvas_height, std::array<float, 9> const *warp);
 	void RenderGLScene(wxSize const& client_size, int canvas_width, int canvas_height, bool skip_warmup);
 	void DrawToolOverlay(VideoOverlayDrawContext& target);
 	void DrawOverlayPass(wxSize const& client_size);

@@ -1,5 +1,4 @@
 #include "scan.h"
-#include "ramp.h"
 #include "../async_video_provider.h"
 #include "../video_analysis/visibility.h"
 #include "../key_point_color.h"
@@ -866,13 +865,13 @@ KeyPointRangeScanResult Scan(AsyncVideoProvider& provider, KeyPointRangeScanRequ
 				std::ranges::reverse(outside_frames);
 				outside_scores.insert(outside_scores.end(), inside_scores.begin(), inside_scores.end());
 				outside_frames.insert(outside_frames.end(), inside_frames.begin(), inside_frames.end());
-				std::vector<Observation> points;
+				std::vector<video_analysis::FadeObservation> points;
 				double origin = ms(outside_frames.front());
 				for (size_t i = 0; i < outside_frames.size(); ++i) {
 					auto value = outside_scores[i];
 					points.push_back({.ms = (origin - ms(outside_frames[i])) * outward_direction, .level = std::max(0., value) / plateau_level, .weight = value == -1 ? 0. : 1.});
 				}
-				auto fit = FitRamp(points, plateau_confirmation, cancelled);
+				auto fit = video_analysis::FitRamp(points, plateau_confirmation, cancelled);
 				if (fit.visible < 0) return direction_result;
 				direction_result.detected = true;
 				direction_result.outer_frame = outside_frames[fit.visible];

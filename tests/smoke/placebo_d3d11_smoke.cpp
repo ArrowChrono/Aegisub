@@ -245,6 +245,28 @@ bool ValidateBgra8PlaybackAndResize() {
 			&& ValidatePixel(pixels, w, 32, h - 40, resized_colors[0], "subrect top left", 4)
 			&& ValidatePixel(pixels, w, 72, h - 24, resized_colors[3], "subrect bottom right", 4);
 	};
+	// Warp the subtitle and video together without modifying the clean scene.
+	SubtitleOverlayStorage marker;
+	marker.Reset(8, 8, false);
+	marker.has_visible_content = true;
+	std::ranges::fill(marker.pixels, 255);
+	auto overlay = marker.MakeView(true);
+	overlay.canvas_width = 128;
+	overlay.canvas_height = 80;
+	overlay.target_x = 40;
+	overlay.target_y = 12;
+	renderer.UploadOverlay(&overlay);
+	std::array<float, 9> const warp{1, 0, 32, 0, 1, 12, 0, 0, 1};
+	if (!renderer.DrawWindow(hwnd, {.width = 128, .height = 80}, 128, 80, 96, [](VideoOverlayDrawContext&) {}, pixels, &warp)
+		|| !ValidatePixel(pixels, 128, 20, 20, {}, "uncovered bar")
+		|| !ValidatePixel(pixels, 128, 80, 45, resized_colors[0], "translated top left", 4)
+		|| !ValidatePixel(pixels, 128, 76, 28, {.r = 255, .g = 255, .b = 255}, "translated subtitle")
+		|| !ValidatePixel(pixels, 128, 44, 16, resized_colors[0], "original subtitle position", 4))
+		return false;
+	renderer.UploadOverlay(nullptr);
+	if (!renderer.DrawWindow(hwnd, {.width = 128, .height = 80}, 128, 80, 96, [](VideoOverlayDrawContext&) {}, pixels)
+		|| !ValidatePixel(pixels, 128, 76, 28, resized_colors[1], "clean scene after warp", 4))
+		return false;
 	if (!check_bars(128, 80)
 		|| !renderer.DrawWindow(hwnd, {.width = 128, .height = 80}, 128, 80, 96, [](VideoOverlayDrawContext&) {}, pixels)
 		|| !ValidateQuadrantCorners(pixels, 128, 80, resized_colors, "full window")) {

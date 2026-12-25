@@ -5,6 +5,7 @@
 #include "video_renderer_opengl_overlay_upload_plan.h"
 #include "render_types.h"
 
+#include <array>
 #include <d2d1_1.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -25,6 +26,7 @@ class Scene final {
 	ComPtr<ID2D1DeviceContext> draw;
 	ComPtr<ID2D1Bitmap1> target;
 	ComPtr<ID2D1Bitmap1> subtitles;
+	ComPtr<ID2D1Bitmap1> composite;
 	ComPtr<ID3D11Texture2D> clean;
 	ComPtr<ID3D11Texture2D> output;
 	ComPtr<ID3D11DeviceContext> immediate;
@@ -48,6 +50,7 @@ class Scene final {
 		valid = false;
 		draw->SetTarget(nullptr);
 		target.Reset();
+		composite.Reset();
 		clean.Reset();
 		output.Reset();
 	}
@@ -72,7 +75,26 @@ class Scene final {
 	}
 	[[nodiscard]] size_t TextureBytes() const noexcept {
 		auto size = clean ? target->GetPixelSize() : D2D1_SIZE_U{};
-		return (static_cast<size_t>(size.width) * size.height + static_cast<size_t>(layer.width) * layer.height) * 4;
+		return (static_cast<size_t>(size.width) * size.height * (composite ? 2 : 1) + static_cast<size_t>(layer.width) * layer.height) * 4;
+	}
+	void Warp(std::array<float, 9> const& m) {
+		// Keep the clean video cache intact. Direct2D cannot sample its own target.
+		if (!composite) {
+			auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, target->GetPixelFormat());
+			Check(draw->CreateBitmap(target->GetPixelSize(), nullptr, 0, &props, &composite), "Create preview bitmap");
+		}
+		Check(composite->CopyFromBitmap(nullptr, target.Get(), nullptr), "Copy preview scene");
+		// Direct2D multiplies row vectors, with the homogeneous divisor in column four.
+		D2D1_MATRIX_4X4_F const transform{m[0], m[3], 0, m[6], m[1], m[4], 0, m[7],
+			0, 0, 1, 0, m[2], m[5], 0, m[8]};
+		draw->SetTarget(target.Get());
+		draw->BeginDraw();
+		draw->SetTransform(D2D1::Matrix3x2F::Identity());
+		draw->Clear(D2D1::ColorF(D2D1::ColorF::Black));
+		draw->DrawBitmap(composite.Get(), nullptr, 1, D2D1_INTERPOLATION_MODE_LINEAR, nullptr, &transform);
+		auto result = draw->EndDraw();
+		draw->SetTarget(nullptr);
+		Check(result, "Transform preview scene");
 	}
 	void Upload(SubtitleOverlay const *overlay) {
 		SubtitleOverlay adjusted;

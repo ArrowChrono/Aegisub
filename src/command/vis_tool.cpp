@@ -282,9 +282,9 @@ namespace {
 
 	struct plane_settings final : plane_action<PlaneAction::Settings> {
 		CMD_NAME("video/tool/motion_track/settings")
-		STR_MENU("Plane editing settings")
-		STR_DISP("Plane editing settings")
-		STR_HELP("Open tracking or output settings")
+		STR_MENU("Output settings")
+		STR_DISP("Output settings")
+		STR_HELP("Open tracking output settings")
 	};
 
 	struct plane_unbind final : plane_action<PlaneAction::Unbind> {

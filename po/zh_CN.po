@@ -5629,22 +5629,6 @@ msgstr " | 0 个匹配"
 msgid " | Match %d of %d"
 msgstr " | 第 %d / %d 个匹配"
 
-#: ../src/dialog_motion_track.cpp:126
-msgid "ROI X"
-msgstr "ROI X"
-
-#: ../src/dialog_motion_track.cpp:127
-msgid "ROI Y"
-msgstr "ROI Y"
-
-#: ../src/dialog_motion_track.cpp:128
-msgid "ROI W"
-msgstr "ROI W"
-
-#: ../src/dialog_motion_track.cpp:129
-msgid "ROI H"
-msgstr "ROI H"
-
 #: ../src/dialog_motion_track.cpp:136
 msgid "Tracking"
 msgstr "跟踪"
@@ -5693,7 +5677,7 @@ msgstr ""
 "跟踪位移、旋转和缩放、仿射形变或透视平面。紧凑模式以视频像素拟合所写入的 ASS "
 "几何数据。"
 
-#: ../src/dialog_motion_track.cpp:163
+#: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr "模板刷新"
 
@@ -13182,8 +13166,8 @@ msgid "Undo repair"
 msgstr "撤销修正"
 
 #: ../src/visual_tool_motion_track.cpp:187
-msgid "Lock view"
-msgstr "锁定视角"
+msgid "Stabilize view"
+msgstr "稳定视图"
 
 #: ../src/visual_tool_motion_track.cpp:188
 msgid "Previous issue"
@@ -13206,8 +13190,8 @@ msgid "Update layout"
 msgstr "更新排版"
 
 #: ../src/visual_tool_motion_track.cpp:304
-msgid "Unlock view"
-msgstr "解锁视角"
+msgid "Restore view"
+msgstr "恢复视图"
 
 #: ../src/visual_tool_motion_track.cpp:321
 msgid "Keep font size"
@@ -13289,9 +13273,30 @@ msgstr "将此帧设为本行参考帧"
 msgid "Fit new text to the previous outline"
 msgstr "将新文字适配到原字框"
 
-#: ../src/visual_tool_motion_track.cpp:470
-msgid "Tracking settings"
-msgstr "跟踪设置"
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smoothing off"
+msgstr "关闭平滑"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Smooth +/- %d"
+msgstr "平滑 ±%d 帧"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smooth positions using this many frames on each side."
+msgstr "使用当前帧前后各指定帧数平滑位置。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Reduce jitter"
+msgstr "轨迹防抖"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Ctrl+click a corner or edge to snap"
+msgstr "Ctrl+单击角点或边吸附"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Ctrl+click to snap, Alt+click an edge to toggle hold"
+msgstr "Ctrl+单击吸附，Alt+单击边固定或取消"
 
 #: ../src/plane_editing_feedback.cpp
 msgid "In-plane only cannot match this shape. Choose Automatic."
@@ -13387,10 +13392,6 @@ msgstr "跟踪在第 %d 帧停止。%s"
 #: ../src/plane_editing_session.cpp
 msgid "The original track was kept."
 msgstr "已保留原轨迹。"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Export uses the accepted track and settings. Unsaved changes are ignored."
-msgstr "导出使用已确认的轨迹和设置，忽略尚未确认的更改。"
 
 #: ../src/plane_editing_feedback.cpp
 msgid "Tracking could not start. Check the video and selected region."
@@ -13540,12 +13541,8 @@ msgid "Select a line in the tracked group to apply the result."
 msgstr "请选择跟踪组内的字幕行再应用结果。"
 
 #: ../src/command/vis_tool.cpp
-msgid "Plane editing settings"
-msgstr "平面编辑设置"
-
-#: ../src/command/vis_tool.cpp
-msgid "Open tracking or output settings"
-msgstr "打开跟踪或输出设置"
+msgid "Open tracking output settings"
+msgstr "打开跟踪输出设置"
 
 #: ../src/command/vis_tool.cpp
 msgid "Unbind tracked line"
@@ -13586,10 +13583,6 @@ msgstr "缺失"
 #: ../src/visual_tool_motion_track.cpp
 msgid "Static perspective"
 msgstr "静态透视"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Sample region"
-msgstr "取样区"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Text box"
@@ -13654,10 +13647,6 @@ msgid "Allowed deviation (px)"
 msgstr "允许偏差（像素）"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Choose a smaller textured area inside the video on the same plane as the text."
-msgstr "请在视频画面内选择与文字同平面、范围较小且纹理清晰的区域。"
-
-#: ../src/visual_tool_motion_track.cpp
 msgid "Choose two tracked frames with at least one frame between them."
 msgstr "请选两个已跟踪的帧，中间至少留一帧。"
 
@@ -13678,8 +13667,8 @@ msgid "Output"
 msgstr "输出方式"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Preview only. Requires paused OpenGL video with combined subtitles."
-msgstr "仅用于预览。请暂停视频，使用 OpenGL 并合成字幕。"
+msgid "Stabilize the paused preview relative to the reference frame."
+msgstr "暂停时相对参考帧稳定预览画面。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Reduce trajectory jitter"
@@ -13692,10 +13681,6 @@ msgstr "缩放描边、阴影和模糊"
 #: ../src/visual_tool_motion_track.cpp
 msgid "Smooth frames"
 msgstr "平滑帧数"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Suggest region from text"
-msgstr "根据字框推荐取样区"
 
 #: ../src/visual_tool_motion_track.cpp
 #, c-format

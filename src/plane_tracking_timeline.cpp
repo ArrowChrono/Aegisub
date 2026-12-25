@@ -33,7 +33,7 @@ void PlaneTrackingTimeline::SetTrack(std::shared_ptr<Snapshot const> track,
 	interval = selection;
 	Enable(editable);
 	bool const visible = snapshot != nullptr;
-	if (IsShown() != visible) box.ShowPlaneBar(this, visible);
+	if (IsShown() != visible) box.ShowVisualToolRow(this, visible);
 	SetFrame(frame);
 }
 

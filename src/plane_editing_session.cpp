@@ -822,24 +822,6 @@ std::optional<perspective::Quad> MeasureOutline(agi::Context *context, AssDialog
 }
 }
 
-std::optional<RoiRect> PlaneEditingSession::SuggestedRegion() const {
-	auto core = context->GetCore();
-	auto *line = core.selectionController->GetActiveLine();
-	int const frame = core.videoController->GetPresentedFrameN();
-	if (!line || frame < 0 || frame != core.videoController->GetFrameN()) return {};
-	auto quad = MeasureOutline(context, *line, frame, core.videoController->TimeAtFrame(frame));
-	if (!quad) return {};
-	auto [left, right] = std::ranges::minmax(*quad, {}, &perspective::Vec2::x);
-	auto [top, bottom] = std::ranges::minmax(*quad, {}, &perspective::Vec2::y);
-	auto *provider = core.project->VideoProvider();
-	if (left.x < 0 || top.y < 0 || right.x > provider->GetWidth() || bottom.y > provider->GetHeight()) return {};
-	int const x = static_cast<int>(std::floor(left.x)), y = static_cast<int>(std::floor(top.y));
-	RoiRect const roi{.x = x, .y = y, .w = static_cast<int>(std::ceil(right.x)) - x, .h = static_cast<int>(std::ceil(bottom.y)) - y};
-	using namespace aegisub::visual_motion_track;
-	if (std::min(roi.w, roi.h) < RoiMinSide || std::max(roi.w, roi.h) > RoiMaxSide) return {};
-	return roi;
-}
-
 bool PlaneEditingSession::IndependentLine(AssDialogue const& line) const {
 	// Original IDs cover binding changes and current outputs include split events.
 	return edits.CanWriteStatic(line.Id) && !apply_source_.BoundIndex(&line);
