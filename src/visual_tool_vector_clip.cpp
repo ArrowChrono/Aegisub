@@ -167,9 +167,8 @@ bool VisualToolVectorClip::Save(std::string const& value) {
 	auto core = c->GetCore();
 	bool changed = false;
 	for (auto line : core.selectionController->GetSelectedSet()) {
-		bool const has_iclip = aegisub::visual_edit::ReadVectorClip(line->Text.get()).inverse;
 		std::string const previous_text = line->Text.get();
-		SetOverride(line, has_iclip ? "\\iclip" : "\\clip", value);
+		SetOverride(line, "\\clip", value);
 		changed |= previous_text != line->Text.get();
 	}
 	return changed;

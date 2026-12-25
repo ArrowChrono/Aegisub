@@ -102,7 +102,9 @@ std::optional<int> ClipScale(SyntaxTree const& tree, Operation const& op) {
 	if (op.parameters.size() != 2) return {};
 	return ParseVectorClipScale(tree.Slice(op.parameters.front()));
 }
-bool CompleteClipPath(std::string_view path) {
+bool CompleteClipPath(SyntaxTree const& tree, Operation const& op) {
+	if (op.complete_clip_path) return *op.complete_clip_path;
+	auto path = tree.Slice(op.parameters.back());
 	using namespace agi::ass::drawing;
 	// The highlighter flags partial coordinate groups, but no token exists
 	// to flag when a command is missing its entire argument list.
@@ -1260,7 +1262,7 @@ struct Evaluator {
 			else if ((op.writes == field::Origin && op.parameters.size() == 2 && !Coordinates<2>(tree, op)) ||
 				(op.writes == field::Clip && !ClipScale(tree, op)))
 				Invalidate(op, ValueState::Invalid, "invalid_coordinate");
-			else if (op.writes == field::Clip && !CompleteClipPath(tree.Slice(op.parameters.back())))
+			else if (op.writes == field::Clip && !CompleteClipPath(tree, op))
 				Invalidate(op, ValueState::Invalid, "invalid_arguments");
 			else
 				slot = op.node;
@@ -1601,7 +1603,15 @@ Evaluator StartEvaluation(Snapshot const& view, Context const& context, Evaluate
 }
 
 BoundDialogue::BoundDialogue(Snapshot const& tree, Target target)
-: source(tree), view(TargetView(tree, target)), target(target), operations(Bind(*view, target)) {}
+: source(tree), view(TargetView(tree, target)), target(target), operations(Bind(*view, target)) {
+	// Scale and path syntax depend only on the target view. Occupancy and
+	// diagnostics still belong to each evaluation.
+	for (auto& op : operations) {
+		if (op.writes != field::Clip || op.transform || !ClipScale(*view, op)) continue;
+		op.complete_clip_path = CompleteClipPath(*view, op);
+		if (*op.complete_clip_path) break;
+	}
+}
 
 Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode mode, BoundDialogue const* bound) {
 	if (bound != nullptr && (bound->source != tree || bound->target != context.target)) {

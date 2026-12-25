@@ -56,6 +56,24 @@ protected:
 	}
 };
 
+TEST_P(ass_workspace_binding, bound_clip_admission_matches_each_unbound_sample) {
+	for (auto const *source : {R"({\clip(m 0 0 l 1 2)}A)", R"({\clip(m 0 0 l)\iclip(m 3 4 l 5 6)}B)",
+			R"({\clip(0,m 0 0 l 1 2)\clip(1,2,3,4)}C)", R"({\t(\clip(m 0 0 l 2 3))}D)", R"({\clip(m +-1 0 l 3 4)}E)"}) {
+		SCOPED_TRACE(source);
+		auto const tree = ParseDialogueText(source);
+		BoundDialogue const binding(tree, GetParam());
+		auto context = event.context;
+		for (int time : {0, 500, 1000}) {
+			context.relative_ms = time;
+			auto const expected = Evaluate(tree, context);
+			auto const actual = Evaluate(tree, context, EvaluateMode::Full, &binding);
+			EXPECT_EQ(expected.vector_clip, actual.vector_clip);
+			EXPECT_EQ(expected.rectangle_clip, actual.rectangle_clip);
+			EXPECT_EQ(expected.issues, actual.issues);
+		}
+	}
+}
+
 TEST_P(ass_workspace_binding, samples_each_event_time_independently) {
 	for (int time : {1699, 700, 1200, 800, 1200}) {
 		SCOPED_TRACE(time);

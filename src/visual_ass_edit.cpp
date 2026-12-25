@@ -218,7 +218,7 @@ std::vector<Line> BuildLines(AssFile const& file, agi::vfr::Framerate const& tim
 	return lines;
 }
 
-void SetOverride(AssDialogue& line, std::string const& tag, std::string const& value) {
+void SetOverride(AssDialogue& line, std::string tag, std::string const& value, ClipDirection direction) {
 	std::string_view remove;
 	if (tag == "\\1c")
 		remove = "\\c";
@@ -240,12 +240,18 @@ void SetOverride(AssDialogue& line, std::string const& tag, std::string const& v
 		if (!masks.exact) {
 			return;
 		}
-		AssOverrideTag const replacement(tag + value);
+		AssOverrideTag replacement(tag + value);
 		bool const rectangle = replacement.Params.size() == 4;
 		if (!rectangle && (masks.path || masks.rectangle)) {
 			if (!ReadVector(tree, masks).editable) return;
 		}
 		auto const *slot = rectangle || !masks.path ? masks.rectangle : masks.path;
+		if (direction == ClipDirection::Preserve) {
+			auto const *mask = slot ? slot : masks.path;
+			tag = mask && mask->definition->name == "iclip" ? "\\iclip" : "\\clip";
+			remove = tag == "\\clip" ? "\\iclip" : "\\clip";
+			replacement.Name = tag;
+		}
 		// Only collapse aliases in a leading block containing one kind of exact mask.
 		if (rectangle && !slot && masks.path) {
 			line.Text = "{" + static_cast<std::string>(replacement) + "}" + source;

@@ -40,6 +40,56 @@ can call the prefix reader. Count both entries separately. Affine preparation
 checks two renderer targets. Keep those bindings separate. Drag includes the
 initial encoding used to restore the original bytes.
 
+### Reuse checks
+
+Keep setup and sampling separate. For the active preview, project a single
+path into an empty Spline. For the selection, query editability on 20 rows
+without retaining paths. For a clip write, replace the path with
+`(m 1 2 l 3 4 )` and preserve the selected mask's direction. Check the same
+operations with no clip, a rectangle, both masks and an incomplete group.
+
+| Warm operation | Windows allocations / bytes / peak | Linux allocations / bytes / peak | Work remaining |
+| --- | ---: | ---: | --- |
+| Highlight | 24 / 77283 / 42814 | 16 / 65760 / 49280 | 646 prefix reads |
+| Affine preparation | 91 / 312472 / 101814 | 69 / 224018 / 79516 | 646 prefix reads, one tree and two target bindings |
+| Active preview | 51 / 203271 / 98958 | 38 / 124088 / 76670 | 646 whole reads, including 160 decimal fallbacks |
+| Selection | 740 / 3605940 / 98958 | 580 / 2113840 / 76670 | One tree and one binding per row |
+| Clip write | 48 / 186889 / 98942 | 40 / 112280 / 76651 | One tree and one binding for direction and slot |
+| Drag | 151 / 352485 / 164444 | 111 / 263822 / 142788 | One origin and one candidate encoding |
+| Ten samples | 90 / 26640 / 2280 | 40 / 20720 / 2072 | 30 prefix reads, no drawing scans after binding |
+
+An active preview used to read 1454 tokens as numbers. A clip write built and
+bound the same source twice. On Linux this write took 69 allocations and
+217972 requested bytes with a peak of 76651. Ten samples of a previously bound
+row still scanned the path ten times. The binding now checks the path once,
+while evaluation continues to own its time-dependent results and diagnostics.
+
+### Paired measurements
+
+The following batch medians and ranges are in microseconds per operation.
+Each cell compares the single-sign baseline with the optimized build on the
+same machine. Variations of a few percent overlap the observed batch ranges.
+The drag measures controller reset, press, release and draft creation. The
+sample batch excludes initial binding. The selection row keeps the original
+20 full line reads in both builds to isolate any cost to other consumers.
+
+| Operation | Windows MSVC median (range) | Linux Clang median (range) |
+| --- | --- | --- |
+| Highlight | 46.33 (44.81–48.06) → 19.58 (18.33–25.22) | 15.72 (15.01–15.88) → 7.94 (7.86–8.39) |
+| Filled path | 17.31 (16.47–20.62) → 18.15 (17.42–20.22) | 10.23 (9.97–10.40) → 10.06 (9.85–10.24) |
+| Strict validation | 8.76 (8.66–10.37) → 9.18 (8.63–10.03) | 4.20 (4.08–4.39) → 4.33 (4.19–4.65) |
+| Spline decode | 9.96 (9.83–10.55) → 7.60 (7.35–8.48) | 4.38 (4.35–4.68) → 3.75 (3.59–3.84) |
+| Spline encode | 149.21 (141.50–162.56) → 5.05 (4.54–6.63) | 37.56 (36.90–47.65) → 1.89 (1.85–2.21) |
+| Affine preparation | 77.74 (73.03–82.51) → 43.60 (41.92–54.15) | 37.17 (36.30–38.45) → 26.16 (24.58–33.42) |
+| 20 line reads | 515.30 (481.86–567.61) → 520.44 (510.55–640.27) | 315.41 (312.70–324.25) → 330.49 (315.13–432.69) |
+| Drag | 532.41 (520.96–601.83) → 77.23 (73.59–107.38) | 164.57 (157.76–173.93) → 61.31 (58.39–62.06) |
+| Ten samples | 473.97 (452.75–499.09) → 9.62 (9.38–10.81) | 165.76 (161.04–199.58) → 2.16 (2.14–2.87) |
+
+In separate adjacent-revision pairs, projecting the active path during
+validation reduced the median from 50.09 to 37.93 µs on Windows and from
+21.32 to 17.82 µs on Linux. Resolving direction during the clip write reduced
+it from 50.49 to 26.98 µs and from 36.90 to 18.32 µs respectively.
+
 ## Correlating the preview pipeline
 
 `video_preview_pipeline` records numeric metadata, never subtitle text:

@@ -3,6 +3,7 @@
 #include "../../src/video_overlay_draw_context.h"
 #include "../../src/visual_tool_vector_clip_shared.h"
 #include "../../src/visual_ass_edit.h"
+#include "../../src/ass_dialogue.h"
 
 #include <array>
 #include <cmath>
@@ -102,6 +103,25 @@ TEST(visual_tool_vector_clip_shared, codec_preserves_scale_subpaths_and_truncate
 	EXPECT_EQ("(3,m -1 -1 l 32 48 64 16 m 80 -8 b 96 -16 112 0 128 16 )", BuildClipValue(original));
 	EXPECT_EQ(1, Spline().GetScale());
 	EXPECT_EQ("()", BuildClipValue(Spline()));
+}
+
+TEST(visual_ass_edit, clip_writes_inherit_only_the_corresponding_mask_direction) {
+	using namespace aegisub::visual_edit;
+	for (auto const *source : {"No clip", R"({\iclip(m 0 0 l 3 4)}A)", R"({\iclip(1,2,3,4)}A)",
+			R"({\iclip(m 1 2 l 3 4)\clip(1,2,3,4)}A)", R"({\clip(m 1 2 l 3 4)\iclip(1,2,3,4)}A)",
+			R"(B{\iclip(m 0 0 l 1 2)}C)", R"({\iclip(m 1 2 l 3)}A)", R"({\clip(2junk,m 0 0 l 3 4)}A)"}) {
+		SCOPED_TRACE(source);
+		for (bool rectangle : {false, true}) {
+			AssDialogue line{AssDialogueBase{}};
+			line.Text = source;
+			auto const original = ReadLine(line, nullptr, {640, 480});
+			bool const inverse = rectangle ? original.clip.inverse : original.vector_clip.inverse;
+			auto const value = rectangle ? "(20,30,40,50)" : "(m 10 20 l 30 40 )";
+			auto const expected = SetOverride(std::string(source), inverse ? "\\iclip" : "\\clip", value);
+			SetOverride(line, "\\clip", value, ClipDirection::Preserve);
+			EXPECT_EQ(expected, line.Text.get());
+		}
+	}
 }
 
 TEST(visual_ass_edit, active_vector_projection_preserves_preview_and_strict_admission) {

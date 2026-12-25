@@ -844,7 +844,7 @@ void VisualToolBase::SetOverride(AssDialogue *line, std::string const& tag, std:
 	perf_trace::VideoUiDurationScope override_trace("visual_tool.override");
 	std::string const original_text = line->Text.get();
 
-	aegisub::visual_edit::SetOverride(*line, tag, value);
+	aegisub::visual_edit::SetOverride(*line, tag, value, aegisub::visual_edit::ClipDirection::Preserve);
 
 	bool const text_changed = original_text != line->Text.get();
 	if (override_trace.IsActive())

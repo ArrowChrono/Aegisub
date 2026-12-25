@@ -191,13 +191,8 @@ void VisualToolClip::CommitHold() {
 	std::string value = agi::format("(%s,%s)", ToScriptCoords(cur_1.Min(cur_2)).Str(), ToScriptCoords(cur_1.Max(cur_2)).Str());
 
 	auto core = c->GetCore();
-	for (auto line : core.selectionController->GetSelectedSet()) {
-		Vector2D p1;
-		Vector2D p2;
-		bool has_iclip;
-		GetLineClip(line, p1, p2, has_iclip);
-		SetOverride(line, has_iclip ? "\\iclip" : "\\clip", value);
-	}
+	for (auto line : core.selectionController->GetSelectedSet())
+		SetOverride(line, "\\clip", value);
 }
 
 void VisualToolClip::UpdateDrag(ClipCorner *feature) {

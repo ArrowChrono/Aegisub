@@ -60,6 +60,8 @@ struct Operation {
 	TagDefinition const *definition = nullptr;
 	Fields reads = 0, writes = 0;
 	Binding binding = Binding::Exact;
+	// Prepared only for repeated samples of a bound dialogue.
+	std::optional<bool> complete_clip_path;
 };
 
 [[nodiscard]] bool ValidArity(TagDefinition const& def, size_t n, Target target);
