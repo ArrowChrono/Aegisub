@@ -770,8 +770,7 @@ void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
 
 bool VisualToolBase::CanEditSelectedClips(bool vector) const {
 	auto editable = [&](AssDialogue const *line) {
-		return vector ? aegisub::visual_edit::ReadVectorClip(line->Text.get()).editable
-			: aegisub::visual_edit::ReadRectClip(line->Text.get(), script_res).editable;
+		return aegisub::visual_edit::CanEditClip(line->Text.get(), vector);
 	};
 	auto const& selected = c->GetCore().selectionController->GetSelectedSet();
 	return active_line != nullptr && std::ranges::all_of(selected, editable) &&

@@ -15,6 +15,7 @@ struct GeometrySource;
 
 namespace aegisub::visual_edit {
 
+[[nodiscard]] bool CanEditClip(std::string const& source, bool vector);
 [[nodiscard]] RectClip ReadRectClip(std::string const& source, Vector2D script_size);
 // A preview can recover partial paths. Only editable authorizes a write.
 [[nodiscard]] VectorClip ReadVectorClip(std::string const& source, Spline* active = nullptr);

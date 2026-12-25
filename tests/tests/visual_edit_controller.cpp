@@ -2726,9 +2726,12 @@ TEST(visual_edit_controller, vector_mode_selection_rejects_wrong_tool_invalid_va
 TEST(visual_ass_edit, clip_queries_match_line_geometry_and_admission) {
 	for (auto const *source : {"No clip", R"({\iclip(1,2,3,4)}A)", R"({\clip(3,m 0 0 l 30 40)\iclip(1,2,3,4)}A)",
 			R"({\iclip(m 1 2 l 3 4)\clip(m 5 6 l 7 8)}B)", R"({\t(\clip(1,2,3,4))}A)", R"({\clip(m 1 2 l 3)}A)",
-			R"({\iclip(2junk,m 1 2 l 3 4)}B)", R"(A\{\clip(1,2,3,4)}B)"}) {
+			R"({\iclip(2junk,m 1 2 l 3 4)}B)", R"(A\{\clip(1,2,3,4)}B)", R"({\clip(0,0,2147483647,1)}A)",
+			R"({\clip(31,m 0 0 l 1 2)}A)", R"({\clip(32,m 0 0 l 1 2)}A)", R"({\clip(m 0 0 l +-1 2)}A)"}) {
 		SCOPED_TRACE(source);
 		auto const expected = VectorLine(1, 0, source);
+		EXPECT_EQ(expected.clip.editable, CanEditClip(source, false));
+		EXPECT_EQ(expected.vector_clip.editable, CanEditClip(source, true));
 		auto const rect = ReadRectClip(source, {640, 480});
 		EXPECT_EQ(expected.clip.first, rect.first);
 		EXPECT_EQ(expected.clip.second, rect.second);

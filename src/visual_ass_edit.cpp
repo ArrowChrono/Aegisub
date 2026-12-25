@@ -50,6 +50,11 @@ void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelecti
 	else if (path) clip.inverse = path->definition->name == "iclip";
 }
 
+std::optional<int> VectorScale(ass::SyntaxTree const& tree, ass::Operation const& path) {
+	if (path.parameters.size() == 1) return 1;
+	return ass::ParseVectorClipScale(tree.Slice(path.parameters.front()));
+}
+
 VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spline* active = nullptr) {
 	auto const [rectangle, path, exact] = masks;
 	VectorClip vector;
@@ -57,11 +62,9 @@ VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spl
 	if (path) {
 		vector.inverse = path->definition->name == "iclip";
 		vector.drawing = tree.Slice(path->parameters.back());
-		if (path->parameters.size() == 2) {
-			auto const scale = ass::ParseVectorClipScale(tree.Slice(path->parameters.front()));
-			if (!scale) return vector;
-			vector.scale = *scale;
-		}
+		auto const scale = VectorScale(tree, *path);
+		if (!scale) return vector;
+		vector.scale = *scale;
 	}
 	else if (rectangle) {
 		vector.inverse = rectangle->definition->name == "iclip";
@@ -76,6 +79,14 @@ VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spl
 	}
 	vector.editable = vector.editable && visual_vector_clip::IsEditableDrawing(vector.drawing, vector.scale, active);
 	return vector;
+}
+
+bool CanEditVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
+	if (!masks.exact) return false;
+	// Rectangle conversion must also survive rounding to Spline coordinates.
+	if (!masks.path) return !masks.rectangle || ReadVector(tree, masks).editable;
+	auto const scale = VectorScale(tree, *masks.path);
+	return scale && visual_vector_clip::IsEditableDrawing(tree.Slice(masks.path->parameters.back()), *scale);
 }
 
 void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue const& dialogue,
@@ -100,6 +111,14 @@ void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue 
 		line.origin = vector(*placement.origin);
 	}
 }
+}
+
+bool CanEditClip(std::string const& source, bool vector) {
+	if (source.find("clip") == std::string::npos) return true;
+	ass::SyntaxTree const tree(source);
+	auto const operations = ass::Bind(tree, ass::Target::Libass);
+	auto const masks = ass::SelectClips(tree, operations);
+	return vector ? CanEditVector(tree, masks) : masks.exact;
 }
 
 RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
@@ -242,9 +261,7 @@ void SetOverride(AssDialogue& line, std::string tag, std::string const& value, C
 		}
 		AssOverrideTag replacement(tag + value);
 		bool const rectangle = replacement.Params.size() == 4;
-		if (!rectangle && (masks.path || masks.rectangle)) {
-			if (!ReadVector(tree, masks).editable) return;
-		}
+		if (!rectangle && !CanEditVector(tree, masks)) return;
 		auto const *slot = rectangle || !masks.path ? masks.rectangle : masks.path;
 		if (direction == ClipDirection::Preserve) {
 			auto const *mask = slot ? slot : masks.path;
