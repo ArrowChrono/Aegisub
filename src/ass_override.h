@@ -51,6 +51,8 @@ class AssOverrideParameter {
 	mutable std::unique_ptr<AssDialogueBlockOverride> block;
 	VariableDataType type;
 
+	std::string_view TextForParsing(std::string& serialized) const;
+
 public:
 	AssOverrideParameter(VariableDataType type, AssParameterClass classification);
 	AssOverrideParameter(AssOverrideParameter&&) = default;

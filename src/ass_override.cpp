@@ -71,28 +71,35 @@ template<> std::string AssOverrideParameter::Get<std::string>() const {
 	return value;
 }
 
+std::string_view AssOverrideParameter::TextForParsing(std::string& serialized) const {
+	if (!omitted && !block) return value;
+	serialized = Get<std::string>();
+	return serialized;
+}
+
 template<> int AssOverrideParameter::Get<int>() const {
+	std::string serialized;
+	auto const text = TextForParsing(serialized);
 	if (classification == AssParameterClass::ALPHA) {
 		int alpha = 0;
-		AssCompat::ParseOverrideAlpha(Get<std::string>(), alpha);
+		AssCompat::ParseOverrideAlpha(text, alpha);
 		return agi::util::mid<int>(0, alpha, 255);
 	}
 	int value = 0;
 	bool karaoke = classification == AssParameterClass::KARAOKE || classification == AssParameterClass::KARAOKE_START;
-	AssCompat::ParseInteger(Get<std::string>(), value, karaoke ? AssCompat::IntegerOverflow::Reject : AssCompat::IntegerOverflow::Wrap);
+	AssCompat::ParseInteger(text, value, karaoke ? AssCompat::IntegerOverflow::Reject : AssCompat::IntegerOverflow::Wrap);
 	return value;
 }
 
 template<> double AssOverrideParameter::Get<double>() const {
 	double value = 0.0;
-	AssCompat::ParseFloat(Get<std::string>(), value);
+	std::string serialized;
+	AssCompat::ParseFloat(TextForParsing(serialized), value);
 	return value;
 }
 
 template<> float AssOverrideParameter::Get<float>() const {
-	double value = 0.0;
-	AssCompat::ParseFloat(Get<std::string>(), value);
-	return static_cast<float>(value);
+	return static_cast<float>(Get<double>());
 }
 
 template<> bool AssOverrideParameter::Get<bool>() const {
@@ -101,7 +108,8 @@ template<> bool AssOverrideParameter::Get<bool>() const {
 
 template<> agi::Color AssOverrideParameter::Get<agi::Color>() const {
 	agi::Color color;
-	AssCompat::ParseOverrideColor(Get<std::string>(), color);
+	std::string serialized;
+	AssCompat::ParseOverrideColor(TextForParsing(serialized), color);
 	return color;
 }
 
