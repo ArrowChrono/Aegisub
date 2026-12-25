@@ -94,7 +94,7 @@ flowchart TD
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
 | **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 在首次订阅时协商监听接口。Windows x64 `/MT` 候选可静态链接 NativeAOT，其他配置按需加载随包库。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
-| **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
+| **默认关闭，保留可选实现** | `Skia Audio Display`（`src/skia/audio/`） | Windows 预设默认使用 wx 音频显示，不请求 vcpkg 的 `skia` 功能。其他平台可按需启用 Skia。待各平台替代路径通过下方四项验收后再移除。 |
 | **已退役** | Skia 字幕 Grid | 经维护者明确要求移除。各平台默认使用 wx，Windows 可选 DirectWrite CPU 渲染，失败时仅当前窗口回退到 wx。[原生 Grid 对比](docs/subtitle-grid-editor-performance.md#windows-native-grid-trial-on-2026-12-21) 仍有像素、延迟和跨 DPI 验证缺口 |
 | **已退役** | 内置 Lua Drawing 和 `shape` 兼容层 | 由维护者批准移除，脚本改用外部模块。宿主保留 ASS 解析、变换、序列化与边界计算。[脚本迁移说明](docs/drawing-lua-api.md) |
 | **已从源码移除** | 两个 DirectSound 播放器以及独立的 ALSA、PulseAudio、CoreAudio、OpenAL、PortAudio、OSS 播放器 | 按维护者决定退役，保留旧配置迁移。原生 Linux、macOS 和物理设备仍需补验。[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation) |
@@ -102,11 +102,11 @@ flowchart TD
 | **已从源码移除** | AviSynth 音视频 Provider | 拒绝执行 `.avs`，保留 ASS 中的脚本引用、旧偏好回退和 SDK 注册契约。普通媒体继续使用 FFMS2 与 LsmasNative。[升级与验收记录](docs/avisynth-retirement.md) |
 | **停止维护 / 直接清理** | Skia visual tools | Skia visual tools 停止维护，确认残余无调用后删除 |
 
-### Skia 替换的四项强制验收维度
+### Skia 音频显示的移除条件
 
-替代 `Skia Audio Display` 的新实现必须同时满足：
-1. **功能与交互等价**：文字排版（含 CJK/RTL 混排与标签折叠模式）、多 DPI 缩放、命中测试、选区/焦点与滚动交互一致。
-2. **同机配对延迟不回退**：按 [docs/subtitle-grid-editor-performance.md](docs/subtitle-grid-editor-performance.md) 或音频滚动配对基准，在同机同配置下对比 P50/P95 帧时间与输入到呈现延迟。
+默认关闭后仍保留可选构建和测试。最终移除前，替代路径须同时满足以下条件。
+1. **功能与交互等价**：波形、频谱、时间轴、音节标签与标记线显示正确，多 DPI 缩放、命中测试、选区、焦点与滚动交互一致。
+2. **同机配对延迟不回退**：使用音频播放和滚动配对基准，在同机同配置下对比 P50/P95 帧时间与输入到呈现延迟。
 3. **资源与稳定性健全**：CPU/GPU 内存占用受控，窗口缩放、销毁与显卡设备丢失/重建生命周期无泄漏或崩溃。
 4. **跨平台实现成本可控**：非 Windows 平台的保底渲染方案清晰且不引入失控的新重型依赖。
 

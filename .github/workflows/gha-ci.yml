@@ -221,7 +221,8 @@ jobs:
         test -s runtimes/LuaLS/main.lua
         test -d runtimes/LuaLS/script
         test -d runtimes/LuaLS/meta
-        test -s licenses/skia.txt
+        test -s licenses/Unicode-3.0.txt
+        test ! -e licenses/skia.txt
         test -s licenses/README.txt
         test ! -e Aegisub.Runtime.dll
         ls locale/*/LC_MESSAGES/aegisub.mo

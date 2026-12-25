@@ -23,7 +23,7 @@ for debugging such modifications.
 The Windows ICU adapter modifies Boost.Regex 1.90.0 under the Boost
 Software License. See cmake/vcpkg-ports/boost-regex in the source tree.
 Unicode 17.0 emoji property ranges derive from emoji-data.txt, copyright
-2025 Unicode, Inc. See the Unicode License V3 in icu.txt. Windows system
+2025 Unicode, Inc. See the Unicode License V3 in Unicode-3.0.txt. Windows system
 ICU builds use the operating system's Unicode services.
 
 Bundled components
@@ -33,10 +33,10 @@ Kasane-third-party.md includes the CSRI notice.
 Upstream source: https://github.com/ArrowChrono/Kasane
 
 NativeAOT.txt and NativeAOT-third-party.txt cover the .NET runtime pack.
-skia.txt includes the DNG SDK, piex and Wuffs notices. Image codecs and
-Expat have separate files. LuaJIT, LuaSocket, Luabins and CSRI notices
-come from the corresponding source directories. LuaLS includes its own
-license files under runtimes/LuaLS in the package.
+Optional Skia builds include DNG SDK, piex and Wuffs notices in skia.txt.
+Image codecs and Expat have separate files. LuaJIT, LuaSocket, Luabins
+and CSRI notices come from the corresponding source directories. LuaLS
+includes its own license files under runtimes/LuaLS in the package.
 
 libass.txt, FreeType.txt and HarfBuzz.txt come from the libass distribution.
 Its libpng notice matches libpng.txt. The application's zlib.txt and the

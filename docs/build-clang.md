@@ -91,7 +91,8 @@ ctest --test-dir build-dir-clang-rwdi -L gtest --no-tests=error --timeout 60 --s
 - `Ninja`, `Release`, `x64-windows-clang-cl` for both target and host triplets.
 - Shared bundled LuaJIT, LuaSocket, FFMS2, LsmasNative, SceneChange,
   libplacebo, FFTW3/PFFFT and Matroska parsing enabled.
-- Skia drawing, audio and grid enabled.
+- Skia audio disabled by default. To opt in, configure with both
+  `-DVCPKG_MANIFEST_FEATURES=skia` and `-DWITH_SKIA_AUDIO_DISPLAY=ON`.
 - Release IPO/LTO disabled. CMake checks Release IPO even when configuring
   another build type; it must not become an accidental toolchain prerequisite.
 - `CMAKE_CXX_CLANG_TIDY` is set to an empty value to disable automatic linting.
@@ -228,10 +229,10 @@ Lua automation tests (`test-automation`) additionally need LuaRocks/Busted/MoonS
 
 The preset disables LsmasNative and SceneChange for a distro-only baseline.
 Enable those providers only with their Linux runtime dependencies available;
-Windows NativeAOT DLLs are not Linux binaries. If optional Skia renderers are
-needed, supply a Linux Skia package and enable the corresponding options
-explicitly. `AEGISUB_PREFER_STATIC_DEPS=ON` is optional, not a clang requirement;
-use it only when the intended static libraries exist, including ICU dependencies.
+Windows NativeAOT DLLs are not Linux binaries. For optional Skia audio,
+supply a Linux Skia package and set `-DWITH_SKIA_AUDIO_DISPLAY=ON`.
+Use `AEGISUB_PREFER_STATIC_DEPS=ON` only when the intended static libraries
+exist, including ICU dependencies.
 
 Do not infer Linux build success from a Windows clang-cl build. Validate on the
 target distro, and retain the actual configure/build logs and JUnit output.

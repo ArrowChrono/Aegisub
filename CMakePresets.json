@@ -13,7 +13,7 @@
         "CMAKE_TOOLCHAIN_FILE": "$penv{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
-        "VCPKG_MANIFEST_FEATURES": "skia",
+        "VCPKG_MANIFEST_FEATURES": "",
         "VCPKG_APPLOCAL_DEPS": "ON",
         "AEGISUB_LUAJIT_SHARED": "ON",
         "LUA_WITH_LUASOCKET": "ON",
@@ -28,7 +28,7 @@
         "ass_INCLUDE_DIR": "${sourceDir}/include",
         "ass_RUNTIME_LIBRARY": "${sourceDir}/runtimes/ass.dll",
         "AEGISUB_MATROSKA_PARSING": "ON",
-        "WITH_SKIA_AUDIO_DISPLAY": "ON",
+        "WITH_SKIA_AUDIO_DISPLAY": "OFF",
         "WITH_TEST": "ON",
         "WITH_SMOKE": "ON"
       },

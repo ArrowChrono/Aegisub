@@ -23,7 +23,15 @@ set(_share "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
 install_portable_notice("${_share}/boost-regex/copyright" BSL-1.0)
 install_portable_notice("${_share}/ebml/copyright" LGPL-2.1)
 install_portable_notice("${_share}/highway/copyright" Apache-2.0)
-foreach(_port IN ITEMS cli11 expat icu libjpeg-turbo liblzma libpng libwebp
-        miniaudio nanosvg pffft pugixml skia tiff uchardet wxwidgets zlib)
+# The emoji property tables need the Unicode notice even with Windows system ICU.
+install_portable_notice("${CMAKE_CURRENT_LIST_DIR}/../build/Unicode-3.0.txt" Unicode-3.0)
+if(NOT AEGISUB_SYSTEM_ICU OR WITH_SKIA_AUDIO_DISPLAY)
+    install_portable_notice("${_share}/icu/copyright" icu)
+endif()
+if(WITH_SKIA_AUDIO_DISPLAY)
+    install_portable_notice("${_share}/skia/copyright" skia)
+endif()
+foreach(_port IN ITEMS cli11 expat libjpeg-turbo liblzma libpng libwebp
+        miniaudio nanosvg pffft pugixml tiff uchardet wxwidgets zlib)
     install_portable_notice("${_share}/${_port}/copyright" "${_port}")
 endforeach()
