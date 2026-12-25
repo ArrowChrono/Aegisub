@@ -12,6 +12,20 @@ include(CMakePackageConfigHelpers)
 
 project(Aegisub)
 
+# vcpkg can replace libraries during project(), but find_library trusts cached paths.
+if(WIN32 AND VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
+    get_cmake_property(cache_entries CACHE_VARIABLES)
+    foreach(entry IN LISTS cache_entries)
+        get_property(entry_type CACHE "${entry}" PROPERTY TYPE)
+        if(entry_type STREQUAL "FILEPATH" AND "$CACHE{${entry}}" MATCHES "[.][Ll][Ii][Bb]$")
+            string(FIND "$CACHE{${entry}}" "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/" prefix)
+            if(prefix EQUAL 0 AND NOT EXISTS "$CACHE{${entry}}")
+                unset("${entry}" CACHE)
+            endif()
+        endif()
+    endforeach()
+endif()
+
 # Windows SDK target version (see sdkddkver.h).
 # 0x0A00 = Windows 10. With _WIN32_WINNT >= Win10, sdkddkver.h defaults
 # NTDDI_VERSION to the WDK latest, which exposes dwrite_3.h types we use
