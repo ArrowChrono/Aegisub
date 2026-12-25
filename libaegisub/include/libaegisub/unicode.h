@@ -8,6 +8,13 @@
 
 namespace agi::unicode {
 std::string normalize(std::string_view text);
+struct SourceSpan {
+	size_t begin;
+	size_t end;
+};
+// For changed NFC text, each output byte carries its original UTF-8 range.
+// An empty map means identity or empty output. Spans can overlap or reorder.
+std::string normalize_with_spans(std::string_view text, std::vector<SourceSpan>& spans);
 std::string fold(std::string_view text);
 std::string upper(std::string_view text, const char *locale = nullptr);
 std::string lower(std::string_view text, const char *locale = nullptr);

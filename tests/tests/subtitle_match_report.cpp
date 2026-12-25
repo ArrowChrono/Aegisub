@@ -375,6 +375,28 @@ TEST(subtitle_match_report, regex_replace_supports_braced_backref) {
 // Case-insensitive path NFC-normalizes the haystack; reported ranges must
 // map back to original UTF-8 so substr / replace never split a code unit.
 // ----------------------------------------------------------------------------
+TEST(subtitle_match_report, folded_replacements_keep_source_and_final_byte_offsets) {
+	using namespace aegisub::subtitle_match_report;
+	auto s = base_settings("ÉSSFFI");
+	s.match_case = false;
+	s.skip_tags = true;
+	s.replace_with = "字";
+	auto matcher = MakeSubtitleMatchEnumerator(s);
+	auto line = make_line("中e\u0301{\\i1}ẞﬃéßﬃ!");
+	std::vector<ReplacementHit> hits;
+	ReplaceInLine(line, s, matcher, hits);
+	ASSERT_EQ(2u, hits.size());
+	EXPECT_EQ("中字字!", line.Text.get());
+	EXPECT_EQ(3u, hits[0].start);
+	EXPECT_EQ(17u, hits[0].end);
+	EXPECT_EQ(17u, hits[1].start);
+	EXPECT_EQ(24u, hits[1].end);
+	EXPECT_EQ(3u, hits[0].new_start);
+	EXPECT_EQ(6u, hits[0].new_end);
+	EXPECT_EQ(6u, hits[1].new_start);
+	EXPECT_EQ(9u, hits[1].new_end);
+}
+
 TEST(subtitle_match_report, icase_nfc_offsets_map_to_original) {
 	auto s = base_settings(precomposed_e);
 	s.match_case = false;

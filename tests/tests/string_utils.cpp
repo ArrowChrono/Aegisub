@@ -1,4 +1,5 @@
 #include <libaegisub/string_utils.h>
+#include <libaegisub/unicode.h>
 
 #include <main.h>
 
@@ -20,6 +21,37 @@ void expect_same_match(sized_match const& actual, sized_match const& expected) {
 	EXPECT_EQ(expected.offset, actual.offset);
 	EXPECT_EQ(expected.length, actual.length);
 }
+}
+
+TEST(lagi_string_utils, unicode_transforms_preserve_byte_policies) {
+	using namespace agi::unicode;
+	EXPECT_EQ("é", normalize("e\xff\xcc\x81"));
+	EXPECT_EQ("aß", normalize("a\xe2\x82ß"));
+	EXPECT_EQ("ass", fold("A\xe2\x82ß"));
+	EXPECT_EQ("a\xef\xbf\xbdss", filename_key("A\xe2\x82ß"));
+	EXPECT_EQ(std::string("a\0ss", 4), fold(std::string_view("A\0ß", 4)));
+	EXPECT_EQ(std::string("é\0X", 4), normalize(std::string_view("e\xcc\x81\0X", 5)));
+	EXPECT_EQ("ssi\u0307ffiσσι\u0308\u0301", fold("ẞİﬃΣςΐ"));
+	EXPECT_EQ("Ａﬃ", normalize("Ａﬃ"));
+}
+
+TEST(lagi_string_utils, nfc_spans_track_composition_decomposition_and_reuse) {
+	std::vector<agi::unicode::SourceSpan> spans;
+	auto normalized = agi::unicode::normalize_with_spans("각\u0344", spans);
+	ASSERT_EQ("각\u0308\u0301", normalized);
+	ASSERT_EQ(normalized.size(), spans.size());
+	for (size_t i = 0; i < spans.size(); ++i) {
+		EXPECT_EQ(i < 3 ? 0u : 9u, spans[i].begin);
+		EXPECT_EQ(i < 3 ? 9u : 11u, spans[i].end);
+	}
+	EXPECT_EQ(normalized, agi::unicode::normalize_with_spans(normalized, spans));
+	EXPECT_TRUE(spans.empty());
+}
+
+TEST(lagi_string_utils, nfc_reorders_an_unbounded_combining_sequence) {
+	std::string marks;
+	for (int i = 0; i < 300; ++i) marks += "\u0301";
+	EXPECT_EQ("q\u0327" + marks, agi::unicode::normalize("q" + marks + "\u0327"));
 }
 
 TEST(lagi_string_utils, lowercase_preserves_utf8_while_folding_ascii) {

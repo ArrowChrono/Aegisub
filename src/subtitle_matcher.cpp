@@ -56,282 +56,45 @@ std::string const& get_field_text(const AssDialogue *diag, decltype(&AssDialogue
 
 typedef std::function<MatchState(const AssDialogue *, size_t)> matcher;
 
-struct CpSpan {
-	UChar32 cp = 0;
-	size_t b0 = 0;
-	size_t b1 = 0;
-};
-
-void append_utf8(std::string& out, UChar32 cp) {
-	uint8_t buf[U8_MAX_LENGTH];
-	int32_t i = 0;
-	U8_APPEND_UNSAFE(buf, i, cp);
-	out.append(reinterpret_cast<char const*>(buf), static_cast<size_t>(i));
-}
-
-std::vector<CpSpan> decode_utf8_spans(std::string const& s) {
-	std::vector<CpSpan> out;
-	out.reserve(s.size());
-	auto const* data = reinterpret_cast<uint8_t const*>(s.data());
-	int32_t i = 0;
-	int32_t const len = static_cast<int32_t>(s.size());
-	while (i < len) {
-		int32_t const start = i;
-		UChar32 c;
-		U8_NEXT(data, i, len, c);
-		if (c < 0)
-			continue;
-		out.push_back({c, static_cast<size_t>(start), static_cast<size_t>(i)});
-	}
-	return out;
-}
-
-UNormalizer2 const* nfc_instance() {
-	UErrorCode err = U_ZERO_ERROR;
-	return unorm2_getNFCInstance(&err);
-}
-
-UNormalizer2 const* nfd_instance() {
-	UErrorCode err = U_ZERO_ERROR;
-	return unorm2_getNFDInstance(&err);
-}
-
-/// NFD-decompose each code point, preserving the original byte span on every
-/// output code point so reordering and composition can track identity.
-std::vector<CpSpan> decompose_nfd(std::vector<CpSpan> const& cps) {
-	auto const* nfd = nfd_instance();
-	std::vector<CpSpan> out;
-	out.reserve(cps.size() * 2);
-	UChar decomp[32];
-	for (auto const& cp : cps) {
-		UErrorCode err = U_ZERO_ERROR;
-		int32_t n = unorm2_getDecomposition(nfd, cp.cp, decomp, 32, &err);
-		if (U_SUCCESS(err) && n > 0) {
-			int32_t j = 0;
-			while (j < n) {
-				UChar32 c;
-				U16_NEXT(decomp, j, n, c);
-				out.push_back({c, cp.b0, cp.b1});
-			}
-		}
-		else {
-			out.push_back(cp);
-		}
-	}
-	return out;
-}
-
-/// Canonical reorder: combining marks move with their original spans.
-void reorder_canonical(std::vector<CpSpan>& cps) {
-	for (size_t i = 1; i < cps.size(); ++i) {
-		uint8_t const ccc = u_getCombiningClass(cps[i].cp);
-		if (ccc == 0)
-			continue;
-		size_t j = i;
-		while (j > 0) {
-			uint8_t const prev = u_getCombiningClass(cps[j - 1].cp);
-			if (prev == 0 || prev <= ccc)
-				break;
-			std::swap(cps[j], cps[j - 1]);
-			--j;
-		}
-	}
-}
-
-/// UAX #15 canonical composition, merging original spans of composed parts.
-std::vector<CpSpan> compose_nfc(std::vector<CpSpan> const& nfd) {
-	auto const* nfc = nfc_instance();
-	std::vector<CpSpan> out;
-	out.reserve(nfd.size());
-
-	for (auto const& ch : nfd) {
-		uint8_t const ccc = u_getCombiningClass(ch.cp);
-
-		int starter = -1;
-		for (int j = static_cast<int>(out.size()) - 1; j >= 0; --j) {
-			if (u_getCombiningClass(out[static_cast<size_t>(j)].cp) == 0) {
-				starter = j;
-				break;
-			}
-		}
-
-		bool blocked = (starter < 0);
-		if (!blocked) {
-			// Blocked if any character between the starter and the end of `out`
-			// has ccc == 0 or ccc >= ccc(ch). (UAX #15)
-			for (size_t j = static_cast<size_t>(starter) + 1; j < out.size(); ++j) {
-				uint8_t const b = u_getCombiningClass(out[j].cp);
-				if (b == 0 || b >= ccc) {
-					blocked = true;
-					break;
-				}
-			}
-			// Starters (ccc==0) only compose when immediately adjacent.
-			if (ccc == 0 && starter != static_cast<int>(out.size()) - 1)
-				blocked = true;
-		}
-
-		if (!blocked) {
-			UChar32 const composed = unorm2_composePair(nfc, out[static_cast<size_t>(starter)].cp, ch.cp);
-			if (composed >= 0) {
-				auto& s = out[static_cast<size_t>(starter)];
-				s.cp = composed;
-				s.b0 = std::min(s.b0, ch.b0);
-				s.b1 = std::max(s.b1, ch.b1);
-				continue;
-			}
-		}
-		out.push_back(ch);
-	}
-	return out;
-}
-
-/// Maps byte offsets between original UTF-8 and NFC, including combining-mark
-/// reordering. Built in linear time over code points (plus decomp table lookups).
 struct nfc_offset_map {
 	std::string normalized;
-	/// For each NFC UTF-8 byte i, the original [begin,end) that produced it.
-	std::vector<size_t> byte_orig_begin;
-	std::vector<size_t> byte_orig_end;
-	/// earliest_nfc_end[p] style for to_nfc: NFC length fully covered by original[0, L).
-	/// to_nfc(orig_pos) = max NFC byte index whose contributing orig is fully before orig_pos...
-	/// We store for each original byte boundary the corresponding NFC cursor.
-	std::vector<size_t> orig_to_nfc; // size original.size()+1
-
-	void clear() {
-		normalized.clear();
-		byte_orig_begin.clear();
-		byte_orig_end.clear();
-		orig_to_nfc.clear();
-	}
-
-	void build_identity(std::string const& original) {
-		normalized = original;
-		byte_orig_begin.resize(original.size());
-		byte_orig_end.resize(original.size());
-		for (size_t i = 0; i < original.size(); ++i) {
-			byte_orig_begin[i] = i;
-			byte_orig_end[i] = i + 1;
-		}
-		orig_to_nfc.resize(original.size() + 1);
-		for (size_t i = 0; i <= original.size(); ++i)
-			orig_to_nfc[i] = i;
-	}
+	std::vector<agi::unicode::SourceSpan> source;
+	std::vector<size_t> orig_to_nfc;
 
 	void build(std::string const& original) {
-		clear();
-		if (original.empty()) {
-			orig_to_nfc = {0};
-			return;
-		}
+		normalized = agi::unicode::normalize_with_spans(original, source);
+		orig_to_nfc.clear();
+		if (source.empty()) return;
 
-		// Fast path: already NFC.
-		std::string const icu_nfc = agi::unicode::normalize(original);
-		if (icu_nfc == original) {
-			build_identity(original);
-			return;
-		}
-
-		auto cps = decode_utf8_spans(original);
-		cps = decompose_nfd(cps);
-		reorder_canonical(cps);
-		cps = compose_nfc(cps);
-
-		// Encode NFC and record per-byte original spans.
-		normalized.clear();
-		normalized.reserve(icu_nfc.size());
-		byte_orig_begin.reserve(icu_nfc.size());
-		byte_orig_end.reserve(icu_nfc.size());
-
-		for (auto const& cp : cps) {
-			size_t const before = normalized.size();
-			append_utf8(normalized, cp.cp);
-			for (size_t i = before; i < normalized.size(); ++i) {
-				byte_orig_begin.push_back(cp.b0);
-				byte_orig_end.push_back(cp.b1);
-			}
-		}
-
-		// Prefer ICU/boost NFC when our composition disagrees (Hangul edge cases
-		// etc.); fall back to identity mapping rather than wrong ranges.
-		if (normalized != icu_nfc) {
-			build_identity(original);
-			normalized = icu_nfc;
-			// Identity is wrong for mapping but safer than corrupt offsets when
-			// we cannot trust our compose. Re-run with prefix map as last resort:
-			// still better than mid-sequence for pure composition without reorder.
-			// Actually identity on original bytes with normalized haystack is the
-			// old bug. Use icu string with end-of-string mapping only:
-			byte_orig_begin.assign(normalized.size(), 0);
-			byte_orig_end.assign(normalized.size(), original.size());
-			for (size_t i = 0; i < normalized.size(); ++i) {
-				byte_orig_begin[i] = 0;
-				byte_orig_end[i] = original.size();
-			}
-			orig_to_nfc.assign(original.size() + 1, 0);
-			orig_to_nfc.back() = normalized.size();
-			// Crude but won't split UTF-8; search still works on NFC haystack.
-			// Fill linear interpolation by code unit count as weak fallback:
-			if (!original.empty() && !normalized.empty()) {
-				for (size_t o = 0; o <= original.size(); ++o)
-					orig_to_nfc[o] = o * normalized.size() / original.size();
-				for (size_t i = 0; i < normalized.size(); ++i) {
-					byte_orig_begin[i] = i * original.size() / normalized.size();
-					byte_orig_end[i] = std::min(original.size(),
-						(i + 1) * original.size() / normalized.size() + (original.size() > 0 ? 1 : 0));
-					if (byte_orig_end[i] <= byte_orig_begin[i])
-						byte_orig_end[i] = std::min(original.size(), byte_orig_begin[i] + 1);
-				}
-			}
-			return;
-		}
-
-		// orig_to_nfc[o]: first NFC byte not entirely before original offset o.
-		// Single forward scan — O(n) total (nfc_pos only advances).
-		orig_to_nfc.assign(original.size() + 1, 0);
-		size_t nfc_pos = 0;
-		for (size_t o = 0; o <= original.size(); ++o) {
-			while (nfc_pos < normalized.size() && byte_orig_end[nfc_pos] <= o)
-				++nfc_pos;
-			orig_to_nfc[o] = nfc_pos;
+		// Advance only through the prefix fully covered by the original cursor.
+		// Reordered marks may put later source bytes before earlier ones.
+		orig_to_nfc.resize(original.size() + 1);
+		size_t pos = 0;
+		for (size_t i = 0; i <= original.size(); ++i) {
+			while (pos < source.size() && source[pos].end <= i) ++pos;
+			orig_to_nfc[i] = pos;
 		}
 	}
 
-	size_t to_nfc(size_t orig_pos) const {
-		if (orig_to_nfc.empty())
-			return 0;
-		if (orig_pos >= orig_to_nfc.size())
-			return orig_to_nfc.back();
-		return orig_to_nfc[orig_pos];
+	[[nodiscard]] size_t to_nfc(size_t orig_pos) const {
+		if (source.empty()) return std::min(orig_pos, normalized.size());
+		return orig_to_nfc[std::min(orig_pos, orig_to_nfc.size() - 1)];
 	}
 
-	/// Map exclusive NFC range [nfc_s, nfc_e) to original [begin, end).
-	std::pair<size_t, size_t> to_orig_range(size_t nfc_s, size_t nfc_e) const {
-		if (normalized.empty())
-			return {0, 0};
-		nfc_s = std::min(nfc_s, normalized.size());
-		nfc_e = std::min(nfc_e, normalized.size());
-		if (nfc_s >= nfc_e) {
-			size_t o = nfc_s < byte_orig_begin.size() ? byte_orig_begin[nfc_s]
-			         : (byte_orig_end.empty() ? 0 : byte_orig_end.back());
-			return {o, o};
+	[[nodiscard]] std::pair<size_t, size_t> to_orig_range(size_t start, size_t end) const {
+		start = std::min(start, normalized.size());
+		end = std::min(end, normalized.size());
+		if (source.empty()) return {start, end};
+		if (start >= end) {
+			auto cursor = start < source.size() ? source[start].begin : source.back().end;
+			return {cursor, cursor};
 		}
-		size_t b0 = byte_orig_begin[nfc_s];
-		size_t b1 = byte_orig_end[nfc_s];
-		for (size_t i = nfc_s + 1; i < nfc_e; ++i) {
-			b0 = std::min(b0, byte_orig_begin[i]);
-			b1 = std::max(b1, byte_orig_end[i]);
+		auto range = source[start];
+		for (size_t i = start + 1; i < end; ++i) {
+			range.begin = std::min(range.begin, source[i].begin);
+			range.end = std::max(range.end, source[i].end);
 		}
-		return {b0, b1};
-	}
-
-	size_t to_orig(size_t nfc_pos) const {
-		if (nfc_pos >= normalized.size())
-			return byte_orig_end.empty() ? 0 : byte_orig_end.back();
-		// Cursor at nfc_pos: original cursor after all bytes before nfc_pos.
-		if (nfc_pos == 0)
-			return 0;
-		return byte_orig_end[nfc_pos - 1];
+		return {range.begin, range.end};
 	}
 };
 

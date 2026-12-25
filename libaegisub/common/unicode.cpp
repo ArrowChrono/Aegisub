@@ -5,10 +5,13 @@
 #include <stringzilla/stringzilla.h>
 #endif
 
+#include <boost/container/small_vector.hpp>
+
 #include <algorithm>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace agi::unicode {
 namespace {
@@ -62,22 +65,188 @@ std::string encode(Text const& input) {
 		return used;
 	});
 }
-std::string folded(Text const& text) {
+void append_utf8(std::string& out, UChar32 cp) {
+	uint8_t bytes[U8_MAX_LENGTH];
+	int32_t n = 0;
+	U8_APPEND_UNSAFE(bytes, n, cp);
+	out.append(reinterpret_cast<char const *>(bytes), n);
+}
+
+std::string folded(std::string_view input, bool replace) {
+#ifdef AEGISUB_USE_STRINGZILLA
+	std::string result;
+	result.reserve(input.size());
+	size_t copied = 0;
+	for (size_t i = 0; i < input.size();) {
+		auto start = i;
+		if (static_cast<unsigned char>(input[i]) < 128) {
+			result.append(input.substr(copied, start - copied));
+			do {
+				result.push_back(static_cast<char>(sz_ascii_fold_(input[i++])));
+			} while (i < input.size() && static_cast<unsigned char>(input[i]) < 128);
+			copied = i;
+			continue;
+		}
+		auto cp = next(input, i);
+		// Unified ideographs and Hangul syllables have no case mappings.
+		if ((cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xac00 && cp <= 0xd7a3)) continue;
+		// Default full folding expands one scalar to at most three scalars.
+		sz_rune_t runes[3];
+		auto n = cp < 0 ? 0 : sz_unicode_fold_codepoint_(cp, runes);
+		if (n == 1 && std::cmp_equal(runes[0], cp)) continue;
+		result.append(input.substr(copied, start - copied));
+		if (cp < 0 && replace) append_utf8(result, 0xfffd);
+		for (size_t j = 0; j < n; ++j) append_utf8(result, runes[j]);
+		copied = i;
+	}
+	result.append(input.substr(copied));
+	return result;
+#else
+	auto text = decode(input, replace);
 	return encode(buffer<Text>(length(text.size()), [&](UChar *out, int32_t cap, UErrorCode *status) {
 		return u_strFoldCase(out, cap, text.data(), length(text.size()), U_FOLD_CASE_DEFAULT, status);
 	}));
+#endif
 }
+
+struct NfcUnit {
+	UChar32 cp;
+	uint8_t ccc;
+	SourceSpan source;
+};
+
+#ifdef AEGISUB_USE_STRINGZILLA
+// A Yes starter ends any preceding normalization segment. Keep a clean
+// prefix verbatim and use the bulk API only for bounded, well-formed runs.
+// Larger runs need the unbounded ordering pass used by the source mapper.
+bool quick_nfc(std::string_view input, bool mapping, std::string& result) {
+	// Even if every byte decomposed to the maximum number of scalars,
+	// neither StringZilla's segment nor its 18x output bound can overflow.
+	constexpr size_t max_bytes = sz_utf8_norm_seg_cap_k / sz_utf8_norm_decomp_max_k;
+	char buffer[max_bytes * sz_utf8_norm_decomp_max_k];
+	size_t copied = 0;
+	size_t starter = 0;
+	bool dirty = false;
+	for (size_t i = 0;;) {
+		auto start = i;
+		// Treat end-of-input as a boundary so the final run is flushed too.
+		auto cp = i == input.size() ? 0 : next(input, i);
+		if (cp < 0) return false;
+		if (cp >= 128 && !sz_utf8_norm_is_safe_boundary_(cp, sz_normal_form_nfc_k)) {
+			if (mapping || i - starter > max_bytes) return false;
+			dirty = true;
+			continue;
+		}
+		if (dirty) {
+			result.append(input.substr(copied, starter - copied));
+			result.append(buffer, sz_utf8_norm(input.data() + starter, start - starter, sz_normal_form_nfc_k, buffer));
+			copied = start;
+			dirty = false;
+		}
+		if (start == input.size()) break;
+		starter = start;
+	}
+	result.append(input.substr(copied));
+	return true;
 }
-std::string fold(std::string_view text) { return folded(decode(text)); }
-std::string filename_key(std::string_view text) { return folded(decode(text, true)); }
-std::string normalize(std::string_view input) {
-	auto text = decode(input);
+#endif
+
+std::string nfc(std::string_view input, std::vector<SourceSpan> *spans) {
+	if (spans) spans->clear();
+	std::string result;
+#ifdef AEGISUB_USE_STRINGZILLA
+	result.reserve(input.size());
+	if (quick_nfc(input, spans != nullptr, result)) return result;
+	result.clear();
+#else
 	UErrorCode err = U_ZERO_ERROR;
-	auto const *nfc = unorm2_getNFCInstance(&err);
+	auto const *normalizer = unorm2_getNFCInstance(&err);
 	check(err);
-	return encode(buffer<Text>(length(text.size()), [&](UChar *out, int32_t cap, UErrorCode *status) {
-		return unorm2_normalize(nfc, text.data(), length(text.size()), out, cap, status);
+	auto text = decode(input);
+	auto normalized = encode(buffer<Text>(length(text.size()), [&](UChar *out, int32_t cap, UErrorCode *status) {
+		return unorm2_normalize(normalizer, text.data(), length(text.size()), out, cap, status);
 	}));
+	if (!spans || normalized == input) return normalized;
+	result.reserve(input.size());
+#endif
+	// Use the same decomposition and composition data for queries and mapped
+	// fields. StringZilla's bulk normalizer flushes runs after 256 scalars.
+	// Short decomposed or malformed strings usually fit inline.
+	boost::container::small_vector<NfcUnit, 16> units;
+	units.reserve(std::min<size_t>(input.size(), 1024));
+	for (size_t i = 0; i < input.size();) {
+		auto start = i;
+		auto cp = next(input, i);
+		if (cp < 0) continue;
+		SourceSpan const source{.begin = start, .end = i};
+#ifdef AEGISUB_USE_STRINGZILLA
+		sz_rune_t runes[sz_utf8_norm_decomp_max_k];
+		sz_u8_t classes[sz_utf8_norm_decomp_max_k];
+		auto n = sz_utf8_norm_decompose_rune_(cp, sz_false_k, runes, classes);
+		for (size_t j = 0; j < n; ++j) {
+			units.push_back({.cp = static_cast<UChar32>(runes[j]), .ccc = classes[j], .source = source});
+		}
+#else
+		UChar decomp[32];
+		auto n = unorm2_getDecomposition(normalizer, cp, decomp, 32, &err);
+		check(err);
+		if (n < 0) units.push_back({.cp = cp, .ccc = u_getCombiningClass(cp), .source = source});
+		for (int32_t j = 0; j < n;) {
+			UChar32 part;
+			U16_NEXT(decomp, j, n, part);
+			units.push_back({.cp = part, .ccc = u_getCombiningClass(part), .source = source});
+		}
+#endif
+	}
+
+	// Canonical order is stable among marks of the same combining class.
+	for (auto it = units.begin(); it != units.end();) {
+		if (it->ccc == 0) {
+			++it;
+			continue;
+		}
+		auto first = it;
+		while (it != units.end() && it->ccc != 0) ++it;
+		if (!std::ranges::is_sorted(first, it, {}, &NfcUnit::ccc))
+			std::ranges::stable_sort(first, it, {}, &NfcUnit::ccc);
+	}
+
+	// After ordering, only the last uncomposed class can block a pair.
+	NfcUnit *starter = nullptr;
+	uint8_t previous = 0;
+	size_t written = 0;
+	for (auto const& unit : units) {
+		if (starter && (previous == 0 || previous < unit.ccc)) {
+#ifdef AEGISUB_USE_STRINGZILLA
+			auto composed = sz_utf8_norm_compose_pair_(starter->cp, unit.cp);
+#else
+			auto composed = unorm2_composePair(normalizer, starter->cp, unit.cp);
+#endif
+			if (composed > 0) {
+				starter->cp = composed;
+				starter->source.begin = std::min(starter->source.begin, unit.source.begin);
+				starter->source.end = std::max(starter->source.end, unit.source.end);
+				continue;
+			}
+		}
+		if (unit.ccc == 0) starter = &units[written];
+		previous = unit.ccc;
+		units[written++] = unit;
+	}
+	if (spans) spans->reserve(input.size());
+	for (size_t i = 0; i < written; ++i) {
+		append_utf8(result, units[i].cp);
+		if (spans) spans->resize(result.size(), units[i].source);
+	}
+	if (spans && result == input) spans->clear();
+	return result;
+}
+}
+std::string fold(std::string_view text) { return folded(text, false); }
+std::string filename_key(std::string_view text) { return folded(text, true); }
+std::string normalize(std::string_view input) { return nfc(input, nullptr); }
+std::string normalize_with_spans(std::string_view text, std::vector<SourceSpan>& spans) {
+	return nfc(text, &spans);
 }
 std::string upper(std::string_view input, const char *locale) {
 	auto text = decode(input);
