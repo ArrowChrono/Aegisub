@@ -144,7 +144,7 @@ do not provide `PL_ALPHA_NONE`, which the current renderer uses. With compatible
 newer headers and runtime, pass `-DWITH_LIBPLACEBO=ON` explicitly. A successful
 baseline build does not validate this optional renderer.
 
-For Debian/Ubuntu with wxWidgets 3.2, a starting dependency set is:
+Aegisub requires wxWidgets 3.2 or later. On Debian/Ubuntu, start with these packages.
 
 ```sh
 sudo apt-get update

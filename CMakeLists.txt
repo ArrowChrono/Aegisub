@@ -1604,7 +1604,7 @@ if(HAVE_OPENGL_GL_H)
     target_compile_definitions(Aegisub PRIVATE "HAVE_OPENGL_GL_H")
 endif()
 
-find_package(wxWidgets REQUIRED adv base core gl propgrid stc)
+find_package(wxWidgets 3.2 REQUIRED adv base core gl propgrid stc)
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
     # wxStyledTextCtrl 3.2 uses narrow default names in its public header.

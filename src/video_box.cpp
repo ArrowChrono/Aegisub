@@ -93,10 +93,8 @@ VideoBox::VideoBox(
 		wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, 0, 0, std::max(current_frame, 0));
 #ifdef __WXGTK3__
 	// GTK3 does not reliably shrink spin controls to their requested text width.
-#elif wxCHECK_VERSION(3, 1, 3)
-	VideoFrameInput->SetInitialSize(VideoFrameInput->GetSizeFromText(wxS("000000")));
 #else
-	VideoFrameInput->SetInitialSize(VideoFrameInput->GetSizeFromTextSize(GetTextExtent(wxS("000000"))));
+	VideoFrameInput->SetInitialSize(VideoFrameInput->GetSizeFromText(wxS("000000")));
 #endif
 	VideoFrameInput->SetToolTip(_("Current frame; enter a frame number to jump"));
 	VideoFrameInput->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &) { JumpToInputFrame(); });

@@ -64,9 +64,7 @@
 
 #ifdef __WXMAC__
 #include <ApplicationServices/ApplicationServices.h>
-#if wxCHECK_VERSION(3, 1, 0)
 #include <wx/generic/statbmpg.h>
-#endif
 #endif
 
 namespace {
@@ -294,11 +292,7 @@ wxDEFINE_EVENT(EVT_RECENT_SELECT, ValueEvent<agi::Color>);
 
 /// @class ColorPickerRecent
 /// @brief A grid of recently used colors which can be selected by clicking on them
-#if wxCHECK_VERSION(3, 1, 0) && defined(__WXMAC__)
 class ColorPickerRecent final : public wxControl {
-#else
-class ColorPickerRecent final : public wxControl {
-#endif
 	int rows;     ///< Number of rows of colors
 	int cols;     ///< Number of cols of colors
 	int cellsize; ///< Width/Height of each cell in DIP
@@ -522,7 +516,7 @@ class DialogColorPicker final : public wxDialog {
 
 	ColorPickerScreenDropper *screen_dropper;
 
-#if wxCHECK_VERSION(3, 1, 0) && defined(__WXMAC__)
+#ifdef __WXMAC__
 	wxGenericStaticBitmap* screen_dropper_icon;
 #else
 	wxStaticBitmap *screen_dropper_icon;
@@ -629,11 +623,7 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	colorspace_choice = new wxChoice(this, -1, wxDefaultPosition, wxDefaultSize, 5, modes);
 
 	ass_input = new wxTextCtrl(this, -1);
-#if wxCHECK_VERSION(3, 1, 3)
 	wxSize colorinput_size = ass_input->GetSizeFromText(wxS("&H10117B&"));
-#else
-	wxSize colorinput_size = ass_input->GetSizeFromTextSize(GetTextExtent(wxS("&H10117B&")));
-#endif
 	ass_input->SetInitialSize(colorinput_size);
 
 	wxSizer *rgb_box = new wxStaticBoxSizer(wxHORIZONTAL, this, _("RGB color"));
@@ -661,7 +651,7 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	recent_box = new ColorPickerRecent(this, 8, 4, recent_cell_size);
 
 	eyedropper_bitmap = MakeMaskedEyedropperBundle(wxLayout_Default);
-#if wxCHECK_VERSION(3, 1, 0) && defined(__WXMAC__)
+#ifdef __WXMAC__
 	screen_dropper_icon = new wxGenericStaticBitmap(this, -1, eyedropper_bitmap, wxDefaultPosition, wxDefaultSize, wxRAISED_BORDER);
 #else
 	screen_dropper_icon = new wxStaticBitmap(this, -1, eyedropper_bitmap, wxDefaultPosition, wxDefaultSize, wxRAISED_BORDER);

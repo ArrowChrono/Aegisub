@@ -274,11 +274,7 @@ void DialogTranslation::UpdateDisplay(bool reset_translation) {
 	UpdateLineNumber();
 	original_text->SetReadOnly(false);
 	original_text->SetTextRaw(active_line->Text.get().c_str());
-#if wxCHECK_VERSION(3, 1, 0)
 	original_text->StartStyling(BlockOffset());
-#else
-	original_text->StartStyling(BlockOffset(), 31);
-#endif
 	original_text->SetStyling(blocks[cur_block]->GetRawLength(), 1);
 	original_text->SetReadOnly(true);
 

@@ -260,7 +260,6 @@ std::size_t ConfiguredSpectrumMemoryBudgetBytes() noexcept {
 
 constexpr auto PlaybackOverlayRefreshInterval = std::chrono::milliseconds(50);
 
-#if wxCHECK_VERSION(3, 1, 1)
 int gl_attributes[] = {
 	WX_GL_RGBA,
 	WX_GL_DOUBLEBUFFER,
@@ -269,9 +268,6 @@ int gl_attributes[] = {
 	WX_GL_MIN_ALPHA, 8,
 	0,
 };
-#else
-int gl_attributes[] = { WX_GL_RGBA, WX_GL_DOUBLEBUFFER, WX_GL_STENCIL_SIZE, 8, 0 };
-#endif
 
 }
 

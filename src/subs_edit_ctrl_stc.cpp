@@ -373,15 +373,10 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	// Set properties
 	SetWrapMode(wxSTC_WRAP_WORD);
 	SetMarginWidth(1,0);
-#if wxCHECK_VERSION (3, 1, 0)
 	UsePopUp(wxSTC_POPUP_NEVER);
-#else
-	UsePopUp(false);
-#endif
 	SetStyles();
 
 	// Set hotkeys
-#if wxCHECK_VERSION (3, 1, 0)
 	CmdKeyClear(wxSTC_KEY_RETURN, wxSTC_KEYMOD_CTRL);
 	CmdKeyClear(wxSTC_KEY_RETURN, wxSTC_KEYMOD_SHIFT);
 	CmdKeyClear(wxSTC_KEY_RETURN, wxSTC_KEYMOD_NORM);
@@ -397,23 +392,6 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	CmdKeyClear(wxSTC_KEY_HOME, wxSTC_KEYMOD_SHIFT);
 	CmdKeyClear(wxSTC_KEY_END, wxSTC_KEYMOD_NORM);
 	CmdKeyClear(wxSTC_KEY_END, wxSTC_KEYMOD_SHIFT);
-#else
-	CmdKeyClear(wxSTC_KEY_RETURN,wxSTC_SCMOD_CTRL);
-	CmdKeyClear(wxSTC_KEY_RETURN,wxSTC_SCMOD_SHIFT);
-	CmdKeyClear(wxSTC_KEY_RETURN,wxSTC_SCMOD_NORM);
-	CmdKeyClear(wxSTC_KEY_TAB,wxSTC_SCMOD_NORM);
-	CmdKeyClear(wxSTC_KEY_TAB,wxSTC_SCMOD_SHIFT);
-	CmdKeyClear('D',wxSTC_SCMOD_CTRL);
-	CmdKeyClear('L',wxSTC_SCMOD_CTRL);
-	CmdKeyClear('L',wxSTC_SCMOD_CTRL | wxSTC_SCMOD_SHIFT);
-	CmdKeyClear('T',wxSTC_SCMOD_CTRL);
-	CmdKeyClear('T',wxSTC_SCMOD_CTRL | wxSTC_SCMOD_SHIFT);
-	CmdKeyClear('U',wxSTC_SCMOD_CTRL);
-	CmdKeyClear(wxSTC_KEY_HOME,wxSTC_SCMOD_NORM);
-	CmdKeyClear(wxSTC_KEY_HOME,wxSTC_SCMOD_SHIFT);
-	CmdKeyClear(wxSTC_KEY_END,wxSTC_SCMOD_NORM);
-	CmdKeyClear(wxSTC_KEY_END,wxSTC_SCMOD_SHIFT);
-#endif
 
 	using std::bind;
 
@@ -1340,11 +1318,7 @@ void SubsStyledTextEditCtrl::ApplyStyles() {
 	auto& styles = analysis.styles;
 	if (text_bytes) {
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.write", text_bytes, 1);
-#if wxCHECK_VERSION(3, 1, 0)
 		StartStyling(0);
-#else
-		StartStyling(0, 255);
-#endif
 		if (styles.bytes.empty()) SetStyling(text_bytes, styles.uniform_style);
 		else SetStyleBytes(text_bytes, styles.bytes.data());
 	}

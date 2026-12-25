@@ -560,12 +560,10 @@ public:
 			Bind(wxEVT_TIMER, &FontNameComboBox::OnSettleTimer, this,
 				settle_timer.GetId());
 		}
-#if wxCHECK_VERSION(3, 1, 0)
 		if (contains_matching || compact_vertical || auto_expand_on_input) {
 			Bind(wxEVT_COMBOBOX_DROPDOWN, &FontNameComboBox::OnDropDown, this);
 			Bind(wxEVT_COMBOBOX_CLOSEUP, &FontNameComboBox::OnCloseUp, this);
 		}
-#endif
 
 		if (auto const exact = ExactListMatch(ListQuery()))
 			selected_family_id = exact;

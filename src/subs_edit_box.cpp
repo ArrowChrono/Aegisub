@@ -264,11 +264,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	top_sizer->Add(effect_box, wxSizerFlags(3).Expand());
 
 	char_count = new wxTextCtrl(this, -1, wxS("0"), wxDefaultPosition, wxDefaultSize, wxTE_READONLY | wxTE_CENTER);
-#if wxCHECK_VERSION(3, 1, 3)
 	char_count->SetInitialSize(char_count->GetSizeFromText(wxS("000")));
-#else
-	char_count->SetInitialSize(char_count->GetSizeFromTextSize(GetTextExtent(wxS("000"))));
-#endif
 	char_count->SetToolTip(_("Number of characters in the longest line of this subtitle."));
 	top_sizer->Add(char_count, wxSizerFlags().Expand());
 
@@ -280,10 +276,8 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	// GTK3 has a bug that we cannot shrink the size of a widget, so do nothing here. See:
 	//  http://gtk.10911.n7.nabble.com/gtk-widget-set-size-request-stopped-working-with-GTK3-td26274.html
 	//  https://trac.wxwidgets.org/ticket/18568
-#elif wxCHECK_VERSION(3, 1, 3)
-	layer->SetInitialSize(layer->GetSizeFromText(wxS("00")));
 #else
-	layer->SetInitialSize(layer->GetSizeFromTextSize(GetTextExtent(wxS("00"))));
+	layer->SetInitialSize(layer->GetSizeFromText(wxS("00")));
 #endif
 	layer->SetToolTip(_("Layer number"));
 	// Same as the margin spin controls: keep Ctrl+C/X/V inside the field.
@@ -670,10 +664,8 @@ wxSpinCtrl *SubsEditBox::MakeMarginCtrl(wxString const& tooltip, int margin, wxS
 	ctrl->SetIncrement(step);
 #ifdef __WXGTK3__
 	// GTK3 has a bug that we cannot shrink the size of a widget, so do nothing here.
-#elif wxCHECK_VERSION(3, 1, 3)
-	ctrl->SetInitialSize(ctrl->GetSizeFromText(wxS("00000")));
 #else
-	ctrl->SetInitialSize(ctrl->GetSizeFromTextSize(GetTextExtent(wxS("00000"))));
+	ctrl->SetInitialSize(ctrl->GetSizeFromText(wxS("00000")));
 #endif
 	ctrl->SetToolTip(tooltip);
 	middle_left_sizer->Add(ctrl, wxSizerFlags().Expand());
@@ -704,11 +696,7 @@ wxSpinCtrl *SubsEditBox::MakeMarginCtrl(wxString const& tooltip, int margin, wxS
 
 TimeEdit *SubsEditBox::MakeTimeCtrl(wxString const& tooltip, TimeField field) {
 	TimeEdit *ctrl = new TimeEdit(this, -1, c, std::string(), wxDefaultSize, field == TIME_END);
-#if wxCHECK_VERSION(3, 1, 3)
 	ctrl->SetInitialSize(ctrl->GetSizeFromText(wxS("0:00:00.000")));
-#else
-	ctrl->SetInitialSize(ctrl->GetSizeFromTextSize(GetTextExtent(wxS("0:00:00.000"))));
-#endif
 	ctrl->SetToolTip(tooltip);
 	ctrl->SetDisplayMode(time_display_mode);
 	Bind(wxEVT_TEXT, [=](wxCommandEvent&) {

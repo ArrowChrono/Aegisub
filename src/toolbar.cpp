@@ -350,7 +350,7 @@ namespace {
 		, ht_context(std::move(ht_context))
 		, retina_helper(parent)
 #ifdef __WXMSW__
-		, icon_size(AEGI_BITMAP_ICON_SIZE(parent, 16))
+		, icon_size(16)
 #else
 		, icon_size(OPT_GET("App/Toolbar Icon Size")->GetInt())
 #endif
@@ -372,7 +372,7 @@ namespace {
 		, retina_helper(parent)
 #ifndef __WXMAC__
 #ifdef __WXMSW__
-		, icon_size(AEGI_BITMAP_ICON_SIZE(parent, 16))
+		, icon_size(16)
 #else
 		, icon_size(OPT_GET("App/Toolbar Icon Size")->GetInt())
 #endif
