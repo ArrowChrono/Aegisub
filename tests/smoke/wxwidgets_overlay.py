@@ -9,7 +9,6 @@ from zipfile import ZipFile
 
 
 PATCHES = (
-    "msw-stc-skip-rectangle-font.patch",
     "msw-propgrid-skip-preview-font.patch",
     "msw-stc-skip-calltip-animation.patch",
 )

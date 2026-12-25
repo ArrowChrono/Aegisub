@@ -433,8 +433,8 @@ find_package(Boost CONFIG REQUIRED COMPONENTS container regex)
 find_package(hwy REQUIRED CONFIG)
 set(AEGISUB_REGEX_TARGET Boost::regex)
 if(WIN32 AND AEGISUB_SYSTEM_ICU)
-    if(NOT Boost_VERSION VERSION_EQUAL "1.90.0")
-        message(FATAL_ERROR "Review the Windows ICU overlay for Boost.Regex ${Boost_VERSION} (expected 1.90.0)")
+    if(NOT Boost_VERSION VERSION_EQUAL "1.92.0")
+        message(FATAL_ERROR "Review the Windows ICU overlay for Boost.Regex ${Boost_VERSION} (expected 1.92.0)")
     endif()
     set(AEGISUB_ICU_UC Aegisub::icuuc)
     set(AEGISUB_ICU_IN Aegisub::icuin)
@@ -1476,8 +1476,7 @@ endif()
 option(AEGISUB_USE_STRINGZILLA "Use StringZilla in selected string-heavy code paths" ON)
 if(AEGISUB_USE_STRINGZILLA)
     find_path(STRINGZILLA_INCLUDE_DIRS NAMES
-        "stringzilla/stringzilla.h"
-        "stringzilla/stringzilla.hpp"
+        "stringzilla/utf8_uncased.h"
         PATHS "${PROJECT_SOURCE_DIR}/include"
     )
     if(STRINGZILLA_INCLUDE_DIRS)

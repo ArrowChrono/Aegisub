@@ -50,7 +50,7 @@ The protected RelWithDebInfo build used the release-x64 preset in a separate dir
 
 ## Dependency and build costs
 
-`vcpkg.json` requests Boost.Multiprecision 1.90.0 explicitly. The only direct production include is in `libaegisub/common/vfr.cpp`. Its fixed precision backend needs no extra binary. Boost.Container and Regex remain in both the build and Static SDK discovery. Flyweight remains in `src/ass_dialogue.h` and `src/ass_attachment.h`. Interprocess still supplies v1 parsing, stream adapters and file mapping. Removing one Boost port cannot remove Boost.
+`vcpkg.json` requests Boost.Multiprecision directly. The only direct production include is in `libaegisub/common/vfr.cpp`. Its fixed precision backend needs no extra binary. Boost.Container and Regex remain in both the build and Static SDK discovery. Flyweight remains in `src/ass_dialogue.h` and `src/ass_attachment.h`. Interprocess still supplies v1 parsing, stream adapters and file mapping. Removing one Boost port cannot remove Boost.
 
 The installed Windows dependency metadata lists Skia as the consumer bringing in Abseil 20260107.1. A clean manifest without that feature cannot rely on its availability. The no-Skia experiment disabled all three Skia switches and reused an existing package tree, so it checks the generated link graph, not a clean package restore. The protected no-Skia Static export contains neither Skia nor Abseil.
 

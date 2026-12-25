@@ -172,7 +172,7 @@ The Windows vcpkg manifest supplies the same header. Linux playback uses the
 system PulseAudio or ALSA runtime libraries.
 
 For the default `AEGISUB_USE_STRINGZILLA=ON` feature/test profile, provide the
-StringZilla 4.6.0 headers matching the vcpkg baseline. CMake recognizes
+StringZilla 5.1.2 headers matching the vcpkg baseline. CMake recognizes
 headers in `include/stringzilla`, or you can pass `STRINGZILLA_INCLUDE_DIRS`
 explicitly. With `AEGISUB_USE_STRINGZILLA=OFF`, libaegisub uses its Unicode
 case-folding fallback. Both configurations run the same search tests.
@@ -180,7 +180,7 @@ case-folding fallback. Both configurations run the same search tests.
 For a checkout with Windows vcpkg dependencies already installed, copy the
 `stringzilla` include directory from the selected triplet into `include`.
 For a native Linux checkout, the matching headers are under `include/stringzilla`
-in the [StringZilla v4.6.0 source archive](https://github.com/ashvardanian/StringZilla/archive/refs/tags/v4.6.0.tar.gz).
+in the [StringZilla v5.1.2 source archive](https://github.com/ashvardanian/StringZilla/archive/refs/tags/v5.1.2.tar.gz).
 Only the headers are needed by this project.
 
 Also prepare RagBag's public plugin ABI header in

@@ -14,6 +14,8 @@
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
         "VCPKG_MANIFEST_FEATURES": "",
+        "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
+        "AEGISUB_SYSTEM_ICU": "ON",
         "VCPKG_APPLOCAL_DEPS": "ON",
         "AEGISUB_LUAJIT_SHARED": "ON",
         "LUA_WITH_LUASOCKET": "ON",
@@ -60,8 +62,6 @@
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
-        "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON",
-        "AEGISUB_SYSTEM_ICU": "ON",
         "AEGISUB_STATIC_RUNTIME": "ON"
       }
     },

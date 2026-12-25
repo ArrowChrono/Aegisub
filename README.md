@@ -45,6 +45,9 @@ cmake --build --preset relwithdebinfo-x64
 
 Dependency preparation stages the external headers and `runtimes/ass.dll` for the application and tests.
 The local `release-x64` preset uses `build-dir` and the dynamic CRT.
+Windows presets use [Windows SDK ICU](cmake/vcpkg-ports/README.md) and omit Skia by default.
+Use a fresh build and install tree when switching from bundled ICU. To select
+bundled ICU, pass `-DAEGISUB_SYSTEM_ICU=OFF -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=OFF`.
 The build preset `relwithdebinfo-x64` selects `RelWithDebInfo`.
 For the GitHub Actions configuration, use `cmake --preset static-aot-x64` and
 `cmake --build --preset static-aot-x64 --parallel`. Append `--target test-aegisub-all`

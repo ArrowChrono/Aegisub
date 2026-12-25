@@ -1,7 +1,7 @@
 {
   "name": "aegisub",
   "version-string": "1.0.0",
-  "builtin-baseline": "58950f88544e4637524dbd6a01d0317cf4cb77fc",
+  "builtin-baseline": "0b14ddd0667ab8d95dc47ecc7d175ae066a7faff",
   "dependencies": [
     "boost-container",
     "boost-flyweight",

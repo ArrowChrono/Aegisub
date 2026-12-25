@@ -12,7 +12,7 @@ LGPL-2.1.txt      libmatroska, libebml, FriBidi in libass and libplacebo
 GPL-2.0.txt       xy-VSFilter and the WWXD and Xvid SceneChange providers
 GPL-3.0.txt       FFMS2 5.0 MSVC binary distribution (COPYING.GPLv3)
 
-libmatroska 1.7.1 and libebml 1.4.5 are used under LGPL 2.1 or later.
+libmatroska 1.7.2 and libebml 1.4.7 are used under LGPL 2.1 or later.
 Matroska copyright (c) 2002-2022, Matroska (non-profit organisation)
 EBML copyright (C) 2002-2010 Steve Lhomme
 UTF8-CPP copyright 2006 Nemanja Trifunovic
@@ -20,7 +20,7 @@ See the corresponding sources for individual copyright notices.
 Users may modify these LGPL libraries and reverse engineer the application
 for debugging such modifications.
 
-The Windows ICU adapter modifies Boost.Regex 1.90.0 under the Boost
+The Windows ICU adapter modifies Boost.Regex 1.92.0 under the Boost
 Software License. See cmake/vcpkg-ports/boost-regex in the source tree.
 Unicode 17.0 emoji property ranges derive from emoji-data.txt, copyright
 2025 Unicode, Inc. See the Unicode License V3 in Unicode-3.0.txt. Windows system

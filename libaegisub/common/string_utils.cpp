@@ -115,7 +115,7 @@ void to_lower_inplace(std::string& value) {
 namespace {
 struct search_metadata {
 #ifdef AEGISUB_USE_STRINGZILLA
-	sz_utf8_case_insensitive_needle_metadata_t data{};
+	sz_utf8_uncased_needle_metadata_t data{};
 #endif
 };
 
@@ -126,7 +126,7 @@ sized_match find_folded(view haystack, view needle, search_metadata& metadata) {
 	auto remaining = haystack;
 	while (!remaining.empty()) {
 		sz_size_t length = 0;
-		auto ptr = sz_utf8_case_insensitive_find(remaining.data(), remaining.size(), needle.data(), needle.size(),
+		auto const *ptr = sz_utf8_uncased_search(remaining.data(), remaining.size(), needle.data(), needle.size(),
 		                                         &metadata.data, &length);
 		if (!ptr || !length) break;
 		// StringZilla can return a slice of a multi-character fold (e.g. s in U+1E9E).
@@ -164,7 +164,7 @@ struct utf8_icase_searcher::impl {
 
 	explicit impl(view value) : needle(value) {
 #ifdef AEGISUB_USE_STRINGZILLA
-		invariant = sz_utf8_case_invariant(needle.data(), needle.size()) == sz_true_k;
+		invariant = sz_utf8_find_cased(needle.data(), needle.size()) == nullptr;
 #endif
 	}
 };
@@ -199,7 +199,7 @@ sized_match utf8_find_icase(view haystack, view needle) {
 
 bool utf8_iequals(view left, view right) {
 #ifdef AEGISUB_USE_STRINGZILLA
-	return sz_utf8_case_insensitive_order(left.data(), left.size(), right.data(), right.size()) == sz_equal_k;
+	return sz_utf8_uncased_order(left.data(), left.size(), right.data(), right.size()) == sz_equal_k;
 #else
 	auto const match = utf8_find_icase(left, right);
 	return match.offset == 0 && match.length == left.size();
