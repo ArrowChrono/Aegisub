@@ -21,7 +21,7 @@ if (Directory.Exists(artifacts) && Directory.EnumerateFileSystemEntries(artifact
 Directory.CreateDirectory(artifacts);
 var results = new List<object>();
 var failed = false;
-var cases = new[] { "motion-apply-early", "motion-apply-selection", "motion-apply-early-karaoke", "motion-apply-selection-karaoke", "motion-apply-early-grid", "motion-apply-selection-grid", "motion-apply-file-rebind", "motion-apply-style-rebind", "static-apply-early", "static-apply-late" };
+var cases = new[] { "motion-apply-early", "motion-apply-selection", "motion-apply-early-karaoke", "motion-apply-selection-karaoke", "motion-apply-early-grid", "motion-apply-selection-grid", "motion-apply-file-rebind", "motion-apply-style-rebind", "static-apply-early", "static-apply-late", "motion-analysis-timecodes" };
 if (args.Length == 3 && !cases.Contains(args[2], StringComparer.Ordinal)) throw new ArgumentException("Unknown case name");
 foreach (var kind in cases.Where(kind => args.Length != 3 || kind == args[2]))
 {
@@ -105,7 +105,21 @@ foreach (var kind in cases.Where(kind => args.Length != 3 || kind == args[2]))
                 throw new InvalidOperationException(reply.ToString());
             return reply.Clone();
         }
+        if (kind == "motion-analysis-timecodes")
+            File.WriteAllText(Path.Combine(host, "25fps.txt"), "# timecode format v1\nAssume 25\n");
         var root = Request(faultKind);
+        if (kind == "motion-analysis-timecodes")
+        {
+            var before = root.GetProperty("before");
+            var after = root.GetProperty("after");
+            var historyPreserved = !after.GetProperty("modified").GetBoolean() && after.GetProperty("undo_empty").GetBoolean()
+                && before.GetProperty("rows").GetRawText() == after.GetProperty("rows").GetRawText();
+            UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10));
+            var ok = historyPreserved && app.ExitCode == 0 && root.GetProperty("assertions").GetArrayLength() == 0;
+            failed |= !ok;
+            results.Add(new { name = kind, passed = ok, clean = historyPreserved, exitCode = app.ExitCode });
+            continue;
+        }
         if (kind.StartsWith("static-apply-", StringComparison.Ordinal))
         {
             var evidence = root.GetProperty("static_apply");

@@ -792,6 +792,7 @@ set(AEGISUB_CORE_SOURCES
     src/motion_track/planar_backend.cpp
     src/motion_track/raw_batch_motion_frame_reader.cpp
     src/motion_track/session.cpp
+    src/plane_edit/session.cpp
     src/motion_track/similarity_backend.cpp
     src/motion_track/synthetic_frame_reader.cpp
     src/motion_track/translation_backend.cpp
@@ -874,7 +875,6 @@ set(AEGISUB_CORE_SOURCES
     src/visual_guide_overlay.cpp
     src/visual_tool_cross_shared.cpp
     src/visual_tool_drag_snapshot.cpp
-    src/visual_tool_measure_shared.cpp
     src/visual_tool_motion_track_shared.cpp
     src/visual_tool_shear_policy.cpp
     src/visual_tool_shear_shared.cpp
@@ -1224,7 +1224,9 @@ add_executable(Aegisub WIN32
     src/libresrc/libresrc.cpp
     src/dialog_about.cpp
     src/dialog_align.cpp
+    src/plane_editing_feedback.cpp
     src/plane_editing_session.cpp
+    src/plane_tracking_timeline.cpp
     src/dialog_auto_blur.cpp
     src/dialog_attachments.cpp
     src/dialog_automation.cpp

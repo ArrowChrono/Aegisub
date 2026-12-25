@@ -38,7 +38,6 @@ class VisualToolMeasure final : public VisualToolBase {
 	void UpdateInteraction();
 	void FinishInteraction();
 	void CancelInteraction(bool render = true);
-	void DrawHandles(VideoOverlayDrawContext& context, VisualGuide const& guide);
 	void OnSubTool(wxCommandEvent& event);
 	void OnFileChanged() override;
 	void OnFrameChanged() override;

@@ -3,6 +3,8 @@
 #include "geometry_tags.h"
 #include "session.h"
 #include "../ass/document_edit.h"
+#include "../ass/semantics.h"
+#include "../ass_time_projection.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
 #include "../perspective_ass_bounds.h"
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace aegisub::motion_track {
@@ -40,9 +43,11 @@ std::optional<Matrix3> ScriptTransform(TrackSample const& sample, ApplyPlanInput
 }
 
 struct GeometryFrame {
+	int frame = -1;
 	int time = 0;
 	bool held = false;
 	Quad target;
+	Quad projected;
 	EvaluatedTransformState state;
 	std::string text;
 };
@@ -116,25 +121,19 @@ Quad RepairOffset(RepairKeys const& keys, int frame, agi::vfr::Framerate const& 
 	return delta;
 }
 
-MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
-											AssDialogue *line, ApplyPlanInput const& input, size_t index) {
+MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput const& input, size_t index,
+	std::span<ResolvedPoint const> points, MotionTrackApplyPlan result) {
 	if (input.options.mode == ApplyMode::Compact && input.options.compact_epsilon <= 0)
 		return Failure("full geometry Compact requires a positive pixel error budget");
-	if (input.options.smooth_frames > 0 || input.options.stabilization.enable ||
-		input.options.scale_border || input.options.scale_shadow || input.options.scale_blur)
-		return Failure("disable smoothing, stabilization and border/shadow/blur scaling before applying full geometry tracking");
-	// The position planner owns temporal coverage and per-event fade slicing.
-	// Its frame-parts mode deliberately keeps distinct poses even when their
-	// centers coincide (pure shear, zoom and perspective can all do that).
-	ApplyPlanInput temporal = input;
-	temporal.model = TrackModel::Translation;
-	temporal.options.mode = ApplyMode::Exact;
-	temporal.options.smooth_frames = 0;
-	temporal.options.stabilization.enable = false;
-	auto result = BuildPositionApplyPlan(file, {line}, temporal, true);
-	if (!result.has_mutations())
-		return result;
-
+	bool const similarity = input.model == TrackModel::Similarity;
+	if (input.model != TrackModel::Translation && input.options.smooth_frames > 0)
+		return Failure("smoothing requires translation tracking");
+	if (input.model != TrackModel::Translation && !similarity && input.options.stabilization.enable)
+		return Failure("stabilization requires translation or similarity tracking");
+	if ((!similarity || input.options.mode != ApplyMode::Exact) &&
+		(input.options.scale_border || input.options.scale_shadow || input.options.scale_blur))
+		return Failure("border/shadow/blur scaling requires Exact similarity tracking");
+	auto const *line = result.lines.front().source;
 	auto const frozen = StageSeedPosition(file, *line, input);
 	// Selected lines can start after or end before the common tracking seed.
 	// Geometry is static here; only the position anchor uses the original seed.
@@ -175,6 +174,8 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 	bool const clip = InspectGeometryTags(line->Text.get()).has_clip;
 	std::vector<GeometryFrame> frames;
 	auto& parts = result.lines.front().parts;
+	auto& outlines = result.lines.front().outlines;
+	outlines.reserve(points.size());
 	frames.reserve(parts.size());
 	PerspectiveTagRewriter const cost_writer(frozen.Text.get(), evaluated.value.transform,
 											 evaluated.value.event_style_transform);
@@ -183,31 +184,27 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 									? 0.05
 									: input.options.compact_epsilon;
 	auto const repair = input.repairs.find(index);
-	TrackSample const *previous = nullptr;
+	size_t next = 0;
 	for (auto& part : parts) {
 		if (!part.covered) {
 			frames.emplace_back();
 			continue;
 		}
-		int const frame = input.timecodes.FrameAtTime(part.start_ms, agi::vfr::Time::START);
-		auto const *sample = FindSample(input.samples, frame);
-		bool const held = sample && sample->status == TrackStatus::Failed;
-		if (held) {
-			// A line may begin in a bounded held gap whose good predecessor
-			// lies before the line. The temporal planner already validated it.
-			if (!previous)
-				for (auto const& s : input.samples) {
-					if (s.frame >= frame)
-						break;
-					if (s.status == TrackStatus::Ok)
-						previous = &s;
-				}
-			sample = previous;
+		auto const& resolved = points[next++];
+		int const frame = resolved.frame;
+		bool const held = resolved.held;
+		auto sample = *resolved.sample;
+		if (input.options.smooth_frames > 0 || input.options.stabilization.enable) {
+			sample.center_x = resolved.x * mapping.scale_x;
+			sample.center_y = resolved.y * mapping.scale_y;
 		}
-		if (!sample || sample->status != TrackStatus::Ok)
-			return Failure("missing geometry sample at an applied frame");
-		previous = sample;
-		auto const mapped = ScriptTransform(*sample, input, index);
+		if (similarity && input.options.stabilization.enable) {
+			double const angle = -resolved.rot_deg * std::numbers::pi / 180.0;
+			double const scale = resolved.growth_x;
+			double const a = scale * std::cos(angle), b = scale * std::sin(angle);
+			sample.transform.matrix = {a, -b, 0, b, a, 0, 0, 0, 1};
+		}
+		auto const mapped = ScriptTransform(sample, input, index);
 		if (!mapped) return Failure("invalid motion projection");
 		auto matrix = *mapped;
 		Homography const transform(matrix);
@@ -219,9 +216,8 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			target[i] = *point;
 		}
 		if (repair != input.repairs.end() && frame >= repair->second.begin()->first && frame <= repair->second.rbegin()->first) {
-			if (held) return Failure("split the repair interval at held frames");
 			auto const delta = RepairOffset(repair->second, frame, input.timecodes);
-			auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = input.origin_center_x,
+			auto pose = RelativeStorageTransform(sample, {.valid = true, .center_x = input.origin_center_x,
 				.center_y = input.origin_center_y}, input.model);
 			if (!pose) return Failure("invalid repair pose");
 			Homography const h(Matrix3(pose->matrix));
@@ -242,8 +238,21 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			if (!from_base) return Failure("singular source outline");
 			matrix = after.value.Matrix() * *from_base;
 		}
+		auto const positioned = ass::RewritePlacement(std::move(part.text), seed_position);
 		SolverInput solve;
 		solve.source = source;
+		if (input.options.scale_border || input.options.scale_shadow) {
+			// Quantization must cover the same rounded outline and shadow as the
+			// final readback. They expand residual samples, not the seed quad.
+			auto const event = ass::StageDialogue(*line, positioned, std::pair{part.start_ms, part.end_ms});
+			auto const effects = PerspectiveEvent(file, event, source.play_resolution).At(input.timecodes.TimeAtFrame(frame));
+			if (!effects) return Failure(DescribeAssStateError(effects.error));
+			auto const& pose = effects.value.transform;
+			solve.source.state.outline_x = pose.outline_x;
+			solve.source.state.outline_y = pose.outline_y;
+			solve.source.state.shadow_x = pose.shadow_x;
+			solve.source.state.shadow_y = pose.shadow_y;
+		}
 		solve.target = target;
 		solve.output_mapping = mapping;
 		solve.event_style = evaluated.value.event_style_transform;
@@ -260,7 +269,7 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 		solve.measure_tag_cost = [&](EvaluatedTransformState const& state,
 									 SerializedTransformState const& serialized, PerspectiveScalePolicy scale_policy)
 			-> std::optional<PerspectiveTagCost> {
-			ForwardInput quantized = source;
+			ForwardInput quantized = solve.source;
 			quantized.state = state;
 			quantized.state.position = {.x = std::round(state.position.x * position_factor) / position_factor,
 										.y = std::round(state.position.y * position_factor) / position_factor};
@@ -274,6 +283,8 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			return rewritten ? std::optional(rewritten.cost) : std::nullopt;
 		};
 		auto const solved = SolvePerspectiveTags(solve);
+		if (!solved && solved.forward_error != ForwardError::None)
+			return Failure(std::string(DescribeForwardError(solved.forward_error)) + " at frame " + std::to_string(frame));
 		if (!solved)
 			return Failure(std::string(DescribeSolverError(solved.error)) +
 						   "; increase Position decimals or Compact error if the output precision is insufficient");
@@ -281,7 +292,6 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			return Failure("tracked geometry cannot be represented by ASS within the pixel error budget");
 		// Keep the temporal planner's per-part fade tags, then compose all
 		// absolute script geometry before replacing the glyph transform.
-		auto const positioned = ass::RewritePlacement(std::move(part.text), seed_position);
 		auto const tags = TransformGeometryTags(positioned, matrix, solve.max_error / std::max(mapping.scale_x, mapping.scale_y));
 		if (!tags.success)
 			return Failure(tags.error);
@@ -289,7 +299,7 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			return Failure("animated clips must be made static before applying motion tracking");
 		// Retiming touches only color and opacity. Of the seed pose channels,
 		// only the serialized origin can change during attachment projection.
-		auto staged_pose = source.state;
+		auto staged_pose = solve.source.state;
 		if (staged_pose.origin) {
 			auto const placement = ass::ReadSourcePlacement(tags.text);
 			if (!placement.origin || placement.invalid_number || placement.invalid_arity)
@@ -309,20 +319,26 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 		auto const written_state = PerspectiveEvent(file, staged, source.play_resolution).At(input.timecodes.TimeAtFrame(frame));
 		if (!written_state)
 			return Failure(DescribeAssStateError(written_state.error));
-		auto const written_bounds = EvaluateAssBaseBounds({.line = &staged, .state = &written_state.value, .text_extents = input.text_extents, .layout_aspect = *layout_aspect});
-		if (!written_bounds)
-			return Failure(DescribeAssBoundsError(written_bounds.error));
+		// Only pose, attachments and timing changed. Keep the original metrics,
+		// but check the actual serialized scale and layout on every frame.
+		auto const error = CheckAssPoseBounds(source.bounds, evaluated.value, written_state.value);
+		if (error != AssBoundsError::None) return Failure(DescribeAssBoundsError(error));
 		ForwardInput written = source;
-		written.bounds = written_bounds.value;
 		written.state = written_state.value.transform;
 		auto const residual = MeasurePerspectiveResidual(written, target, mapping);
-		if (!residual || residual.max_error > output_error)
+		if (!residual) {
+			auto const reason = residual.forward_error != ForwardError::None
+				? DescribeForwardError(residual.forward_error) : DescribeResidualError(residual.error);
+			return Failure(std::string(reason) + " at frame " + std::to_string(frame));
+		}
+		if (residual.max_error > output_error)
 			return Failure("written ASS geometry exceeds the pixel error budget at frame " + std::to_string(frame) +
 				" (" + std::to_string(residual.max_error) + " px); increase Position decimals or Compact error");
 		part.text = staged.Text.get();
 		part.x0 = part.x1 = written_state.value.transform.position.x;
 		part.y0 = part.y1 = written_state.value.transform.position.y;
-		frames.push_back({.time = input.timecodes.TimeAtFrame(frame), .held = held, .target = target, .state = written_state.value.transform, .text = part.text});
+		frames.push_back({.frame = frame, .time = input.timecodes.TimeAtFrame(frame), .held = held, .target = target,
+			.projected = residual.projected, .state = written_state.value.transform, .text = part.text});
 	}
 
 	// Compact tests serialized ASS at every source frame. Projective tag
@@ -343,6 +359,7 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			pending.push_back({.first = i, .last = last});
 		}
 		std::vector<PlannedLinePart> compact;
+		std::vector<Quad> candidate_outlines;
 		while (!pending.empty()) {
 			auto const span = pending.back();
 			pending.pop_back();
@@ -359,20 +376,19 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
 			double worst_error = origins_match ? 0.0 : input.options.compact_epsilon + 1.0;
 			size_t worst = (span.first + span.last) / 2;
+			candidate_outlines.clear();
 			if (origins_match) {
 				PerspectiveEvent const prepared(file, candidate, source.play_resolution);
 				for (size_t i = span.first; i <= span.last; ++i) {
 					auto const state = prepared.At(frames[i].time);
 					double error = input.options.compact_epsilon + 1.0;
-					if (state) {
+					if (state && CheckAssPoseBounds(source.bounds, evaluated.value, state.value) == AssBoundsError::None) {
 						ForwardInput check = source;
 						check.state = state.value.transform;
-						auto const candidate_bounds = EvaluateAssBaseBounds({.line = &candidate, .state = &state.value, .text_extents = input.text_extents, .layout_aspect = *layout_aspect});
-						if (candidate_bounds) {
-							check.bounds = candidate_bounds.value;
-							auto const measured = MeasurePerspectiveResidual(check, frames[i].target, mapping);
-							if (measured)
-								error = measured.max_error;
+						auto const measured = MeasurePerspectiveResidual(check, frames[i].target, mapping);
+						if (measured) {
+							error = measured.max_error;
+							candidate_outlines.push_back(measured.projected);
 						}
 					}
 					if (error > worst_error) {
@@ -381,7 +397,9 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 					}
 				}
 			}
-			if (worst_error <= input.options.compact_epsilon) {
+			if (worst_error <= input.options.compact_epsilon && candidate_outlines.size() == span.last - span.first + 1) {
+				for (size_t i = span.first; i <= span.last; ++i)
+					frames[i].projected = candidate_outlines[i - span.first];
 				part.x1 = frames[span.last].state.position.x;
 				part.y1 = frames[span.last].state.position.y;
 				compact.push_back(std::move(part));
@@ -393,6 +411,9 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			}
 		}
 		parts = std::move(compact);
+	}
+	for (auto const& frame : frames) {
+		if (frame.frame >= 0) outlines.emplace_back(frame.frame, frame.projected);
 	}
 	std::vector<PlannedLinePart> merged;
 	for (auto& part : parts) {
@@ -406,9 +427,7 @@ MotionTrackApplyPlan BuildGeometryApplyPlan(AssFile const& file,
 			merged.push_back(std::move(part));
 	}
 	parts = std::move(merged);
-	result.needs_manual_review.clear();
-	result.event_count = std::count_if(parts.begin(), parts.end(), [](auto const& part) { return part.covered; });
-	result.status = result.event_count > 100 ? ApplyPlanStatus::NeedsConfirmation : ApplyPlanStatus::Ok;
+	result.status = ApplyPlanStatus::Ok;
 	return result;
 }
 
@@ -425,30 +444,66 @@ std::vector<ProjectedOutline> ProjectPlan(AssFile const& file, MotionTrackApplyP
 	if (!aspect) return result;
 	for (size_t index = 0; index < plan.lines.size(); ++index) {
 		auto const& line = plan.lines[index];
+		auto append = [&](int frame, Quad quad) {
+			for (auto& point : quad) {
+				point.x *= static_cast<double>(input.storage_width) / input.script_width;
+				point.y *= static_cast<double>(input.storage_height) / input.script_height;
+			}
+			result.push_back({.line = index, .frame = frame, .quad = quad});
+		};
+		if (!line.outlines.empty()) {
+			for (auto const& [frame, quad] : line.outlines) append(frame, quad);
+			continue;
+		}
+		// Position-only plans leave glyph layout intact. Resolve it once on demand
+		// so planning a translation never needs the host font service.
+		auto const& event = *line.source;
+		auto const source = PerspectiveEvent(file, event, projection.play_resolution).At(event.Start.GetMillisecond());
+		if (!source) continue;
+		if (line.measured_bounds) {
+			if (!*line.measured_bounds) continue;
+			projection.bounds = line.measured_bounds->value;
+		}
+		else {
+			auto bounds = MeasureUnscaledAssBounds({.line = &event, .state = &source.value,
+				.text_extents = input.text_extents, .layout_aspect = *aspect});
+			if (!bounds) continue;
+			projection.bounds = std::move(bounds.value);
+		}
+		auto state = source.value;
 		for (auto const& part : line.parts) {
 			if (!part.covered) continue;
-			auto const event = ass::StageDialogue(*line.source, part.text, std::pair{part.start_ms, part.end_ms});
-			PerspectiveEvent const prepared(file, event, projection.play_resolution);
-			int const start = event.Start, end = event.End;
+			auto const [start, end] = GetAssDialogueTimesForOutput(part.start_ms, part.end_ms, AssTimeOutputMode::LegacyRounding);
+			auto const placement = part.PreviewPlacement(input.options.position_decimals);
+			size_t ramp = 1;
 			int const first = std::max(0, input.timecodes.FrameAtTime(start, agi::vfr::START));
 			for (int frame = first; frame < input.video_frame_count; ++frame) {
 				int const time = input.timecodes.TimeAtFrame(frame);
 				if (time >= end) break;
 				if (time < start) continue;
-				auto state = prepared.At(time);
-				if (!state) continue;
-				auto bounds = EvaluateAssBaseBounds({.line = &event, .state = &state.value,
-					.text_extents = input.text_extents, .layout_aspect = *aspect});
-				if (!bounds) continue;
-				projection.bounds = std::move(bounds.value);
-				projection.state = state.value.transform;
-				auto outline = ForwardQuad(projection);
-				if (!outline) continue;
-				for (auto& point : outline.quad) {
-					point.x *= static_cast<double>(input.storage_width) / input.script_width;
-					point.y *= static_cast<double>(input.storage_height) / input.script_height;
+				int const elapsed = time - start;
+				auto const position = placement.At(elapsed, end - start);
+				auto& pose = state.transform;
+				pose.event_time_ms = elapsed;
+				pose.position = {.x = position.x, .y = position.y};
+				if (!part.poses.empty()) {
+					while (ramp < part.poses.size() && part.poses[ramp].end_ms <= elapsed) ++ramp;
+					auto values = part.poses[ramp - 1].values;
+					if (ramp < part.poses.size()) {
+						auto const& next = part.poses[ramp];
+						auto const progress = ass::TransformProgress(elapsed, next.start_ms, next.end_ms, next.acceleration).value();
+						constexpr std::array fields{ass::field::RotateZ, ass::field::ScaleX, ass::field::ScaleY};
+						for (size_t c = 0; c < fields.size(); ++c)
+							values[c] = ass::SampleNumericChannel(fields[c], values[c], next.values[c], progress);
+					}
+					pose.rotation_z = values[0];
+					pose.scale_x = values[1];
+					pose.scale_y = values[2];
 				}
-				result.push_back({.line = index, .frame = frame, .quad = outline.quad});
+				if (CheckAssPoseBounds(projection.bounds, source.value, state) != AssBoundsError::None) continue;
+				auto outline = ForwardQuad(projection, pose);
+				if (!outline) continue;
+				append(frame, outline.quad);
 			}
 		}
 	}

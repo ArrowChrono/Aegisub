@@ -361,6 +361,30 @@ PerspectiveTagRewriter PreparePerspectiveSolverInput(
 	return rewriter;
 }
 
+PerspectivePreview SolvePerspectivePreview(
+	PerspectiveSourceSnapshot const& source, Quad const& target,
+	OutputCoordinateMapping mapping, PerspectiveOptions const& options) {
+	SolverInput input;
+	input.target = target;
+	input.output_mapping = mapping;
+	input.max_error = PerspectiveMaxError;
+	input.shape_tolerance = options.shape_tolerance;
+	input.best_fit = options.best_fit;
+	input.scale_policy = options.scale_policy;
+	input.representation_policy = options.representation_policy;
+	input.edge_anchor = options.edge_anchor;
+	input.maximum_decimals = options.decimal_places;
+	PreparePerspectiveSolverInput(source, input);
+	auto const solved = SolvePerspectiveTags(input);
+	PerspectivePreview result{.error = solved.error, .no_feasible_reason = solved.no_feasible_reason, .no_feasible_metrics = solved.no_feasible_metrics};
+	if (solved) {
+		auto const forward = ForwardQuad(source.forward_input, solved.candidate->state);
+		if (forward)
+			result.reachable = forward.quad;
+	}
+	return result;
+}
+
 PerspectivePlanResult BuildPerspectiveMutationPlan(
 	AssFile const& file,
 	PerspectiveApplyContext const& current_context,

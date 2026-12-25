@@ -359,7 +359,7 @@
 		"video/tool/nudge/up/large" : [ "Alt-Up" ],
 		"video/tool/nudge/down/large" : [ "Alt-Down" ]
 	},
-	"Visual Measure" : {
+	"Visual Plane" : {
 		"video/tool/nudge/left" : [ "Left" ],
 		"video/tool/nudge/right" : [ "Right" ],
 		"video/tool/nudge/up" : [ "Up" ],
@@ -368,7 +368,7 @@
 		"video/tool/nudge/right/large" : [ "Alt-Right" ],
 		"video/tool/nudge/up/large" : [ "Alt-Up" ],
 		"video/tool/nudge/down/large" : [ "Alt-Down" ],
-		"video/tool/motion_track/apply" : [ "Enter" ]
+		"video/tool/motion_track/apply" : [ "Enter", "KP_Enter" ]
 	},
 	"Visual Shear" : {
 		"video/tool/nudge/left" : [ "Left" ],

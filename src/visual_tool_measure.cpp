@@ -1,5 +1,4 @@
 #include "visual_tool_measure.h"
-#include "visual_tool_measure_shared.h"
 
 #include "format.h"
 #include "include/aegisub/context.h"
@@ -289,21 +288,13 @@ bool VisualToolMeasure::RemoveSelectedGuide() {
 	return controller->Remove(selected_id);
 }
 
-void VisualToolMeasure::DrawHandles(VideoOverlayDrawContext& context, VisualGuide const& guide) {
-	aegisub::visual_measure::DrawGuideHandles(context, parent->GetVisualGuideViewport(), guide,
-											  MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt));
-}
-
 void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
+	VisualGuideOverlay overlay;
+	auto const& viewport = parent->GetVisualGuideViewport();
 	if (preview_guide) {
-		VisualGuideOverlay overlay;
-		overlay.DrawGuide(
-			context,
-			parent->GetVisualGuideViewport(),
-			*preview_guide,
-			true,
-			MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt));
-		DrawHandles(context, *preview_guide);
+		auto const style = MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt);
+		overlay.DrawGuide(context, viewport, *preview_guide, true, style);
+		overlay.DrawHandles(context, viewport, *preview_guide, style);
 		return;
 	}
 
@@ -313,7 +304,7 @@ void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 	if (!view.selected_id)
 		return;
 	if (auto const* guide = FindGuide(view, *view.selected_id))
-		DrawHandles(context, *guide);
+		overlay.DrawHandles(context, viewport, *guide, MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt));
 }
 
 void VisualToolMeasure::OnSubTool(wxCommandEvent& event) {

@@ -105,6 +105,8 @@ struct Fixture {
 		auto const source = Render(*line, std::clamp(input.seed_time_ms,
 													 line->Start.GetMillisecond(), line->End.GetMillisecond() - 1));
 		ASSERT_TRUE(source) << DescribeForwardError(source.error);
+		auto const projected = ProjectPlan(file, plan, input);
+		auto const line_index = static_cast<size_t>(std::ranges::find(plan.lines, line, &PlannedLine::source) - plan.lines.begin());
 		TrackSample const *previous = nullptr;
 		for (auto const& sample : input.samples) {
 			SCOPED_TRACE(sample.frame);
@@ -126,7 +128,13 @@ struct Fixture {
 			ASSERT_TRUE(actual) << DescribeForwardError(actual.error);
 			double const x_ratio = static_cast<double>(input.storage_width) / input.script_width;
 			double const y_ratio = static_cast<double>(input.storage_height) / input.script_height;
+			auto const preview = std::ranges::find_if(projected, [&](auto const& outline) {
+				return outline.line == line_index && outline.frame == sample.frame;
+			});
+			ASSERT_NE(projected.end(), preview);
 			for (size_t corner = 0; corner < source.quad.size(); ++corner) {
+				EXPECT_NEAR(actual.quad[corner].x * x_ratio, preview->quad[corner].x, 1e-8);
+				EXPECT_NEAR(actual.quad[corner].y * y_ratio, preview->quad[corner].y, 1e-8);
 				double const x = source.quad[corner].x * x_ratio - input.origin_center_x;
 				double const y = source.quad[corner].y * y_ratio - input.origin_center_y;
 				auto const& h = previous->transform.matrix;
@@ -450,6 +458,75 @@ TEST(motion_track_geometry_apply, translation_moves_clip_and_original_rotation_o
 	}
 }
 
+TEST(motion_track_geometry_apply, multiline_shear_near_zero_survives_pose_rewriting) {
+	for (auto tag : {R"(\fax0.0000000001)", R"(\fay-0.000000001)"}) {
+		SCOPED_TRACE(tag);
+		Fixture fixture(3);
+		fixture.input.model = TrackModel::Translation;
+		fixture.line->Text = std::string(R"({\an7\pos(300,200))") + tag + R"(}a\Nb)";
+		for (int f = 0; f < 3; ++f)
+			fixture.Matrix(f, {1, 0, 2.0 * f, 0, 1, 0, 0, 0, 1});
+		for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+			fixture.input.options.mode = mode;
+			auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+			fixture.ExpectFrames(plan, 0.05);
+		}
+	}
+}
+
+TEST(motion_track_geometry_apply, multiline_bounds_reject_changed_shear_on_either_axis) {
+	BaseBounds bounds;
+	bounds.multiline_text = true;
+	EffectiveAssState source;
+	source.text_style.wrap_style = 2;
+	for (auto axis : {&EvaluatedTransformState::shear_x, &EvaluatedTransformState::shear_y}) {
+		auto candidate = source;
+		candidate.transform.*axis = 1e-9;
+		EXPECT_EQ(AssBoundsError::None, CheckAssPoseBounds(bounds, source, candidate));
+		candidate.transform.*axis = 2e-9;
+		EXPECT_EQ(AssBoundsError::InvalidInput, CheckAssPoseBounds(bounds, source, candidate));
+	}
+}
+
+TEST(motion_track_geometry_apply, measures_stable_text_once_and_rechecks_wrap_after_zoom) {
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		Fixture fixture(10);
+		fixture.line->Text = R"({\an7\pos(300,200)}slide)";
+		fixture.input.options.mode = mode;
+		static int measurements;
+		measurements = 0;
+		fixture.input.text_extents = [](AssStyle *, std::string const& text, double& width, double& height,
+										double& descent, double& leading) {
+			++measurements;
+			EXPECT_EQ("slide", text);
+			width = 120;
+			height = 40;
+			descent = leading = 0;
+			return true;
+		};
+		for (int f = 0; f < 10; ++f)
+			fixture.Matrix(f, {1 + 0.01 * f, 0, 0, 0, 1, 0, 0, 0, 1});
+		auto plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+		ASSERT_TRUE(plan.has_mutations()) << plan.message;
+		EXPECT_EQ(1, measurements);
+		auto const outlines = ProjectPlan(fixture.file, plan, fixture.input);
+		ASSERT_EQ(10u, outlines.size());
+		EXPECT_EQ(1, measurements);
+		for (int f = 0; f < 10; ++f) {
+			EXPECT_EQ(f, outlines[f].frame);
+			EXPECT_NEAR(120 * (1 + 0.01 * f), outlines[f].quad[1].x - outlines[f].quad[0].x, 0.075);
+		}
+		// The source fits in 125 script pixels, but later zoomed frames wrap.
+		fixture.line->Margin[0] = 900;
+		fixture.line->Margin[1] = 895;
+		measurements = 0;
+		plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+		EXPECT_FALSE(plan.has_mutations());
+		EXPECT_EQ(DescribeAssBoundsError(AssBoundsError::UnsupportedAutomaticWrap), plan.message);
+		EXPECT_EQ(1, measurements);
+	}
+}
+
 TEST(motion_track_geometry_apply, compact_linear_nonuniform_affine_scale_fits_one_event) {
 	Fixture fixture(20);
 	fixture.input.options.mode = ApplyMode::Compact;
@@ -477,6 +554,144 @@ TEST(motion_track_geometry_apply, compact_nonlinear_projective_motion_respects_e
 	fixture.ExpectFrames(plan, fixture.input.options.compact_epsilon);
 	EXPECT_GT(plan.event_count, 1u);
 	EXPECT_LE(plan.event_count, 20u);
+}
+
+TEST(motion_track_geometry_apply, similarity_stabilizes_shape_layout_and_attached_clip) {
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		Fixture fixture(10);
+		auto& input = fixture.input;
+		input.model = TrackModel::Similarity;
+		input.options.mode = mode;
+		input.options.stabilization.enable = true;
+		input.layouts[0].matrix[0] = 1.25;
+		input.options.scale_border = mode == ApplyMode::Exact;
+		fixture.line->Text = R"({\an7\pos(300,200)\bord10\clip(200,100,400,300)\p1}m 0 0 l 120 0 120 40 0 40)";
+		for (int f = 0; f < 10; ++f) {
+			double const jitter = f == 0 ? 0 : (f % 2 ? 0.002 : -0.002);
+			fixture.Matrix(f, {1 + jitter, -jitter, 0, jitter, 1 + jitter, 0, 0, 0, 1});
+		}
+		auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+		ASSERT_TRUE(plan.has_mutations()) << plan.message;
+		EXPECT_EQ(1u, plan.event_count);
+		auto const projected = ProjectPlan(fixture.file, plan, input);
+		ASSERT_EQ(10u, projected.size());
+		for (auto const& outline : projected) {
+			EXPECT_NEAR(375, outline.quad[0].x, 0.05);
+			EXPECT_NEAR(200, outline.quad[0].y, 0.05);
+			EXPECT_NEAR(525, outline.quad[1].x, 0.05);
+		}
+		for (auto const& part : plan.lines.front().parts) {
+			if (!part.covered) {
+				EXPECT_EQ(fixture.line->Text.get(), part.text);
+				continue;
+			}
+			EXPECT_NE(std::string::npos, part.text.find(R"(\clip(250,100,500,300))")) << part.text;
+			if (input.options.scale_border)
+				EXPECT_NE(std::string::npos, part.text.find(R"(\bord10.00)")) << part.text;
+		}
+	}
+}
+
+TEST(motion_track_geometry_apply, similarity_quantization_accounts_for_scaled_effects) {
+	for (bool border : {true, false}) {
+		auto const tag = border ? R"(\bord10)" : R"(\xshad10)";
+		SCOPED_TRACE(tag);
+		Fixture fixture(2);
+		auto& input = fixture.input;
+		input.model = TrackModel::Similarity;
+		input.origin_center_x = 300;
+		input.origin_center_y = 200;
+		input.options.scale_border = input.options.scale_shadow = true;
+		fixture.line->Text = std::string(R"({\an7\pos(300,200)\org(300,200))") + tag + R"(\p1}m 0 0 l 120 0 120 40 0 40)";
+		double const angle = 0.002 * std::acos(-1.0) / 180;
+		double const a = 10 * std::cos(angle), b = 10 * std::sin(angle);
+		fixture.Matrix(0, {1, 0, 0, 0, 1, 0, 0, 0, 1});
+		fixture.Matrix(1, {a, -b, 0, b, a, 0, 0, 0, 1});
+		auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+		fixture.ExpectFrames(plan, 0.05);
+		auto const *part = fixture.Part(plan, 1);
+		ASSERT_NE(nullptr, part);
+		AssDialogue emitted(*fixture.line);
+		emitted.Start = static_cast<int>(agi::Time(part->start_ms));
+		emitted.End = static_cast<int>(agi::Time(part->end_ms));
+		emitted.Text = part->text;
+		auto const actual = fixture.Render(emitted, input.timecodes.TimeAtFrame(1));
+		ASSERT_TRUE(actual);
+		// Sample the outer corner of the scaled effect, beyond the glyph rectangle.
+		EXPECT_NE(std::string::npos, part->text.find(border ? R"(\bord100.00)" : R"(\xshad100.00)"));
+		Vec2 const corner{.x = 220, .y = border ? 140.0 : 40.0};
+		auto const mapped = actual.transform.Map(corner);
+		ASSERT_TRUE(mapped);
+		EXPECT_LE(std::hypot(mapped->x - (300 + a * corner.x - b * corner.y),
+			mapped->y - (200 + b * corner.x + a * corner.y)), 0.05);
+	}
+}
+
+TEST(motion_track_geometry_apply, similarity_reports_out_of_range_scaled_effects) {
+	for (auto tag : {R"(\bord6000000)", R"(\xshad-6000000)"}) {
+		SCOPED_TRACE(tag);
+		Fixture fixture(2);
+		auto& input = fixture.input;
+		input.model = TrackModel::Similarity;
+		input.options.scale_border = input.options.scale_shadow = true;
+		fixture.line->Text = std::string(R"({\an7\pos(300,200)\org(300,200))") + tag + R"(\p1}m 0 0 l 120 0 120 40 0 40)";
+		fixture.Matrix(1, {2, 0, 0, 0, 2, 0, 0, 0, 1});
+		auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+		EXPECT_FALSE(plan.has_mutations());
+		EXPECT_TRUE(plan.lines.empty());
+		EXPECT_NE(std::string::npos, plan.message.find(DescribeForwardError(ForwardError::TransformParameterOutOfRange))) << plan.message;
+	}
+}
+
+TEST(motion_track_geometry_apply, similarity_scales_effects_with_a_corner_repair) {
+	Fixture fixture(5);
+	auto& input = fixture.input;
+	input.model = TrackModel::Similarity;
+	input.options.scale_border = input.options.scale_shadow = input.options.scale_blur = true;
+	fixture.line->Text = R"({\an7\pos(300,200)\bord3\xshad-2\yshad1\blur2\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto& keys = input.repairs[0];
+	keys[0] = {};
+	keys[2][0].x = 1;
+	keys[4] = {};
+	for (int f = 0; f < 5; ++f)
+		fixture.Matrix(f, {2, 0, 0, 0, 2, 0, 0, 0, 1});
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (auto const& part : plan.lines.front().parts) {
+		if (!part.covered) {
+			EXPECT_EQ(fixture.line->Text.get(), part.text);
+			continue;
+		}
+		for (auto tag : {R"(\bord6.00)", R"(\xshad-4.00)", R"(\yshad2.00)", R"(\blur4.00)"})
+			EXPECT_NE(std::string::npos, part.text.find(tag)) << part.text;
+	}
+	auto const projected = ProjectPlan(fixture.file, plan, input);
+	ASSERT_EQ(5u, projected.size());
+	EXPECT_NEAR(282, projected[2].quad[0].x, 0.05);
+	EXPECT_NEAR(280, projected[0].quad[0].x, 0.05);
+}
+
+TEST(motion_track_geometry_apply, translation_filters_motion_before_applying_corner_repairs) {
+	Fixture fixture;
+	auto& input = fixture.input;
+	input.model = TrackModel::Translation;
+	input.options.smooth_frames = 1;
+	for (auto& sample : input.samples) sample.model = input.model;
+	input.samples[5].center_x += 6;
+	auto& keys = input.repairs[0];
+	keys[2] = {};
+	keys[5][0].y = -3;
+	keys[8] = {};
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	auto const projected = ProjectPlan(fixture.file, plan, input);
+	ASSERT_EQ(10u, projected.size());
+	for (int f = 0; f < 10; ++f) {
+		double const shift = f >= 4 && f <= 6 ? 2 : 0;
+		EXPECT_NEAR(300 + shift, projected[f].quad[0].x, 0.05) << f;
+		EXPECT_NEAR(200 - std::max(0, 3 - std::abs(f - 5)), projected[f].quad[0].y, 0.05) << f;
+		EXPECT_NEAR(200, projected[f].quad[1].y, 0.05) << f;
+	}
 }
 
 TEST(motion_track_geometry_apply, failed_gap_holds_full_affine_pose_and_resumes_at_next_good_frame) {

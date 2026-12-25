@@ -28,11 +28,22 @@ Grid capture instead of AudioDisplay capture.
 The two additional recovery cases are `motion-apply-file-rebind` and
 `motion-apply-style-rebind`. They exercise a second document and changes to
 grid appearance respectively. The default run includes these eight tracking cases
-and two static perspective cases.
+and two static perspective cases, plus an analysis cancellation case.
+
+In `motion-analysis-timecodes` the first analysis notification changes the
+video timeline from 10 to 25 fps and back. The original request must stay
+cancelled, leave no accepted track or plan and preserve subtitle history.
+A second timeline change during trial completion must preserve the trial result.
+The probe also denies video leases and checks that Analyze and Trial each issue
+only the provider warning without offering tracking advice.
 
 The static cases seed a two-row tracking group on one dummy video frame and
-apply perspective to its first row. `static-apply-early` throws during commit
-details. `static-apply-late` throws after a layout refresh has been scheduled.
+verify that the first row rejects static Apply while bound. They unbind that row,
+check the remaining outline and apply perspective to the independent row.
+`static-apply-early` throws during commit details. `static-apply-late` starts
+with a stale group layout and throws when the document listener queues a refresh.
+A view subscribed after the editing session must see the temporary binding
+already cleared when Undo replaces the document rows.
 Both check that the host reports the committed change, hides the other tracked
 outline, stops automatic refresh and tells the UI that the layout needs an
 update. One Undo must restore the original rows and revision.

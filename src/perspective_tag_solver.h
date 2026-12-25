@@ -196,6 +196,7 @@ struct ResidualResult {
 	GeometryError geometry_error = GeometryError::None;
 	ForwardError forward_error = ForwardError::None;
 	double max_error = 0.0;
+	Quad projected{};
 
 	explicit operator bool() const { return error == ResidualError::None; }
 };
@@ -278,6 +279,8 @@ struct SolverResult {
 	EvaluatedTransformState const& source,
 	EvaluatedTransformState const& state,
 	PerspectiveRepresentationPolicy policy);
+// Multiline layout locks both shear axes to the source within tag rewrite precision.
+[[nodiscard]] bool SamePerspectiveShear(EvaluatedTransformState const& source, EvaluatedTransformState const& candidate);
 // Measures a re-evaluated candidate against a target quad in final output
 // pixels. The candidate's bounds supply all source-space residual samples.
 [[nodiscard]] ResidualResult MeasurePerspectiveResidual(

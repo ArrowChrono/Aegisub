@@ -2270,6 +2270,10 @@ bool MatchesPerspectiveRepresentationPolicy(
 		&& NearlyEqual(source.rotation_y, state.rotation_y);
 }
 
+bool SamePerspectiveShear(EvaluatedTransformState const& source, EvaluatedTransformState const& candidate) {
+	return NearlyEqual(source.shear_x, candidate.shear_x) && NearlyEqual(source.shear_y, candidate.shear_y);
+}
+
 ResidualResult MeasurePerspectiveResidual(
 	ForwardInput const& candidate,
 	Quad const& target,
@@ -2295,7 +2299,7 @@ ResidualResult MeasurePerspectiveResidual(
 	auto const residual = reference.Measure(forward);
 	if (!residual)
 		return {ResidualError::ProjectionDomain};
-	return {ResidualError::None, GeometryError::None, ForwardError::None, *residual};
+	return {.max_error = *residual, .projected = forward.quad};
 }
 
 SolverResult SolvePerspectiveTags(SolverInput const& input) {
@@ -2782,9 +2786,7 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 			state.scale_x = request.source.state.scale_x;
 			state.scale_y = request.source.state.scale_y;
 		}
-		if (request.source.bounds.multiline_text
-			&& (!NearlyEqual(state.shear_x, request.source.state.shear_x)
-				|| !NearlyEqual(state.shear_y, request.source.state.shear_y))) {
+		if (request.source.bounds.multiline_text && !SamePerspectiveShear(request.source.state, state)) {
 			// The multi-line shear lock is part of the generation contract
 			// above; this filter is the backstop for the few families whose
 			// closed forms cannot carry it. Rejecting rather than restoring

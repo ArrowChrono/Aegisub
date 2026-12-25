@@ -1,10 +1,10 @@
 #pragma once
 
 #include "async_video_provider.h"
-#include "visual_tool_measure_shared.h"
+#include "perspective_apply_plan.h"
 #include "motion_track/apply_plan.h"
 #include "motion_track/apply_source.h"
-#include "motion_track/session.h"
+#include "plane_edit/session.h"
 #include "motion_track/similarity_backend.h"
 #include "motion_track/planar_backend.h"
 #include "motion_track/types.h"
@@ -13,6 +13,7 @@
 #include <libaegisub/signal.h>
 #include <wx/timer.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ class PlaneEditingSession final {
 	agi::Context *context;
 	agi::signal::Connection video_open;
 	agi::signal::Connection timecodes_loaded;
+	agi::signal::Connection static_invalidated;
 	agi::signal::Connection file_changed;
 	agi::signal::Signal<> changed;
 	agi::signal::Signal<> binding_reset;
@@ -46,9 +48,7 @@ class PlaneEditingSession final {
 	std::shared_ptr<const PlanPreviewData> plan_preview_;
 	std::shared_ptr<const aegisub::motion_track::MotionTrackApplyPlan> plan;
 	std::string diagnostic;
-	std::map<size_t, aegisub::motion_track::TrackTransform> layouts;
-	aegisub::motion_track::LineRepairs repairs;
-	std::vector<aegisub::motion_track::LineRepairs> repair_history;
+	aegisub::plane_edit::PlaneEditSession edits;
 	struct Issue {
 		size_t line;
 		aegisub::motion_track::UncoveredRange range;
@@ -57,13 +57,7 @@ class PlaneEditingSession final {
 	std::vector<Issue> issues;
 	std::optional<size_t> issue;
 	void JumpIssue(bool previous);
-	struct Draft {
-		int frame;
-		perspective::Quad target;
-	};
-	std::map<size_t, Draft> rejected;
 	bool region_visible = false;
-	perspective::PerspectiveQuadEditState static_state;
 	std::optional<perspective::PerspectiveSourceSnapshot> static_source;
 	std::optional<perspective::Quad> static_checkpoint;
 	struct SavedOutline {
@@ -71,26 +65,28 @@ class PlaneEditingSession final {
 		perspective::Quad target;
 	};
 	std::map<int, SavedOutline> static_outlines;
+	bool IndependentLine(AssDialogue const& line) const;
 	void SaveStaticOutline();
 	bool MatchesStatic(perspective::PerspectiveSourceFingerprint const& source) const;
 	perspective::PerspectiveCaptureResult CaptureStatic(AssDialogue const& line,
 		perspective::PerspectiveApplyContext const& capture) const;
 	perspective::PerspectivePlanResult PlanStatic(perspective::PerspectiveApplyContext const& capture,
-		aegisub::visual_measure::PerspectiveOptions const& options) const;
+		perspective::PerspectiveOptions const& options) const;
 	[[nodiscard]] std::string ApplyStatic(perspective::PerspectiveApplyContext const& capture,
 		perspective::PerspectiveMutationPlan const& output, aegisub::SubtitleCommandSession& commands);
 	std::optional<perspective::Quad> TargetAt(size_t index, int frame, bool include_repair = true) const;
 	void EditLayout(size_t index, int frame, perspective::Quad const& target, std::optional<aegisub::motion_track::FrameInterval> interval);
 	wxTimer layout_timer;
-	std::optional<size_t> static_index;
 	bool roi_changed = false;
 	bool stale_layout = false;
 	bool analyze_running_ = false;
-	bool pending_session_clear_ = false;
+	// The progress worker only reads this flag. The UI resets it after Run returns.
+	std::atomic<bool> pending_session_clear_{false};
 	unsigned long long analysis_generation = 0;
 	unsigned long long plan_generation = 0;
 
 	struct AnalyzeRequest {
+		agi::signal::Connection initial_timecodes;
 		aegisub::motion_track::SessionDomains domains;
 		aegisub::motion_track::RoiRect roi;
 		aegisub::motion_track::TrackDirection dir =
@@ -129,16 +125,16 @@ class PlaneEditingSession final {
 	void Analyze();
 	void Trial(std::optional<aegisub::motion_track::FrameInterval> fixed);
 	void Retrack(aegisub::motion_track::FrameInterval range, double limit);
-	bool RunTracking(aegisub::motion_track::MotionTrackSession& run, aegisub::VideoProviderLeaseState::Handle lease);
+	aegisub::motion_track::AnalyzeStopReason RunTracking(aegisub::motion_track::MotionTrackSession& run);
 	bool CanApplyTrack() const;
+	bool ConfirmBindingChange(wxString const& question, long icon) const;
+	void UnbindActiveLine();
 	void Apply();
 	void ExportDebug();
 	void UpdateLayout(bool automatic = false);
 	void BindCurrentFrame();
 	std::optional<aegisub::motion_track::RoiRect> SuggestedRegion() const;
 	bool fit_layout = false;
-	std::map<size_t, perspective::Quad> bound_outlines;
-	std::map<size_t, aegisub::motion_track::FrameInterval> bound_frames;
 	void CaptureOutlines(std::vector<AssDialogue *> const& targets, bool fit, std::vector<bool> const& dirty = {});
 	void SetOverlayRoi(aegisub::motion_track::RoiRect roi, bool reanchor);
 	[[nodiscard]] aegisub::motion_track::TrackDirection SelectedDirection() const;

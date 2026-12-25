@@ -64,6 +64,29 @@ struct PerspectiveSourceSnapshot {
 PerspectiveTagRewriter PreparePerspectiveSolverInput(
 	PerspectiveSourceSnapshot const& source, SolverInput& input);
 
+inline constexpr double PerspectiveMaxError = 0.1;
+
+struct PerspectiveOptions {
+	PerspectiveScalePolicy scale_policy = PerspectiveScalePolicy::Fit;
+	bool best_fit = false;
+	PerspectiveRepresentationPolicy representation_policy = PerspectiveRepresentationPolicy::Automatic;
+	int decimal_places = 4;
+	double shape_tolerance = 0.1;
+	PerspectiveEdgeAnchor edge_anchor = PerspectiveEdgeAnchor::None;
+};
+
+struct PerspectivePreview {
+	SolverError error = SolverError::None;
+	NoFeasibleReason no_feasible_reason = NoFeasibleReason::None;
+	std::optional<NoFeasibleMetrics> no_feasible_metrics;
+	std::optional<Quad> reachable;
+};
+
+[[nodiscard]] PerspectivePreview SolvePerspectivePreview(
+	PerspectiveSourceSnapshot const& source,
+	Quad const& target, OutputCoordinateMapping mapping,
+	PerspectiveOptions const& options);
+
 enum class PerspectivePlanError {
 	None,
 	InvalidInput,

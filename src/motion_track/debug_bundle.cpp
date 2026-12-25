@@ -304,8 +304,7 @@ MotionTrackApplyPlan Plan(json::Object const& value, std::vector<AssDialogue *> 
 	plan.event_count = static_cast<size_t>(count);
 	for (auto const& entry : Array(value, "lines")) {
 		auto const& item = static_cast<json::Object const&>(entry);
-		PlannedLine line;
-		line.source = Source(targets, item.at("source"));
+		PlannedLine line(*Source(targets, item.at("source")));
 		for (auto const& part : Array(item, "parts")) {
 			auto const& p = static_cast<json::Object const&>(part);
 			line.parts.push_back({.start_ms = Integer(p.at("start_ms")), .end_ms = Integer(p.at("end_ms")), .text = static_cast<json::String const&>(p.at("text")), .covered = static_cast<json::Boolean const&>(p.at("covered")), .x0 = Number(p.at("x0")), .y0 = Number(p.at("y0")), .x1 = Number(p.at("x1")), .y1 = Number(p.at("y1"))});

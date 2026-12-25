@@ -31,6 +31,20 @@ std::vector<AssDialogue *> MotionTrackApplySource::OriginalLines() const {
 	return lines;
 }
 
+bool MotionTrackApplySource::Unbind(AssFile& file, int line_id, agi::vfr::Framerate const& timecodes) {
+	if (applied_ || !MotionTrackTimecodesMatch(*snapshot_, timecodes)) return false;
+	std::string message;
+	auto remaining = ResolveMotionTrackSourceLines(file, *snapshot_, message);
+	if (!std::erase_if(remaining, [line_id](auto const *line) { return line->Id == line_id; })) return false;
+
+	// Recapture dependencies and renew every planner identity, including for a
+	// plan that omitted the removed line outside its tracking interval.
+	MotionTrackApplySource next;
+	if (!remaining.empty()) next.Capture(file, remaining, timecodes, snapshot_->video_frame_count);
+	*this = std::move(next);
+	return true;
+}
+
 bool MotionTrackApplySource::RefreshLayout(AssFile const& file,
 	std::vector<AssDialogue *> const& targets, agi::vfr::Framerate const& timecodes,
 	std::optional<FrameInterval> coverage) {
@@ -104,6 +118,7 @@ bool MotionTrackApplySource::ContinueTargetsMatch(
 
 struct MotionTrackApplySource::PreparedApply::State {
 	MotionTrackApplySource *source = nullptr;
+	int baseline_id = 0;
 	AssFile *live = nullptr;
 	AssFile candidate;
 	std::map<AssDialogue const *, AssDialogue *> live_lines;
@@ -143,6 +158,8 @@ std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::P
 	auto prepared = std::make_unique<PreparedApply>();
 	auto& state = *prepared->state;
 	state.source = this;
+	// Capture gives every private baseline copy a fresh ID, even for unchanged live rows.
+	state.baseline_id = originals_.front()->Id;
 	state.live = &file;
 	state.candidate.Info = file.Info;
 	state.candidate.Attachments = file.Attachments;
@@ -167,7 +184,7 @@ std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::P
 	std::vector<bool> touched(originals_.size());
 	for (auto const& line : plan.lines) {
 		auto const found = std::ranges::find_if(originals_, [&](auto const& candidate) { return candidate.get() == line.source; });
-		if (found == originals_.end() || line.parts.empty()) {
+		if (found == originals_.end() || (*found)->Id != line.source_id || line.parts.empty()) {
 			message = "The apply plan does not match the captured subtitle baseline.";
 			return {};
 		}
@@ -228,6 +245,8 @@ void MotionTrackApplySource::PreparedApply::Finalize(agi::vfr::Framerate const& 
 void MotionTrackApplySource::PreparedApply::Install() {
 	if (!state->finalized || state->installed)
 		throw std::logic_error("A Motion Track transaction must be finalized before installation");
+	if (state->source->originals_.empty() || state->source->originals_.front()->Id != state->baseline_id)
+		throw std::logic_error("The Motion Track binding changed before installation");
 	for (auto& candidate : state->candidate.Events) {
 		auto *live = LiveLine(&candidate);
 		if (live != &candidate) {

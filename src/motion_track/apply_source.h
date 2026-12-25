@@ -24,6 +24,8 @@ class MotionTrackApplySource {
 	public:
 	void Capture(AssFile const& file, std::vector<AssDialogue *> const& targets,
 				 agi::vfr::Framerate const& timecodes, int video_frame_count);
+	/// Only a current, unpublished group may change membership.
+	[[nodiscard]] bool Unbind(AssFile& file, int line_id, agi::vfr::Framerate const& timecodes);
 	[[nodiscard]] bool RefreshLayout(AssFile const& file, std::vector<AssDialogue *> const& targets,
 		agi::vfr::Framerate const& timecodes, std::optional<FrameInterval> coverage = {});
 	/// Identity tokens only until RefreshLayout verifies them against the live document.

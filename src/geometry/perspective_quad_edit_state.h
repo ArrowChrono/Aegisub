@@ -77,14 +77,16 @@ class PerspectiveQuadEditState {
 	std::optional<Quad> target;
 	std::optional<GeometryValidation> validation;
 	std::optional<Quad> gesture_start_target;
-	std::optional<GeometryValidation> gesture_start_validation;
+	std::optional<Quad> gesture_restore_target;
 	Vec2 gesture_start_pointer;
 	PerspectiveQuadHandle active_handle = PerspectiveQuadHandle::None;
 	PerspectiveQuadHandle selected_handle = PerspectiveQuadHandle::None;
+	bool projected_gesture = false;
 	bool bound = false;
 	bool editable = false;
 
 	void ClearGesture();
+	PerspectiveQuadEditError StartGesture(PerspectiveQuadHandle handle, Vec2 point, Quad const& outline);
 
 public:
 	[[nodiscard]] PerspectiveQuadEditError Bind(
@@ -141,6 +143,11 @@ public:
 	[[nodiscard]] PerspectiveQuadEditError BeginGesture(
 		PerspectiveQuadHandle handle,
 		Vec2 point);
+	// A projected outline can be dragged without rebinding the parked source.
+	// Both finish and cancel restore the parked target, including an empty target.
+	[[nodiscard]] PerspectiveQuadEditError BeginProjectedGesture(PerspectiveQuadHandle handle, Vec2 point, Quad const& outline);
+	[[nodiscard]] bool IsProjectedGesture() const noexcept { return projected_gesture; }
+	[[nodiscard]] bool GestureChanged() const noexcept;
 	// Modifiers are read per update so keys can be toggled mid-gesture; the
 	// delta is always recomputed from the gesture start, never accumulated.
 	[[nodiscard]] PerspectiveQuadEditError UpdateGesture(

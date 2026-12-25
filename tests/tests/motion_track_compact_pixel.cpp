@@ -206,6 +206,26 @@ struct PixelFixture {
 		return errors;
 	}
 
+	void ExpectPreview(MotionTrackApplyPlan const& plan, std::vector<ProjectedOutline> const& preview) const {
+		ASSERT_EQ(input.samples.size(), preview.size());
+		auto const source = SourceGeometry();
+		ASSERT_TRUE(source);
+		for (size_t frame = 0; frame < preview.size(); ++frame) {
+			auto const& outline = preview[frame];
+			EXPECT_EQ(input.samples[frame].frame, outline.frame);
+			int const time = input.timecodes.TimeAtFrame(outline.frame);
+			auto const event = EventAt(plan, time);
+			auto const pose = PerspectiveEvent(file, event, PlayResolution()).At(time);
+			ASSERT_TRUE(pose);
+			auto const expected = ForwardQuad(*source, pose.value.transform);
+			ASSERT_TRUE(expected);
+			for (size_t i = 0; i < 4; ++i) {
+				EXPECT_NEAR(expected.quad[i].x * input.storage_width / input.script_width, outline.quad[i].x, 1e-8);
+				EXPECT_NEAR(expected.quad[i].y * input.storage_height / input.script_height, outline.quad[i].y, 1e-8);
+			}
+		}
+	}
+
 	void ExpectStrictPoseForEveryTextRun(MotionTrackApplyPlan const& plan) const {
 		for (auto const& sample : input.samples) {
 			SCOPED_TRACE(sample.frame);
@@ -236,6 +256,29 @@ struct PixelFixture {
 		}
 	}
 };
+}
+
+TEST(motion_track_compact_pixel, position_preview_measures_once_and_matches_serialized_motion) {
+	for (auto model : {TrackModel::Translation, TrackModel::Similarity}) {
+		for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+			PixelFixture fixture;
+			fixture.input.model = model;
+			fixture.input.options.mode = mode;
+			static int calls;
+			calls = 0;
+			fixture.input.text_extents = [](AssStyle *style, std::string const& text, double& width,
+											double& height, double& descent, double& leading) {
+				++calls;
+				return MeasuredText(style, text, width, height, descent, leading);
+			};
+			auto const plan = fixture.Build();
+			ASSERT_TRUE(plan.has_mutations()) << plan.message;
+			if (model == TrackModel::Translation) EXPECT_EQ(0, calls);
+			auto const preview = ProjectPlan(fixture.file, plan, fixture.input);
+			EXPECT_EQ(1, calls);
+			fixture.ExpectPreview(plan, preview);
+		}
+	}
 }
 
 TEST(motion_track_compact_pixel, small_text_uses_one_transform_with_total_pixel_error) {
@@ -280,6 +323,7 @@ TEST(motion_track_compact_pixel, curved_zoom_uses_one_accelerated_transform_inst
 	}
 	EXPECT_GT(acceleration, 0.0);
 	EXPECT_NE(1.0, acceleration);
+	fixture.ExpectPreview(plan, ProjectPlan(fixture.file, plan, fixture.input));
 	EXPECT_EQ(fixture.input.samples.size(), fixture.FrameErrors(plan).size());
 
 	fixture.input.text_extents = nullptr;
@@ -338,6 +382,7 @@ TEST(motion_track_compact_pixel, large_text_or_tight_budget_keeps_piecewise_pose
 		ASSERT_EQ(1U, plan.lines.size());
 		ASSERT_EQ(1U, plan.lines.front().parts.size());
 		EXPECT_GT(PoseTransformCount(plan.lines.front().parts.front().text), 1U);
+		fixture.ExpectPreview(plan, ProjectPlan(fixture.file, plan, fixture.input));
 		if (font_size == 12.0) {
 			// Rejected simplification retains the existing independent
 			// position/scalar contracts, not a new total-geometry guarantee.
@@ -501,8 +546,13 @@ TEST(motion_track_compact_pixel, later_zoom_crossing_automatic_wrap_uses_strict_
 	ASSERT_EQ(1U, plan.lines.front().parts.size());
 	EXPECT_GT(PoseTransformCount(plan.lines.front().parts.front().text), 1U);
 	fixture.ExpectStrictPoseForEveryTextRun(plan);
+	auto const preview = ProjectPlan(fixture.file, plan, fixture.input);
+	ASSERT_FALSE(preview.empty());
+	EXPECT_EQ(0, preview.front().frame);
+	EXPECT_LT(preview.back().frame, 10);
 	fixture.input.text_extents = UnavailableText;
 	auto const fallback = fixture.Build();
+	EXPECT_TRUE(ProjectPlan(fixture.file, fallback, fixture.input).empty());
 	ASSERT_EQ(ApplyPlanStatus::Ok, fallback.status) << fallback.message;
 	ASSERT_EQ(1U, fallback.lines.size());
 	ASSERT_EQ(1U, fallback.lines.front().parts.size());
@@ -614,6 +664,7 @@ TEST(motion_track_compact_pixel, rounded_event_checks_visible_frame_after_its_la
 	EXPECT_EQ(36, first.end_ms);
 	EXPECT_EQ(40, static_cast<int>(agi::Time(first.end_ms)));
 	EXPECT_EQ(first.text, fixture.EventAt(plan, 38).Text.get());
+	fixture.ExpectPreview(plan, ProjectPlan(fixture.file, plan, fixture.input));
 	// A constant 100% pose is close enough to all knots through 33 ms, but
 	// not the 101% sample at 38 ms that ASS's 40 ms end still displays.
 	// The legal single linear transform retains the final 100.4% endpoint.

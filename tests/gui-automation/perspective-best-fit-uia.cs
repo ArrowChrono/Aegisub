@@ -82,6 +82,7 @@ sealed class Scenario
             Drag(5, 5, 35, 35, false);
             Require(!Bar("Apply").Current.IsEnabled, "Empty-space drag preserves current outline");
             var reduced = Apply("reduced"); Undo();
+            CheckPolicy(1, 0, cancel: true);
             CheckPolicy(1, 2);
             PreferencesRoundTrip();
             var best = Apply("best-fit");
@@ -226,7 +227,7 @@ sealed class Scenario
         isolation.VerifyWindow(hwnd, app!);
         Native.PostMessage(hwnd, 0x00F5, 0, 0);
     }
-    void CheckPolicy(int expected, int requested)
+    void CheckPolicy(int expected, int requested, bool cancel = false)
     {
         PressBar("Advanced...");
         nint dialog = 0;
@@ -235,8 +236,9 @@ sealed class Scenario
         isolation.VerifyWindow(choice, app!);
         Require(Native.Send(choice, 0x0147, 0, 0) == expected, "Selected policy is " + expected);
         Require(Native.Send(choice, 0x014E, requested, 0) == requested, "Choose policy " + requested);
-        var ok = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), "OK") ?? throw new InvalidOperationException("Settings OK absent");
-        Native.PostMessage(new nint(ok.Current.NativeWindowHandle), 0x00F5, 0, 0);
+        var action = cancel ? "Cancel" : "OK";
+        var button = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), action) ?? throw new InvalidOperationException($"Settings {action} absent");
+        Native.PostMessage(new nint(button.Current.NativeWindowHandle), 0x00F5, 0, 0);
         Wait(() => Native.IsWindowEnabled(main), "Settings closed");
     }
     void SelectTool(string tooltip) => ClickToolbar(tooltip);

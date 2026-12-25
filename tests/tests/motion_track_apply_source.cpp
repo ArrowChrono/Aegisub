@@ -1216,6 +1216,56 @@ INSTANTIATE_TEST_SUITE_P(models_and_modes, motion_track_geometry_atomic_serializ
 									(std::get<1>(info.param) ? "Compact" : "Exact");
 						 });
 
+TEST_F(motion_track_apply_source, unbinding_invalidates_old_plans_and_preserves_the_removed_line_on_reapply) {
+	auto *removed = selection.front();
+	auto const original = removed->GetEntryData();
+	auto const previous = Plan(ApplyMode::Compact);
+	ASSERT_TRUE(previous.has_mutations());
+	std::string message;
+	auto prepared = source.Prepare(file, previous, input.timecodes, message);
+	ASSERT_TRUE(prepared) << message;
+	prepared->Candidate().PrepareCommit(AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_TIME | AssFile::COMMIT_DIAG_TEXT);
+	prepared->Finalize(input.timecodes);
+	ASSERT_TRUE(source.Unbind(file, removed->Id, input.timecodes));
+	EXPECT_FALSE(source.BoundIndex(removed));
+	EXPECT_EQ(0u, source.BoundIndex(selection.back()));
+	EXPECT_FALSE(Apply(previous, input.timecodes));
+	// Simulate the allocator reusing an old baseline address after multiple rebindings.
+	auto recycled = Plan(ApplyMode::Compact);
+	ASSERT_EQ(1u, recycled.lines.size());
+	recycled.lines.front() = previous.lines.back();
+	recycled.lines.front().source = source.Targets().front();
+	EXPECT_FALSE(source.Prepare(file, recycled, input.timecodes, message));
+	EXPECT_THROW(prepared->Install(), std::logic_error);
+	EXPECT_EQ(0, commits);
+	ASSERT_TRUE(Apply(Plan(ApplyMode::Exact), input.timecodes));
+	EXPECT_EQ(20u, selection.size());
+	EXPECT_FALSE(source.Unbind(file, selection.front()->Id, input.timecodes));
+	ASSERT_TRUE(Apply(Plan(ApplyMode::Compact), input.timecodes));
+	EXPECT_EQ(1u, selection.size());
+	EXPECT_EQ(2, commits);
+	ASSERT_EQ(removed, &file.Events.front());
+	EXPECT_EQ(original, removed->GetEntryData());
+}
+
+TEST_F(motion_track_apply_source, unbinding_requires_current_originals_and_clears_the_last_binding) {
+	auto const before = source.Snapshot();
+	int const id = selection.front()->Id;
+	EXPECT_FALSE(source.Unbind(file, untouched->Id, input.timecodes));
+	EXPECT_FALSE(source.Unbind(file, id, agi::vfr::Framerate(25.0)));
+	auto const text = selection.back()->Text;
+	selection.back()->Text = "changed during confirmation";
+	EXPECT_FALSE(source.Unbind(file, id, input.timecodes));
+	ExpectSourceSnapshot(before);
+	selection.back()->Text = text;
+	ASSERT_TRUE(source.Unbind(file, id, input.timecodes));
+	ASSERT_TRUE(source.Unbind(file, selection.back()->Id, input.timecodes));
+	EXPECT_TRUE(source.Targets().empty());
+	EXPECT_TRUE(source.OriginalLines().empty());
+	EXPECT_TRUE(source.Snapshot().lines.empty());
+	EXPECT_EQ(0, commits);
+}
+
 TEST_F(motion_track_apply_source, exact_preparation_exception_preserves_original_source_and_allows_retry) {
 	file.Attachments.emplace_back(std::string("fontname: track.ttf\r\n!!!!\r\n"), AssEntryGroup::FONT);
 	auto const plan = Plan(ApplyMode::Exact);

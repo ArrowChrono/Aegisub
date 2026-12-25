@@ -31,15 +31,21 @@
 
 #include <libaegisub/vfr.h>
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class AssDialogue;
 class AssFile;
 
 namespace aegisub::motion_track {
+
+/// One borrowed pose per domain frame. A prior frame means held, nullptr means uncovered.
+[[nodiscard]] std::vector<TrackSample const *> ResolveCoverage(std::vector<TrackSample> const& samples,
+	FrameInterval decode, FrameInterval domain);
 
 /// Fitted fade interval for one direction of the tracked range, derived by
 /// the session from the published visibility curve (see session.cpp, which
@@ -186,6 +192,13 @@ enum class ApplyPlanStatus {
 	InvalidInput,       // malformed inputs: no frames, missing resolution
 };
 
+// Numeric endpoints of the same non-overlapping ramps emitted as ASS transforms.
+struct PlannedPose {
+	std::array<double, 3> values; // rotation Z, scale X, scale Y
+	int start_ms = 0, end_ms = 0;
+	double acceleration = 1.0;
+};
+
 struct PlannedLinePart {
 	// Raw millisecond boundaries; ASS serialization rounds them to centiseconds.
 	int start_ms = 0;
@@ -195,11 +208,20 @@ struct PlannedLinePart {
 	// Position endpoints in script px; equal for \pos parts. Compact may
 	// reach the second endpoint before the event ends. Only meaningful while covered.
 	double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+	int move_start_ms = 0, move_end_ms = 0;
+	[[nodiscard]] ass::LinePlacement PreviewPlacement(int decimals) const;
+	std::vector<PlannedPose> poses; // initial pose followed by timed targets
 };
 
 struct PlannedLine {
-	AssDialogue *source = nullptr;
+	explicit PlannedLine(AssDialogue& line);
+	AssDialogue *source;
+	int source_id; // The same address can be reused after a binding change.
 	std::vector<PlannedLinePart> parts; // replaces source entirely when applied
+	// Compact fitting may already have measured this line for preview.
+	std::optional<perspective::AssBoundsResult> measured_bounds;
+	// Script-space projections of accepted full-geometry poses, in frame order.
+	std::vector<std::pair<int, perspective::Quad>> outlines;
 };
 
 struct ProjectedOutline {
@@ -299,6 +321,8 @@ std::vector<AssDialogue *> ResolveMotionTrackSourceLines(
 bool MotionTrackContinueTargetsMatch(
 	MotionTrackSourceSnapshot const& expected,
 	std::vector<AssDialogue *> const& targets);
+
+bool MotionTrackTimecodesMatch(agi::vfr::Framerate const& left, agi::vfr::Framerate const& right, int frame_count);
 
 // True when the snapshot's stored frame→time mapping still matches `timecodes`.
 bool MotionTrackTimecodesMatch(

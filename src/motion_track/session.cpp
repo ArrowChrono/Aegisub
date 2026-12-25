@@ -116,9 +116,18 @@ std::unique_ptr<MotionTrackSession> MotionTrackSession::ContinueTracking() const
 	return next;
 }
 
+bool MotionTrackSnapshot::CanRepair(FrameInterval range) const {
+	if (range.first < 0 || range.first < direction_domain.first || range.last > direction_domain.last ||
+		range.last - range.first < 2) return false;
+	for (int frame : {range.first, range.last}) {
+		auto const *sample = FindSample(samples, frame);
+		if (!sample || sample->status != TrackStatus::Ok) return false;
+	}
+	return true;
+}
+
 std::unique_ptr<MotionTrackSession> MotionTrackSession::IntervalArm(FrameInterval interval, TrackDirection direction, RoiRect roi) const {
-	if (interval.first < domains_.direction_domain.first || interval.last > domains_.direction_domain.last ||
-		interval.last - interval.first < 2 || direction == TrackDirection::Bidirectional) return {};
+	if (direction == TrackDirection::Bidirectional || !Capture()->CanRepair(interval)) return {};
 	auto domains = domains_;
 	domains.direction_domain = domains.decode_interval = interval;
 	auto arm = std::make_unique<MotionTrackSession>(domains, roi, direction, model_, backend_config_);
@@ -131,8 +140,7 @@ IntervalCandidate CompareInterval(MotionTrackSnapshot const& accepted, MotionTra
 	MotionTrackSnapshot const& backward, FrameInterval interval, std::vector<perspective::Vec2> const& corners, double limit) {
 	using namespace perspective;
 	IntervalCandidate result{.revision = accepted.revision, .interval = interval};
-	if (corners.empty() || !std::isfinite(limit) || limit <= 0 || interval.first < 0 || interval.last - interval.first < 2 ||
-		interval.first < accepted.direction_domain.first || interval.last > accepted.direction_domain.last ||
+	if (corners.empty() || !std::isfinite(limit) || limit <= 0 || !accepted.CanRepair(interval) ||
 		forward.stop_reason != AnalyzeStopReason::Completed || backward.stop_reason != AnalyzeStopReason::Completed ||
 		forward.model != accepted.model || backward.model != accepted.model ||
 		forward.origin_seed_frame != interval.first || backward.origin_seed_frame != interval.last) return result;
@@ -192,7 +200,7 @@ IntervalCandidate CompareInterval(MotionTrackSnapshot const& accepted, MotionTra
 
 bool MotionTrackSession::AcceptInterval(IntervalCandidate const& candidate) {
 	if (candidate.revision != revision_ || candidate.samples.empty() ||
-		candidate.interval.first < domains_.direction_domain.first || candidate.interval.last > domains_.direction_domain.last ||
+		!Capture()->CanRepair(candidate.interval) ||
 		candidate.interval.last - candidate.interval.first - 1 != static_cast<int>(candidate.samples.size())) return false;
 	int expected = candidate.interval.first;
 	for (auto const& sample : candidate.samples)
@@ -366,9 +374,20 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 	}
 
 	backend_name_ = std::string(backend.Name());
-	auto cancelled = [&]() -> bool {
-		return hooks.user_cancelled && hooks.user_cancelled();
+	auto interruption = [&] {
+		if (lease_handle.ChangeRequested()) return AnalyzeStopReason::ProviderChanged;
+		if (hooks.user_cancelled && hooks.user_cancelled()) return AnalyzeStopReason::UserCanceled;
+		return AnalyzeStopReason::None;
 	};
+	if (auto reason = interruption(); reason != AnalyzeStopReason::None) {
+		if (reason == AnalyzeStopReason::ProviderChanged)
+			Invalidate(reason, "video provider changed during analysis");
+		else {
+			last_stop_ = reason;
+			Publish(false);
+		}
+		return reason;
+	}
 
 	// Seed fetch + Reset as an independent single-frame transaction.
 	{
@@ -443,16 +462,12 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 		int cursor_frame = arm.first;
 		int frames_since_commit = 0;
 		while (true) {
-			if (cancelled()) {
-				commit();
-				hard_stop = AnalyzeStopReason::UserCanceled;
-				break;
-			}
-			if (lease_handle.ChangeRequested()) {
-				// Provider retirement: drop everything from this run.
-				Invalidate(AnalyzeStopReason::ProviderChanged,
-						   "video provider changed during analysis");
-				hard_stop = AnalyzeStopReason::ProviderChanged;
+			if (auto reason = interruption(); reason != AnalyzeStopReason::None) {
+				if (reason == AnalyzeStopReason::ProviderChanged)
+					Invalidate(reason, "video provider changed during analysis");
+				else
+					commit();
+				hard_stop = reason;
 				break;
 			}
 			bool const out_of_range =

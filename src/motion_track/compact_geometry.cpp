@@ -9,13 +9,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace aegisub::motion_track {
 
 std::optional<perspective::ForwardInput> PrepareCompactGeometry(
 	AssFile const& file, AssDialogue const& line, ApplyPlanInput const& input,
-	double max_scale_x) {
+	double max_scale_x, std::optional<perspective::AssBoundsResult>& measured_bounds) {
 	using namespace perspective;
 	if (input.script_width <= 0 || input.script_height <= 0 ||
 		input.storage_width <= 0 || input.storage_height <= 0 ||
@@ -51,12 +50,14 @@ std::optional<perspective::ForwardInput> PrepareCompactGeometry(
 	// Scale does not change the untransformed box, but can trigger automatic
 	// wrapping. Measure once against the widest source/reference/candidate
 	// scale so a later zoom cannot silently invalidate the cached layout.
-	auto bounds_state = evaluated.value;
-	bounds_state.transform.scale_x = std::max(bounds_state.transform.scale_x, max_scale_x);
-	auto bounds = EvaluateAssBaseBounds({.line = &frozen, .state = &bounds_state, .text_extents = input.text_extents, .layout_aspect = *layout_aspect});
-	if (!bounds)
+	measured_bounds = MeasureUnscaledAssBounds({.line = &frozen, .state = &evaluated.value, .text_extents = input.text_extents, .layout_aspect = *layout_aspect});
+	if (!*measured_bounds)
 		return std::nullopt;
-	source.bounds = std::move(bounds.value);
+	auto bounds_state = evaluated.value;
+	bounds_state.transform.scale_x = std::max(evaluated.value.transform.scale_x, max_scale_x);
+	if (CheckAssPoseBounds(measured_bounds->value, evaluated.value, bounds_state) != AssBoundsError::None)
+		return std::nullopt;
+	source.bounds = measured_bounds->value;
 	source.state = evaluated.value.transform;
 	// Multi-line text is sheared per baseline by the renderer, not as one box.
 	if (source.bounds.multiline_text && (source.state.shear_x != 0.0 || source.state.shear_y != 0.0))

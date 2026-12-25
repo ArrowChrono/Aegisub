@@ -305,7 +305,10 @@ TEST_F(motion_track_debug_bundle, layout_delta_moves_serialized_outline_and_surv
 	auto bundle = Read(Export(edited));
 	ExpectSamePlan(edited, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
 	input.options.smooth_frames = 1;
-	EXPECT_FALSE(BuildApplyPlan(file, source.Targets(), input).has_mutations());
+	auto smoothed = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(smoothed.has_mutations()) << smoothed.message;
+	auto replay = Read(Export(smoothed));
+	ExpectSamePlan(smoothed, BuildApplyPlan(*replay.file, replay.targets, replay.input));
 }
 
 TEST_F(motion_track_debug_bundle, repair_is_local_interpolates_in_time_and_rejects_held_frames) {

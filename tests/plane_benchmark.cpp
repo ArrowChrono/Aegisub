@@ -6,7 +6,6 @@
 #include "ass_style.h"
 #include "automation/automation_text_extents.h"
 #include "include/aegisub/subtitles_provider.h"
-#include "motion_track/geometry_apply.h"
 #include "motion_track/geometry_preview.h"
 #include "motion_track/planar_backend.h"
 #include "motion_track/raw_batch_motion_frame_reader.h"
@@ -152,7 +151,7 @@ void Plan() {
 			for (int trial = 0; trial <= trials; ++trial) {
 				measurements = 0;
 				auto start = Clock::now();
-				auto plan = BuildGeometryApplyPlan(fixture.file, fixture.line, input, 0);
+				auto plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
 				auto build = Milliseconds(start);
 				if (!plan.has_mutations()) throw std::runtime_error(plan.message);
 				int const measure_plan = measurements;

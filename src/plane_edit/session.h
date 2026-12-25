@@ -1,0 +1,103 @@
+#pragma once
+
+#include "../geometry/perspective_quad_edit_state.h"
+#include "../motion_track/session.h"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+
+namespace aegisub::plane_edit {
+enum class EditResult : std::uint8_t { Ready,
+									   Unavailable,
+									   InvalidOutline,
+									   SceneBoundary,
+									   OutsideAnchors,
+									   Gap,
+									   DifferentAnchors };
+
+struct TrackingSettings {
+	bool translation;
+	bool can_stabilize;
+	bool can_scale_effects;
+	bool template_refresh;
+	motion_track::ApplyPlanOptions apply;
+};
+
+// Filter a copy so changing model or output mode never erases the user's preferences.
+[[nodiscard]] TrackingSettings ResolveTrackingSettings(motion_track::TrackModel model,
+	motion_track::ApplyPlanOptions preferences, bool template_refresh);
+
+class PlaneEditSession {
+	public:
+	struct GestureContext {
+		int line_id;
+		int frame;
+		std::optional<std::uint64_t> generation;
+		bool operator==(GestureContext const&) const = default;
+	};
+	struct Measurement {
+		perspective::Quad outline;
+		motion_track::FrameInterval frames;
+	};
+	struct Draft {
+		int frame;
+		perspective::Quad target;
+	};
+	struct Line {
+		int id;
+		std::optional<Measurement> reference;
+		std::optional<motion_track::TrackTransform> layout;
+		std::optional<int> binding_frame;
+		motion_track::RepairKeys repairs;
+		std::optional<Draft> rejected;
+	};
+
+	private:
+	struct RepairUndo {
+		int id;
+		motion_track::RepairKeys previous;
+	};
+	std::vector<Line> lines;
+	std::vector<RepairUndo> history;
+	// The accepted layout and repairs stay on the line throughout a temporary edit.
+	std::optional<int> temporary_line;
+	perspective::PerspectiveQuadEditState quad_editor;
+	GestureContext drag_context{};
+
+	public:
+	// Ordinals correspond to the original targets, never to the split output events.
+	void Bind(std::vector<int> const& ids);
+	[[nodiscard]] Line const& At(size_t index) const { return lines.at(index); }
+	[[nodiscard]] std::vector<Line> const& Lines() const { return lines; }
+	[[nodiscard]] bool HasOutline() const;
+	[[nodiscard]] bool HasRejected() const;
+	void Reject(size_t index, Draft draft) { lines.at(index).rejected = draft; }
+	bool DiscardDraft(size_t index);
+	void ResetLayout(size_t index);
+	[[nodiscard]] bool CanWriteStatic(int id) const;
+	[[nodiscard]] bool BeginTemporary(size_t index);
+	void EndTemporary();
+	[[nodiscard]] std::optional<int> TemporaryLine() const { return temporary_line; }
+	[[nodiscard]] perspective::PerspectiveQuadEditState& QuadEditor() { return quad_editor; }
+	[[nodiscard]] perspective::PerspectiveQuadEditState const& QuadEditor() const { return quad_editor; }
+	[[nodiscard]] perspective::PerspectiveQuadEditError BeginDrag(GestureContext context, perspective::PerspectiveQuadHandle handle,
+		perspective::Vec2 point, std::optional<perspective::Quad> const& projected = {});
+	[[nodiscard]] bool DragMatches(GestureContext context) const { return quad_editor.IsGestureActive() && drag_context == context; }
+	[[nodiscard]] std::optional<perspective::Quad> FinishTrackedDrag(GestureContext context, perspective::Vec2 point,
+		perspective::PerspectiveQuadGestureModifiers modifiers);
+	void InvalidateMeasurement(size_t index) { lines.at(index).reference.reset(); }
+	void Measure(size_t index, perspective::Quad const& outline, motion_track::FrameInterval frames, bool fit);
+	bool BindFrame(size_t index, motion_track::MotionTrackSnapshot const& track, int frame);
+	void SetLayout(size_t index, motion_track::TrackTransform layout, std::optional<int> binding_frame);
+	void SetRepair(size_t index, motion_track::RepairKeys keys);
+	[[nodiscard]] bool CanUndoRepair() const { return !history.empty(); }
+	bool UndoRepair();
+	[[nodiscard]] std::optional<perspective::Quad> TargetAt(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair = true) const;
+	// Stage only the candidate. The host accepts it after checking the output plan.
+	[[nodiscard]] EditResult StageEdit(motion_track::ApplyPlanInput& input, size_t index,
+									   motion_track::MotionTrackSnapshot const& track, int frame, perspective::Quad const& target,
+									   std::optional<motion_track::FrameInterval> interval, std::span<int const> cuts) const;
+	void FillEdits(motion_track::ApplyPlanInput& input) const;
+};
+}

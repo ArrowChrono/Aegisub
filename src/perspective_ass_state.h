@@ -66,6 +66,7 @@ struct EffectiveAssState {
 		// renderer wrapping, since wrapping makes the base rectangle depend on
 		// the transform being solved.
 		double available_wrap_width = 0.0;
+		bool operator==(TextStyle const&) const = default;
 	} text_style;
 	bool drawing_mode = false;
 	int drawing_scale = 0;

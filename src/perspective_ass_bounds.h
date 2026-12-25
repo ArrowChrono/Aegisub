@@ -52,7 +52,12 @@ struct AssBoundsResult {
 	explicit operator bool() const { return error == AssBoundsError::None; }
 };
 
+// For pose-only rewrites of the same visible text or drawing at the same layout aspect.
+[[nodiscard]] AssBoundsError CheckAssPoseBounds(BaseBounds const& bounds,
+	EffectiveAssState const& source, EffectiveAssState const& candidate);
 [[nodiscard]] char const* DescribeAssBoundsError(AssBoundsError error);
+// For varying scale only. CheckAssPoseBounds must authorize each projected pose.
+[[nodiscard]] AssBoundsResult MeasureUnscaledAssBounds(AssBoundsInput const& input);
 [[nodiscard]] AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input);
 
 }

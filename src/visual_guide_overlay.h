@@ -88,6 +88,8 @@ struct VisualGuideLabelGeometry {
 
 class VisualGuideOverlay {
 public:
+	void DrawHandles(VideoOverlayDrawContext& context, VisualGuideViewport const& viewport,
+		VisualGuide const& guide, VisualGuideOverlayStyle const& style) const;
 	/// Draw one transient or persistent guide using the same geometry and label
 	/// rules as a controller snapshot. The measure tool uses this only for its
 	/// in-progress creation preview; persistent guides are drawn from a view.

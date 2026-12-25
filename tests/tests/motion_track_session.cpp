@@ -1,6 +1,7 @@
 #include <main.h>
 
 #include "../../src/motion_track/session.h"
+#include "../../src/plane_edit/session.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
 #include "../../src/motion_track/translation_backend.h"
 
@@ -321,6 +322,31 @@ TEST(motion_track_session, range_caps_match_documented_thresholds) {
 			  session.RunAnalyze(reader, backend, handle_too, {}));
 }
 
+TEST(motion_track_session, cancellation_or_retirement_before_seed_skips_decode_and_releases_lease) {
+	struct UnexpectedReader final : MotionFrameReader {
+		FrameReadResult FetchGray(int, RoiRect, GrayPatch&) override {
+			ADD_FAILURE() << "A cancelled or retired run attempted to decode the seed";
+			return {.status = FrameReadStatus::DecodeError, .message = "unexpected seed read"};
+		}
+	} reader;
+	for (bool retire : {false, true}) {
+		SCOPED_TRACE(retire);
+		TranslationTrackerBackend backend;
+		MotionTrackSession session(Domains(0, 39), kObject, TrackDirection::Forward, TrackModel::Translation);
+		session.SetBackendSeed(0, kObject, CenterX(0), CenterY());
+		auto lease = FreshLease();
+		auto handle = lease->Acquire();
+		if (retire) lease->Begin();
+		auto expected = retire ? AnalyzeStopReason::ProviderChanged : AnalyzeStopReason::UserCanceled;
+		EXPECT_EQ(expected, session.RunAnalyze(reader, backend, handle, {.user_cancelled = [] { return true; }}));
+		EXPECT_FALSE(handle);
+		auto snapshot = session.Capture();
+		EXPECT_EQ(expected, snapshot->stop_reason);
+		EXPECT_FALSE(snapshot->analyze_running);
+		EXPECT_TRUE(snapshot->samples.empty());
+	}
+}
+
 TEST(motion_track_session, provider_retirement_invalidates_the_run) {
 	auto scene = MakeScene(3.0, 0.0);
 	SyntheticFrameReader reader(scene);
@@ -354,6 +380,13 @@ TEST(motion_track_session, one_way_coverage_starts_at_seed_and_keeps_previous_ar
 		auto const snapshot = session.Capture();
 		EXPECT_EQ(direction == TrackDirection::Forward ? 15 : 3, snapshot->direction_domain.first);
 		EXPECT_EQ(direction == TrackDirection::Backward ? 15 : 32, snapshot->direction_domain.last);
+		int const outside = direction == TrackDirection::Forward ? 14 : 16;
+		FrameInterval const range{.first = outside - 1, .last = outside + 1};
+		EXPECT_FALSE(session.IntervalArm(range, direction, kObject));
+		IntervalCandidate candidate{.revision = snapshot->revision, .interval = range,
+			.samples = {{.frame = outside, .status = TrackStatus::Ok}}};
+		EXPECT_FALSE(session.AcceptInterval(candidate));
+		EXPECT_EQ(snapshot, session.Capture());
 	}
 }
 
@@ -542,6 +575,229 @@ TEST(motion_track_session, relative_projection_reuses_the_reference_pose_before_
 	EXPECT_DOUBLE_EQ(90.5, m[3] * 140 + m[4] * 120 + m[5]);
 	anchor.m00 = 0;
 	EXPECT_FALSE(RelativeStorageTransform(sample, anchor, TrackModel::Similarity));
+}
+
+TEST(plane_edit_session, tracking_settings_preserve_preferences_across_models_and_output_modes) {
+	ApplyPlanOptions preferred;
+	preferred.smooth_frames = 5;
+	preferred.apply_fad = true;
+	preferred.stabilization.enable = true;
+	preferred.scale_border = true;
+	preferred.compact_epsilon = 0.42;
+	preferred.position_decimals = 3;
+	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {
+		preferred.mode = mode;
+		for (auto model : {TrackModel::Affine, TrackModel::Homography, TrackModel::Similarity, TrackModel::Translation}) {
+			SCOPED_TRACE(static_cast<int>(model));
+			auto const settings = aegisub::plane_edit::ResolveTrackingSettings(model, preferred, true);
+			bool const translation = model == TrackModel::Translation;
+			bool const similarity = model == TrackModel::Similarity;
+			bool const growth = similarity && mode == ApplyMode::Exact;
+			EXPECT_EQ(translation, settings.translation);
+			EXPECT_EQ(translation, settings.template_refresh);
+			EXPECT_EQ(translation, settings.apply.apply_fad);
+			EXPECT_EQ(translation ? 5 : 0, settings.apply.smooth_frames);
+			EXPECT_EQ(translation || similarity, settings.apply.stabilization.enable);
+			EXPECT_EQ(growth, settings.apply.scale_border);
+			EXPECT_EQ(growth, settings.apply.scale_shadow);
+			EXPECT_EQ(growth, settings.apply.scale_blur);
+			EXPECT_EQ(mode, settings.apply.mode);
+			EXPECT_DOUBLE_EQ(0.42, settings.apply.compact_epsilon);
+			EXPECT_EQ(3, settings.apply.position_decimals);
+		}
+	}
+	preferred.scale_border = false;
+	preferred.stabilization.enable = false;
+	preferred.apply_fad = false;
+	auto const zoom = aegisub::plane_edit::ResolveTrackingSettings(TrackModel::Similarity, preferred, false);
+	EXPECT_TRUE(zoom.can_scale_effects);
+	EXPECT_TRUE(zoom.can_stabilize);
+	EXPECT_FALSE(zoom.apply.scale_border);
+	EXPECT_FALSE(zoom.apply.stabilization.enable);
+	auto const move = aegisub::plane_edit::ResolveTrackingSettings(TrackModel::Translation, preferred, false);
+	EXPECT_FALSE(move.template_refresh);
+	EXPECT_FALSE(move.apply.apply_fad);
+}
+
+TEST(plane_edit_session, edits_follow_original_ids_and_never_bridge_missing_frames) {
+	auto track = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 0, 0), OkSample(2, 10, 5), OkSample(3, 15, 6)});
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	agi::vfr::Framerate const fps(25.0);
+	aegisub::plane_edit::PlaneEditSession session;
+	session.Bind({17, 42});
+	for (size_t i : {0, 1})
+		session.Measure(i, source, {.first = 0, .last = 2}, false);
+	ASSERT_TRUE(session.BindFrame(1, track, 2));
+	EXPECT_FALSE(session.BindFrame(1, track, 1));
+	session.Bind({42, 17});
+	auto const bound = session.TargetAt(0, track, 2, fps);
+	auto const other = session.TargetAt(1, track, 2, fps);
+	ASSERT_TRUE(bound);
+	ASSERT_TRUE(other);
+	EXPECT_NEAR(10, (*bound)[0].x, 1e-8);
+	EXPECT_NEAR(20, (*other)[0].x, 1e-8);
+	EXPECT_FALSE(session.TargetAt(0, track, 1, fps));
+	EXPECT_FALSE(session.TargetAt(0, track, 3, fps));
+	ApplyPlanInput input;
+	session.FillEdits(input);
+	ASSERT_EQ(1u, input.layouts.size());
+	EXPECT_NEAR(-10, input.layouts.at(0).matrix[2], 1e-8);
+}
+
+TEST(plane_edit_session, temporary_static_drags_leave_the_bound_layout_intact) {
+	using namespace perspective;
+	aegisub::plane_edit::PlaneEditSession session;
+	session.Bind({17, 42});
+	auto track = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 0, 0), OkSample(2, 10, 5)});
+	Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	session.Measure(1, source, {.first = 0, .last = 2}, false);
+	ASSERT_TRUE(session.BindFrame(1, track, 2));
+	EXPECT_FALSE(session.CanWriteStatic(42));
+	ASSERT_TRUE(session.BeginTemporary(1));
+	EXPECT_FALSE(session.BeginTemporary(0));
+	auto& quad = session.QuadEditor();
+	ASSERT_EQ(PerspectiveQuadEditError::None, quad.Bind(source, true, true));
+	for (int i = 0; i < 3; ++i) {
+		ASSERT_EQ(PerspectiveQuadEditError::None, quad.BeginGesture(PerspectiveQuadHandle::Center, {.x = 60, .y = 40}));
+		ASSERT_EQ(PerspectiveQuadEditError::None, quad.UpdateGesture({.x = 75, .y = 40}));
+		ASSERT_EQ(PerspectiveQuadEditError::None, i == 2 ? quad.CancelGesture() : quad.FinishGesture());
+	}
+	ASSERT_TRUE(quad.Target());
+	EXPECT_DOUBLE_EQ(40, quad.Target()->front().x);
+	session.Bind({42, 17});
+	EXPECT_EQ(42, session.TemporaryLine());
+	session.EndTemporary();
+	EXPECT_FALSE(quad.IsBound());
+	EXPECT_FALSE(session.CanWriteStatic(42));
+	auto target = session.TargetAt(0, track, 0, agi::vfr::Framerate(25.0));
+	ASSERT_TRUE(target);
+	EXPECT_NEAR(0, target->front().x, 1e-8);
+	EXPECT_EQ(2, session.At(0).binding_frame);
+	session.Bind({17});
+	EXPECT_TRUE(session.CanWriteStatic(42));
+	EXPECT_FALSE(session.CanWriteStatic(17));
+}
+
+TEST(plane_edit_session, tracked_drag_uses_final_pointer_and_preserves_parked_static_target) {
+	using namespace perspective;
+	using Session = aegisub::plane_edit::PlaneEditSession;
+	Session session;
+	session.Bind({17, 42});
+	Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	auto& quad = session.QuadEditor();
+	ASSERT_EQ(PerspectiveQuadEditError::None, quad.Bind(source, true, true));
+	ASSERT_EQ(PerspectiveQuadEditError::None, quad.Nudge({.x = 25, .y = 0}));
+	Session::GestureContext const start{.line_id = 42, .frame = 3, .generation = 7};
+	auto begin = [&] { return session.BeginDrag(start, PerspectiveQuadHandle::Center, {.x = 60, .y = 40}, source); };
+	for (auto stale : {Session::GestureContext{.line_id = 17, .frame = 3, .generation = 7},
+					   Session::GestureContext{.line_id = 42, .frame = 4, .generation = 7},
+					   Session::GestureContext{.line_id = 42, .frame = 3, .generation = 8}}) {
+		ASSERT_EQ(PerspectiveQuadEditError::None, begin());
+		ASSERT_EQ(PerspectiveQuadEditError::None, quad.UpdateGesture({.x = 68, .y = 40}));
+		EXPECT_FALSE(session.FinishTrackedDrag(stale, {.x = 90, .y = 40}, {}));
+		EXPECT_FALSE(quad.IsGestureActive());
+		ASSERT_TRUE(quad.Target());
+		EXPECT_DOUBLE_EQ(35, quad.Target()->front().x);
+	}
+	ASSERT_EQ(PerspectiveQuadEditError::None, begin());
+	auto result = session.FinishTrackedDrag(start, {.x = 90, .y = 40}, {});
+	ASSERT_TRUE(result);
+	EXPECT_DOUBLE_EQ(40, result->front().x);
+	EXPECT_DOUBLE_EQ(35, quad.Target()->front().x);
+	ASSERT_EQ(PerspectiveQuadEditError::None, begin());
+	EXPECT_FALSE(session.FinishTrackedDrag(start, {.x = 60, .y = 40}, {}));
+}
+
+TEST(plane_edit_session, whole_track_drags_start_from_the_accepted_layout) {
+	using namespace aegisub::plane_edit;
+	auto const track = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 0, 0)});
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	PlaneEditSession session;
+	session.Bind({17});
+	session.Measure(0, source, {.first = 0, .last = 0}, false);
+	TrackTransform accepted;
+	accepted.matrix[2] = 50;
+	session.SetLayout(0, accepted, 0);
+	ApplyPlanInput input;
+	input.timecodes = agi::vfr::Framerate(25.0);
+	for (int offset : {55, 48}) {
+		SCOPED_TRACE(offset);
+		auto target = source;
+		for (auto& point : target) point.x += offset;
+		ASSERT_EQ(EditResult::Ready, session.StageEdit(input, 0, track, 0, target, std::nullopt, {}));
+		EXPECT_NEAR(offset, input.layouts.at(0).matrix[2], 1e-8);
+		auto const current = session.TargetAt(0, track, 0, input.timecodes);
+		ASSERT_TRUE(current);
+		EXPECT_NEAR(60, (*current)[0].x, 1e-8);
+	}
+}
+
+TEST(motion_track_session, coverage_holds_only_bounded_failures_without_an_apply_plan) {
+	std::vector<TrackSample> samples{OkSample(1, 0, 0), OkSample(2, 0, 0), OkSample(3, 0, 0),
+		OkSample(5, 0, 0), OkSample(6, 0, 0), OkSample(7, 0, 0)};
+	for (auto i : {0, 2, 3, 5}) samples[i].status = TrackStatus::Failed;
+	auto const coverage = ResolveCoverage(samples, {.first = 1, .last = 7}, {.first = 1, .last = 7});
+	ASSERT_EQ(7u, coverage.size());
+	EXPECT_EQ(nullptr, coverage[0]);
+	EXPECT_EQ(&samples[1], coverage[1]);
+	EXPECT_EQ(&samples[1], coverage[2]);
+	EXPECT_EQ(nullptr, coverage[3]);
+	EXPECT_EQ(&samples[1], coverage[4]);
+	EXPECT_EQ(&samples[4], coverage[5]);
+	EXPECT_EQ(nullptr, coverage[6]);
+	FrameInterval const inner{.first = 3, .last = 5};
+	EXPECT_EQ(&samples[1], ResolveCoverage(samples, {.first = 2, .last = 6}, inner).at(0));
+	EXPECT_EQ(nullptr, ResolveCoverage(samples, {.first = 2, .last = 5}, inner).at(0));
+	EXPECT_EQ(nullptr, ResolveCoverage(samples, {.first = 3, .last = 6}, inner).at(2));
+}
+
+TEST(plane_edit_session, range_selection_requires_tracked_anchors_but_allows_retracking_a_gap) {
+	auto track = SnapshotWithSamples(TrackModel::Translation,
+		{OkSample(4, 0, 0), OkSample(5, 1, 0), OkSample(6, 2, 0), OkSample(8, 4, 0)});
+	track.decode_interval = {.first = 0, .last = 10};
+	track.direction_domain = {.first = 4, .last = 10};
+	track.samples[1].status = TrackStatus::Failed;
+	EXPECT_TRUE(track.CanRepair({4, 8}));
+	EXPECT_FALSE(track.CanRepair({8, 4}));
+	EXPECT_FALSE(track.CanRepair({5, 8}));
+	EXPECT_FALSE(track.CanRepair({4, 7}));
+	EXPECT_FALSE(track.CanRepair({4, 10}));
+	EXPECT_FALSE(track.CanRepair({6, 6}));
+	track.direction_domain = {.first = 6, .last = 10};
+	EXPECT_FALSE(track.CanRepair({4, 8}));
+	track.direction_domain = {.first = 0, .last = 6};
+	EXPECT_FALSE(track.CanRepair({4, 8}));
+	EXPECT_TRUE(track.CanRepair({4, 6}));
+}
+
+TEST(plane_edit_session, repair_keeps_endpoints_and_undo_follows_remaining_line) {
+	using namespace aegisub::plane_edit;
+	auto track = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 0, 0), OkSample(1, 5, 0), OkSample(2, 10, 0)});
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	FrameInterval const span{.first = 0, .last = 2};
+	PlaneEditSession session;
+	session.Bind({17, 42});
+	ApplyPlanInput input;
+	input.timecodes = agi::vfr::Framerate(25.0);
+	for (size_t i : {0, 1}) {
+		session.Measure(i, source, span, false);
+		int const cuts[] = {1};
+		EXPECT_EQ(EditResult::SceneBoundary, session.StageEdit(input, i, track, 1, source, span, cuts));
+		EXPECT_FALSE(input.repairs.contains(i));
+		ASSERT_EQ(EditResult::Ready, session.StageEdit(input, i, track, 1, source, span, {}));
+		session.SetRepair(i, std::move(input.repairs.at(i)));
+	}
+	session.Bind({17});
+	for (int frame : {0, 1, 2}) {
+		auto const target = session.TargetAt(0, track, frame, input.timecodes);
+		ASSERT_TRUE(target);
+		EXPECT_NEAR(frame == 2 ? 20 : 10, (*target)[0].x, 1e-8);
+	}
+	ASSERT_TRUE(session.UndoRepair());
+	EXPECT_FALSE(session.CanUndoRepair());
+	auto const restored = session.TargetAt(0, track, 1, input.timecodes);
+	ASSERT_TRUE(restored);
+	EXPECT_NEAR(15, (*restored)[0].x, 1e-8);
 }
 
 TEST(motion_track_session, later_line_keeps_its_drawn_position_at_its_own_reference_frame) {

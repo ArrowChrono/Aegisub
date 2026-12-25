@@ -1035,6 +1035,37 @@ TEST(motion_track_apply_plan, similarity_exact_emits_full_transform_tags) {
 	EXPECT_DOUBLE_EQ(105.0, state.value.transform.scale_y);
 }
 
+TEST(motion_track_apply_plan, similarity_transports_layout_and_repairs_with_effect_growth) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\pos(100,100)\bord3\blur2}q)");
+	auto input = BaseInput();
+	input.model = TrackModel::Similarity;
+	input.origin_center_x = input.origin_center_y = 100;
+	input.options.mode = ApplyMode::Exact;
+	input.options.stabilization.enable = true;
+	input.options.scale_border = input.options.scale_blur = true;
+	input.layouts[0].matrix[2] = 10;
+	auto& keys = input.repairs[0];
+	keys[2] = {};
+	keys[4].fill({.x = 0, .y = 3});
+	keys[6] = {};
+	input.samples = LinearSamples(0, 9, 100, 100, 0, 0);
+	for (auto& sample : input.samples) FillPose(sample, 100, 100, std::numbers::pi / 2, 2);
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (auto const& part : plan.lines.front().parts) {
+		if (!part.covered) continue;
+		EXPECT_NE(std::string::npos, part.text.find(R"(\bord6.00)")) << part.text;
+		EXPECT_NE(std::string::npos, part.text.find(R"(\blur4.00)")) << part.text;
+	}
+	for (int f = 0; f < 10; ++f) {
+		double x, y;
+		ASSERT_TRUE(PositionAtFrame(plan.lines.front().parts, input.timecodes, f, x, y));
+		EXPECT_NEAR(100 - 3 * std::max(0, 2 - std::abs(4 - f)), x, 0.01) << f;
+		EXPECT_NEAR(120, y, 0.01) << f;
+	}
+}
+
 TEST(motion_track_apply_plan, similarity_exact_composes_style_scale_and_angle) {
 	Fixture fx;
 	auto *style = new AssStyle;
@@ -2041,6 +2072,142 @@ TEST(motion_track_apply_plan, compact_pieces_stay_within_epsilon_and_continuous)
 			EXPECT_EQ(prev->end_ms, part.start_ms);
 		prev = &part;
 	}
+}
+
+TEST(motion_track_apply_plan, translation_edits_preserve_filtered_motion_and_fixed_repair_frames) {
+	Fixture fx;
+	auto *base = fx.AddLine(0, 2000, R"({\pos(50,60)}base)");
+	auto *edited = fx.AddLine(0, 2000, R"({\pos(50,60)}edited)");
+	auto input = BaseInput();
+	input.script_width = 960;
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	input.samples[9].center_y = 6;
+	input.options.mode = ApplyMode::Exact;
+	input.options.smooth_frames = 2;
+	input.options.stabilization.enable = true;
+	input.layouts[1].matrix[2] = 20;
+	input.layouts[1].matrix[5] = -10;
+	auto& keys = input.repairs[1];
+	keys[5] = {};
+	keys[10].fill({.x = 8, .y = -5});
+	keys[15] = {};
+	input.text_extents = [](AssStyle *, std::string const&, double&, double&, double&, double&) {
+		ADD_FAILURE() << "A uniform offset does not require glyph bounds";
+		return false;
+	};
+	auto plan = BuildApplyPlan(fx.file, {base, edited}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	ASSERT_EQ(2u, plan.lines.size());
+	for (int f = 0; f < 20; ++f) {
+		double x, y, u, v;
+		ASSERT_TRUE(PositionAtFrame(plan.lines[0].parts, input.timecodes, f, x, y));
+		ASSERT_TRUE(PositionAtFrame(plan.lines[1].parts, input.timecodes, f, u, v));
+		double const fraction = std::max(0., 1. - std::abs(f - 10) / 5.);
+		EXPECT_NEAR(x + 10 + 4 * fraction, u, 0.001) << f;
+		EXPECT_NEAR(y - 10 - 5 * fraction, v, 0.001) << f;
+		if (f == 9) EXPECT_LT(y, 66);
+	}
+	MarkFailed(input.samples, 7, 7);
+	EXPECT_FALSE(BuildApplyPlan(fx.file, {base, edited}, input).has_mutations());
+}
+
+TEST(motion_track_apply_plan, compact_repair_does_not_fit_through_its_fixed_anchors) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	input.options.compact_epsilon = 10;
+	auto& keys = input.repairs[0];
+	keys[5] = {};
+	keys[10].fill({.x = 5, .y = 0});
+	keys[15] = {};
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (int f = 0; f < 20; ++f) {
+		double x, y;
+		ASSERT_TRUE(PositionAtFrame(plan.lines.front().parts, input.timecodes, f, x, y));
+		EXPECT_NEAR(50 + 2 * f + std::max(0, 5 - std::abs(f - 10)), x, 0.01) << f;
+	}
+}
+
+TEST(motion_track_apply_plan, compact_preserves_repair_keys_on_curved_motion) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 0, 0);
+	input.options.compact_epsilon = 5;
+	auto& keys = input.repairs[0];
+	keys[5] = {};
+	keys[10].fill({.x = 5, .y = 0});
+	keys[15] = {};
+	for (int key : {5, 10, 15}) {
+		input.samples[key + 1].center_x = 3;
+		input.samples[key + 2].center_x = 4;
+		input.samples[key + 3].center_x = 3;
+	}
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (int f : {4, 5, 10, 15}) {
+		double x, y;
+		ASSERT_TRUE(PositionAtFrame(plan.lines.front().parts, input.timecodes, f, x, y));
+		EXPECT_NEAR(f == 10 ? 55 : 50, x, 0.01) << f;
+	}
+}
+
+TEST(motion_track_apply_plan, similarity_stabilizes_layout_like_an_equivalent_source_position) {
+	Fixture fx;
+	auto *base = fx.AddLine(0, 2000, R"({\pos(400,100)}base)");
+	auto *edited = fx.AddLine(0, 2000, R"({\pos(100,100)}edited)");
+	auto input = BaseInput();
+	input.model = TrackModel::Similarity;
+	input.origin_center_x = input.origin_center_y = 100;
+	input.options.mode = ApplyMode::Exact;
+	input.options.stabilization.enable = true;
+	input.layouts[1].matrix[2] = 300;
+	input.samples = LinearSamples(0, 29, 100, 100, 0, 0);
+	for (auto& sample : input.samples) {
+		int const sign = !sample.frame ? 0 : sample.frame % 2 ? 1 : -1;
+		FillPose(sample, 100, 100, sign * 0.05 * std::numbers::pi / 180, 1 + sign * 0.0005);
+	}
+	auto plan = BuildApplyPlan(fx.file, {base, edited}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (int f = 0; f < 20; ++f) {
+		double x, y, u, v;
+		ASSERT_TRUE(PositionAtFrame(plan.lines[0].parts, input.timecodes, f, x, y));
+		ASSERT_TRUE(PositionAtFrame(plan.lines[1].parts, input.timecodes, f, u, v));
+		EXPECT_EQ(x, u) << f;
+		EXPECT_EQ(y, v) << f;
+	}
+}
+
+TEST(motion_track_apply_plan, translated_exact_rejects_coarse_position_rounding) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	input.options.mode = ApplyMode::Exact;
+	input.options.position_decimals = 0;
+	input.layouts[0].matrix[2] = 0.3;
+	EXPECT_FALSE(BuildApplyPlan(fx.file, {line}, input).has_mutations());
+	input.options.position_decimals = 1;
+	EXPECT_TRUE(BuildApplyPlan(fx.file, {line}, input).has_mutations());
+}
+
+TEST(motion_track_apply_plan, translated_compact_line_keeps_fade_and_one_move) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	input.options.smooth_frames = 3;
+	input.options.apply_fad = true;
+	input.fade_interval = FadeInterval{.fade_in = {.detected = true, .full_visibility_frame = 4}};
+	input.layouts[0].matrix[2] = 20;
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	ASSERT_EQ(1u, plan.event_count);
+	auto const& text = plan.lines.front().parts.front().text;
+	EXPECT_NE(std::string::npos, text.find(R"(\move(70.00,60.00,108.00,60.00,)")) << text;
+	EXPECT_NE(std::string::npos, text.find(R"(\fad(350,0))")) << text;
 }
 
 TEST(motion_track_apply_plan, smooth_preserves_constant_velocity_exactly) {

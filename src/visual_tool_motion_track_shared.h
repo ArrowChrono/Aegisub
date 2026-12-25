@@ -2,7 +2,8 @@
 
 #include "motion_track/session.h"
 #include "vector2d.h"
-#include "geometry/perspective_quad_geometry.h"
+#include "geometry/perspective_quad_edit_state.h"
+#include "perspective_tag_solver.h"
 #include <map>
 
 #include <libaegisub/color.h>
@@ -13,6 +14,7 @@
 #include <vector>
 
 class VideoOverlayDrawContext;
+struct VisualGuideViewport;
 
 namespace aegisub::motion_track {
 struct MotionTrackApplyPlan;
@@ -142,6 +144,31 @@ struct OverlayStyle {
 	agi::Color primary;
 	agi::Color secondary;
 };
+
+struct PerspectiveOverlay {
+	perspective::PerspectiveQuadEditState const& editor;
+	perspective::Quad const *creation;
+	std::optional<perspective::Quad> const& reachable;
+	bool verified;
+	bool editing_text;
+	bool active_line;
+	bool best_fit = false;
+	perspective::PerspectiveEdgeAnchor edge_anchor = perspective::PerspectiveEdgeAnchor::None;
+};
+
+struct PerspectiveOverlayStyle {
+	agi::Color line_primary;
+	agi::Color line_secondary;
+	agi::Color highlight_primary;
+	agi::Color highlight_secondary;
+	agi::Color invalid_line;
+	agi::Color invalid_handle;
+	double ui_scale = 1.0;
+};
+
+void DrawOutline(VideoOverlayDrawContext& context,
+					 VisualGuideViewport const& viewport, Vector2D canvas_size,
+					 PerspectiveOverlay const& overlay, PerspectiveOverlayStyle const& style);
 
 void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot, OverlayStyle const& style);
 

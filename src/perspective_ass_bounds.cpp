@@ -159,11 +159,19 @@ bool ValidMetric(double value) {
 	return std::isfinite(value) && value >= 0.0 && value <= MaxAbsCoordinate;
 }
 
+bool RequiresAutomaticWrap(double width, EffectiveAssState const& state) {
+	auto const& style = state.text_style;
+	if (width <= 0.0 || style.wrap_style == 2) return false;
+	double const rendered = width * std::abs(state.transform.scale_x) / 100.0;
+	return !std::isfinite(style.available_wrap_width) || style.available_wrap_width <= 0.0
+		|| !std::isfinite(rendered) || rendered >= style.available_wrap_width;
+}
+
 AssBoundsResult EvaluateTextBounds(
 	std::vector<std::string> const& lines,
 	EffectiveAssState const& state,
 	AssTextExtentsProvider provider,
-	double layout_aspect) {
+	double layout_aspect, bool check_wrap) {
 	auto const& text_style = state.text_style;
 	auto style = MakeTextMeasurementStyle(text_style);
 	style.spacing *= layout_aspect;
@@ -199,15 +207,8 @@ AssBoundsResult EvaluateTextBounds(
 		if (!ValidMetric(line_width) || !ValidMetric(line_height)
 			|| !ValidMetric(descent) || !ValidMetric(external_leading))
 			return UnsupportedFont(style.font);
-		if (line_width > 0.0 && text_style.wrap_style != 2) {
-			double const rendered_width = line_width
-				* std::abs(state.transform.scale_x) / 100.0;
-			if (!std::isfinite(text_style.available_wrap_width)
-				|| text_style.available_wrap_width <= 0.0
-				|| !std::isfinite(rendered_width)
-				|| rendered_width >= text_style.available_wrap_width)
-				return {AssBoundsError::UnsupportedAutomaticWrap};
-		}
+		if (check_wrap && RequiresAutomaticWrap(line_width, state))
+			return {.error = AssBoundsError::UnsupportedAutomaticWrap};
 		width = std::max(width, line_width);
 		height += line_height;
 		if (!ValidMetric(height))
@@ -233,6 +234,20 @@ AssBoundsResult EvaluateTextBounds(
 
 }
 
+AssBoundsError CheckAssPoseBounds(BaseBounds const& bounds,
+	EffectiveAssState const& source, EffectiveAssState const& candidate) {
+	if (source.drawing_mode != candidate.drawing_mode || source.drawing_scale != candidate.drawing_scale
+		|| source.drawing_baseline_offset != candidate.drawing_baseline_offset)
+		return AssBoundsError::DrawingStateMismatch;
+	if (source.drawing_mode) return AssBoundsError::None;
+	if (source.text_style != candidate.text_style
+		|| (bounds.multiline_text && !SamePerspectiveShear(source.transform, candidate.transform)))
+		return AssBoundsError::InvalidInput;
+	// Text bounds span the widest explicit line before pose scaling.
+	return RequiresAutomaticWrap(bounds.rectangle.right - bounds.rectangle.left, candidate)
+		? AssBoundsError::UnsupportedAutomaticWrap : AssBoundsError::None;
+}
+
 char const* DescribeAssBoundsError(AssBoundsError error) {
 	switch (error) {
 		case AssBoundsError::None: return "Perspective ASS base bounds evaluated successfully";
@@ -251,7 +266,8 @@ char const* DescribeAssBoundsError(AssBoundsError error) {
 	return "unknown Perspective ASS bounds error";
 }
 
-AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input) {
+namespace {
+AssBoundsResult MeasureBounds(AssBoundsInput const& input, bool check_wrap) {
 	if (!input.line || !input.state || !std::isfinite(input.layout_aspect) || input.layout_aspect <= 0.0)
 		return {AssBoundsError::InvalidInput};
 
@@ -294,7 +310,7 @@ AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input) {
 	if (!lines.empty()) {
 		if (state.drawing_mode || visible_runs != state.geometry_run_count)
 			return {AssBoundsError::DrawingStateMismatch};
-		return EvaluateTextBounds(lines, state, input.text_extents, input.layout_aspect);
+		return EvaluateTextBounds(lines, state, input.text_extents, input.layout_aspect, check_wrap);
 	}
 	if (!has_drawing)
 		return {AssBoundsError::EmptyGeometry};
@@ -358,6 +374,15 @@ AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input) {
 		NormalizedDrawingSamples(path, divisor),
 	};
 	return result;
+}
+}
+
+AssBoundsResult MeasureUnscaledAssBounds(AssBoundsInput const& input) {
+	return MeasureBounds(input, false);
+}
+
+AssBoundsResult EvaluateAssBaseBounds(AssBoundsInput const& input) {
+	return MeasureBounds(input, true);
 }
 
 }

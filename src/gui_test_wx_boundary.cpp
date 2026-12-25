@@ -36,6 +36,7 @@
 #include "include/aegisub/context_ui.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
+#include "status_sink.h"
 #include "subtitle_grid_folding.h"
 #include "transient_font_set.h"
 #include "video_controller.h"
@@ -57,6 +58,8 @@
 #include <wx/eventfilter.h>
 #include <wx/filename.h>
 #include <wx/menu.h>
+#include <wx/modalhook.h>
+#include <wx/msgdlg.h>
 #include <wx/textctrl.h>
 #include <commctrl.h>
 #include <windowsx.h>
@@ -71,6 +74,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 wxAssertHandler_t startup_assertion_handler = nullptr;
@@ -402,6 +406,36 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static void CheckUnavailableLease(agi::Context& context) {
+		struct WarningHook final : wxModalDialogHook {
+			int warnings = 0;
+			int Enter(wxDialog *dialog) override {
+				if (!dynamic_cast<wxMessageDialog *>(dialog)) return wxID_NONE;
+				++warnings;
+				return wxID_OK;
+			}
+		} dialogs;
+		struct Status final : agi::StatusSink {
+			bool shown = false;
+			void ShowStatus(std::string const&, int) override { shown = true; }
+		};
+		auto core = context.GetCore();
+		auto status = std::make_shared<Status>();
+		auto previous = std::exchange(core.statusSink, status);
+		dialogs.Register();
+		core.project->BeginVideoProviderRetirement();
+		auto restore = agi::make_scope_exit([&] {
+			core.project->CompleteVideoProviderRetirement();
+			dialogs.Unregister();
+			core.statusSink = std::move(previous);
+		});
+		PlaneEditingSession editor(&context);
+		editor.Analyze();
+		editor.Trial(std::nullopt);
+		if (dialogs.warnings != 2 || status->shown || !editor.diagnostic.empty())
+			throw std::runtime_error("Unavailable provider lease produced tracking advice");
+	}
+
 	static json::Object StaticApplyFault(agi::Context& context, bool late) {
 		using namespace aegisub::motion_track;
 		auto core = context.GetCore();
@@ -425,7 +459,6 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			throw std::runtime_error("Could not seed static Apply fault probe");
 		editor.CaptureOutlines(targets, false);
 		if (!editor.TargetAt(1, 0)) throw std::runtime_error("Missing second tracked outline");
-		editor.static_index = 0;
 		perspective::PerspectiveApplyContext capture{.frame_number = 0, .capture_time_ms = 0,
 			.play_resolution = {.width = 640, .height = 480}};
 		auto source = editor.CaptureStatic(*targets.front(), capture);
@@ -435,6 +468,14 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		auto plan = perspective::BuildPerspectiveMutationPlan(file, capture, *source.source, target, 0.1, &Automation4::CalculateTextExtents);
 		if (!plan) throw std::runtime_error(perspective::DescribePerspectivePlanError(plan.error));
 
+		aegisub::SubtitleCommandSession commands(&file);
+		if (editor.ApplyStatic(capture, *plan.plan, commands).empty() || !core.subsController->IsUndoStackEmpty())
+			throw std::runtime_error("Bound line accepted static Apply");
+		if (!editor.apply_source_.Unbind(file, targets.front()->Id, core.project->Timecodes()))
+			throw std::runtime_error("Failed to unbind static Apply target");
+		editor.edits.Bind({targets.back()->Id});
+		if (!editor.TargetAt(0, 0)) throw std::runtime_error("Unbinding lost remaining outline");
+
 		bool injected = false, notified = false;
 		auto fail = [&] {
 			injected = true;
@@ -443,11 +484,13 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		agi::signal::Connection details = file.AddCommitDetailsListener([&] {
 			if (!late) fail();
 		});
+		// An independent write alone does not dirty the remaining group's layout.
+		// Model a pending layout change so the real commit listener queues a refresh.
+		editor.stale_layout = late;
 		agi::signal::Connection changed = editor.changed.Connect([&] {
 			if (late && !injected && editor.layout_timer.IsRunning()) fail();
 			if (injected && editor.stale_layout && !editor.layout_timer.IsRunning()) notified = true;
 		});
-		aegisub::SubtitleCommandSession commands(&file);
 		auto message = editor.ApplyStatic(capture, *plan.plan, commands);
 		details.Disconnect();
 		changed.Disconnect();
@@ -456,9 +499,16 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		result["diagnostic"] = message;
 		result["committed"] = targets.front()->Text.get() == plan.plan->ReplacementText() && !core.subsController->IsUndoStackEmpty();
 		result["notified"] = notified;
-		result["other_outline_visible"] = editor.TargetAt(1, 0).has_value();
+		result["other_outline_visible"] = editor.TargetAt(0, 0).has_value();
 		result["refresh_pending"] = editor.layout_timer.IsRunning();
+		// Like a reopened visual tool, subscribe after the persistent editing session.
+		if (!editor.edits.BeginTemporary(0)) throw std::runtime_error("Missing temporary binding before Undo");
+		bool reset_before_view = false;
+		agi::signal::Connection view = file.AddCommitListener([&](int type, AssDialogue const *) {
+			if (type == AssFile::COMMIT_NEW) reset_before_view = !editor.edits.TemporaryLine();
+		});
 		core.subsController->Undo();
+		if (!reset_before_view) throw std::runtime_error("View observed a retired temporary binding");
 		return result;
 	}
 
@@ -1329,6 +1379,37 @@ class GuiTestWxBoundary final : public wxEventFilter {
 							throw std::runtime_error("native fixture restore requires idle state and a saved frame position");
 						frame.Move(*saved_position);
 						saved_position.reset();
+					}
+					else if (kind == "motion-analysis-timecodes") {
+						CheckUnavailableLease(context);
+						PlaneEditingSession editor(&context);
+						auto core = context.GetCore();
+						bool interrupted = false;
+						agi::signal::Connection change = editor.changed.Connect([&] {
+							if (!editor.analyze_running_ || interrupted) return;
+							interrupted = true;
+							core.project->LoadTimecodes(artifacts / "25fps.txt");
+							if (!editor.pending_session_clear_) throw std::runtime_error("First analysis ignored new timecodes");
+							core.project->CloseTimecodes();
+						});
+						editor.Analyze();
+						if (!interrupted || editor.session || editor.plan || editor.analyze_running_ || editor.pending_session_clear_)
+							throw std::runtime_error("Invalidated analysis survived timecode restoration");
+						change.Disconnect();
+
+						// The completion notification may itself start work on a new timeline.
+						bool finished = false;
+						bool reset = false;
+						agi::signal::Connection binding = editor.binding_reset.Connect([&] { reset = true; });
+						agi::signal::Connection complete = editor.changed.Connect([&] {
+							if (editor.analyze_running_ || finished) return;
+							finished = true;
+							core.project->LoadTimecodes(artifacts / "25fps.txt");
+							core.project->CloseTimecodes();
+						});
+						editor.Trial(std::nullopt);
+						if (!finished || reset || editor.diagnostic.empty())
+							throw std::runtime_error("Completed trial still observed timecode changes");
 					}
 					else if (kind == "static-apply-early" || kind == "static-apply-late") {
 						reply["static_apply"] = StaticApplyFault(context, kind == "static-apply-late");

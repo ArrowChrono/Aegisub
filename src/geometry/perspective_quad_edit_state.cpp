@@ -384,6 +384,24 @@ PerspectiveQuadEditError PerspectiveQuadEditState::BeginGesture(
 		return PerspectiveQuadEditError::NoTarget;
 	if (!editable)
 		return PerspectiveQuadEditError::ReadOnly;
+	return StartGesture(handle, point, *target);
+}
+
+PerspectiveQuadEditError PerspectiveQuadEditState::BeginProjectedGesture(PerspectiveQuadHandle handle, Vec2 point, Quad const& outline) {
+	for (auto corner : outline) {
+		if (auto error = ValidatePointer(corner); error != PerspectiveQuadEditError::None) return error;
+	}
+	auto error = StartGesture(handle, point, outline);
+	if (error == PerspectiveQuadEditError::None) {
+		projected_gesture = true;
+		gesture_restore_target = target;
+		target = outline;
+		validation = ValidateQuad(outline);
+	}
+	return error;
+}
+
+PerspectiveQuadEditError PerspectiveQuadEditState::StartGesture(PerspectiveQuadHandle handle, Vec2 point, Quad const& outline) {
 	if (IsGestureActive())
 		return PerspectiveQuadEditError::GestureAlreadyActive;
 	if (!IsEditableHandle(handle))
@@ -392,11 +410,14 @@ PerspectiveQuadEditError PerspectiveQuadEditState::BeginGesture(
 		pointer_error != PerspectiveQuadEditError::None)
 		return pointer_error;
 
-	gesture_start_target = target;
-	gesture_start_validation = validation;
+	gesture_start_target = outline;
 	gesture_start_pointer = point;
 	active_handle = handle;
 	return PerspectiveQuadEditError::None;
+}
+
+bool PerspectiveQuadEditState::GestureChanged() const noexcept {
+	return gesture_start_target && target && !SameQuad(*gesture_start_target, *target);
 }
 
 PerspectiveQuadEditError PerspectiveQuadEditState::UpdateGesture(
@@ -461,6 +482,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::UpdateGesture(
 PerspectiveQuadEditError PerspectiveQuadEditState::FinishGesture() {
 	if (!IsGestureActive())
 		return PerspectiveQuadEditError::NoGesture;
+	if (projected_gesture) return CancelGesture();
 	selected_handle = active_handle;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
@@ -469,8 +491,8 @@ PerspectiveQuadEditError PerspectiveQuadEditState::FinishGesture() {
 PerspectiveQuadEditError PerspectiveQuadEditState::CancelGesture() {
 	if (!gesture_start_target)
 		return PerspectiveQuadEditError::NoGesture;
-	target = *gesture_start_target;
-	validation = gesture_start_validation;
+	target = projected_gesture ? gesture_restore_target : gesture_start_target;
+	validation = target ? std::optional<GeometryValidation>(ValidateQuad(*target)) : std::nullopt;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
 }
@@ -519,7 +541,8 @@ PerspectiveQuadEditError PerspectiveQuadEditState::Nudge(Vec2 delta) {
 
 void PerspectiveQuadEditState::ClearGesture() {
 	gesture_start_target.reset();
-	gesture_start_validation.reset();
+	gesture_restore_target.reset();
+	projected_gesture = false;
 	gesture_start_pointer = {};
 	active_handle = PerspectiveQuadHandle::None;
 }

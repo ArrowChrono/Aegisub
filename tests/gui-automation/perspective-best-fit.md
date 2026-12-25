@@ -25,6 +25,7 @@ create and edit a convex target with corners `(140,150)`, `(510,180)`, `(465,325
 `(180,285)` in a 640×480 video canvas.
 
 - Entering the plane editor reuses the active outline. An empty-space drag leaves it unchanged. Switching to Measure and back preserves the edited target.
+- Cancelling a tag policy change preserves the previous selection when the panel reopens.
 - The context bar reflects Preferences changes. Switching the tag policy from
   shear and rotation to Best Fit survives restart and preserves the saved tolerance.
 - Best Fit produces different tags from the restricted mode. Its output

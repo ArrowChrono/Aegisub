@@ -446,3 +446,22 @@ VisualGuideLabelGeometry VisualGuideOverlay::DrawGuide(
 	DrawGuideLine(context, first, second, selected, style);
 	return DrawMeasurementLabel(context, guide, viewport, first, second, selected, style);
 }
+
+void VisualGuideOverlay::DrawHandles(VideoOverlayDrawContext& context, VisualGuideViewport const& viewport,
+					  VisualGuide const& guide, VisualGuideOverlayStyle const& style) const {
+	if (!IsVisualGuideViewportMappable(viewport))
+		return;
+
+	auto const draw_handle = [&](VisualGuidePoint point) {
+		auto const canvas_point = VisualGuideToCanvas(point, viewport);
+		context.SetLineColour(style.outline_colour, 0.95f, 2);
+		context.SetFillColour(style.outline_colour, 0.85f);
+		context.DrawCircle(canvas_point, 3.0f + 1.0f);
+		context.SetLineColour(style.highlight_colour, 1.0f, 1);
+		context.SetFillColour(style.highlight_colour, 0.85f);
+		context.DrawCircle(canvas_point, 3.0f);
+	};
+
+	draw_handle(guide.first);
+	draw_handle(guide.second);
+}

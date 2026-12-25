@@ -3,7 +3,7 @@
 #include "visual_tool.h"
 #include "perspective_apply_plan.h"
 #include "perf_trace.h"
-#include "geometry/perspective_quad_edit_state.h"
+#include "plane_edit/session.h"
 #include "visual_tool_motion_track_shared.h"
 
 #include <memory>
@@ -13,6 +13,7 @@ class wxMouseEvent;
 class wxKeyEvent;
 class VideoDisplay;
 class PlaneEditingSession;
+class PlaneTrackingTimeline;
 class wxButton;
 class wxPanel;
 class wxStaticText;
@@ -23,6 +24,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	PlaneEditingSession *editor;
 	wxPanel *bar = nullptr;
 	wxComboBox *binding = nullptr;
+	wxButton *unbind = nullptr;
 	wxButton *restore = nullptr;
 	bool StaticMode() const;
 	void ChangeBinding();
@@ -42,6 +44,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void ShowActions();
 	std::optional<aegisub::motion_track::FrameInterval> interval;
 	void SelectInterval();
+	PlaneTrackingTimeline *timeline = nullptr;
+	void SetRange(int first, int last, std::optional<double> threshold = {});
 	wxButton *lock = nullptr;
 	bool locked = false;
 	aegisub::visual_motion_track::EditPose view;
@@ -51,17 +55,18 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void UndoRepair();
 	void ToggleLock();
 	void UpdateSettings();
-	void StaticMouse(wxMouseEvent& event);
-	bool StaticKey(wxKeyEvent& event);
 	bool ShouldRefreshOnAnyExternalCommit() const override { return true; }
 	enum class PerspectiveRebindMode {
 		PreserveTarget,
 		AcceptCurrent,
 	};
 
-	// The anchor, its canvas-space twin (for click-vs-drag) and the preview
-	// quad are one gesture: they always appear and disappear together.
+	using GestureContext = aegisub::plane_edit::PlaneEditSession::GestureContext;
+	[[nodiscard]] GestureContext CurrentGestureContext(int frame) const;
+	[[nodiscard]] bool GestureMatches(int frame) const;
+	// Keep both coordinate spaces for the click threshold and the outline preview.
 	struct PerspectiveCreationGesture {
+		GestureContext context;
 		perspective::Vec2 anchor;
 		Vector2D canvas_anchor;
 		perspective::Quad preview;
@@ -106,8 +111,6 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxButton *redraw = nullptr;
 	wxButton *reset_outline = nullptr;
 	wxButton *fit = nullptr;
-	wxButton *advanced = nullptr;
-	void ShowAdvanced();
 	void ResetOutline(bool use_current);
 	const agi::OptionValue *invalid_line_color_opt;
 	const agi::OptionValue *invalid_handle_color_opt;
@@ -120,8 +123,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	[[nodiscard]] std::optional<perspective::Vec2> CurrentPerspectivePoint() const;
 	bool NudgeFine(perspective::Vec2 direction);
 	bool NudgePerspective(perspective::Vec2 delta);
-	void BeginPerspectiveInteraction();
-	void UpdatePerspectiveInteraction();
+	void BeginPerspectiveInteraction(perspective::PerspectiveQuadHandle handle, int frame);
+	void UpdatePerspectiveInteraction(bool release);
 	void FinishPerspectiveInteraction();
 	void CancelPerspectiveInteraction(bool render = true);
 	[[nodiscard]] bool IsPerspectiveInteractionActive() const noexcept;
@@ -135,7 +138,6 @@ class VisualToolMotionTrack final : public VisualToolBase {
 		PerspectiveRebindMode mode = PerspectiveRebindMode::AcceptCurrent,
 		bool announce_diagnostic = false);
 	void RefreshAfterSolverOptionChange();
-	void DrawPerspective(VideoOverlayDrawContext& context);
 	// Coalesce estimates during a gesture. Only an idle, read-back plan can be applied.
 	void UpdatePerspectivePreview();
 	void ClearPerspectivePreview();
@@ -147,25 +149,18 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void OnFrameChanged() override;
 	void OnLineChanged() override;
 	void OnCoordinateSystemsChanged() override;
-	[[nodiscard]] bool CanApplyPerspective() const;
-	void ApplyPerspective();
 
 	bool compare = false;
 	bool hide_guides = false;
 	void OnKeyUp(wxKeyEvent& event);
 	void OnFocusLost(wxFocusEvent& event);
 	void OnDisplayAreaChanged() override;
-	perspective::PerspectiveQuadEditState gesture;
-	unsigned long long gesture_generation = 0;
-	perspective::Quad gesture_start{};
-	int gesture_frame = -1;
-	size_t gesture_line = 0;
 	void CancelGesture();
 	wxButton *update = nullptr;
 	wxStaticText *status = nullptr;
 	agi::signal::Connection changed;
 	void RefreshBar();
-	void ShowSettings();
+	void ShowPlaneSettings();
 	aegisub::visual_motion_track::RoiController roi_controller;
 
 	[[nodiscard]] aegisub::visual_motion_track::OverlaySnapshot CaptureOverlay(int frame) const;
@@ -188,7 +183,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void Apply();
 	bool SupportsNudge() const override;
 	bool Nudge(Vector2D direction, VisualNudgeMagnitude magnitude) override;
-	std::string GetHotkeyContext() const override { return "Visual Measure"; }
+	std::string GetHotkeyContext() const override { return "Visual Plane"; }
 	void SetToolbar(wxToolBar *) override;
 	void OnMouseEvent(wxMouseEvent& event) override;
 	bool OnKeyDown(wxKeyEvent&) override;

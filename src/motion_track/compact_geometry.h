@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../geometry/perspective_forward.h"
+#include "../perspective_ass_bounds.h"
 
 #include <optional>
 
@@ -18,6 +18,6 @@ struct ApplyPlanInput;
 /// Text requires a font measurement provider; drawings have intrinsic bounds.
 [[nodiscard]] std::optional<perspective::ForwardInput> PrepareCompactGeometry(
 	AssFile const& file, AssDialogue const& line, ApplyPlanInput const& input,
-	double max_scale_x);
+	double max_scale_x, std::optional<perspective::AssBoundsResult>& measured_bounds);
 
 } // namespace aegisub::motion_track

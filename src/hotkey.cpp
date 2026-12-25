@@ -311,6 +311,12 @@ void init() {
 		if (changed) inst->SetHotkeyMap(std::move(bindings));
 		migrations.emplace_back("plane-editor");
 	}
+	if (std::ranges::find(migrations, "plane-editor-context") == migrations.end()) {
+		auto bindings = inst->GetHotkeyMap();
+		if (aegisub::hotkey_migration::MigratePlaneContext(bindings))
+			inst->SetHotkeyMap(std::move(bindings));
+		migrations.emplace_back("plane-editor-context");
+	}
 	OPT_SET("App/Hotkey Migrations")->SetListString(std::move(migrations));
 }
 

@@ -46,6 +46,9 @@ struct MotionTrackSnapshot {
 	std::string diagnostic_message;
 	int storage_width = 0;
 	int storage_height = 0;
+
+	// Retracking may bridge lost samples. Manual line edits also require continuous coverage.
+	[[nodiscard]] bool CanRepair(FrameInterval range) const;
 };
 
 /// Apply and Continue must use the same model and direction as the analyzed

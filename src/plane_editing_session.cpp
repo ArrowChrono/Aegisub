@@ -18,7 +18,7 @@
 #include "motion_track/similarity_backend.h"
 #include "options.h"
 #include "project.h"
-#include "perspective_apply_plan.h"
+#include "plane_editing_feedback.h"
 #include "perf_trace.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
@@ -84,26 +84,30 @@ PlaneEditingSession::PlaneEditingSession(agi::Context *c)
 	: context(c),
 	  video_open(c->GetCore().project->AddVideoProviderListener(&PlaneEditingSession::OnVideoOpen, this)),
 	  timecodes_loaded(c->GetCore().project->AddTimecodesListener(&PlaneEditingSession::OnTimecodesChanged, this)),
-	  file_changed(c->GetCore().ass->AddCommitListener([this](int type, AssDialogue const *) {
+	  // Commit details precede every view's OnCommit, even when the tool is reopened.
+	  // Retire stale bindings here without touching the selection or notifying the UI.
+	  static_invalidated(c->GetCore().ass->AddCommitDetailsListener([this](AssFileCommitDetails const& commit) {
+		  int const type = commit.type;
 		  std::erase_if(static_outlines, [&](auto const& item) {
 			  return type == AssFile::COMMIT_NEW || !MatchesStatic(item.second.source);
 		  });
-		  if (static_source && !MatchesStatic(static_source->fingerprint)) {
-			  static_state.Clear();
+		  if (static_source && (type == AssFile::COMMIT_NEW || !MatchesStatic(static_source->fingerprint))) {
+			  edits.QuadEditor().Clear();
 			  static_source.reset();
 			  static_checkpoint.reset();
 		  }
+		  if (auto id = edits.TemporaryLine(); id && (type == AssFile::COMMIT_NEW || (type & AssFile::COMMIT_DIAG_ADDREM))) {
+			  auto const& lines = apply_source_.Snapshot().lines;
+			  auto const source = std::ranges::find(lines, *id, &aegisub::ass::EditLine::id);
+			  if (type == AssFile::COMMIT_NEW || source == lines.end() || std::ranges::none_of(context->GetCore().ass->Events,
+				  [&](AssDialogue const& line) { return source->SameIdentity(line); }))
+				  edits.EndTemporary();
+		  }
+	  })),
+	  file_changed(c->GetCore().ass->AddCommitListener([this](int type, AssDialogue const *) {
 		  if (!session) return;
 		  layout_timer.Stop();
 		  auto core = context->GetCore();
-		  if (static_index && (type == AssFile::COMMIT_NEW || (type & AssFile::COMMIT_DIAG_ADDREM))) {
-			  auto const& source = apply_source_.Snapshot().lines.at(*static_index);
-			  if (type == AssFile::COMMIT_NEW || std::ranges::none_of(core.ass->Events, [&](AssDialogue const& line) {
-				  return source.SameIdentity(line);
-			  })) {
-				  static_index.reset();
-			  }
-		  }
 		  if (!stale_layout && MotionTrackSourceIsCurrent(*core.ass, apply_source_.Snapshot(), core.project->Timecodes())) return;
 		  InvalidatePlanPreview();
 		  stale_layout = true;
@@ -128,22 +132,15 @@ PlaneEditingSession::PlaneEditingSession(agi::Context *c)
 
 void PlaneEditingSession::ClearSessionState() {
 	layout_timer.Stop();
-	static_index.reset();
 	roi_changed = false;
 	InvalidatePlanPreview();
 	session.reset();
-	static_state.Clear();
 	static_source.reset();
 	static_outlines.clear();
 	static_checkpoint.reset();
 	region_visible = false;
-	rejected.clear();
+	edits = {};
 	apply_source_.Clear();
-	bound_frames.clear();
-	bound_outlines.clear();
-	layouts.clear();
-	repairs.clear();
-	repair_history.clear();
 	roi_anchor_ = {};
 	roi_draft = {.x = 40, .y = 30, .w = 24, .h = 16};
 	stale_layout = false;
@@ -318,12 +315,18 @@ bool PlaneEditingSession::PrepareAnalyzeRequest(AnalyzeRequest& request) {
 	// would combine a new \move sample with the old-origin trajectory.
 	request.seed_time_ms = fps.TimeAtFrame(seed_frame, agi::vfr::Time::START);
 	request.range = CheckDecodeInterval(domains.decode_interval);
+	// Before the first accepted track there is no bound source for OnTimecodesChanged.
+	if (!session) {
+		request.initial_timecodes = core.project->AddTimecodesListener([this, fps, frame_count](auto const& current) {
+			if (!MotionTrackTimecodesMatch(fps, current, frame_count)) RequestClearSession();
+		});
+	}
 	return true;
 }
 
 void PlaneEditingSession::Analyze() {
 	if (analyze_running_) return;
-	if (!rejected.empty()) {
+	if (edits.HasRejected()) {
 		context->ShowStatus(from_wx(_("Correct the outline or press Escape before tracking again.")));
 		return;
 	}
@@ -343,23 +346,11 @@ void PlaneEditingSession::Analyze() {
 		return;
 	}
 	if (request.range == RangeCheck::NeedsConfirmation) {
-		auto answer = wxMessageBox(
-			_("The tracking range exceeds 1500 frames and may take a while.\n"
-			  "Continue?"),
-			_("Motion Track"), wxYES_NO | wxICON_QUESTION, context->GetUI().parent);
-		if (answer != wxYES) {
-			return;
-		}
+		if (!ConfirmBindingChange(_("The tracking range exceeds 1500 frames and may take a while.\n"
+								 "Continue?"), wxICON_QUESTION)) return;
 	}
 
 	if (generation != analysis_generation || request.targets != CollectApplyTargets(context)) return;
-	auto lease_handle = core.project->AcquireVideoProviderLease();
-	if (!lease_handle) {
-		wxMessageBox(_("Video is being replaced; try again."), _("Motion Track"),
-					 wxOK | wxICON_WARNING, context->GetUI().parent);
-		return;
-	}
-
 	auto candidate = ContinueOrRebuild(request.domains, request.roi, request.dir, request.track_model, request.targets);
 	bool const continuing = candidate->Capture()->origin_seed_frame >= 0;
 	auto const roi = request.roi;
@@ -368,14 +359,17 @@ void PlaneEditingSession::Analyze() {
 	auto const identity = core.project->VideoProvider()->GetRawVideoIdentity();
 	MotionTrackApplySource source;
 	source.Capture(*core.ass, request.targets, core.project->Timecodes(), request.domains.video_frame_count);
-	auto finish = agi::make_scope_exit([&] { FinishAnalyze(); });
-	bool const completed = RunTracking(*candidate, std::move(lease_handle));
+	auto finish = agi::make_scope_exit([&] {
+		request.initial_timecodes.Disconnect();
+		FinishAnalyze();
+	});
+	auto const reason = RunTracking(*candidate);
+	if (reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	if (generation != analysis_generation || pending_session_clear_ || !core.project->VideoProvider()
 		|| !identity.Matches(core.project->VideoProvider()->GetRawVideoIdentity()) || request.targets != CollectApplyTargets(context)
 		|| !MotionTrackSourceIsCurrent(*core.ass, source.Snapshot(), core.project->Timecodes())) return;
-	if (!completed && (session || candidate->LastStopReason() != AnalyzeStopReason::ConsecutiveFailures)) {
-		if (candidate->LastStopReason() != AnalyzeStopReason::UserCanceled)
-			context->ShowStatus(from_wx(_("Tracking failed. Choose another textured area and try again.")));
+	if (reason != AnalyzeStopReason::Completed && (session || reason != AnalyzeStopReason::ConsecutiveFailures)) {
+		context->ShowStatus(from_wx(_("Tracking failed. Choose another textured area and try again.")));
 		return;
 	}
 
@@ -383,55 +377,52 @@ void PlaneEditingSession::Analyze() {
 	stale_layout = false;
 	last_identity = identity;
 	layout_timer.Stop();
-	if (static_index) {
-		static_source.reset();
-		static_state.Clear();
-		static_index.reset();
-	}
+	if (edits.TemporaryLine()) edits.EndTemporary();
+	else SaveStaticOutline();
 	roi_changed = false;
 	session = std::move(candidate);
 	apply_source_ = std::move(source);
 	roi_anchor_ = anchor;
 	SetOverlayRoi(roi, false);
 	if (!continuing) {
-		layouts.clear();
-		repairs.clear();
-		repair_history.clear();
+		edits = {};
 		seed_time_ms = request.seed_time_ms;
 	}
 	CaptureOutlines(request.targets, false);
-	SaveStaticOutline();
 	auto const track = session->Capture();
 	for (size_t i = 0; i < request.targets.size(); ++i) {
 		auto saved = static_outlines.extract(request.targets[i]->Id);
-		if (saved.empty() || !bound_outlines.contains(i) || !MatchesStatic(saved.mapped().source)) continue;
+		if (saved.empty() || !edits.At(i).reference || !MatchesStatic(saved.mapped().source)) continue;
 		auto target = saved.mapped().target;
 		auto const& mapping = saved.mapped().source.context.output_mapping;
 		for (auto& point : target) {
 			point.x *= mapping.scale_x;
 			point.y *= mapping.scale_y;
 		}
-		auto const frames = bound_frames.at(i);
+		auto const frames = edits.At(i).reference->frames;
 		// A retry can move the backend seed while the original binding is still pending.
 		int const frame = std::clamp(track->origin_seed_frame, frames.first, frames.last);
-		if (auto layout = BindOutline(*track, frame, bound_outlines.at(i), target))
-			layouts[i] = *layout;
+		if (auto layout = BindOutline(*track, frame, edits.At(i).reference->outline, target))
+			edits.SetLayout(i, *layout, frame);
 		else if (auto *sample = FindSample(track->samples, frame); !sample || sample->status != TrackStatus::Ok)
 			static_outlines.insert(std::move(saved)); // Retry after tracking fills the gap.
 		else {
-			rejected[i] = Draft{.frame = frame, .target = target};
+			edits.Reject(i, {.frame = frame, .target = target});
 			diagnostic = from_wx(_("Correct the subtitle corners before applying."));
 		}
 	}
-	static_state.Clear();
+	edits.QuadEditor().Clear();
 	static_source.reset();
 	static_checkpoint.reset();
 }
 
-bool PlaneEditingSession::RunTracking(MotionTrackSession& run, VideoProviderLeaseState::Handle lease) {
+AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run) {
 	auto core = context->GetCore();
 	TranslationTrackerConfig config;
-	config.template_refresh = template_refresh;
+	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(SelectedModel(), options, template_refresh);
+	config.template_refresh = settings.template_refresh;
+	// Tracking can hold a fading target even when writing new fade tags is disabled.
+	config.fade_detection = settings.translation;
 	TranslationTrackerBackend translation;
 	translation.SetConfig(config);
 	SimilarityTrackerBackend similarity;
@@ -439,13 +430,21 @@ bool PlaneEditingSession::RunTracking(MotionTrackSession& run, VideoProviderLeas
 	TrackerBackend *backends[]{&translation, &similarity, &affine, &homography};
 	auto *backend = backends[model];
 
-	auto const identity = core.project->VideoProvider()->GetRawVideoIdentity();
-
-	DialogProgress progress(context->GetUI().parent, _("Motion Track"), _("Tracking..."), true);
 	analyze_running_ = true;
+	DialogProgress progress(context->GetUI().parent, _("Motion Track"), _("Tracking..."), true);
+	// A UI listener can close the video and synchronously drain all leases.
+	// Acquire only once the worker can take over without another UI callback.
 	changed();
+	auto *provider = core.project->VideoProvider();
+	if (pending_session_clear_ || !provider) return AnalyzeStopReason::None;
+	auto const identity = provider->GetRawVideoIdentity();
+	auto lease = core.project->AcquireVideoProviderLease();
+	if (!lease) {
+		wxMessageBox(_("Video is being replaced; try again."), _("Motion Track"),
+					 wxOK | wxICON_WARNING, context->GetUI().parent);
+		return AnalyzeStopReason::None;
+	}
 	try {
-		auto *provider = core.project->VideoProvider();
 		progress.Run([&, identity, provider](agi::ProgressSink *sink) {
 			AnalyzeRunHooks hooks;
 			if (perf_trace::IsCategoryEnabled(perf_trace::Category::Video)) {
@@ -453,7 +452,7 @@ bool PlaneEditingSession::RunTracking(MotionTrackSession& run, VideoProviderLeas
 					perf_trace::ObserveVideoUiDuration(phase, milliseconds);
 				};
 			}
-			hooks.user_cancelled = [sink] { return sink->IsCancelled(); };
+			hooks.user_cancelled = [this, sink] { return pending_session_clear_.load() || sink->IsCancelled(); };
 			hooks.progress = [&](int done, int total) {
 				if (total > 0)
 					sink->SetProgress(done, total);
@@ -463,14 +462,14 @@ bool PlaneEditingSession::RunTracking(MotionTrackSession& run, VideoProviderLeas
 		});
 	}
 	catch (agi::UserCancelException const&) {
-		return false;
+		return AnalyzeStopReason::UserCanceled;
 	}
 	catch (agi::Exception const& e) {
 		wxMessageBox(to_wx(e.GetMessage()), _("Motion Track"),
 					 wxOK | wxICON_ERROR, context->GetUI().parent);
-		return false;
+		return AnalyzeStopReason::None;
 	}
-	return run.LastStopReason() == AnalyzeStopReason::Completed;
+	return run.LastStopReason();
 }
 
 void PlaneEditingSession::Trial(std::optional<FrameInterval> fixed) {
@@ -495,7 +494,8 @@ void PlaneEditingSession::Trial(std::optional<FrameInterval> fixed) {
 		stop_at(fixed->first);
 		stop_at(fixed->last);
 	}
-	for (auto const& [index, keys] : repairs) {
+	for (auto const& line : edits.Lines()) {
+		auto const& keys = line.repairs;
 		if (keys.empty()) continue;
 		stop_at(keys.begin()->first);
 		stop_at(keys.rbegin()->first);
@@ -504,23 +504,22 @@ void PlaneEditingSession::Trial(std::optional<FrameInterval> fixed) {
 	auto const roi = request.roi;
 	MotionTrackSession trial(request.domains, roi, TrackDirection::Bidirectional, request.track_model);
 	trial.SetBackendSeed(request.seed_frame, roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
-	auto lease = core.project->AcquireVideoProviderLease();
-	if (!lease) return;
 	auto finish = agi::make_scope_exit([&] {
+		request.initial_timecodes.Disconnect();
 		analyze_running_ = false;
 		if (pending_session_clear_)
 			FinishAnalyze();
 		else
 			changed();
 	});
-	bool const complete = RunTracking(trial, std::move(lease));
+	auto const reason = RunTracking(trial);
+	if (pending_session_clear_ || reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	auto result = trial.Capture();
-	if (result->stop_reason == AnalyzeStopReason::UserCanceled) return;
 	if (std::ranges::any_of(result->samples, [](auto const& s) { return s.texture_balance >= 0 && s.texture_balance < 0.03; }))
 		diagnostic = from_wx(_("Choose detail with edges in more than one direction."));
 	else if (std::ranges::any_of(result->samples, [](auto const& s) { return s.inlier_fraction >= 0 && s.inlier_fraction < 0.65; }))
 		diagnostic = from_wx(_("Too little of the region stayed visible. Avoid obstructions or choose a smaller area."));
-	else if (complete && !result->failure_count && result->success_count > 1)
+	else if (reason == AnalyzeStopReason::Completed && !result->failure_count && result->success_count > 1)
 		diagnostic = from_wx(wxString::Format(_("Trial tracked %d frames. The original track is unchanged."), result->success_count));
 	else
 		diagnostic = from_wx(_("Select a larger textured area on one plane, avoid obstructions or try a simpler model."));
@@ -589,8 +588,9 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 			changed();
 	});
 	for (auto *arm : {left.get(), right.get()}) {
-		auto lease = core.project->AcquireVideoProviderLease();
-		if (!lease || !RunTracking(*arm, std::move(lease)) || pending_session_clear_ || generation != plan_generation) {
+		auto const reason = RunTracking(*arm);
+		if (reason == AnalyzeStopReason::None) return;
+		if (reason != AnalyzeStopReason::Completed || pending_session_clear_ || generation != plan_generation) {
 			diagnostic = from_wx(_("Retracking interrupted. The original track was kept."));
 			return;
 		}
@@ -655,24 +655,52 @@ bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 			snap->origin_seed_frame, agi::vfr::Time::START);
 	else
 		input.seed_time_ms = seed_time_ms;
-	input.layouts = layouts;
-	input.repairs = repairs;
-	input.options = options;
-	if (model != 0) {
-		input.options.smooth_frames = 0;
-		input.options.apply_fad = false;
-	}
-	if (model > 1) input.options.stabilization.enable = false;
-	bool const growth = model == 1 && options.mode == ApplyMode::Exact && options.scale_border;
-	input.options.scale_border = input.options.scale_shadow = input.options.scale_blur = growth;
+	edits.FillEdits(input);
+	input.options = aegisub::plane_edit::ResolveTrackingSettings(snap->model, options, template_refresh).apply;
 	input.text_extents = &Automation4::CalculateTextExtents;
 	return true;
 }
 
 bool PlaneEditingSession::CanApplyTrack() const {
-	return session && !static_index && !analyze_running_ && !stale_layout && rejected.empty()
+	return session && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
 		&& plan && plan->has_mutations() && MotionTrackSettingsMatch(*session->Capture(), SelectedDirection(), SelectedModel())
 		&& apply_source_.BoundIndex(context->GetCore().selectionController->GetActiveLine()).has_value();
+}
+
+bool PlaneEditingSession::ConfirmBindingChange(wxString const& question, long icon) const {
+	auto const generation = plan_generation;
+	// Undo or navigating back can restore the same revision and IDs without
+	// restoring the authority of a dialog opened before the change.
+	auto core = context->GetCore();
+	bool invalidated = false;
+	auto invalidate = [&](auto const&...) { invalidated = true; };
+	agi::signal::Connection document = core.ass->AddCommitDetailsListener(invalidate);
+	agi::signal::Connection selection = core.selectionController->AddSelectionListener(invalidate);
+	agi::signal::Connection active = core.selectionController->AddActiveLineListener(invalidate);
+	auto const answer = wxMessageBox(question, _("Motion Track"), wxYES_NO | icon, context->GetUI().parent);
+	return answer == wxYES && !invalidated && generation == plan_generation;
+}
+
+void PlaneEditingSession::UnbindActiveLine() {
+	if (!session || analyze_running_ || stale_layout || edits.TemporaryLine() || apply_source_.Applied()) return;
+	auto core = context->GetCore();
+	auto const index = apply_source_.BoundIndex(core.selectionController->GetActiveLine());
+	if (!index) return;
+	auto const id = edits.At(*index).id;
+	auto const row = apply_source_.Snapshot().lines.at(*index).row + 1;
+	auto question = wxString::Format(_("Remove line %d from the tracked group? Its layout and repairs will be discarded. The subtitle text will stay unchanged."), row);
+	if (edits.Lines().size() == 1) question += wxS("\n") + _("This is the last line. Tracking will end.");
+	if (!ConfirmBindingChange(question, wxICON_QUESTION | wxNO_DEFAULT) || !session || analyze_running_ || edits.TemporaryLine() || stale_layout) return;
+	if (!apply_source_.Unbind(*core.ass, id, core.project->Timecodes())) return;
+	++analysis_generation;
+	InvalidatePlanPreview();
+	static_outlines.erase(id);
+	if (apply_source_.Snapshot().lines.empty()) return ClearSessionState();
+	std::vector<int> ids;
+	for (auto const& line : apply_source_.Snapshot().lines) ids.push_back(line.id);
+	edits.Bind(ids);
+	RefreshPlan();
+	binding_reset();
 }
 
 void PlaneEditingSession::Apply() {
@@ -689,16 +717,7 @@ void PlaneEditingSession::Apply() {
 	};
 	auto const requested = current_input();
 	auto confirm = [&](wxString const& question, long icon) {
-		// Undo or navigating back can restore the same revision and IDs without
-		// restoring the authority of a dialog opened before the change.
-		auto core = context->GetCore();
-		bool invalidated = false;
-		auto invalidate = [&](auto const&...) { invalidated = true; };
-		agi::signal::Connection document = core.ass->AddCommitDetailsListener(invalidate);
-		agi::signal::Connection selection = core.selectionController->AddSelectionListener(invalidate);
-		agi::signal::Connection active = core.selectionController->AddActiveLineListener(invalidate);
-		auto const answer = wxMessageBox(question, _("Motion Track"), wxYES_NO | icon, context->GetUI().parent);
-		return answer == wxYES && !invalidated && output == plan && requested == current_input();
+		return ConfirmBindingChange(question, icon) && output == plan && requested == current_input();
 	};
 	if (session->LastStopReason() != AnalyzeStopReason::Completed &&
 		!confirm(_("The trajectory is incomplete (tracking was interrupted).\n"
@@ -854,15 +873,20 @@ std::optional<RoiRect> PlaneEditingSession::SuggestedRegion() const {
 	return roi;
 }
 
+bool PlaneEditingSession::IndependentLine(AssDialogue const& line) const {
+	// Original IDs cover binding changes and current outputs include split events.
+	return edits.CanWriteStatic(line.Id) && !apply_source_.BoundIndex(&line);
+}
+
 bool PlaneEditingSession::MatchesStatic(perspective::PerspectiveSourceFingerprint const& source) const {
 	return perspective::MatchesPerspectiveSource(*context->GetCore().ass, source.context, source);
 }
 
 void PlaneEditingSession::SaveStaticOutline() {
-	if (!static_source) return;
+	if (!static_source || edits.TemporaryLine()) return;
 	auto const& source = static_source->fingerprint;
-	if (static_state.IsModified() && MatchesStatic(source))
-		static_outlines.insert_or_assign(source.line.id, SavedOutline{.source = source, .target = *static_state.Target()});
+	if (edits.QuadEditor().IsModified() && MatchesStatic(source))
+		static_outlines.insert_or_assign(source.line.id, SavedOutline{.source = source, .target = *edits.QuadEditor().Target()});
 	else
 		static_outlines.erase(source.line.id);
 }
@@ -873,12 +897,12 @@ perspective::PerspectiveCaptureResult PlaneEditingSession::CaptureStatic(AssDial
 }
 
 perspective::PerspectivePlanResult PlaneEditingSession::PlanStatic(
-	perspective::PerspectiveApplyContext const& capture, aegisub::visual_measure::PerspectiveOptions const& policy) const {
+	perspective::PerspectiveApplyContext const& capture, perspective::PerspectiveOptions const& policy) const {
 	using namespace perspective;
-	return BuildPerspectiveMutationPlan(*context->GetCore().ass, capture, static_source.value(), static_state.Target().value(),
-		aegisub::visual_measure::PerspectiveMaxError, &Automation4::CalculateTextExtents,
-		policy.fit_text ? PerspectiveScalePolicy::Fit : PerspectiveScalePolicy::Preserve,
-		policy.fax_frz_only ? PerspectiveRepresentationPolicy::FaxFrzOnly : PerspectiveRepresentationPolicy::Automatic,
+	return BuildPerspectiveMutationPlan(*context->GetCore().ass, capture, static_source.value(), edits.QuadEditor().Target().value(),
+		perspective::PerspectiveMaxError, &Automation4::CalculateTextExtents,
+		policy.scale_policy,
+		policy.representation_policy,
 		policy.decimal_places, policy.edge_anchor, policy.shape_tolerance, policy.best_fit);
 }
 
@@ -887,7 +911,9 @@ std::string PlaneEditingSession::ApplyStatic(
 	aegisub::SubtitleCommandSession& commands) {
 	auto& file = *context->GetCore().ass;
 	auto const resolved = perspective::ResolvePerspectiveMutationPlan(file, capture, output);
-	if (!resolved) return aegisub::visual_measure::DescribePerspectiveFailure(resolved);
+	if (!resolved) return aegisub::plane_edit::DescribePerspectiveFailure(resolved);
+	if (analyze_running_ || !IndependentLine(*resolved.line))
+		return from_wx(_("Unbind the line before applying a static outline."));
 
 	int revision = -1;
 	std::exception_ptr failure;
@@ -900,20 +926,11 @@ std::string PlaneEditingSession::ApplyStatic(
 		failure = std::current_exception();
 	}
 
-	// The installed text includes this placement. Keep the previous fit and
-	// repairs intact if history preparation rolled the text back.
-	if (auto index = apply_source_.BoundIndex(resolved.line)) {
-		bound_outlines.erase(*index);
-		bound_frames.erase(*index);
-		layouts.erase(*index);
-		repairs.erase(*index);
-		for (auto& entry : repair_history) entry.erase(*index);
-	}
 	if (!failure) return {};
 	// Publication may stop before the document listener runs or after it
 	// schedules a refresh. Require an explicit layout update in either case.
 	InvalidatePlanPreview();
-	static_state.Clear();
+	edits.QuadEditor().Clear();
 	static_source.reset();
 	static_checkpoint.reset();
 	static_outlines.erase(output.LineId());
@@ -935,33 +952,25 @@ std::string PlaneEditingSession::ApplyStatic(
 void PlaneEditingSession::CaptureOutlines(std::vector<AssDialogue *> const& targets, bool fit, std::vector<bool> const& dirty) {
 	using namespace perspective;
 	if (dirty.empty()) {
-		bound_outlines.clear();
-		bound_frames.clear();
+		std::vector<int> ids;
+		ids.reserve(targets.size());
+		for (auto const *line : targets) ids.push_back(line->Id);
+		edits.Bind(ids);
 	}
 	auto const& fps = context->GetCore().project->Timecodes();
 	for (size_t i = 0; i < targets.size(); ++i) {
 		if (!dirty.empty() && !dirty[i]) continue;
-		auto previous = bound_outlines.extract(i);
-		bound_frames.erase(i);
 		auto const& line = *targets[i];
-		if (static_cast<int>(line.End) <= static_cast<int>(line.Start)) continue;
-		int const time = std::clamp(seed_time_ms, static_cast<int>(line.Start), static_cast<int>(line.End) - 1);
-		auto outline = MeasureOutline(context, line, fps.FrameAtTime(time), time);
-		if (!outline) continue;
 		auto const [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding);
 		FrameInterval const frames{.first = fps.FrameAtTime(start, agi::vfr::Time::START), .last = fps.FrameAtTime(end, agi::vfr::Time::END)};
-		if (frames.last < frames.first) continue;
-		bound_frames[i] = frames;
-		bound_outlines[i] = *outline;
-		if (!fit || previous.empty() || static_index == i) continue;
-		Rect const unit{.left = 0, .top = 0, .right = 1, .bottom = 1};
-		auto before = MakeHomography(unit, previous.mapped());
-		auto after = MakeHomography(unit, *outline);
-		if (!before || !after || before.value.Matrix().Values() == after.value.Matrix().Values()) continue;
-		auto inverse = after.value.Matrix().Inverse();
-		if (!inverse) continue;
-		auto& layout = layouts[i];
-		layout.matrix = (Matrix3(layout.matrix) * before.value.Matrix() * *inverse).Values();
+		if (static_cast<int>(line.End) > static_cast<int>(line.Start) && frames.last >= frames.first) {
+			int const time = std::clamp(seed_time_ms, static_cast<int>(line.Start), static_cast<int>(line.End) - 1);
+			if (auto outline = MeasureOutline(context, line, fps.FrameAtTime(time), time)) {
+				edits.Measure(i, *outline, frames, fit);
+				continue;
+			}
+		}
+		edits.InvalidateMeasurement(i);
 	}
 }
 
@@ -972,14 +981,8 @@ void PlaneEditingSession::BindCurrentFrame() {
 	auto index = apply_source_.BoundIndex(core.selectionController->GetActiveLine());
 	auto snap = CaptureForOverlay();
 	if (!snap || !index || frame != core.videoController->GetFrameN() || !TargetAt(*index, frame)) return;
-	auto const *sample = FindSample(snap->samples, frame);
-	if (!sample || sample->status != TrackStatus::Ok) return;
-	auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = snap->origin_center_x, .center_y = snap->origin_center_y}, snap->model);
-	if (!pose) return;
-	auto inverse = perspective::Matrix3(pose->matrix).Inverse();
-	if (!inverse) return;
+	if (!edits.BindFrame(*index, *snap, frame)) return;
 	static_outlines.erase(core.selectionController->GetActiveLine()->Id);
-	layouts[*index].matrix = inverse->Values();
 	RefreshPlan();
 }
 
@@ -1000,7 +1003,7 @@ void PlaneEditingSession::UpdateLayout(bool automatic) {
 	for (size_t i = 0; i < targets.size(); ++i) {
 		auto const& a = previous.lines[i];
 		auto const& b = current.lines[i];
-		dirty[i] = !bound_outlines.contains(i) || a.text != b.text || a.style != b.style || a.margins != b.margins
+		dirty[i] = !edits.At(i).reference || a.text != b.text || a.style != b.style || a.margins != b.margins
 			|| a.start_ms != b.start_ms || a.end_ms != b.end_ms;
 		if (!dirty[i] && styles_changed) {
 			for (auto const& ref : aegisub::ass::GeometryStyleKeys(std::span(targets).subspan(i, 1))) {
@@ -1051,125 +1054,55 @@ void PlaneEditingSession::JumpIssue(bool previous) {
 }
 
 std::optional<perspective::Quad> PlaneEditingSession::TargetAt(size_t index, int frame, bool include_repair) const {
-	using namespace perspective;
 	auto snap = CaptureForOverlay();
-	if (!snap || stale_layout || !bound_outlines.contains(index)) return {};
-	auto const *sample = FindSample(snap->samples, frame);
-	if (!sample || sample->status != TrackStatus::Ok) return {};
-	auto const& fps = context->GetCore().project->Timecodes();
-	auto const frames = bound_frames.at(index);
-	if (frame < frames.first || frame > frames.last) return {};
-	auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = snap->origin_center_x,
-		.center_y = snap->origin_center_y}, snap->model);
-	if (!pose) return {};
-	Homography const motion(Matrix3(pose->matrix));
-	auto quad = bound_outlines.at(index);
-	Quad delta{};
-	if (include_repair && repairs.contains(index)) delta = RepairOffset(repairs.at(index), frame, fps);
-	for (size_t i = 0; i < quad.size(); ++i) {
-		if (layouts.contains(index)) {
-			auto p = Homography(Matrix3(layouts.at(index).matrix)).Map(quad[i]);
-			if (!p) return {};
-			quad[i] = *p;
-		}
-		auto p = motion.Map(quad[i] + delta[i]);
-		if (!p) return {};
-		quad[i] = *p;
-	}
-	return quad;
+	if (!snap || stale_layout) return {};
+	return edits.TargetAt(index, *snap, frame, context->GetCore().project->Timecodes(), include_repair);
 }
 
 void PlaneEditingSession::EditLayout(size_t index, int frame, perspective::Quad const& target, std::optional<FrameInterval> interval) {
-	using namespace perspective;
+	using aegisub::plane_edit::EditResult;
 	auto snap = CaptureForOverlay();
-	auto const current = TargetAt(index, frame);
-	if (!snap || !current || analyze_running_) return;
-	if (auto it = rejected.find(index); it != rejected.end() && it->second.frame != frame) {
-		diagnostic = from_wx(wxString::Format(_("Correct frame %d or press Escape first."), it->second.frame));
+	if (!snap || stale_layout || analyze_running_) return;
+	if (auto const& draft = edits.At(index).rejected; draft && draft->frame != frame) {
+		diagnostic = from_wx(wxString::Format(_("Correct frame %d or press Escape first."), draft->frame));
 		changed();
 		return;
 	}
-	auto const *sample = FindSample(snap->samples, frame);
-	auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = snap->origin_center_x, .center_y = snap->origin_center_y}, snap->model);
-	auto reject = [&] {
-		InvalidatePlanPreview();
-		rejected[index] = Draft{.frame = frame, .target = target};
-		diagnostic = from_wx(_("Keep the outline convex and its corners in order within the visible plane."));
-		changed();
-	};
-	if (!pose) return reject();
-	Matrix3 const h(pose->matrix);
-	auto const inverse = h.Inverse();
-	Rect const unit{.left = 0, .top = 0, .right = 1, .bottom = 1};
-	auto const before = MakeHomography(unit, *current);
-	auto const after = MakeHomography(unit, target);
-	if (!inverse || !before || !after) return reject();
 	ApplyPlanInput input;
 	std::vector<AssDialogue *> targets;
 	if (!BuildApplyInput(input, targets)) return;
-	if (interval) {
-		for (int cut : context->GetCore().project->Keyframes().Frames()) {
-			if (cut > interval->first && cut <= interval->last) {
-				diagnostic = from_wx(_("Split the interval at the scene boundary first."));
-				changed();
-				return;
-			}
-		}
-		if (frame <= interval->first || frame >= interval->last) {
-			diagnostic = from_wx(_("Edit between the two fixed frames."));
-			changed();
-			return;
-		}
-		for (int i = interval->first; i <= interval->last; ++i) {
-			auto const *s = FindSample(snap->samples, i);
-			if (!s || s->status != TrackStatus::Ok || !TargetAt(index, i)) {
-				diagnostic = from_wx(_("Choose a continuous visible interval without tracking loss."));
-				changed();
-				return;
-			}
-		}
-		auto keys = repairs.contains(index) ? repairs.at(index) : RepairKeys{};
-		if (!keys.empty() && (keys.begin()->first != interval->first || keys.rbegin()->first != interval->last)) {
-			diagnostic = from_wx(_("Undo the current repair before changing the fixed frames."));
-			changed();
-			return;
-		}
-		keys[interval->first] = {};
-		keys[interval->last] = {};
-		auto delta = RepairOffset(keys, frame, context->GetCore().project->Timecodes());
-		Homography const reference(*inverse);
-		for (size_t i = 0; i < target.size(); ++i) {
-			auto const p = reference.Map((*current)[i]);
-			auto const q = reference.Map(target[i]);
-			if (!p || !q) return reject();
-			delta[i] = delta[i] + (*q - *p);
-		}
-		keys[frame] = delta;
-		input.repairs[index] = std::move(keys);
+	auto const result = edits.StageEdit(input, index, *snap, frame, target, interval, context->GetCore().project->Keyframes().Frames());
+	switch (result) {
+		case EditResult::Unavailable: return;
+		case EditResult::InvalidOutline:
+			InvalidatePlanPreview();
+			edits.Reject(index, {.frame = frame, .target = target});
+			diagnostic = from_wx(_("Keep the outline convex and its corners in order within the visible plane."));
+			break;
+		case EditResult::SceneBoundary: diagnostic = from_wx(_("Split the interval at the scene boundary first.")); break;
+		case EditResult::OutsideAnchors: diagnostic = from_wx(_("Edit between the two fixed frames.")); break;
+		case EditResult::Gap: diagnostic = from_wx(_("Choose a continuous visible interval without tracking loss.")); break;
+		case EditResult::DifferentAnchors: diagnostic = from_wx(_("Undo the current repair before changing the fixed frames.")); break;
+		case EditResult::Ready: break;
 	}
-	else {
-		auto const from_before = before.value.Matrix().Inverse();
-		if (!from_before) return reject();
-		auto& layout = input.layouts[index];
-		layout.matrix = (*inverse * after.value.Matrix() * *from_before * h * Matrix3(layout.matrix)).Values();
+	if (result != EditResult::Ready) {
+		changed();
+		return;
 	}
 	RebuildPlan(input, targets);
-	rejected.erase(index);
+	edits.DiscardDraft(index);
 	if (!plan->has_mutations() && plan->status != ApplyPlanStatus::IncompleteCoverage) {
-		rejected[index] = Draft{.frame = frame, .target = target};
+		edits.Reject(index, {.frame = frame, .target = target});
 	}
 	else if (interval) {
-		repair_history.push_back(std::move(repairs));
-		repairs = std::move(input.repairs);
+		edits.SetRepair(index, std::move(input.repairs.at(index)));
 	}
 	else {
-		static_outlines.erase(targets.at(index)->Id);
-		layouts = std::move(input.layouts);
+		static_outlines.erase(edits.At(index).id);
+		edits.SetLayout(index, input.layouts.at(index), edits.At(index).binding_frame);
 	}
-	if (!rejected.empty() && plan && plan->has_mutations()) {
+	if (edits.HasRejected() && plan && plan->has_mutations())
 		InvalidatePlanPreview();
-		diagnostic = from_wx(_("Correct the remaining outlines before applying."));
-	}
 	changed();
 	RefreshVideoDisplay();
 }
@@ -1177,9 +1110,9 @@ void PlaneEditingSession::EditLayout(size_t index, int frame, perspective::Quad 
 void PlaneEditingSession::RefreshPlan() {
 	ApplyPlanInput input;
 	std::vector<AssDialogue *> targets;
-	if (!analyze_running_ && rejected.empty() && BuildApplyInput(input, targets))
+	if (!analyze_running_ && !edits.HasRejected() && BuildApplyInput(input, targets))
 		RebuildPlan(input, targets);
-	else if (rejected.empty())
+	else if (!edits.HasRejected())
 		InvalidatePlanPreview();
 	changed();
 	RefreshVideoDisplay();

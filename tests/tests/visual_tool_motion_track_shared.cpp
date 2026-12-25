@@ -1,5 +1,6 @@
 #include <main.h>
 
+#include "../../src/ass_dialogue.h"
 #include "../../src/visual_tool_motion_track_shared.h"
 #include "../../src/motion_track/apply_plan.h"
 
@@ -304,13 +305,16 @@ TEST(visual_tool_motion_track_shared, source_replacement_or_invalid_mapping_ends
 TEST(visual_tool_motion_track_shared, plan_preview_keeps_covered_knots_and_last_covered_endpoint) {
 	MotionTrackApplyPlan plan;
 	plan.status = ApplyPlanStatus::Ok;
-	plan.lines = {
-		{.parts = {{.covered = false, .x0 = -100, .y0 = -100, .x1 = -50, .y1 = -50},
-				   {.x0 = 10, .y0 = 20, .x1 = 30, .y1 = 40},
-				   {.x0 = 50, .y0 = 60, .x1 = 70, .y1 = 80},
-				   {.covered = false, .x0 = 90, .y0 = 90, .x1 = 100, .y1 = 100}}},
-		{.parts = {{.covered = false, .x0 = -200, .y0 = -200}}},
-		{.parts = {{.x0 = 8, .y0 = 12, .x1 = 16, .y1 = 24}}}};
+	AssDialogue first;
+	AssDialogue uncovered;
+	AssDialogue last;
+	plan.lines.emplace_back(first).parts = {
+		{.covered = false, .x0 = -100, .y0 = -100, .x1 = -50, .y1 = -50},
+		{.x0 = 10, .y0 = 20, .x1 = 30, .y1 = 40},
+		{.x0 = 50, .y0 = 60, .x1 = 70, .y1 = 80},
+		{.covered = false, .x0 = 90, .y0 = 90, .x1 = 100, .y1 = 100}};
+	plan.lines.emplace_back(uncovered).parts = {{.covered = false, .x0 = -200, .y0 = -200}};
+	plan.lines.emplace_back(last).parts = {{.x0 = 8, .y0 = 12, .x1 = 16, .y1 = 24}};
 	auto const preview = BuildPlanPreview(plan, 1280, 240, 640, 480);
 	ASSERT_TRUE(preview);
 	ASSERT_EQ(2u, preview->paths.size());
@@ -332,7 +336,8 @@ TEST(visual_tool_motion_track_shared, plan_preview_keeps_covered_knots_and_last_
 TEST(visual_tool_motion_track_shared, plan_preview_rejects_invalid_dimensions_or_non_mutating_plan) {
 	MotionTrackApplyPlan plan;
 	plan.status = ApplyPlanStatus::NeedsConfirmation;
-	plan.lines = {{.parts = {{.x0 = 10, .y0 = 20, .x1 = 30, .y1 = 40}}}};
+	AssDialogue source;
+	plan.lines.emplace_back(source).parts = {{.x0 = 10, .y0 = 20, .x1 = 30, .y1 = 40}};
 	EXPECT_TRUE(BuildPlanPreview(plan, 640, 480, 640, 480));
 	EXPECT_FALSE(BuildPlanPreview(plan, 0, 480, 640, 480));
 	EXPECT_FALSE(BuildPlanPreview(plan, 640, -1, 640, 480));

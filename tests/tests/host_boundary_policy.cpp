@@ -564,7 +564,7 @@ TEST(host_boundary_policy, perspective_and_geometry_share_target_reset_names) {
 }
 
 TEST(host_boundary_policy, tracking_surfaces_delegate_plan_and_document_operations) {
-	for (auto const *file : {"visual_tool_motion_track.cpp", "visual_tool_motion_track_shared.cpp"}) {
+	for (auto const *file : {"visual_tool_motion_track.cpp", "visual_tool_motion_track_shared.cpp", "plane_tracking_timeline.cpp"}) {
 		auto const path = ProjectRoot() / "src" / file;
 		ASSERT_TRUE(std::filesystem::is_regular_file(path));
 		for (auto const *call : {"PerspectiveEvent", "SolvePerspectiveTags(", "BuildApplyPlan(",
@@ -577,19 +577,24 @@ TEST(host_boundary_policy, tracking_surfaces_delegate_plan_and_document_operatio
 }
 
 TEST(host_boundary_policy, perspective_paint_only_consumes_preview) {
-	std::ifstream stream(ProjectRoot() / "src" / "visual_tool_motion_track.cpp");
-	ASSERT_TRUE(stream);
-	std::string const source(std::istreambuf_iterator<char>(stream), {});
-	for (auto const* method : {"DrawOverlay(", "DrawPerspective("}) {
-		auto const begin = source.find(std::string("void VisualToolMotionTrack::") + method);
+	auto check = [](char const *file, char const *method) {
+		SCOPED_TRACE(method);
+		std::ifstream stream(ProjectRoot() / "src" / file);
+		ASSERT_TRUE(stream);
+		std::string const source(std::istreambuf_iterator<char>(stream), {});
+		auto const begin = source.find(method);
 		ASSERT_NE(begin, std::string::npos);
 		auto const end = source.find("\n}", begin);
 		ASSERT_NE(end, std::string::npos);
 		auto const body = source.substr(begin, end - begin);
 		for (auto const* call : {"UpdatePerspectivePreview(", "SolvePerspectivePreview(",
 			"BuildPerspectiveMutationPlan(", "ResolvePerspectiveMutationPlan(", "PublishDialogueText(", "CommitWithFeedback("})
-			EXPECT_EQ(body.find(call), std::string::npos) << method << call;
-	}
+			EXPECT_EQ(body.find(call), std::string::npos) << call;
+	};
+	check("visual_tool_motion_track.cpp", "void VisualToolMotionTrack::DrawOverlay(");
+	check("visual_tool_motion_track_shared.cpp", "void DrawOverlay(");
+	check("visual_tool_motion_track_shared.cpp", "void DrawOutline(");
+	check("visual_tool_motion_track_shared.cpp", "void DrawPerspectivePreview(");
 }
 
 TEST(host_boundary_policy, perspective_consumes_shared_font_requests) {
