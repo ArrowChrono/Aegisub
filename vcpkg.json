@@ -17,11 +17,25 @@
     "highway",
     "matroska",
     "miniaudio",
+    {
+      "name": "opengl-registry",
+      "platform": "windows"
+    },
     "pffft",
     "pugixml",
     "stringzilla",
     "uchardet",
-    "wxwidgets"
+    {
+      "name": "wxwidgets",
+      "default-features": false,
+      "features": [
+        "debug-support",
+        {
+          "name": "glcanvas",
+          "platform": "!windows"
+        }
+      ]
+    }
   ],
   "default-features": [
     "bundled-icu"
@@ -63,7 +77,14 @@
     "skia": {
       "description": "Install full Skia for opt-in GPU audio rendering.",
       "dependencies": [
-        "skia"
+        "skia",
+        {
+          "name": "wxwidgets",
+          "default-features": false,
+          "features": [
+            "glcanvas"
+          ]
+        }
       ]
     }
   }

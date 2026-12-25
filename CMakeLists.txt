@@ -1604,7 +1604,11 @@ if(HAVE_OPENGL_GL_H)
     target_compile_definitions(Aegisub PRIVATE "HAVE_OPENGL_GL_H")
 endif()
 
-find_package(wxWidgets 3.2 REQUIRED adv base core gl propgrid stc)
+set(AEGISUB_WX_COMPONENTS adv base core propgrid stc)
+if(NOT WIN32 OR WITH_SKIA_AUDIO_DISPLAY)
+    list(APPEND AEGISUB_WX_COMPONENTS gl)
+endif()
+find_package(wxWidgets 3.2 REQUIRED COMPONENTS ${AEGISUB_WX_COMPONENTS})
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
     # wxStyledTextCtrl 3.2 uses narrow default names in its public header.

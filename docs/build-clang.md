@@ -159,7 +159,7 @@ sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 
 Package availability/names vary by release. In particular CMake needs Boost
 container/regex config packages, Highway, CLI11, pugixml and the wxWidgets
 `adv base core gl propgrid stc` components. Fontconfig is required on Linux.
-Boost Spirit is header-only and does not need a `Boost::spirit` CMake component.
+Windows builds require the wxWidgets `gl` component only for Skia audio.
 Frame export uses Highway to convert BGRX/BGRA rows to RGB24. Dummy video and
 colour swatches use native fills. None of these paths requires Boost.GIL.
 Keep the default libstdc++ toolchain; selecting libc++ is a separate dependency

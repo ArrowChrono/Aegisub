@@ -23,12 +23,27 @@ def main(vcpkg):
     with ZipFile(BytesIO(archive)) as source:
         expected = {f.filename: source.read(f) for f in source.infolist() if not f.is_dir()}
 
-    # The only change to the upstream port is at the end of its first PATCHES list.
+    # Keep the two patches and optional GL canvas as the only local changes.
     first, end, rest = expected["portfile.cmake"].partition(b"\n)\n")
     if not end or b"\n    PATCHES\n" not in first:
         sys.exit("Upstream wxWidgets patch list changed. Review cmake/vcpkg-ports/README.md.")
     additions = b"".join(f"\n        {name}".encode() for name in PATCHES)
     expected["portfile.cmake"] = first + additions + end + rest
+
+    expected["portfile.cmake"] = expected["portfile.cmake"].replace(
+        b"        -DwxUSE_GLCANVAS=ON\n", b""
+    ).replace(b"        media   wxUSE_MEDIACTRL", b"        glcanvas wxUSE_OPENGL\n        media   wxUSE_MEDIACTRL")
+    glcanvas = b'''    "glcanvas": {
+      "description": "Build wxGLCanvas support",
+      "dependencies": [
+        "opengl"
+      ]
+    },
+'''
+    expected["vcpkg.json"] = (expected["vcpkg.json"]
+        .replace(b'    "opengl",\n', b'')
+        .replace(b'    "sound"\n', b'    "glcanvas",\n    "sound"\n')
+        .replace(b'    "media": {', glcanvas + b'    "media": {'))
 
     root = Path("cmake/vcpkg-ports/wxwidgets")
     files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}

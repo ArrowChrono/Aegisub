@@ -141,7 +141,6 @@
 #include <wx/frame.h>
 #include <wx/gdicmn.h>
 #include <wx/gdiobj.h>
-#include <wx/glcanvas.h>
 #include <wx/hash.h>
 #include <wx/hashmap.h>
 #include <wx/icon.h>

@@ -39,6 +39,7 @@ vcpkg_check_features(
     OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
         fonts   wxUSE_PRIVATE_FONTS
+        glcanvas wxUSE_OPENGL
         media   wxUSE_MEDIACTRL
         secretstore wxUSE_SECRETSTORE
         sound   wxUSE_SOUND
@@ -119,7 +120,6 @@ vcpkg_cmake_configure(
         -DwxUSE_LIBTIFF=sys
         -DwxUSE_NANOSVG=sys
         -DwxUSE_LIBWEBP=sys
-        -DwxUSE_GLCANVAS=ON
         -DwxUSE_LIBGNOMEVFS=OFF
         -DwxUSE_LIBNOTIFY=OFF
         -DwxUSE_STD_STRING_CONV_IN_WXSTRING=${WXWIDGETS_USE_STL}
