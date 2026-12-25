@@ -2,11 +2,28 @@
 
 #include "translation_service.h"
 
+#include <libaegisub/access.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/path.h>
 
 #include <utility>
 
 namespace aegisub::provider_catalog {
+
+bool TryCheckReadableMediaPath(agi::fs::path const& path, std::string& error) {
+	error.clear();
+	if (agi::IsNonFilesystemMediaPath(path))
+		return true;
+
+	try {
+		agi::acs::CheckFileRead(path);
+		return true;
+	}
+	catch (agi::fs::FileSystemError const& err) {
+		error = err.GetMessage();
+		return false;
+	}
+}
 
 std::optional<std::string> UnsupportedMediaReason(agi::fs::path const& path) {
 	// Reject before probing. A third-party decoder may execute a script.

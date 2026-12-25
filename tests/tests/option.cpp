@@ -20,6 +20,8 @@
 #include <main.h>
 #include <util.h>
 
+#include "../../src/audio_playback_section.h"
+
 #include <fstream>
 #include <sstream>
 
@@ -48,10 +50,37 @@ protected:
 	}
 };
 
+TEST_F(lagi_option, shipped_defaults) {
+	namespace playback = aegisub::audio_playback_section;
+	for (auto file : util::default_configs) {
+		SCOPED_TRACE(file);
+		auto const json = util::read_default_config(file);
+		agi::Options options("", {json.data(), json.size()}, agi::Options::FLUSH_SKIP);
+		EXPECT_TRUE(options.Get("App/Auto/Reload External Changes")->GetBool());
+		EXPECT_FALSE(options.Get("Tool/Align to Video/Round Fade Times")->GetBool());
+		EXPECT_EQ(1, options.Get("Subtitle/Edit Box/Margin Spin Step")->GetInt());
+		for (auto name : {playback::BeforeOption, playback::AfterOption, playback::BeginOption, playback::EndOption})
+			EXPECT_EQ(playback::DefaultDurationMs, options.Get(name)->GetInt()) << name;
+
+		EXPECT_TRUE(options.Get("Tool/Visual/Perspective/Fit Text")->GetBool());
+		EXPECT_EQ(0, options.Get("Tool/Visual/Perspective/Tag Policy")->GetInt());
+		// 4 by default: two digits with a 0.1 px rounding budget refuses drags
+		// that only need one more decimal, and CompactField already shortens
+		// every field to the fewest digits that fit, so a higher cap costs
+		// nothing on lines that never needed it.
+		EXPECT_EQ(4, options.Get("Tool/Visual/Perspective/Decimal Places")->GetInt());
+		EXPECT_DOUBLE_EQ(0.1, options.Get("Tool/Visual/Perspective/Shape Tolerance")->GetDouble());
+		EXPECT_DOUBLE_EQ(1.0, options.Get("Tool/Visual/Nudge/Rotate Step")->GetDouble());
+		EXPECT_DOUBLE_EQ(15.0, options.Get("Tool/Visual/Nudge/Rotate Step Large")->GetDouble());
+		EXPECT_DOUBLE_EQ(1.0, options.Get("Tool/Visual/Nudge/Scale Step")->GetDouble());
+		EXPECT_DOUBLE_EQ(10.0, options.Get("Tool/Visual/Nudge/Scale Step Large")->GetDouble());
+		EXPECT_DOUBLE_EQ(1.0, options.Get("Tool/Visual/Nudge/Origin Step")->GetDouble());
+		EXPECT_DOUBLE_EQ(10.0, options.Get("Tool/Visual/Nudge/Origin Step Large")->GetDouble());
+	}
+}
+
 TEST_F(lagi_option, syntax_background_round_trip) {
-	std::ifstream defaults(std::string(AEGISUB_PROJECT_SOURCE_DIR) + "/src/libresrc/default_config.json");
-	ASSERT_TRUE(defaults);
-	std::string json{std::istreambuf_iterator<char>(defaults), std::istreambuf_iterator<char>()};
+	auto const json = util::read_default_config();
 	constexpr auto file = "data/options/tmp";
 	constexpr char legacy[] = R"({"Colour":{"Subtitle":{"Background":"#fff"}},"String":""})";
 	std::ofstream(file) << R"({"Colour":{"Subtitle":{"Background":"#123456"}}})";
@@ -94,10 +123,9 @@ TEST_F(lagi_option, syntax_background_rejects_invalid_values_and_unrelated_type_
 
 TEST_F(lagi_option, spectrum_threads_upgrade_and_round_trip) {
 	constexpr auto key = "Audio/Renderer/Spectrum/Threads";
-	for (auto file : {"default_config.json", "osx/default_config.json"}) {
-		std::ifstream defaults(std::string(AEGISUB_PROJECT_SOURCE_DIR) + "/src/libresrc/" + file);
-		ASSERT_TRUE(defaults);
-		std::string json{std::istreambuf_iterator<char>(defaults), std::istreambuf_iterator<char>()};
+	for (auto file : util::default_configs) {
+		SCOPED_TRACE(file);
+		auto const json = util::read_default_config(file);
 		agi::fs::Copy(conf_ok, "data/options/tmp");
 		{
 			agi::Options options("data/options/tmp", {json.data(), json.size()});

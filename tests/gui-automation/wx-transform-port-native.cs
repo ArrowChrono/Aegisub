@@ -150,7 +150,7 @@ sealed class TransformPortScenario(string[] args, PrivateDesktop desktop)
     void Start()
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
-        start.Environment["AEGISUB_ENABLE_SKIA_VIDEO_TOOLS"] = "0"; start.Environment["AEGISUB_ENABLE_DXGI_PRESENTATION"] = "0";
+        start.Environment["AEGISUB_ENABLE_DXGI_PRESENTATION"] = "0";
         start.Environment["AEGISUB_PERF_TRACE"] = "video,wx-transform-shared-port";
         foreach (var value in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture, "--open", Path.Combine(artifacts, "fixture.y4m") }) start.ArgumentList.Add(value);
         app = desktop.Start(start, "actual-wx-host", deadline); Wait(() => File.Exists(Path.Combine(host, "ready.json")), "Real wx GUI host readiness");

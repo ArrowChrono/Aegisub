@@ -5,9 +5,13 @@ on:
     branches: [exp]
     paths:
       - 'po/**'
+      - 'cmake/AegisubTranslations.cmake'
+      - 'tests/smoke/gettext_incremental.py'
   pull_request:
     paths:
       - 'po/**'
+      - 'cmake/AegisubTranslations.cmake'
+      - 'tests/smoke/gettext_incremental.py'
   workflow_dispatch:
 
 permissions:
@@ -23,11 +27,14 @@ jobs:
     - name: install gettext
       run: |
         sudo apt-get update
-        sudo apt-get install --yes --no-install-recommends gettext
+        sudo apt-get install --yes --no-install-recommends gettext ninja-build
 
     - name: show gettext version
       shell: bash
       run: msgfmt --version
+
+    - name: test incremental catalogs
+      run: python3 tests/smoke/gettext_incremental.py
 
     - name: build translations
       shell: bash

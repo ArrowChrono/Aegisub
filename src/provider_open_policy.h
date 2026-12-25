@@ -13,6 +13,8 @@
 
 namespace aegisub::provider_catalog {
 
+bool TryCheckReadableMediaPath(agi::fs::path const& path, std::string& error);
+
 std::optional<std::string> UnsupportedMediaReason(agi::fs::path const& path);
 
 enum class AudioProviderOpenAttemptFailure {

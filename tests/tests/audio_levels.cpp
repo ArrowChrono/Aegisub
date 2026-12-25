@@ -1,4 +1,5 @@
 #include <main.h>
+#include <util.h>
 
 #include "../../src/audio_levels.h"
 #include "../../src/include/aegisub/audio_player.h"
@@ -167,11 +168,9 @@ TEST(audio_levels, rebuilt_controls_follow_live_options_without_reapplying_volum
 TEST(audio_levels, retired_spectrum_preferences_preserve_playback_and_restore_a_supported_palette) {
 	auto const path = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-audio-profile-%%%%%%%%.json");
 	auto cleanup = agi::make_scope_exit([&] { agi::fs::Remove(path); });
-	for (auto const *file : {"src/libresrc/default_config.json", "src/libresrc/osx/default_config.json"}) {
+	for (auto file : util::default_configs) {
 		SCOPED_TRACE(file);
-		std::ifstream stream(std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / file, std::ios::binary);
-		ASSERT_TRUE(stream);
-		std::string const defaults(std::istreambuf_iterator<char>(stream), {});
+		auto const defaults = util::read_default_config(file);
 		agi::Options options(path, {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
 		auto const palette = options.Get("Colour/Audio Display/Spectrum")->GetString();
 		{

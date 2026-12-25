@@ -1,4 +1,5 @@
 #include <main.h>
+#include <util.h>
 #include "presentation/subtitle_grid_display.h"
 #include "theme/color_contrast.h"
 #include "theme/theme_service.h"
@@ -13,8 +14,7 @@ using namespace aegisub::theme;
 using agi::Color;
 class theme_palette : public libagi {
 	protected:
-	std::ifstream file{std::string(AEGISUB_PROJECT_SOURCE_DIR) + "/src/libresrc/default_config.json"};
-	std::string json{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	std::string json = util::read_default_config();
 	agi::Options options{"", {json.data(), json.size()}, agi::Options::FLUSH_SKIP};
 };
 

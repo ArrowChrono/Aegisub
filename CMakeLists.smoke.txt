@@ -539,8 +539,8 @@ if(WIN32)
     target_include_directories(video-presenter-d3d11-smoke PRIVATE "${OPENGL_REGISTRY_INCLUDE_DIR}")
     target_link_libraries(video-presenter-d3d11-smoke PRIVATE OpenGL::GL d3d11 dxgi)
 
-    add_executable(scene-cache-subtitle-commit-smoke EXCLUDE_FROM_ALL
-        tests/smoke/scene_cache_subtitle_commit_smoke.cpp
+    add_executable(ass-dialogue-link-smoke EXCLUDE_FROM_ALL
+        tests/smoke/ass_dialogue_link_smoke.cpp
         src/ass_dialogue.cpp
         src/ass_override.cpp
         src/ass/tag_definition.cpp
@@ -548,8 +548,8 @@ if(WIN32)
         src/ass/syntax_tree.cpp
         src/ass_time_projection.cpp
     )
-    target_compile_definitions(scene-cache-subtitle-commit-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(scene-cache-subtitle-commit-smoke PRIVATE libaegisub)
+    target_compile_definitions(ass-dialogue-link-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(ass-dialogue-link-smoke PRIVATE libaegisub)
 
     add_executable(detached-visual-tools-smoke EXCLUDE_FROM_ALL
         tests/smoke/detached_visual_tools_smoke.cpp

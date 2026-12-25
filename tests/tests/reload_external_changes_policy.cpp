@@ -9,39 +9,11 @@
 #include <libaegisub/option_value.h>
 #include <libaegisub/signal.h>
 
-#include <filesystem>
-#include <fstream>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <string_view>
 
 namespace {
-
-std::filesystem::path ProjectRoot() {
-	return std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR).lexically_normal();
-}
-
-std::string ReadFileText(std::filesystem::path const& path) {
-	std::ifstream input(path, std::ios::binary);
-	std::ostringstream out;
-	out << input.rdbuf();
-	return out.str();
-}
-
-/// Minimal JSON-ish check: "Reload External Changes" : true (allowing spaces).
-bool OptionDefaultsToTrue(std::string const& json) {
-	auto key = json.find("\"Reload External Changes\"");
-	if (key == std::string::npos)
-		return false;
-	auto colon = json.find(':', key);
-	if (colon == std::string::npos)
-		return false;
-	auto value = json.find_first_not_of(" \t\r\n", colon + 1);
-	if (value == std::string::npos)
-		return false;
-	return json.compare(value, 4, "true") == 0;
-}
 
 /// Applies PlanWatchArm to a real WatchedFile the same way SubsController does
 /// (create / bind / disarm-without-destroy). Decision logic comes only from
@@ -241,17 +213,5 @@ TEST(reload_external_changes_policy, scoped_option_subscription_disconnects) {
 		connection.Disconnect();
 		options.Get("App/Auto/Reload External Changes")->SetBool(true);
 		EXPECT_EQ(1, calls);
-	}
-}
-
-// --- Default config value (precise key→value, not any "true" in the file) ---
-
-TEST(reload_external_changes_policy, default_config_enables_option) {
-	for (auto const& rel : {
-		std::filesystem::path("src/libresrc/default_config.json"),
-		std::filesystem::path("src/libresrc/osx/default_config.json"),
-	}) {
-		auto const text = ReadFileText(ProjectRoot() / rel);
-		EXPECT_TRUE(OptionDefaultsToTrue(text)) << rel;
 	}
 }

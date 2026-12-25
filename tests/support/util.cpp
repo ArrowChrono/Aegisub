@@ -17,10 +17,19 @@
 #include "util.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace util {
+std::string read_default_config(char const* file) {
+	std::ifstream stream;
+	stream.exceptions(std::ios::failbit | std::ios::badbit);
+	stream.open(std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "src/libresrc" / file, std::ios::binary);
+	return {std::istreambuf_iterator<char>(stream), {}};
+}
+
 bool compare(const std::string &file1, const std::string &file2) {
 	std::stringstream ss1, ss2;
 	std::ifstream if1(file1.c_str(), std::ios::binary), if2(file2.c_str(), std::ios::binary);

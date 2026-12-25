@@ -4,15 +4,10 @@
 #include "../../src/video_analysis/visibility.h"
 #include "../../src/ass/structured_edit.h"
 
-#include <libaegisub/option.h>
-#include <libaegisub/option_value.h>
 #include <libaegisub/vfr.h>
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -496,18 +491,4 @@ TEST(align_video_fade, keeps_alpha_in_later_override_blocks) {
 TEST(align_video_fade, clamps_fade_durations_to_line_duration) {
 	auto const update = ApplyFade("x", 100, 80, 80);
 	EXPECT_TRUE(Contains(update.text, "\\fad(80,20)"));
-}
-
-TEST(align_video_fade, default_configs_disable_fade_time_rounding) {
-	for (auto const& relative_path : {
-		std::filesystem::path("src/libresrc/default_config.json"),
-		std::filesystem::path("src/libresrc/osx/default_config.json"),
-	}) {
-		std::ifstream stream(std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / relative_path, std::ios::binary);
-		ASSERT_TRUE(stream) << relative_path;
-		std::string const defaults(std::istreambuf_iterator<char>(stream), {});
-		agi::Options options("", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
-
-		EXPECT_FALSE(options.Get("Tool/Align to Video/Round Fade Times")->GetBool()) << relative_path;
-	}
 }

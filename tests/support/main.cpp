@@ -15,9 +15,7 @@
 #include "main.h"
 
 #include <libaegisub/dispatch.h>
-#include <libaegisub/fs.h>
 #include <libaegisub/log.h>
-#include <libaegisub/make_unique.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -84,17 +82,18 @@ void TestWithCustomDispatch::TearDownTestSuite() {
 int main(int argc, char **argv) {
 	InitTestDispatch();
 
-	int retval;
-	agi::log::log = new agi::log::LogSink;
-	agi::log::log->Subscribe(agi::make_unique<agi::log::JsonEmitter>("./"));
+	agi::log::LogSink sink;
+	agi::log::log = &sink;
 	::testing::InitGoogleTest(&argc, argv);
-
 	srand(time(nullptr));
 
-	retval = RUN_ALL_TESTS();
-
-	delete agi::log::log;
-
-	return retval;
+	auto const result = RUN_ALL_TESTS();
+	if (result != 0) {
+		// Discovery and passing workers need only the sink's bounded history.
+		agi::log::JsonEmitter output("./");
+		for (auto const& message : sink.GetMessages())
+			output.log(message);
+	}
+	agi::log::log = nullptr;
+	return result;
 }
-

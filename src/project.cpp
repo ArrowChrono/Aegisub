@@ -48,7 +48,6 @@
 #include "video_session_ops.h"
 
 #include <libaegisub/audio/provider.h>
-#include <libaegisub/access.h>
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/cajun/writer.h>
@@ -82,21 +81,6 @@ bool transient_font_environment_matches(std::shared_ptr<const TransientFontSet> 
 	if (!left || !right)
 		return false;
 	return left->generation != 0 && left->generation == right->generation;
-}
-
-bool try_check_readable_media_path(agi::fs::path const& path, std::string& error) {
-	error.clear();
-	if (agi::IsNonFilesystemMediaPath(path))
-		return true;
-
-	try {
-		agi::acs::CheckFileRead(path);
-		return true;
-	}
-	catch (agi::fs::FileSystemError const& err) {
-		error = err.GetMessage();
-		return false;
-	}
 }
 
 agi::ProjectUiStateSnapshot BuildSubtitleUiStateSnapshot(ProjectProperties const& properties) {
@@ -626,7 +610,7 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 			}
 			else if (audio == video) {
 				std::string ignored_error;
-				skip_duplicate_audio_error = agi::fs::HasExtension(video, "avs") || !try_check_readable_media_path(video, ignored_error);
+				skip_duplicate_audio_error = agi::fs::HasExtension(video, "avs") || !aegisub::provider_catalog::TryCheckReadableMediaPath(video, ignored_error);
 			}
 		}
 	}
@@ -664,7 +648,7 @@ void Project::DoLoadAudio(agi::fs::path const& path, bool quiet) {
 	};
 
 	std::string access_error;
-	if (!try_check_readable_media_path(path, access_error)) {
+	if (!aegisub::provider_catalog::TryCheckReadableMediaPath(path, access_error)) {
 		aegisub::project_session_ops::HandleUnreadableAudioOpenPath(
 			path,
 			access_error,
@@ -716,7 +700,7 @@ void Project::CloseAudio() {
 bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops::OpenedVideoSummary* summary) {
 	if (RejectScript(path)) return false;
 	std::string access_error;
-	if (!try_check_readable_media_path(path, access_error)) {
+	if (!aegisub::provider_catalog::TryCheckReadableMediaPath(path, access_error)) {
 		return aegisub::video_session_ops::HandleUnreadableVideoOpenPath(
 			path,
 			access_error,

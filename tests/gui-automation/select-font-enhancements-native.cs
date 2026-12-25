@@ -683,7 +683,6 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         Directory.CreateDirectory(host);
         stateSequence = captureSequence = 0;
         var start = new ProcessStartInfo(Path.GetFullPath(args[0])) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
-        start.Environment["AEGISUB_ENABLE_SKIA_VIDEO_TOOLS"] = "0";
         start.Environment["AEGISUB_ENABLE_DXGI_PRESENTATION"] = "0";
         foreach (var argument in new[] { "--gui-test", "host", "--profile-dir", Profile, "--artifacts", host, "--open", Fixture })
             start.ArgumentList.Add(argument);

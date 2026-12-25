@@ -278,7 +278,6 @@ if(GTEST_FOUND)
         src/video_navigation_ops.cpp
         src/navigation_preview_policy.cpp
         src/paste_over_policy.cpp
-        src/playback_transport_policy.cpp
         src/grid_core/grid_layout.cpp
         src/grid_core/grid_layout.h
         src/grid_core/subtitle_grid_renderer_contract.cpp
@@ -301,7 +300,6 @@ if(GTEST_FOUND)
         tests/tests/subtitle_character_markers.cpp
         tests/tests/subtitle_edit_box_color_click.cpp
         tests/tests/subtitle_edit_box_input.cpp
-        tests/tests/subtitle_edit_box_options.cpp
         tests/tests/text_control_clipboard_char_hook.cpp
         tests/tests/core_host_context.cpp
         tests/tests/color.cpp
@@ -378,7 +376,6 @@ if(GTEST_FOUND)
         tests/tests/perspective_quad_geometry.cpp
         tests/tests/perspective_quad_edit_state.cpp
         tests/tests/perspective_tag_solver.cpp
-        tests/tests/perspective_visual_tool_options.cpp
         tests/tests/perf_trace.cpp
         tests/tests/presentation_contract.cpp
         tests/tests/project_session_ops.cpp
@@ -456,7 +453,6 @@ if(GTEST_FOUND)
         tests/tests/deadline_pacing_policy.cpp
         tests/tests/video_tool_release_feedback.cpp
         tests/tests/video_subtitle_update_policy.cpp
-        tests/tests/playback_transport_policy.cpp
         tests/tests/video_session_ops.cpp
         tests/tests/video_snapshot_ops.cpp
         tests/tests/video_cache.cpp
@@ -805,6 +801,11 @@ if(GTEST_FOUND)
         )
         target_link_libraries(font-collector-state-test PRIVATE Psapi)
     endif()
+    add_custom_target(test-font-collector-state
+        COMMAND font-collector-state-test
+        DEPENDS font-collector-state-test
+        WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+    )
     if(BUILD_TESTING)
         add_test(
             NAME font_collector_state
@@ -834,7 +835,7 @@ endforeach()
 if(NOT TARGET test-aegisub-all)
     add_custom_target(test-aegisub-all)
 endif()
-foreach(_aegisub_test_dep IN ITEMS test-automation test-aegisub)
+foreach(_aegisub_test_dep IN ITEMS test-automation test-aegisub test-font-collector-state)
     if(TARGET ${_aegisub_test_dep})
         add_dependencies(test-aegisub-all ${_aegisub_test_dep})
     endif()

@@ -95,6 +95,9 @@ jobs:
     - name: test directory watch service
       run: dotnet run --project managed/Aegisub.Runtime.Tests -c Release
 
+    - name: test portable package cache
+      run: python tests/smoke/package_win_portable_cache.py
+
     - name: prepare dependencies
       shell: pwsh
       run: |
