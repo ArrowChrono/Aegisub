@@ -1,6 +1,6 @@
 # Motion Apply publication fault native probe
 
-Run from the repository root with an empty artifacts directory:
+Run from the repository root with a fresh directory under `build-dir/artifacts`. The driver and hosts share a private desktop. Check `launcher-identity.json` for `switched_desktop: false` and a zero driver exit code, and `results.json` for each host exit code.
 
 ```powershell
 dotnet run --file tests/gui-automation/motion-apply-publication-fault.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/motion-apply-publication-fault

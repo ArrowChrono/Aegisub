@@ -246,6 +246,16 @@ public sealed class PrivateDesktop : IDisposable
         throw new TimeoutException("Private host main window was not discovered");
     }
 
+    public int CloseMainWindow(Process process, nint window, TimeSpan timeout)
+    {
+        VerifyWindow(window, process);
+        if (!PostMessage(window, 0x0010, 0, 0)) throw Error("PostMessage(WM_CLOSE)");
+        if (!process.WaitForExit(checked((int)timeout.TotalMilliseconds)))
+            throw new TimeoutException("Private host did not complete a clean shutdown");
+        VerifyCurrent();
+        return ExitCode(process);
+    }
+
     public void Stop(Process process)
     {
         if (owned.TryGetValue(process.Id, out var start) && !process.HasExited && process.StartTime.ToUniversalTime().Ticks == start
@@ -411,6 +421,7 @@ public sealed class PrivateDesktop : IDisposable
     [DllImport("user32.dll", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern DesktopHandle OpenDesktop(string name, uint flags, bool inherit, uint access);
     [DllImport("user32.dll", SetLastError = true)] private static extern DesktopHandle OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
     [DllImport("user32.dll")] private static extern nint GetProcessWindowStation();
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
