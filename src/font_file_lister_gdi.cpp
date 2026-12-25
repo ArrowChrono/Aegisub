@@ -17,6 +17,7 @@
 
 #include "font_file_lister.h"
 #include "font_file_lister_dwrite.h"
+#include "font_glyph_coverage_gdi.h"
 #include "gdi_font_resolver.h"
 
 #include "font_collector_unicode.h"
@@ -24,6 +25,7 @@
 #include <libaegisub/charset_conv_win.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
+#include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
@@ -33,7 +35,6 @@
 #include <memory>
 #include <new>
 #include <ShlObj.h>
-#include <Usp10.h>
 #include <vector>
 
 namespace {
@@ -225,6 +226,47 @@ bool get_font_data(std::string& buffer, HDC dc) {
 }
 
 GdiFontFileLister::~GdiFontFileLister() = default;
+
+HRESULT font_collector::gdi::AppendMissingGlyphs(HDC dc, std::wstring_view text, std::string& missing,
+                                                decltype(&ScriptGetCMap) get_cmap,
+                                                decltype(&GetGlyphIndicesW) get_indices) {
+	SCRIPT_CACHE cache = nullptr;
+	auto release_cache = agi::make_scope_exit([&] { ScriptFreeCache(&cache); });
+	std::vector<WORD> indices(text.size());
+	auto hr = get_cmap(
+		dc, &cache, text.data(),
+		static_cast<int>(text.size()), 0, indices.data());
+
+	if (hr == E_HANDLE) {
+		auto const count = get_indices(dc, text.data(), static_cast<int>(text.size()),
+		                               indices.data(), GGI_MARK_NONEXISTING_GLYPHS);
+		if (count == GDI_ERROR) {
+			return E_FAIL;
+		}
+		for (std::size_t index = 0; index < text.size(); ++index) {
+			if (indices[index] == 0xFFFF && !unicode::IsSurrogate(text[index])) {
+				append_utf16_to_utf8(missing, text[index]);
+			}
+		}
+		return S_OK;
+	}
+	if (hr != S_FALSE) {
+		return hr;
+	}
+	for (std::size_t index = 0; index < text.size(); ++index) {
+		if (unicode::IsHighSurrogate(text[index])) {
+			hr = get_cmap(dc, &cache, &text[index], 2, 0, &indices[index]);
+			if (hr == S_FALSE) {
+				append_utf16_pair_to_utf8(missing, text[index], text[index + 1]);
+			}
+			++index;
+		}
+		else if (indices[index] == 0) {
+			append_utf16_to_utf8(missing, text[index]);
+		}
+	}
+	return S_OK;
+}
 
 GdiFontFileLister::GdiFontFileLister(FontCollectorEventSink &cb)
 : resolver(std::make_unique<GdiFontResolver>())
@@ -418,38 +460,9 @@ CollectionResult GdiFontFileLister::GetFontPathsImpl(
 			if (utf16characters.empty())
 				return;
 
-			SCRIPT_CACHE cache = nullptr;
-			auto release_cache = agi::make_scope_exit([&] { ScriptFreeCache(&cache); });
-			std::vector<WORD> indices(utf16characters.size());
-			auto hr = ScriptGetCMap(
-				selected.dc, &cache, utf16characters.data(),
-				static_cast<int>(utf16characters.size()), 0, indices.data());
-
-			if (hr == E_HANDLE) {
-				GetGlyphIndicesW(
-					selected.dc, utf16characters.data(),
-					static_cast<int>(utf16characters.size()), indices.data(),
-					GGI_MARK_NONEXISTING_GLYPHS);
-				for (std::size_t index = 0; index < utf16characters.size(); ++index) {
-					if (!font_collector::unicode::IsSurrogate(utf16characters[index]) &&
-					    indices[index] == SHRT_MAX)
-						append_utf16_to_utf8(ret.missing, utf16characters[index]);
-				}
-			}
-			else if (hr == S_FALSE) {
-				for (std::size_t index = 0; index < utf16characters.size(); ++index) {
-					if (font_collector::unicode::IsHighSurrogate(utf16characters[index])) {
-						hr = ScriptGetCMap(
-							selected.dc, &cache, &utf16characters[index], 2, 0, &indices[index]);
-						if (hr == S_FALSE)
-							append_utf16_pair_to_utf8(
-								ret.missing, utf16characters[index], utf16characters[index + 1]);
-						++index;
-					}
-					else if (indices[index] == 0) {
-						append_utf16_to_utf8(ret.missing, utf16characters[index]);
-					}
-				}
+			auto const hr = font_collector::gdi::AppendMissingGlyphs(selected.dc, utf16characters, ret.missing);
+			if (FAILED(hr)) {
+				LOG_W("font/gdi") << "Glyph coverage lookup failed for " << facename << " (HRESULT " << hr << ")";
 			}
 		});
 

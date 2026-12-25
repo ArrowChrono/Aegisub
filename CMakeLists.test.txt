@@ -492,6 +492,7 @@ if(GTEST_FOUND)
             tests/tests/font_family_obs_store.cpp
             tests/tests/font_family_obs_repository_win.cpp
             tests/tests/font_family_observe_win.cpp
+            tests/tests/font_glyph_coverage_gdi.cpp
         )
         target_link_libraries(gtest-run PRIVATE Usp10 dwrite Version ole32)
 
