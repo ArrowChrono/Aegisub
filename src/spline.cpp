@@ -37,6 +37,8 @@
 #include <libaegisub/util.h>
 
 #include <array>
+#include <charconv>
+#include <limits>
 #include <ranges>
 
 Spline::Spline(CoordinateSystem coordinates) : coordinates(coordinates) {}
@@ -61,6 +63,16 @@ void Spline::SetScale(int new_scale) {
 std::string Spline::EncodeToAss() const {
 	std::string result;
 	result.reserve(size() * 10);
+	auto append_point = [&](Vector2D point) {
+		auto const script = ToScript(point);
+		// Allow one extra digit and the minus sign for each signed integer.
+		char buffer[2 * (std::numeric_limits<int>::digits10 + 2) + 1];
+		auto const end = std::end(buffer);
+		auto const x = std::to_chars(buffer, end, static_cast<int>(script.X()));
+		*x.ptr = ' ';
+		auto const y = std::to_chars(x.ptr + 1, end, static_cast<int>(script.Y()));
+		result.append(buffer, y.ptr);
+	};
 	char last = 0;
 
 	for (auto const& pt : *this) {
@@ -70,7 +82,7 @@ std::string Spline::EncodeToAss() const {
 					result += "m ";
 					last = 'm';
 				}
-				result += ToScript(pt.p1).DStr(' ');
+				append_point(pt.p1);
 				break;
 
 			case SplineCurve::LINE:
@@ -78,7 +90,7 @@ std::string Spline::EncodeToAss() const {
 					result += "l ";
 					last = 'l';
 				}
-				result += ToScript(pt.p2).DStr(' ');
+				append_point(pt.p2);
 				break;
 
 			case SplineCurve::BICUBIC:
@@ -86,9 +98,11 @@ std::string Spline::EncodeToAss() const {
 					result += "b ";
 					last = 'b';
 				}
-				result += ToScript(pt.p2).DStr(' ') + " ";
-				result += ToScript(pt.p3).DStr(' ') + " ";
-				result += ToScript(pt.p4).DStr(' ');
+				append_point(pt.p2);
+				result += ' ';
+				append_point(pt.p3);
+				result += ' ';
+				append_point(pt.p4);
 				break;
 
 			default: break;
