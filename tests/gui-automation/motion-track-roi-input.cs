@@ -110,6 +110,10 @@ try
         ActivateTracking(main, app, toolbar, invoke: true);
         if (Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Sampling settings" or "Tracking settings" or "Use text bounds" or "Output settings"))
             throw new InvalidOperationException("Sampling exposed a settings dialog or suggestion");
+        var defocus = PlaneControl(mainHwnd, "Defocus");
+        if (Native.Send(defocus, 0x00F0, 0, 0) != 0)
+            throw new InvalidOperationException("Defocus must start off");
+        Native.Send(defocus, 0x00F5, 0, 0);
         var refresh = PlaneControl(mainHwnd, "Template refresh");
         var initialRefresh = Native.Send(refresh, 0x00F0, 0, 0) == 1;
         Native.Send(refresh, 0x00F5, 0, 0);
@@ -121,6 +125,8 @@ try
         {
             Native.Send(model, 0x0100, key, 1);
             Native.Send(model, 0x0101, key, 1);
+            if (Native.IsWindowVisible(defocus) != (key == 0x24) || Native.Send(defocus, 0x00F0, 0, 0) != 1)
+                throw new InvalidOperationException("Model switch lost or exposed Defocus");
             if (Native.IsWindowVisible(refresh) != (key == 0x24) || (Native.Send(refresh, 0x00F0, 0, 0) == 1) == initialRefresh)
                 throw new InvalidOperationException("Model switch lost the template preference or exposed an unsupported control");
         }

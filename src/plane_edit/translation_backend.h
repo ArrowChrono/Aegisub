@@ -9,8 +9,10 @@
 // independent cursors sharing one backend instance.
 
 #include "registration.h"
+#include "../video_analysis/blur_measurement.h"
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -36,6 +38,7 @@ struct TranslationTrackerConfig {
 	/// do not accumulate into drift while the score still passes. Off by
 	/// default: direct backend users (tests) expect a frozen template.
 	bool template_refresh = false;
+	bool track_defocus = false;
 	double refresh_alpha = 0.05;
 	double refresh_min_ncc = 0.85;
 	/// Occlusion-robust acceptance: when the plain whole-template NCC falls
@@ -179,6 +182,7 @@ private:
 							double& out_ncc, double& out_median);
 
 	TranslationTrackerConfig config_;
+	std::optional<video_analysis::Reference> defocus_reference_;
 	bool has_template_ = false;
 	int roi_w_ = 0;
 	int roi_h_ = 0;

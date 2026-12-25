@@ -5678,6 +5678,31 @@ msgstr ""
 "几何数据。"
 
 #: ../src/visual_tool_motion_track.cpp
+msgid "Defocus"
+msgstr "动态失焦"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Track defocus from sharp detail at the center of a rectangle at least 64 by 64 pixels."
+msgstr "以矩形取样区中心的清晰细节为基准跟踪失焦。取样区宽高均需至少 64 像素。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow defocus"
+msgstr "跟随失焦"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Defocus measured on %d frames"
+msgstr "已测得 %d 帧的失焦量"
+
+#: ../src/plane_editing_session.cpp
+msgid "Could not measure defocus. Start on sharp detail in a rectangle at least 64 by 64 pixels."
+msgstr "无法测量失焦。请从清晰帧开始，框选宽高均至少 64 像素的矩形，让细节位于框中央。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Cannot apply defocus safely. Check blur tags and timing or disable Follow defocus."
+msgstr "无法安全应用失焦效果。请检查模糊标签和时间，或关闭“跟随失焦”。"
+
+#: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr "模板刷新"
 

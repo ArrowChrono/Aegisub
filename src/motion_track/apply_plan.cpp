@@ -1,6 +1,7 @@
 #include "apply_plan.h"
 #include "compact_geometry.h"
 #include "geometry_apply.h"
+#include "../video_analysis/auto_blur.h"
 
 #include "../ass_time_projection.h"
 #include "ass/structured_edit.h"
@@ -1082,6 +1083,46 @@ LineTiming ResolveLineTiming(AssDialogue const& line, ApplyPlanInput const& inpu
 	return timing;
 }
 
+// Apply the same calibrated curve as Auto Blur to the actual ASS events.
+// Event times have already been rounded and geometry may have split the line.
+void ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine& line) {
+	using namespace video_analysis;
+	int width = 0, height = 0;
+	file.GetResolution(ScriptResolutionType::LayoutRes, width, height);
+	auto const source = ass::ParseDialogueText(line.source->Text.get());
+	auto const evaluated = ass::Evaluate(source, {.target = ass::Target::Libass, .relative_ms = 0});
+	if (evaluated.runs.empty()) throw std::invalid_argument("missing_blur_base");
+	double const base = evaluated.runs.front().blur.number.value_or(0);
+	Settings const settings{.base = base, .scale = BlurScale(height, input.storage_height)};
+	bool checked = false;
+	for (auto& part : line.parts) {
+		if (!part.covered) continue;
+		int const start = CentisecondRounded(part.start_ms), end = CentisecondRounded(part.end_ms);
+		int const first = std::max(input.direction_domain.first, input.timecodes.FrameAtTime(start, agi::vfr::START));
+		int const last = std::min(input.direction_domain.last, input.timecodes.FrameAtTime(end, agi::vfr::END));
+		if (last < first) continue;
+		std::vector<Sample> samples;
+		samples.reserve(last - first + 1);
+		bool changed = false;
+		for (int frame = first; frame <= last; ++frame) {
+			auto const *pose = FindSample(input.samples, frame);
+			bool const measured = pose && pose->status == TrackStatus::Ok && pose->defocus >= 0;
+			if (measured && pose->defocus > 0) changed = true;
+			samples.push_back({.frame = frame, .ms = input.timecodes.TimeAtFrame(frame),
+				.fit = {.width = measured ? pose->defocus : 0, .failure = measured ? Failure::None : Failure::Outside}});
+		}
+		if (!changed) continue;
+		if (!checked) {
+			// Check the authored tags before rebasing can turn an animation into a constant.
+			(void)ass::PreviewBlurCurve(source, line.source->End - line.source->Start, base, {}, false);
+			checked = true;
+		}
+		auto curve = BuildCurve(samples, start, end, settings);
+		if (curve.changed)
+			part.text = PreviewCurve(ass::ParseDialogueText(part.text), curve, samples, start, end, false)->Source();
+	}
+}
+
 MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, ApplyPlanInput const& input, LineTiming timing,
 								   size_t index, bool geometry, ass::EventCapture *definitions) {
 	MotionTrackApplyPlan plan;
@@ -2058,6 +2099,14 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 			result.publication_error = std::move(part.publication_error);
 		}
 		for (auto& planned : part.lines) {
+			if (input.options.apply_defocus && input.model == TrackModel::Translation) {
+				try {
+					ApplyDefocus(file, input, planned);
+				}
+				catch (std::invalid_argument const& error) {
+					return invalid(ApplyFailure::Defocus, error.what(), index);
+				}
+			}
 			result.event_count += std::ranges::count_if(planned.parts, &PlannedLinePart::covered);
 			result.lines.push_back(std::move(planned));
 		}

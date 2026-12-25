@@ -5,6 +5,7 @@
 #include "../../src/perspective_ass_state.h"
 #include "../../src/ass/command_scan.h"
 #include "../../src/ass/geometry_edit.h"
+#include "../../src/ass/structured_edit.h"
 #include "../../src/ass/tag_definition.h"
 
 #include <ass_dialogue.h>
@@ -175,6 +176,36 @@ bool PositionAtFrame(std::vector<PlannedLinePart> const& parts,
 	}
 	return false;
 }
+}
+
+TEST(motion_track_apply_plan, defocus_follows_frame_times_and_preserves_authored_blur) {
+	Fixture fx;
+	fx.file.SetScriptInfo("LayoutResX", "1920");
+	fx.file.SetScriptInfo("LayoutResY", "1080");
+	auto *line = fx.AddLine(0, 500, R"({\pos(100,200)\blur1}hello)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 0, 0);
+	input.samples[1].defocus = 2;
+	input.samples[2].defocus = 0;
+	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {
+		input.options.mode = mode;
+		input.options.apply_defocus = false;
+		auto plain = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plain.has_mutations());
+		EXPECT_EQ(std::string::npos, plain.lines.front().parts.front().text.find("\\t("));
+		input.options.apply_defocus = true;
+		auto plan = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plan.has_mutations()) << plan.message;
+		auto const& text = plan.lines.front().parts.front().text;
+		EXPECT_NE(std::string::npos, text.find(R"(\t(0,100,\blur2.471))")) << text;
+		EXPECT_NE(std::string::npos, text.find(R"(\t(100,200,\blur1))")) << text;
+	}
+	for (auto text : {R"({\pos(100,200)\blur1\t(0,300,\blur4)}hello)", R"({\pos(100,200)}a{\blur2}b)", R"({\pos(100,200)}a{\r}b)"}) {
+		line->Text = text;
+		auto const plan = BuildApplyPlan(fx.file, {line}, input);
+		EXPECT_FALSE(plan.has_mutations()) << text;
+		EXPECT_EQ(text, line->Text.get());
+	}
 }
 
 TEST(motion_track_apply_plan, constant_delta_emits_single_pos_part) {
@@ -2635,6 +2666,39 @@ TEST(motion_track_apply_plan, exact_merging_uses_selected_serialized_position_pr
 		auto const rounded = BuildApplyPlan(fx.file, {line}, input);
 		ASSERT_TRUE(rounded.has_mutations()) << rounded.message;
 		EXPECT_EQ(1u, rounded.event_count);
+	}
+}
+
+TEST(motion_track_apply_plan, defocus_uses_rendered_vfr_times_across_splits_and_missing_measurements) {
+	namespace ass = aegisub::ass;
+	Fixture fx;
+	fx.file.SetScriptInfo("LayoutResX", "960");
+	fx.file.SetScriptInfo("LayoutResY", "540");
+	auto *line = fx.AddLine(0, 580, R"({\pos(100,200)}test)");
+	auto input = BaseInput();
+	input.options.apply_defocus = true;
+	input.direction_domain = input.decode_interval = {.first = 0, .last = 10};
+	input.video_frame_count = 11;
+	input.timecodes = agi::vfr::Framerate({0, 43, 89, 151, 209, 267, 311, 367, 443, 499, 557, 601});
+	input.samples = LinearSamples(0, 10, 0, 0, 0, 0);
+	for (auto& sample : input.samples) {
+		sample.center_x = sample.frame < 5 ? 0 : 30;
+		sample.defocus = sample.frame == 7 ? -1 : sample.frame % 3;
+	}
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		input.options.mode = mode;
+		auto const plan = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plan.has_mutations()) << plan.message;
+		ASSERT_GT(plan.lines.front().parts.size(), 1u);
+		for (int frame = 0; frame <= 10; ++frame) {
+			int const ms = input.timecodes.TimeAtFrame(frame);
+			auto const *part = RenderedPart(plan, ms);
+			ASSERT_NE(nullptr, part);
+			auto const read = ass::Evaluate(ass::ParseDialogueText(part->text),
+				{.target = ass::Target::Libass, .relative_ms = ms - static_cast<int>(agi::Time(part->start_ms))});
+			ASSERT_FALSE(read.runs.empty());
+			EXPECT_NEAR(frame == 7 ? 0 : frame % 3 * .565, read.runs.front().blur.number.value_or(0), .026) << frame << part->text;
+		}
 	}
 }
 

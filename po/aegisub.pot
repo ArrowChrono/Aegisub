@@ -5425,6 +5425,31 @@ msgid ""
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
+msgid "Defocus"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Track defocus from sharp detail at the center of a rectangle at least 64 by 64 pixels."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow defocus"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Defocus measured on %d frames"
+msgstr ""
+
+#: ../src/plane_editing_session.cpp
+msgid "Could not measure defocus. Start on sharp detail in a rectangle at least 64 by 64 pixels."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Cannot apply defocus safely. Check blur tags and timing or disable Follow defocus."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr ""
 

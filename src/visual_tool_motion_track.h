@@ -52,6 +52,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	bool frame_only = false;
 	bool drag_frame_only = false;
 	wxToggleButton *template_refresh = nullptr;
+	wxToggleButton *defocus = nullptr;
 	wxButton *settings = nullptr;
 	wxComboBox *smooth = nullptr;
 	wxToggleButton *reduce_jitter = nullptr;

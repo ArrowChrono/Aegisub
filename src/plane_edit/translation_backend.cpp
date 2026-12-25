@@ -3,8 +3,9 @@
 #include "../video_analysis/ncc.h"
 
 #include <algorithm>
-#include <cmath>
 #include <array>
+#include <cmath>
+#include <stdexcept>
 
 namespace aegisub::plane_edit {
 using namespace motion_track;
@@ -19,6 +20,17 @@ std::uint64_t HashBytes(std::uint8_t const* data, size_t size) {
 		hash *= 1099511628211ull;
 	}
 	return hash;
+}
+
+// Keep the observed pixels on the integer grid. Reference::Measure accounts
+// for subpixel displacement without introducing interpolation blur.
+Patch FocusPatch(GrayView image, int x, int y) {
+	Patch patch;
+	for (int row = 0; row < 64; ++row) {
+		auto const *pixels = image.data + static_cast<std::ptrdiff_t>(y + row) * image.stride + x;
+		std::copy_n(pixels, 64, patch.begin() + row * 64);
+	}
+	return patch;
 }
 
 bool ValidView(GrayView const& view) {
@@ -210,6 +222,7 @@ std::string_view TranslationTrackerBackend::Name() const noexcept {
 }
 
 void TranslationTrackerBackend::ClearTemplate() {
+	defocus_reference_.reset();
 	has_template_ = false;
 	roi_w_ = 0;
 	roi_h_ = 0;
@@ -239,6 +252,15 @@ TrackStatus TranslationTrackerBackend::Reset(TrackerSeed const& seed) {
 	}
 	roi_w_ = seed.template_gray.width;
 	roi_h_ = seed.template_gray.height;
+	if (config_.track_defocus && !seed.region && roi_w_ >= 64 && roi_h_ >= 64) {
+		try {
+			defocus_reference_.emplace(FocusPatch(seed.template_gray, (roi_w_ - 64) / 2, (roi_h_ - 64) / 2));
+		}
+		catch (std::invalid_argument const&) {
+			// Weak or repetitive texture may still be usable for motion alone.
+			defocus_reference_.reset();
+		}
+	}
 	// Fade reference statistic: the worst-case median |template - window| a
 	// certified scaled copy of this template can reach while fading, in
 	// MadResidual's convention (lower median, index (size - 1) / 2 -- the
@@ -717,7 +739,14 @@ TrackStepResult TranslationTrackerBackend::Step(
 	// whole-template score (est.plain_ncc), never the occlusion-rescored
 	// one, for the same reason. Fade-held steps never reach this point, so
 	// fade frames never refresh the template.
-	if (config_.template_refresh && est.plain_ncc >= config_.refresh_min_ncc)
+	// Compare against the original sharp patch even after the motion template changes.
+	if (defocus_reference_ && est.plain_ncc >= config_.ncc_min) {
+		auto const patch = FocusPatch(image, est.match_ox + (roi_w_ - 64) / 2, est.match_oy + (roi_h_ - 64) / 2);
+		auto const fit = defocus_reference_->Measure(patch);
+		if (fit.failure == Failure::None && std::hypot(fit.dx, fit.dy) < 2)
+			result.defocus = fit.width;
+	}
+	if (config_.template_refresh && est.plain_ncc >= config_.refresh_min_ncc && (!defocus_reference_ || result.defocus == 0))
 		registration_.RefreshTemplate(image, est.match_ox, est.match_oy, config_.refresh_alpha);
 
 	// Track the last full-search match for the held-frame pre-check. Held

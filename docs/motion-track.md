@@ -56,6 +56,23 @@ Changing the layout reuses the track. Cancelling a new analysis keeps the accept
 Choose textured detail on the same plane as the text. For position-only tracking,
 **Template refresh** on the sampling toolbar lets the tracker update its reference
 as the appearance changes.
+
+For a focus change, start on a sharp frame. Draw a rectangle at least 64 by 64
+video pixels with textured detail in the center. In **Position only**, turn on **Defocus**
+before starting or repeating the analysis. This option starts
+off. A new analysis uses its own reference frame. Earlier poses retained from a
+previous reference and interval repairs have no new defocus measurements.
+
+When a change is detected, the preview follows it. Toggle **Follow defocus** in
+**Output settings** to compare with the original blur without tracking again.
+Only **Apply tracking** writes the result. The effect combines with a uniform
+initial `\blur` value. On bordered text, a single ASS layer blurs the outline.
+For a soft fill too, track separate outline and borderless fill layers together.
+If a line has animated or local blur or a style reset,
+turn off **Follow defocus** to keep those tags. Low texture, large focus changes
+and motion smear can prevent reliable measurement. Missing frames use the
+original blur.
+
 Changing the model or direction disables Apply. Choose **Restore last track**
 to restore both settings without analyzing again. Adjusting the sampling
 rectangle leaves the previous results available.
@@ -197,8 +214,7 @@ then refines the peak with the same solver constrained to horizontal and vertica
 motion. Only Translation supports template refresh, duplicate-frame handling
 and fade detection. Exposure changes on a moving target use the compensated
 residual. A static fade holds the last accepted position until recovery. Scaling an existing
-`\blur` tag with the text does not measure video defocus. See the proposed
-[Align Video integration](motion-track-appearance.md) for the distinction.
+`\blur` tag with the text does not measure video defocus. See [appearance measurements](motion-track-appearance.md) for how the two effects differ.
 
 ## ASS output
 

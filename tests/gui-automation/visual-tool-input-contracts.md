@@ -40,7 +40,7 @@ dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- `
   build-dir/artifacts/input-contract-roi-libass libass
 ```
 
-Run the command again with a separate empty artifacts directory and `--toolbar-only` after the provider to check UIA Invoke independently. This run opens the plane editor, checks the selected Static perspective subtool, selects Motion Track and toggles Template refresh on the toolbar. Check that the preference persists and the sampling and output dialogs are absent. The gesture run sends native mouse messages to the center of the same UIA button on the application's toolbar.
+Run the command again with a separate empty artifacts directory and `--toolbar-only` after the provider to check UIA Invoke independently. This run opens the plane editor, checks the selected Static perspective subtool, selects Motion Track and toggles Defocus and Template refresh on the toolbar. Defocus starts off. Switching away from Position only hides both controls and switching back restores both values. Check that the Template refresh preference persists and the sampling and output dialogs are absent. The gesture run sends native mouse messages to the center of the same UIA button on the application's toolbar.
 
 The `toolbar` array in `result.json` records the button, process, parent, enabled and offscreen states, input method and whether the button center hit the toolbar on the desktop. `InputReturned` records completion of the input call. The visible Start tracking button supplies `TrackingButtonHandle`. A separate Motion Track window fails the check. A timeout after Invoke alone cannot establish that the application received the command.
 

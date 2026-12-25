@@ -1,5 +1,6 @@
 #include "visual_tool_motion_track.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 
@@ -275,6 +276,8 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 		editor->template_refresh = template_refresh->GetValue();
 		OPT_SET("Tool/Motion Track/Template Refresh")->SetBool(editor->template_refresh);
 	});
+	defocus = bar->Toggle(_("Defocus"), [this] { editor->track_defocus = defocus->GetValue(); });
+	defocus->SetToolTip(_("Track defocus from sharp detail at the center of a rectangle at least 64 by 64 pixels."));
 	settings = bar->Button(_("Output settings"), [this] { Run(PlaneAction::Settings); });
 	more = bar->AddOverflow([this] { ShowActions(); });
 	analyze = bar->Button(_("Start tracking"), [this] { Run(PlaneAction::Analyze); });
@@ -498,6 +501,9 @@ void VisualToolMotionTrack::RefreshBar() {
 	template_refresh->Show(sampling && filters.translation);
 	template_refresh->SetValue(editor->template_refresh);
 	template_refresh->Enable(!running);
+	defocus->Show(sampling && filters.translation && !editor->roi_draft.quad);
+	defocus->SetValue(editor->track_defocus);
+	defocus->Enable(!running);
 	smooth->Show(layout && filters.translation);
 	smooth->SetSelection(editor->options.smooth_frames);
 	reduce_jitter->Show(layout && filters.can_stabilize);
@@ -527,7 +533,7 @@ void VisualToolMotionTrack::RefreshBar() {
 	apply->Show(layout);
 	apply->Enable(CanApply());
 	// Keep the exit for an active stabilization or repair visible as space permits.
-	bar->Arrange(layout, {previous, next, reset_outline, template_refresh, export_data, unbind,
+	bar->Arrange(layout, {previous, next, reset_outline, defocus, template_refresh, export_data, unbind,
 		settings, reduce_jitter, smooth,
 		locked && !interval ? repair : lock, direction, model, restore,
 		locked && !interval ? lock : repair, reset, update, undo, fit, policy, redraw});
@@ -726,6 +732,12 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	auto *digits = spin(_("Position decimals"), options.position_decimals, 0, 6);
 	auto *growth = check(_("Scale border, shadow and blur"), options.scale_border);
 	auto *fade = check(_("Write fade tags"), options.apply_fad);
+	auto const track = editor->CaptureForOverlay();
+	auto *follow = check(_("Follow defocus"), options.apply_defocus);
+	auto const measured = track ? std::ranges::count_if(track->samples, [](auto const& sample) { return sample.defocus >= 0; }) : 0;
+	follow->Enable(measured > 0 && editor->SelectedModel() == TrackModel::Translation);
+	if (measured > 0)
+		layout->Add(new wxStaticText(&dialog, wxID_ANY, wxString::Format(_("Defocus measured on %d frames"), static_cast<int>(measured))), 0, wxLEFT, 10);
 	auto selected_mode = [&] { return output->GetSelection() == 1 ? ApplyMode::Exact : ApplyMode::Compact; };
 	auto availability = [&] {
 		auto pending = options;
@@ -752,7 +764,8 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	pending.position_decimals = digits->GetValue();
 	pending.scale_border = growth->GetValue();
 	pending.apply_fad = fade->GetValue();
-	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad) {
+	pending.apply_defocus = follow->GetValue();
+	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad || options.apply_defocus != pending.apply_defocus) {
 		options = pending;
 		OPT_SET("Tool/Motion Track/Apply Mode")->SetInt(output->GetSelection());
 		OPT_SET("Tool/Motion Track/Compact Error")->SetDouble(options.compact_epsilon);

@@ -372,7 +372,9 @@ void PlaneEditingSession::Analyze() {
 	});
 	diagnostic.clear();
 	changed();
-	auto const reason = RunTracking(*candidate, aegisub::plane_edit::ResolveTrackingSettings(request.track_model, draft.options, draft.template_refresh));
+	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(request.track_model, draft.options, draft.template_refresh);
+	bool const measure_defocus = settings.translation && !request.region.quad && track_defocus;
+	auto const reason = RunTracking(*candidate, settings, measure_defocus);
 	if (reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	if (generation != analysis_generation || pending_session_clear_ || !core.project->VideoProvider()
 		|| !identity.Matches(core.project->VideoProvider()->GetRawVideoIdentity()) || request.targets != CollectApplyTargets(context)
@@ -404,6 +406,11 @@ void PlaneEditingSession::Analyze() {
 	CaptureOutlines(request.targets, false);
 	auto const track = session->Capture();
 	diagnostic = aegisub::plane_edit::DescribeTrackingStop(*track);
+	options.apply_defocus = measure_defocus && std::ranges::any_of(track->samples, [](auto const& sample) { return sample.defocus > 0; });
+	if (measure_defocus && diagnostic.empty() && !std::ranges::any_of(track->samples, [](auto const& sample) { return sample.defocus >= 0; })) {
+		diagnostic = from_wx(_("Could not measure defocus. Start on sharp detail in a rectangle at least 64 by 64 pixels."));
+		context->ShowStatus(diagnostic);
+	}
 	for (size_t i = 0; i < request.targets.size(); ++i) {
 		auto saved = static_outlines.extract(request.targets[i]->Id);
 		if (saved.empty() || !edits.At(i).reference || !MatchesStatic(saved.mapped().source)) continue;
@@ -430,11 +437,12 @@ void PlaneEditingSession::Analyze() {
 	static_checkpoint.reset();
 }
 
-AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run, aegisub::plane_edit::TrackingSettings const& settings) {
+AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run, aegisub::plane_edit::TrackingSettings const& settings, bool measure_defocus) {
 	auto core = context->GetCore();
 	TranslationTrackerConfig config;
 	auto const track_model = run.Capture()->model;
 	config.template_refresh = settings.template_refresh;
+	config.track_defocus = measure_defocus;
 	// Tracking can hold a fading target even when writing new fade tags is disabled.
 	config.fade_detection = settings.translation;
 	TranslationTrackerBackend translation;
@@ -552,7 +560,7 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 	if (generation != plan_generation || pending_session_clear_) return;
 	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(original->model, options, template_refresh);
 	for (auto *arm : {left.get(), right.get()}) {
-		auto const reason = RunTracking(*arm, settings);
+		auto const reason = RunTracking(*arm, settings, false);
 		if (reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled ||
 			pending_session_clear_ || generation != plan_generation) return;
 		if (reason != AnalyzeStopReason::Completed) {

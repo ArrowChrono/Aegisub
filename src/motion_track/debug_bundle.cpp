@@ -126,6 +126,7 @@ json::Object Options(ApplyPlanOptions const& options) {
 	value["scale_floor"] = Number(options.stabilization.scale_floor);
 	value["angle_floor_deg"] = Number(options.stabilization.angle_floor_deg);
 	value["apply_fad"] = options.apply_fad;
+	value["apply_defocus"] = options.apply_defocus;
 	value["scale_border"] = options.scale_border;
 	value["scale_shadow"] = options.scale_shadow;
 	value["scale_blur"] = options.scale_blur;
@@ -143,6 +144,7 @@ ApplyPlanOptions Options(json::Object const& value) {
 	options.stabilization.scale_floor = Number(value.at("scale_floor"));
 	options.stabilization.angle_floor_deg = Number(value.at("angle_floor_deg"));
 	options.apply_fad = static_cast<json::Boolean const&>(value.at("apply_fad"));
+	if (value.contains("apply_defocus")) options.apply_defocus = static_cast<json::Boolean const&>(value.at("apply_defocus"));
 	options.scale_border = static_cast<json::Boolean const&>(value.at("scale_border"));
 	options.scale_shadow = static_cast<json::Boolean const&>(value.at("scale_shadow"));
 	options.scale_blur = static_cast<json::Boolean const&>(value.at("scale_blur"));
@@ -204,6 +206,7 @@ json::Object Sample(TrackSample const& sample) {
 	value["fade_visibility"] = Number(sample.fade_visibility);
 	value["texture_balance"] = Number(sample.texture_balance);
 	value["inlier_fraction"] = Number(sample.inlier_fraction);
+	value["defocus"] = Number(sample.defocus);
 	json::Array matrix;
 	for (double entry : sample.transform.matrix)
 		matrix.emplace_back(Number(entry));
@@ -224,6 +227,7 @@ TrackSample Sample(json::Object const& value) {
 	sample.fade_visibility = Number(value.at("fade_visibility"));
 	sample.texture_balance = Number(value.at("texture_balance"));
 	sample.inlier_fraction = Number(value.at("inlier_fraction"));
+	if (value.contains("defocus")) sample.defocus = Number(value.at("defocus"));
 	auto const& matrix = Array(value, "matrix");
 	if (matrix.size() != sample.transform.matrix.size())
 		throw std::runtime_error("Diagnostic transform must have nine entries");

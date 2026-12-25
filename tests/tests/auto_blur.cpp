@@ -1,8 +1,10 @@
 #include "../../src/video_analysis/auto_blur.h"
+#include "../../src/plane_edit/translation_backend.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/align_video/apply.h"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 using namespace aegisub::video_analysis;
@@ -25,6 +27,33 @@ Patch Texture(double sigma, double dx = 0, double gain = 1, double quant = 0) {
 	return patch;
 }
 }
+TEST(auto_blur, tracking_measures_moving_texture_without_refreshing_from_defocus) {
+	using namespace aegisub::motion_track;
+	GrayPatch image{.width = 96, .height = 96, .stride = 96};
+	image.gray.resize(96 * 96);
+	auto draw = [&](int x, double width) {
+		auto patch = Texture(width);
+		std::ranges::fill(image.gray, 118);
+		for (int y = 0; y < 64; ++y)
+			for (int i = 0; i < 64; ++i)
+				image.gray[(16 + y) * 96 + x + i] = static_cast<uint8_t>(std::round(patch[y * 64 + i]));
+	};
+	draw(16, 0);
+	aegisub::plane_edit::TranslationTrackerBackend backend({.template_refresh = true, .track_defocus = true});
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset({.roi = {.x = 16, .y = 16, .w = 64, .h = 64},
+		.template_gray = {.data = image.gray.data() + 16 * 96 + 16, .stride = 96, .width = 64, .height = 64}}));
+	auto const original = backend.TemplateHash();
+	for (int frame = 1; frame <= 3; ++frame) {
+		double const width = frame == 2 ? 1.0 : 0.0;
+		draw(16 + frame * 2, width);
+		auto step = backend.Step({.frame = frame, .image = image.View(), .search_center_x = 47.5 + (frame - 1) * 2, .search_center_y = 47.5});
+		ASSERT_EQ(TrackStatus::Ok, step.status) << frame;
+		EXPECT_NEAR(47.5 + frame * 2, step.candidate_center_x, .5);
+		EXPECT_NEAR(width, step.defocus, .21);
+		EXPECT_EQ(original, backend.TemplateHash());
+	}
+}
+
 TEST(auto_blur, registered_width_and_rejections) {
 	Reference reference(Texture(0));
 	double error = 0;

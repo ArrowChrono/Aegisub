@@ -43,6 +43,7 @@ class PlaneEditingSession final {
 	int direction = 2;
 	int model = 0;
 	bool template_refresh = false;
+	bool track_defocus = false;
 	aegisub::motion_track::ApplyPlanOptions options;
 	using PlanPreviewData = aegisub::visual_motion_track::PlanPreviewData;
 	std::shared_ptr<const PlanPreviewData> plan_preview_;
@@ -136,7 +137,7 @@ class PlaneEditingSession final {
 	void Analyze();
 	void Retrack(aegisub::motion_track::FrameInterval range, double limit);
 	aegisub::motion_track::AnalyzeStopReason RunTracking(aegisub::motion_track::MotionTrackSession& run,
-														 aegisub::plane_edit::TrackingSettings const& settings);
+														 aegisub::plane_edit::TrackingSettings const& settings, bool measure_defocus);
 	bool CanApplyTrack() const;
 	bool ConfirmBindingChange(wxString const& question, long icon) const;
 	void UnbindActiveLine();

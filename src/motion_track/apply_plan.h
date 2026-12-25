@@ -144,6 +144,7 @@ struct ApplyPlanOptions {
 	/// pre-feature planner. Off by default; toggle in the apply dialog
 	/// ("Write \fad from fade").
 	bool apply_fad = false;
+	bool apply_defocus = false;
 
 	/// Scale \bord (and \xbord/\ybord), \shad (and \xshad/\yshad) and \blur
 	/// with the tracked transform's local stretch in similarity Exact
@@ -269,7 +270,8 @@ enum class ApplyFailure : std::uint8_t {
 	StaleSource,
 	Baseline,
 	Duplicate,
-	Perspective
+	Perspective,
+	Defocus
 };
 
 struct ApplyDiagnostic {

@@ -210,6 +210,8 @@ IntervalCandidate CompareInterval(MotionTrackSnapshot const& accepted, MotionTra
 		if (frame == interval.first || frame == interval.last) continue;
 		auto append = [&](auto& samples, MotionTrackSnapshot const& track, Homography const& h) {
 			auto sample = *FindSample(track.samples, frame);
+			// Interval arms use different reference frames from the accepted track.
+			sample.defocus = -1;
 			auto m = (*inverse * h.Matrix() * origin).Values();
 			if (!std::isfinite(m[8]) || std::abs(m[8]) < 1e-12) return false;
 			double const w = m[8];
@@ -252,6 +254,8 @@ RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, SamplingRegion const
 
 RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, RoiRect roi, double center_x, double center_y) {
 	seed_region_.reset();
+	// A new seed defines a different sharp reference, even on Continue.
+	for (auto& sample : samples_) sample.defocus = -1;
 	auto const anchor = ReseedRoiAnchor(*Capture(), frame, center_x, center_y);
 	roi_ = roi;
 	backend_seed_frame_ = frame;
@@ -639,6 +643,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				sample.confidence = step.confidence;
 				sample.residual = step.residual;
 				sample.fade_visibility = step.fade_visibility;
+				sample.defocus = step.defocus;
 				sample.center_x = step.candidate_center_x;
 				sample.center_y = step.candidate_center_y;
 				// Shape remains template-relative in the direction state; the

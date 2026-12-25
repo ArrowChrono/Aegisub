@@ -107,6 +107,8 @@ struct TrackSample {
 	// Planar diagnostics only. Negative values indicate an unmeasured step.
 	double texture_balance = -1;
 	double inlier_fraction = -1;
+	// Additional Gaussian width in storage pixels. Negative means unmeasured.
+	double defocus = -1;
 };
 
 struct TrackStepRequest {
@@ -145,6 +147,8 @@ struct TrackStepResult {
 	// Planar diagnostics only. Negative values indicate an unmeasured step.
 	double texture_balance = -1;
 	double inlier_fraction = -1;
+	// Additional Gaussian width in storage pixels. Negative means unmeasured.
+	double defocus = -1;
 };
 
 struct TrackerSeed {

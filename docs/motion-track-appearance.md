@@ -1,7 +1,7 @@
 # Sharing appearance measurements with Align Video
 
-The shared primitives below are implemented. The proposed first stage protects tracking. Generating ASS effects is a
-separate, opt-in stage. Neither stage changes the line's start or end time.
+Translation tracking shares measurements with Align Video and Auto Blur. The
+remaining sections describe extensions to other motion models.
 
 ## Existing contracts
 
@@ -21,12 +21,30 @@ separate, opt-in stage. Neither stage changes the line's start or end time.
   measurement](../src/video_analysis/blur_measurement.cpp) share weighted
   [intensity statistics](../src/video_analysis/photometric_moments.h) for
   contrast gain and correlation. Each consumer sets its own texture and gain
-  limits. Only automatic blur currently estimates defocus.
+  limits. Translation can also use the Auto Blur estimator.
 - [Apply planning](../src/motion_track/apply_plan.cpp) can write detected fades
   and scale an authored blur radius with geometric growth. A change in geometric
   scale alone is no evidence of optical blur.
 
-## Observe the moving plane
+## Translation defocus
+
+The worker takes a 64 by 64 patch at the center of a rectangular seed and
+keeps it separate from the adaptive motion template. After registration, it
+reads the matching patch on the integer pixel grid. Auto Blur fits the residual
+translation and additional Gaussian width. Only a reliable fit within two
+pixels of the accepted position contributes. With a valid reference, template
+refresh requires a sharp measurement. Tracking can continue without a usable
+blur reference.
+
+The debug bundle stores `defocus` in video pixels per sample. Negative values
+mean unmeasured. Reseeding clears measurements from the previous reference.
+Interval repairs discard measurements inside the replaced interval because
+their anchors may have different focus. The planner uses Auto Blur's scale,
+curve fitting and ASS readback for each covered event at its rounded start and
+end. It checks the original line for conflicts before writing a curve to any
+split part. Both preview and publication use that plan.
+
+## Proposed extension to moving planes
 
 Keep the decoder, search direction and pose solver in Motion Track. Run a shared
 measurement on the worker after proposing a pose and before accepting a template
