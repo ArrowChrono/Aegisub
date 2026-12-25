@@ -1135,7 +1135,6 @@ void ExerciseAtomicSaveBoundary(fs::path const& fixtures, fs::path const& artifa
 void RoundTripSrtEncoding(fs::path const& artifacts, Results& results, std::string const& id,
 						  std::string const& source_bytes, std::string const& text, std::string const& expected_encoding) {
 	results.Begin(id);
-	std::string const input = "1\r\n00:00:01,234 --> 00:00:02,345\r\n" + text + "\r\n\r\n";
 	auto source = artifacts / (id + ".srt");
 	std::ofstream(source, std::ios::binary) << source_bytes;
 	auto encoding = agi::charset::Detect(source);
@@ -1165,7 +1164,14 @@ void RoundTripSrtEncoding(fs::path const& artifacts, Results& results, std::stri
 	SubtitleFormat::GetWriter(saved)->WriteFile(&loaded, saved, {}, "UTF-8");
 	std::ifstream saved_input(saved, std::ios::binary);
 	std::string const saved_bytes((std::istreambuf_iterator<char>(saved_input)), std::istreambuf_iterator<char>());
-	results.Check("saved_bytes_match_unicode_and_timing", saved_bytes == "\xef\xbb\xbf" + input);
+#ifdef _WIN32
+	std::string const newline = "\r\n";
+#else
+	std::string const newline = "\n";
+#endif
+	std::string const expected_bytes = "\xef\xbb\xbf" "1" + newline
+		+ "00:00:01,234 --> 00:00:02,345" + newline + text + newline + newline;
+	results.Check("saved_bytes_match_unicode_and_timing", saved_bytes == expected_bytes);
 	AssFile reopened;
 	auto reopened_encoding = agi::charset::Detect(saved);
 	SubtitleFormat::GetReader(saved, reopened_encoding)->ReadFile(&reopened, saved, {}, reopened_encoding, {});
