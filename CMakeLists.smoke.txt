@@ -615,6 +615,7 @@ if(WIN32)
         aegisub_enable_wx_utf8_guard(video-geometry-compare)
         target_link_libraries(video-geometry-compare PRIVATE
             aegisub_features
+            aegisub_core
             libaegisub
             OpenGL::GL
             ${wxWidgets_LIBRARIES}
