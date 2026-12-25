@@ -39,7 +39,8 @@ namespace agi { struct Context; }
 	cmd::CommandExecutionScope AutomationScope() const noexcept override { return cmd::CommandExecutionScope::HeadlessSafe; }
 #define CMD_ICON_WITH_DIRECTION(icon, direction) \
 	wxBitmap Icon(int size, [[maybe_unused]] wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_GET(icon, direction, size); } \
-	wxBitmapBundle IconBundle([[maybe_unused]] wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_BUNDLE_GET(icon, direction); }
+	wxBitmapBundle IconBundle([[maybe_unused]] wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_BUNDLE_GET(icon, direction); } \
+	wxBitmapBundle StateIcon(IconState state, [[maybe_unused]] wxLayoutDirection dir) const override { return IconProvider::Bundle(svg_##icon, direction, state); }
 #define CMD_ICON(icon) CMD_ICON_WITH_DIRECTION(icon, dir)
 #define CMD_ICON_FIXED(icon) CMD_ICON_WITH_DIRECTION(icon, wxLayout_LeftToRight)
 
@@ -115,6 +116,8 @@ DEFINE_EXCEPTION(CommandNotFound, CommandError);
 		/// @param size Icon size.
 		virtual wxBitmap Icon(int size, wxLayoutDirection = wxLayout_LeftToRight) const { return wxBitmap{}; }
 		virtual wxBitmapBundle IconBundle(wxLayoutDirection = wxLayout_LeftToRight) const { return wxBitmapBundle::FromBitmap(wxBitmap{}); }
+
+		virtual wxBitmapBundle StateIcon(IconState, wxLayoutDirection) const { return {}; }
 
 		/// Command function
 		virtual void operator()(agi::Context *c)=0;

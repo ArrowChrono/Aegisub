@@ -35,7 +35,7 @@
 #include "options.h"
 #include "persist_location.h"
 #include "project.h"
-#include "stc_compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "subs_edit_ctrl.h"
 #include "subtitle_command_session.h"
 #ifdef WITH_WXSTC
@@ -80,7 +80,7 @@ DialogTranslation::DialogTranslation(agi::Context *c)
 , use_stc(OPT_GET("Subtitle/Use STC")->GetBool())
 #endif
 {
-	SetIcon(GETICON(translation_toolbutton_16));
+	SetIcon(GETICON(translation_toolbutton));
 
 	wxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -92,10 +92,16 @@ DialogTranslation::DialogTranslation(agi::Context *c)
 		original_box->Add(line_number_display, 0, wxBOTTOM, 5);
 
 		original_text = new wxStyledTextCtrl(this, -1, wxDefaultPosition, FromDIP(wxSize(320, 80)));
-		aegisub::stc::ConfigureWindowsSelectionRendering(original_text);
+		auto apply_theme = [this] {
+			auto const& theme = aegisub::theme::Themes().Current();
+			aegisub::theme::ApplyStcBaseTheme(original_text, theme.editor);
+			original_text->StyleClearAll();
+			original_text->StyleSetForeground(1, to_wx(theme.editor.info));
+		};
+		apply_theme();
+		theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Editor, apply_theme);
 		original_text->SetWrapMode(wxSTC_WRAP_WORD);
 		original_text->SetMarginWidth(1, 0);
-		original_text->StyleSetForeground(1, wxColour(10, 60, 200));
 		original_text->SetReadOnly(true);
 		original_box->Add(original_text, 1, wxEXPAND, 0);
 

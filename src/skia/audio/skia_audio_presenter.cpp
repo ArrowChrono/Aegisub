@@ -516,7 +516,7 @@ void DrawAudioFrameLayers(
 		auto const scale = FrameContentScale(frame);
 		auto const bold_font = MakeAudioFont(frame.text_style, true);
 		paint.setAntiAlias(true);
-		paint.setColor(SK_ColorWHITE);
+		paint.setColor(frame.label_color);
 		int labels_drawn = 0;
 		if (HasFrameLayerPart(parts, FrameLayerPart::TimingLabel) && bold_font) {
 			// Legacy anchors timing labels 4px below the top of the waveform.
@@ -578,12 +578,12 @@ void DrawAudioFrameLayers(
 				// Legacy draws the label four times offset by one pixel in a dark
 				// grey to outline it, then once in white on top, so it stays
 				// readable over a bright waveform.
-				paint.setColor(SkColorSetRGB(64, 64, 64));
+				paint.setColor(frame.outline_color);
 				draw(-scale, -scale);
 				draw(-scale, scale);
 				draw(scale, -scale);
 				draw(scale, scale);
-				paint.setColor(SK_ColorWHITE);
+				paint.setColor(frame.label_color);
 				draw(0.f, 0.f);
 			}
 		}

@@ -118,6 +118,7 @@ public:
 		OptionValue##type_name(std::string member_name, type member_value)            \
 		: OptionValue(std::move(member_name))                                         \
 		, value(member_value), value_default(member_value) { }                        \
+		type const& GetDefault() const { return value_default; }                      \
 		type const& GetValue() const { return value; }                                \
 		void SetValue(type new_val) { value = std::move(new_val); NotifyChanged(); }  \
 		OptionType GetType() const { return OptionType::type_name; }                  \

@@ -15,45 +15,29 @@
 #pragma once
 
 #include <array>
-#include <cstdlib>
+#include <cstdint>
 #include <span>
 #include <utility>
 
 #include <wx/bmpbndl.h>
 #include <wx/defs.h>
+#include <wx/localedefs.h>
 
 #include "bitmap.h"
 #include "default_config.h"
 
 class wxBitmap;
 class wxIcon;
-
-wxBitmap libresrc_getimage(const unsigned char *image, size_t size);
-wxBitmap libresrc_getimage_resized(const unsigned char* image, size_t size, int dir, int resize);
-class EmbeddedIcon {
+namespace aegisub::theme { struct IconPalette; }
+enum class IconState : std::uint8_t { Normal, Disabled, Selected };
+class IconProvider {
 public:
-	using Pngs = std::array<std::span<const unsigned char>, 5>;
-
-	template<auto& png16, auto& png24, auto& png32, auto& png48, auto& png64>
-	static wxBitmapBundle GetBundle(int direction) {
-		// The same embedded resource has one address across all callers.
-		static constexpr Pngs pngs{png16, png24, png32, png48, png64};
-		return GetBundle(pngs, direction);
-	}
-
-private:
-	static wxBitmapBundle GetBundle(Pngs const& pngs, int direction);
+	static void Bind(aegisub::theme::IconPalette const* palette);
+	static wxBitmapBundle Bundle(std::span<const unsigned char> svg, int direction, IconState state = IconState::Normal);
 };
 
-wxIcon libresrc_geticon(const unsigned char *image, size_t size);
+wxBitmap SplashBitmap();
 std::pair<const char *, size_t> libresrc_getconfig(const unsigned char *data, size_t size);
-#define GETIMAGE(a) libresrc_getimage(a, sizeof(a))
-#define GETIMAGEDIR(a, d, s) libresrc_getimage_resized(a, sizeof(a), d, s)
-#define GETIMAGEBUNDLE(a, d) EmbeddedIcon::GetBundle<a##_16, a##_24, a##_32, a##_48, a##_64>(d)
-#define CMD_ICON_GET(icon, dir, size) ( \
-    (size) <= 16 ? GETIMAGEDIR(icon##_16, (dir), (size)) : \
-    (size) <= 24 ? GETIMAGEDIR(icon##_24, (dir), (size)) : \
-    (size) <= 32 ? GETIMAGEDIR(icon##_32, (dir), (size)) : \
-    (size) <= 48 ? GETIMAGEDIR(icon##_48, (dir), (size)) : GETIMAGEDIR(icon##_64, (dir), (size)) )
-#define CMD_ICON_BUNDLE_GET(icon, dir) GETIMAGEBUNDLE(icon, dir)
-#define GETICON(a) libresrc_geticon(a, sizeof(a))
+#define CMD_ICON_BUNDLE_GET(icon, dir) IconProvider::Bundle(svg_##icon, dir)
+#define CMD_ICON_GET(icon, dir, size) CMD_ICON_BUNDLE_GET(icon, dir).GetBitmap(wxSize(size, size))
+#define GETICON(icon) CMD_ICON_BUNDLE_GET(icon, wxLayout_Default).GetIcon(wxSize(16, 16))

@@ -32,6 +32,8 @@
 /// @ingroup video main_ui
 ///
 
+#include "theme/wx_theme_helpers.h"
+#include "theme/color_contrast.h"
 #include "video_display.h"
 
 #include "ass_file.h"
@@ -497,15 +499,13 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 				RenderToolFeedback();
 		}));
 	}
-	// Persistent guides read colours/font size each frame via OPT_GET, but a
-	// preference change does not otherwise schedule a repaint.
-	auto const render_if_active_display = [this](agi::OptionValue const&) {
-		if (con->GetUI().videoDisplay == this)
-			Render();
+	auto const render_if_active_display = [this] {
+		if (con->GetUI().videoDisplay == this) Render();
 	};
-	connections.push_back(OPT_SUB("Colour/Visual Tools/Lines Primary", render_if_active_display));
-	connections.push_back(OPT_SUB("Colour/Visual Tools/Highlight Primary", render_if_active_display));
-	connections.push_back(OPT_SUB("Tool/Visual/Coordinate Font Size", render_if_active_display));
+	connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Video | aegisub::theme::Domain::Appearance, [render_if_active_display] {
+		render_if_active_display();
+	}));
+	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [render_if_active_display](agi::OptionValue const&) { render_if_active_display(); }));
 
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 	Bind(wxEVT_PAINT, &VideoDisplay::OnPaint, this);
@@ -1655,8 +1655,8 @@ void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext& target) {
 
 	if (auto controller = con->GetUI().visualGuideController) {
 		VisualGuideOverlayStyle style;
-		style.line_colour = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
-		style.highlight_colour = OPT_GET("Colour/Visual Tools/Highlight Primary")->GetColor();
+		style.line_colour = aegisub::theme::Themes().Current().video.primary;
+		style.highlight_colour = aegisub::theme::Themes().Current().video.highlight_primary;
 		style.label_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
 
 		// Hit testing uses the exact label bounds produced by this backend. It
@@ -1672,6 +1672,7 @@ void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext& target) {
 }
 
 void VideoDisplay::DrawToolOverlay(VideoOverlayDrawContext& target) {
+	target.SetToolOutline(aegisub::theme::Themes().Current().high_contrast ? aegisub::theme::ReadableText : nullptr);
 	if (tool_presentation.IsActive() && (con->GetUI().videoDisplay != this || con->videoController->IsPlaying()))
 		ResetToolPresentation();
 	if (auto snapshot = GetToolPresentationSnapshot()) {

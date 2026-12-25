@@ -15,34 +15,32 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include <wx/pen.h>
+#include "theme/theme_palette.h"
 
 #include <libaegisub/signal.h>
 
 namespace agi { class OptionValue; }
 
-/// @class Pen
-/// @brief A simple wrapper around wxPen to bind the colour and width to the
-/// value of an option
 class Pen {
+	using Role = agi::Color aegisub::theme::AudioPalette::*;
 	wxPen impl;
 	agi::signal::Connection colour_con;
 	agi::signal::Connection width_con;
 
-	void OnColourChanged(agi::OptionValue const& opt);
 	void OnWidthChanged(agi::OptionValue const& opt);
 
 public:
 	/// Constructor
-	/// @param colour_opt Option name to get the colour from
+	/// @param role Audio palette member
 	/// @param width_opt Option name to get the width from
 	/// @param style Pen style
-	Pen(const char *colour_opt, const char *width_opt, wxPenStyle style = wxPENSTYLE_SOLID);
+	Pen(Role role, const char *width_opt, wxPenStyle style = wxPENSTYLE_SOLID);
 
 	/// Constructor
-	/// @param colour_opt Option name to get the colour from
+	/// @param role Audio palette member
 	/// @param width Pen width
 	/// @param style Pen style
-	Pen(const char *colour_opt, int width = 1, wxPenStyle style = wxPENSTYLE_SOLID);
+	Pen(Role role, int width = 1, wxPenStyle style = wxPENSTYLE_SOLID);
 
 	/// Implicit conversion to wxPen
 	operator wxPen const&() const { return impl; }

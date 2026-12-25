@@ -4,6 +4,7 @@
 #include "automation/lua_language_server.h"
 
 #include <wx/event.h>
+#include <libaegisub/signal.h>
 #include <wx/timer.h>
 
 #include <memory>
@@ -19,6 +20,7 @@ class LuaWorkspaceDocument;
 }
 
 class LuaWorkspaceLanguage final : public wxEvtHandler {
+	agi::signal::Connection theme_connection;
 	wxStyledTextCtrl *editor;
 	wxStaticText *status;
 	wxTextCtrl *diagnostics;

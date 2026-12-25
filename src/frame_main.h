@@ -68,6 +68,7 @@ class FrameMain : public wxFrame {
 	wxPanel *contentsPanel = nullptr;
 	wxTimer StatusClear;   ///< Status bar timeout timer
 	agi::signal::Connection selection_changed_connection;
+	agi::signal::Connection theme_connection;
 #ifdef _WIN32
 	wxTimer FontChangeDebounce; ///< Debounces WM_FONTCHANGE bursts before refreshing subtitles
 	wxTimer AudioOutputRecoveryDebounce; ///< Debounces session/device-change bursts before rebuilding XAudio2 output

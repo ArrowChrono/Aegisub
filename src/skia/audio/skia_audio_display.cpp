@@ -17,6 +17,7 @@
 #include "../../include/aegisub/hotkey.h"
 #include "../../navigation_preview_policy.h"
 #include "../../options.h"
+#include "../../theme/wx_theme_helpers.h"
 #include "../../perf_trace.h"
 #include "../../video_controller.h"
 
@@ -484,6 +485,10 @@ SkiaAudioDisplay::SkiaAudioDisplay(
 		OPT_SUB("Colour/Audio Display/Spectrum", &SkiaAudioDisplay::OnRenderingSettingsChanged, this),
 		OPT_SUB("Colour/Audio Display/Waveform", &SkiaAudioDisplay::OnRenderingSettingsChanged, this),
 	});
+	impl->option_connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Audio, [this] {
+		impl->presentation_colors_ready = false;
+		Refresh(false);
+	}));
 	SetMinClientSize(wxSize(-1, 70));
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 	SetThemeEnabled(false);
@@ -785,7 +790,7 @@ void SkiaAudioDisplay::OnPaint(wxPaintEvent&) try {
 		cursor->playback = placement.source == CursorSource::Playback;
 		// Legacy PaintTrackCursor always uses wxWHITE for both mouse and
 		// playback cursors; the configured play-cursor colour is not consulted.
-		cursor->color = 0xFFFFFFFFu;
+		cursor->color = ToArgb(aegisub::theme::Themes().Current().audio.label);
 		if (!cursor->playback
 			&& OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool()) {
 			cursor->label = agi::Time(cursor->position_ms).GetAssFormatted();
@@ -968,6 +973,9 @@ void SkiaAudioDisplay::OnPaint(wxPaintEvent&) try {
 				&& !impl->spectrum_band_plan)
 				return;
 		ContentFrame frame;
+		auto const& audio = aegisub::theme::Themes().Current().audio;
+		frame.label_color = ToArgb(audio.label);
+		frame.outline_color = ToArgb(audio.outline);
 		frame.generation = impl->content_generation;
 		++impl->static_frame_revision;
 		if (!impl->static_frame_revision)
@@ -986,20 +994,15 @@ void SkiaAudioDisplay::OnPaint(wxPaintEvent&) try {
 		frame.text_style = BuildTextStyle(*this, content_scale);
 		if (!impl->presentation_colors_ready) {
 			auto const waveform_scheme_name =
-				OPT_GET("Colour/Audio Display/Waveform")->GetString();
+				audio.Scheme(OPT_GET("Colour/Audio Display/Waveform")->GetString());
 			auto const spectrum_scheme_name = frame.kind == ContentKind::Spectrum
-				? OPT_GET("Colour/Audio Display/Spectrum")->GetString()
+				? audio.Scheme(OPT_GET("Colour/Audio Display/Spectrum")->GetString())
 				: std::string {};
 			auto const& ui_scheme_name = frame.kind == ContentKind::Spectrum
 				? spectrum_scheme_name : waveform_scheme_name;
 			for (std::size_t focused = 0; focused < impl->ui_chrome_colors.size(); ++focused) {
-				auto const ui_prefix = std::string("Colour/Schemes/") + ui_scheme_name
-					+ (focused ? "/UI Focused/" : "/UI/");
-				impl->ui_chrome_colors[focused] = {
-					ToArgb(OPT_GET(ui_prefix + "Dark")->GetColor()),
-					ToArgb(OPT_GET(ui_prefix + "Light")->GetColor()),
-					ToArgb(OPT_GET(ui_prefix + "Selection")->GetColor()),
-				};
+				auto const& ui = audio.chrome.at(ui_scheme_name)[focused];
+				impl->ui_chrome_colors[focused] = {.dark = ToArgb(ui.dark), .light = ToArgb(ui.light), .selection = ToArgb(ui.selection)};
 			}
 			for (int style = AudioStyle_Normal; style < AudioStyle_MAX; ++style) {
 				AudioColorScheme waveform_scheme(

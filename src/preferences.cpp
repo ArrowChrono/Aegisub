@@ -25,6 +25,12 @@
 #include "audio_renderer_waveform.h"
 #include "command/command.h"
 #include "compat.h"
+#include "theme/wx_theme_helpers.h"
+#include "theme/color_contrast.h"
+#include <wx/choice.h>
+#include <wx/weakref.h>
+#include <wx/msgdlg.h>
+#include <wx/utils.h>
 #include "discord_presence.h"
 #include "font_quick_lists.h"
 #include "help_button.h"
@@ -73,14 +79,6 @@
 
 namespace {
 constexpr char const *kCommandButtonCommandsOption = "Subtitle/Edit Box/Command Buttons/Commands";
-
-wxColour BlendColour(wxColour const& base, wxColour const& accent, int accent_percent) {
-	int const base_percent = 100 - accent_percent;
-	return wxColour(
-		(base.Red() * base_percent + accent.Red() * accent_percent) / 100,
-		(base.Green() * base_percent + accent.Green() * accent_percent) / 100,
-		(base.Blue() * base_percent + accent.Blue() * accent_percent) / 100);
-}
 
 agi::fs::path FindExistingDialogDirectory(agi::fs::path path) {
 	if (path.empty())
@@ -168,9 +166,15 @@ class TokenizedFileProperty final : public wxLongStringProperty {
 	}
 };
 
-class PropertyGridOptionBinder {
+class PreferencesGrid final : public wxPropertyGrid {
+public:
+	using wxPropertyGrid::wxPropertyGrid;
+	aegisub::theme::ThemeSubscription subscription;
+};
+
+class PropertyGridOptionBinder : public std::enable_shared_from_this<PropertyGridOptionBinder> {
 	Preferences *prefs;
-	wxPropertyGrid *grid;
+	PreferencesGrid *grid;
 	std::unordered_map<wxPGProperty *, std::function<void(wxVariant const&)>> updaters;
 
 	template <typename OptionValue, typename Value>
@@ -189,27 +193,52 @@ class PropertyGridOptionBinder {
 		return count ? std::clamp<int>(selected, 0, static_cast<int>(count) - 1) : 0;
 	}
 
-	void ApplyTheme(wxWindow *page) {
-		auto const window = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
-		auto const window_text = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
-		auto const button = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-		auto const button_text = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT);
-		auto const highlight = wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT);
-		auto const highlight_text = wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT);
-		auto const gray_text = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+	aegisub::theme::ThemeFile *editing = nullptr;
+	wxWeakRef<wxStaticText> warning;
+	wxPGProperty *appearance_status = nullptr;
 
-		grid->SetBackgroundColour(window);
-		grid->SetEmptySpaceColour(window);
-		grid->SetCellBackgroundColour(window);
-		grid->SetCellTextColour(window_text);
-		grid->SetCellDisabledTextColour(gray_text);
-		grid->SetMarginColour(BlendColour(button, window, 35));
-		grid->SetLineColour(BlendColour(button, window_text, 12));
-		grid->SetCaptionBackgroundColour(BlendColour(button, highlight, 10));
-		grid->SetCaptionTextColour(button_text);
-		grid->SetSelectionBackgroundColour(highlight);
-		grid->SetSelectionTextColour(highlight_text);
-		grid->SetVerticalSpacing(page->FromDIP(2));
+	aegisub::theme::ColourValue ReadColour(aegisub::theme::ThemeFile *file, std::string const& name) const {
+		using namespace aegisub::theme;
+		if (file && !file->Legacy()) {
+			for (auto const& key : ColorSchemeKeyTable().paired)
+				if (key.light == name) return file->Get(*config::opt, key);
+		}
+		return OptionColour(prefs->Draft(name));
+	}
+
+	void StageColour(std::string const& name, aegisub::theme::ColourValue value) {
+		using namespace aegisub::theme;
+		if (editing && !editing->Legacy()) {
+			for (auto const& key : ColorSchemeKeyTable().paired) {
+				if (key.light != name) continue;
+				editing->Set(*config::opt, key, value);
+				prefs->EnableApply();
+				return;
+			}
+		}
+		if (OPT_GET(name)->GetType() == agi::OptionType::String)
+			QueueOptionChange<agi::OptionValueString>(name, value ? value->GetAssStyleFormatted() : std::string{});
+		else QueueOptionChange<agi::OptionValueColor>(name, value.value());
+	}
+
+	void UpdateContrastWarning() {
+		if (!warning) return;
+		using namespace aegisub::theme;
+		auto colour = [this](std::string const& name) { return ReadColour(editing, name).value(); };
+		auto const base = colour("Colour/Subtitle/Background");
+		bool low = ContrastRatio(colour("Colour/Subtitle Grid/Standard"), colour("Colour/Subtitle Grid/Background/Background")) < 4.5
+			|| ContrastRatio(colour("Colour/Subtitle Grid/Selection"), colour("Colour/Subtitle Grid/Background/Selection")) < 4.5;
+		for (auto name : SyntaxNames) {
+			auto opt = ReadColour(editing, std::string("Colour/Subtitle/Syntax/Background/") + name);
+			auto bg = SyntaxBackground(opt, base);
+			auto fg = colour(std::string("Colour/Subtitle/Syntax/") + name);
+			if (editing->tone == ThemeTone::Light && bg == Color(255, 255, 255) &&
+				((name == std::string_view("Line Break") && fg == Color(160, 160, 160)) ||
+				 (name == std::string_view("Slashes") && fg == Color(255, 0, 200)) ||
+				 (name == std::string_view("Drawing X") && fg == Color(40, 130, 200)))) continue;
+			if (ContrastRatio(fg, bg) < 4.5) low = true;
+		}
+		warning->SetLabel(low ? _("Some text has low contrast against its background.") : wxString{});
 	}
 
 	public:
@@ -221,7 +250,7 @@ class PropertyGridOptionBinder {
 			editors_registered = true;
 		}
 
-		grid = new wxPropertyGrid(
+		grid = new PreferencesGrid(
 			page,
 			wxID_ANY,
 			wxDefaultPosition,
@@ -229,7 +258,13 @@ class PropertyGridOptionBinder {
 			wxPG_BOLD_MODIFIED | wxPG_SPLITTER_AUTO_CENTER | wxPG_TOOLTIPS);
 		grid->SetExtraStyle(wxPG_EX_HELP_AS_TOOLTIPS);
 		grid->SetMinSize(page->FromDIP(wxSize(520, 360)));
-		ApplyTheme(page);
+		grid->SetVerticalSpacing(page->FromDIP(2));
+		auto apply = [this] {
+			aegisub::theme::ApplyPropertyGridTheme(grid, aegisub::theme::Themes().Current());
+			if (appearance_status) grid->SetPropertyValue(appearance_status, wxGetApp().AppearanceDescription());
+		};
+		apply();
+		grid->subscription = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::PropertyGrid | aegisub::theme::Domain::Ui | aegisub::theme::Domain::Appearance, apply);
 	}
 
 	void BindEvents(std::shared_ptr<PropertyGridOptionBinder> self) {
@@ -338,15 +373,137 @@ class PropertyGridOptionBinder {
 
 	wxPGProperty *AddColour(wxString const& label, const char *opt_name) {
 		prefs->AddChangeableOption(opt_name);
-		auto opt = OPT_GET(opt_name);
-		auto *prop = grid->Append(new wxColourProperty(label, to_wx(opt_name), to_wx(opt->GetColor())));
 		std::string name = opt_name;
+		auto draft = ReadColour(editing, name);
+		auto *prop = grid->Append(new wxColourProperty(label, to_wx(name), to_wx(draft.value_or(ReadColour(editing, "Colour/Subtitle/Background").value()))));
+		if (editing && !editing->valid && (name.starts_with("Colour/Subtitle/") || name.starts_with("Colour/Subtitle Grid/")))
+			grid->EnableProperty(prop, false);
 		updaters.emplace(prop, [this, name](wxVariant const& value) {
 			wxColour colour;
 			colour << value;
-			QueueOptionChange<agi::OptionValueColor>(name, from_wx(colour));
+			StageColour(name, from_wx(colour));
+			UpdateContrastWarning();
 		});
 		return prop;
+	}
+
+	void AddAppearance() {
+		AddCategory(_("Appearance"));
+#if wxCHECK_VERSION(3, 3, 0)
+		AddChoice(_("Theme"), std::vector<std::pair<std::string, std::string>>{
+			{from_wx(_("System")), "system"}, {from_wx(_("Light")), "light"}, {from_wx(_("Dark")), "dark"}}, "App/Appearance");
+#else
+		// Show the effective policy without overwriting a preference saved by newer wx.
+		auto *mode = grid->Append(new wxStringProperty(_("Theme"), wxPG_LABEL, _("System")));
+		grid->EnableProperty(mode, false);
+#endif
+		for (bool dark : {false, true}) {
+			std::vector<std::pair<std::string, std::string>> choices;
+			for (auto *file : prefs->theme_files->Choices())
+				if ((file->tone == aegisub::theme::ThemeTone::Dark) == dark) choices.emplace_back(file->name, file->name);
+			AddChoice(dark ? _("Dark theme") : _("Light theme"), choices, dark ? "App/Dark Theme" : "App/Light Theme");
+		}
+		appearance_status = grid->Append(new wxStringProperty(_("Effective theme"), wxPG_LABEL, wxGetApp().AppearanceDescription()));
+		grid->SetPropertyReadOnly(appearance_status);
+		prefs->Bind(wxEVT_BUTTON, [weak = weak_from_this()](wxCommandEvent& event) {
+			event.Skip();
+			if (auto self = weak.lock()) self->grid->CallAfter([weak] {
+				if (auto target = weak.lock()) target->grid->SetPropertyValue(target->appearance_status, wxGetApp().AppearanceDescription());
+			});
+		}, wxID_APPLY);
+	}
+
+	void AddSchemeControls(OptionPage *page) {
+		using namespace aegisub::theme;
+		auto *bar = new wxBoxSizer(wxHORIZONTAL);
+		auto *label = new wxStaticText(page, wxID_ANY, _("Edit color scheme"));
+		auto *choice = new wxChoice(page, wxID_ANY);
+		choice->SetName(label->GetLabel());
+		auto files = prefs->theme_files->Choices();
+		auto *source = new wxChoice(page, wxID_ANY);
+		source->SetName(_("Copy colors from"));
+		for (auto *file : files) {
+			choice->Append(to_wx(file->name));
+			source->Append(to_wx(file->name));
+		}
+		if (!choice->SetStringSelection(to_wx(Themes().Current().name)))
+			choice->SetSelection(Themes().Current().tone == ThemeTone::Dark ? 1 : 0);
+		editing = files.at(choice->GetSelection());
+		source->SetSelection(choice->GetSelection() == 0 ? 1 : 0);
+		auto *reset = new wxButton(page, wxID_ANY, _("Reset this scheme"));
+		auto *copy = new wxButton(page, wxID_ANY, _("Copy from"));
+		auto *open = new wxButton(page, wxID_ANY, _("Open themes folder"));
+		grid->MoveAfterInTabOrder(open);
+		bar->Add(label, wxSizerFlags().Center().Border(wxRIGHT));
+		bar->Add(choice, 1, wxRIGHT, 5);
+		bar->Add(reset, wxSizerFlags().Border(wxRIGHT));
+		bar->Add(open);
+		page->sizer->Add(bar, 0, wxEXPAND);
+		auto *row = new wxBoxSizer(wxHORIZONTAL);
+		row->Add(copy, wxSizerFlags().Border(wxRIGHT));
+		row->Add(source, 1);
+		page->sizer->Add(row, 0, wxEXPAND);
+		warning = new wxStaticText(page, wxID_ANY, wxEmptyString);
+		page->sizer->Add(warning.get(), 0, wxEXPAND);
+		open->Bind(wxEVT_BUTTON, [](wxCommandEvent&) {
+			auto path = config::path->Decode("?user/themes");
+			agi::fs::CreateDirectory(path);
+			if (!wxLaunchDefaultApplication(to_wx(agi::fs::PathToString(path)))) wxMessageBox(_("Could not open the themes folder."));
+		});
+		auto refresh = [this] {
+			for (auto const& key : ColorSchemeKeyTable().paired) {
+				auto *property = grid->GetPropertyByName(to_wx(key.light));
+				if (!property) continue;
+				auto color = ReadColour(editing, key.light);
+				wxVariant value;
+				value << to_wx(color.value_or(ReadColour(editing, "Colour/Subtitle/Background").value()));
+				grid->SetPropertyValue(property, value);
+				grid->EnableProperty(property, editing->valid);
+			}
+			UpdateContrastWarning();
+		};
+		choice->Bind(wxEVT_CHOICE, [this, weak = weak_from_this(), choice, files, refresh](wxCommandEvent&) {
+			if (weak.expired()) return;
+			if (!grid->CommitChangesFromEditor()) {
+				choice->SetStringSelection(to_wx(editing->name));
+				return;
+			}
+			editing = files.at(choice->GetSelection());
+			refresh();
+		});
+		auto stage = [this, weak = weak_from_this(), refresh](ThemeFile *from) {
+			if (weak.expired() || !grid->CommitChangesFromEditor() || editing == from) return;
+			if (!editing->valid || (from && !from->valid)) {
+				wxMessageBox(_("Repair the invalid theme file before editing it."));
+				return;
+			}
+			if (!from && !editing->Legacy()) {
+				if (!editing->original && editing->values.empty()) return;
+				editing->values.clear();
+				editing->dirty = true;
+				prefs->EnableApply();
+			}
+			else {
+				for (auto const& key : ColorSchemeKeyTable().paired) {
+					auto value = from ? ReadColour(from, key.light) : OptionColour(*OPT_GET(key.light), true);
+					// Legacy Error Background is a required color and cannot store an empty override.
+					if (!value && editing->Legacy() && OPT_GET(key.light)->GetType() == agi::OptionType::Color)
+						value = ReadColour(from, "Colour/Subtitle/Background");
+					StageColour(key.light, value);
+				}
+				if (!editing->Legacy()) {
+					std::erase_if(editing->values, [](auto const& item) { return item.first.starts_with("Colour/Icons/"); });
+					for (auto const& item : from->values)
+						if (item.first.starts_with("Colour/Icons/")) editing->values.insert(item);
+				}
+			}
+			refresh();
+		};
+		reset->Bind(wxEVT_BUTTON, [stage](wxCommandEvent&) { stage(nullptr); });
+		copy->Bind(wxEVT_BUTTON, [stage, files, source = wxWeakRef<wxChoice>(source)](wxCommandEvent&) {
+			if (source) stage(files.at(source->GetSelection()));
+		});
+		UpdateContrastWarning();
 	}
 
 	wxPGProperty *AddFile(wxString const& label, const char *opt_name, wxString const& wildcard) {
@@ -793,6 +950,7 @@ void BuildInterfacePage(OptionPage *p) {
 	auto *grid = binder->GetGrid();
 	binder->BindEvents(binder);
 
+	binder->AddAppearance();
 	binder->AddCategory(_("Edit Box"));
 #ifdef WITH_WXSTC
 	binder->AddBool(_("Use styled edit box"), "Subtitle/Use STC");
@@ -914,6 +1072,7 @@ void BuildInterfaceColoursPage(OptionPage *p) {
 	auto *grid = binder->GetGrid();
 	binder->BindEvents(binder);
 
+	binder->AddSchemeControls(p);
 	binder->AddCategory(_("Audio Display"));
 	binder->AddColour(_("Play cursor"), "Colour/Audio Display/Play Cursor");
 	binder->AddColour(_("Line boundary start"), "Colour/Audio Display/Line boundary Start");
@@ -945,7 +1104,7 @@ void BuildInterfaceColoursPage(OptionPage *p) {
 #endif
 
 	binder->AddCategory(_("Audio Color Schemes"));
-	wxArrayString schemes = to_wx(OPT_GET("Audio/Colour Schemes")->GetListString());
+	wxArrayString schemes = to_wx(aegisub::theme::Themes().Current().audio.schemes);
 	binder->AddChoice(_("Spectrum"), schemes, "Colour/Audio Display/Spectrum");
 	binder->AddChoice(_("Waveform"), schemes, "Colour/Audio Display/Waveform");
 
@@ -1623,6 +1782,11 @@ void Preferences::EnsureAllDeferredPagesBuilt() {
 		EnsureDeferredPageBuilt(page);
 }
 
+agi::OptionValue const& Preferences::Draft(std::string const& key) const {
+	auto it = pending_changes.find(key);
+	return it == pending_changes.end() ? *OPT_GET(key) : *it->second;
+}
+
 void Preferences::SetOption(std::unique_ptr<agi::OptionValue> new_value) {
 	pending_changes[new_value->GetName()] = std::move(new_value);
 	if (applyButton)
@@ -1663,12 +1827,28 @@ agi::InteractionResult Preferences::RequestInteraction(agi::InteractionRequest c
 	return agi::InteractionResult::Cancel;
 }
 
-void Preferences::OnOK(wxCommandEvent& event) {
-	OnApply(event);
-	EndModal(0);
+void Preferences::EnableApply() { applyButton->Enable(); }
+
+void Preferences::OnOK(wxCommandEvent&) {
+	if (Apply()) EndModal(0);
 }
 
-void Preferences::OnApply(wxCommandEvent&) {
+void Preferences::OnApply(wxCommandEvent&) { Apply(); }
+
+bool Preferences::Apply() {
+	for (size_t i = 0; i < book->GetPageCount(); ++i)
+		for (auto *child : book->GetPage(i)->GetChildren())
+			if (auto *grid = dynamic_cast<wxPropertyGrid *>(child); grid && !grid->CommitChangesFromEditor()) return false;
+	try { theme_files->Save(); }
+	catch (agi::Exception const& error) {
+		wxMessageBox(to_wx(error.GetMessage()), _("Could not save theme"), wxOK | wxICON_ERROR, this);
+		return false;
+	}
+	catch (std::exception const& error) {
+		wxMessageBox(to_wx(error.what()), _("Could not save theme"), wxOK | wxICON_ERROR, this);
+		return false;
+	}
+	aegisub::theme::ThemeService::ScopedBatch batch(aegisub::theme::Themes());
 	bool const font_limit_changed = pending_changes.contains(font_quick_lists::RecentLimitOption);
 	for (auto const& change : pending_changes)
 		OPT_SET(change.first)->Set(change.second.get());
@@ -1683,25 +1863,37 @@ void Preferences::OnApply(wxCommandEvent&) {
 	for (auto const& thunk : pending_callbacks)
 		thunk();
 	pending_callbacks.clear();
-
+	aegisub::theme::Themes().ReloadFiles();
+	batch.Commit();
 	applyButton->Enable(false);
 	config::opt->Flush();
+	return true;
 }
 
 void Preferences::OnResetDefault(wxCommandEvent&) {
 	if (RequestInteraction({from_wx(_("Restore defaults?")),
-							from_wx(_("Are you sure that you want to restore the defaults? All your settings will be overridden.")),
+							from_wx(_("Restore application settings and theme selections? External theme files will be kept.")),
 							agi::InteractionButtons::YesNo,
 							agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 		return;
 
 	EnsureAllDeferredPagesBuilt();
 
+	aegisub::theme::ThemeService::ScopedBatch batch(aegisub::theme::Themes());
+	AddChangeableOption("App/Appearance");
+	auto const& keys = aegisub::theme::ColorSchemeKeyTable();
+	for (auto const& key : keys.shared) AddChangeableOption(key);
+	for (auto const& key : keys.typography) AddChangeableOption(key);
+	for (auto const& key : keys.paired) {
+		AddChangeableOption(key.light);
+		AddChangeableOption(key.dark);
+	}
 	for (auto const& opt_name : option_names) {
 		agi::OptionValue *opt = OPT_SET(opt_name);
 		if (!opt->IsDefault())
 			opt->Reset();
 	}
+	batch.Commit();
 	config::opt->Flush();
 
 	agi::hotkey::Hotkey def_hotkeys("", libresrc_getconfig(default_hotkey, default_hotkey_size));
@@ -1712,8 +1904,12 @@ void Preferences::OnResetDefault(wxCommandEvent&) {
 	EndModal(-1);
 }
 
+Preferences::~Preferences() = default;
+
 Preferences::Preferences(wxWindow *parent) : wxDialog(parent, -1, _("Preferences"), wxDefaultPosition, wxSize(-1, -1), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER) {
-	SetIcon(GETICON(options_button_16));
+	theme_files = std::make_unique<aegisub::theme::ThemeFiles>(config::path->Decode("?user/themes"), config::opt);
+	theme_files->Choices();
+	SetIcon(GETICON(options_button));
 	file_dialog_service = agi::MakePreferencesFileDialogService(this);
 	interaction_sink = agi::MakePreferencesInteractionSink(this);
 

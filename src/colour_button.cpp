@@ -14,9 +14,12 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
+#include "compat.h"
 #include "colour_button.h"
 
 #include "dialogs.h"
+#include "theme/color_contrast.h"
 
 AGI_DEFINE_EVENT(EVT_COLOR, agi::Color)
 
@@ -37,6 +40,7 @@ ColourButton::ColourButton(wxWindow *parent, wxSize const& size, bool alpha, agi
 , bmp(ScaleBitmapSize(parent, size))
 , colour(std::move(col))
 {
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { UpdateBitmap(); });
 	UpdateBitmap();
 	Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 		GetColorFromUser(GetParent(), colour, alpha, [=](agi::Color new_color) {
@@ -51,6 +55,12 @@ ColourButton::ColourButton(wxWindow *parent, wxSize const& size, bool alpha, agi
 }
 
 void ColourButton::UpdateBitmap() {
-	bmp.SetRGB(wxRect(bmp.GetSize()), colour.r, colour.g, colour.b);
+	wxRect area(bmp.GetSize());
+	auto const& ui = aegisub::theme::Themes().Current().ui;
+	if (aegisub::theme::ContrastRatio(colour, ui.surface) < 3 && area.width > 2 && area.height > 2) {
+		bmp.SetRGB(area, ui.border.r, ui.border.g, ui.border.b);
+		area.Deflate(1);
+	}
+	bmp.SetRGB(area, colour.r, colour.g, colour.b);
 	SetBitmapLabel(bmp);
 }

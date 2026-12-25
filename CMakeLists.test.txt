@@ -361,6 +361,12 @@ if(GTEST_FOUND)
         tests/tests/video_renderer_placebo_source_frame.cpp
         tests/tests/mru.cpp
         tests/tests/option.cpp
+        src/theme/color_contrast.cpp
+        src/theme/color_scheme_keys.cpp
+        src/theme/theme_file.cpp
+        src/theme/theme_palette.cpp
+        src/theme/theme_service.cpp
+        tests/tests/theme_palette.cpp
         tests/tests/path.cpp
         tests/tests/paste_over_policy.cpp
         tests/tests/perspective_ass_bounds.cpp

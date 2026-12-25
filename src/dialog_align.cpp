@@ -191,7 +191,7 @@ namespace {
 
 		Bind(wxEVT_BUTTON, &DialogAlignToVideo::process, this, wxID_OK);
 		Bind(wxEVT_LEFT_DCLICK, &DialogAlignToVideo::process, this, preview_frame->GetId());
-		SetIcon(GETICON(button_align_16));
+		SetIcon(GETICON(button_align));
 		if (maximized)
 			wxDialog::Maximize(true);
 	}

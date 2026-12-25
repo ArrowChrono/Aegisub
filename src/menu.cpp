@@ -25,6 +25,7 @@
 
 #include "auto4_base.h"
 #include "command/command.h"
+#include "theme/wx_theme_helpers.h"
 #include "compat.h"
 #include "format.h"
 #include "libresrc/libresrc.h"
@@ -49,10 +50,11 @@
 #include <vector>
 #include <wx/frame.h>
 #include <wx/menu.h>
+#include <wx/settings.h>
 #include <wx/menuitem.h>
 
 #ifdef _WIN32
-#include <windows.h>
+#include <wx/msw/wrapwin.h>
 #endif
 
 #ifdef __WXMAC__
@@ -193,6 +195,9 @@ class CommandManager {
 
 	/// Connection for hotkey change signal
 	agi::signal::Connection hotkeys_changed;
+#ifndef __WXMAC__
+	aegisub::theme::IconPalette menu_icons = aegisub::theme::Themes().Current().icons;
+#endif
 
 	/// Update a single dynamic menu item
 	void UpdateItem(std::pair<std::string, wxMenuItem*> const& item) {
@@ -327,6 +332,18 @@ public:
 			return;
 
 		menu_open_active = true;
+#ifndef __WXMAC__
+		if (menu_icons != aegisub::theme::Themes().Current().icons) {
+			menu_icons = aegisub::theme::Themes().Current().icons;
+			auto direction = context->GetUI().parent->GetLayoutDirection();
+			for (auto *group : {&static_items, &dynamic_items}) {
+				for (auto const& [name, item] : *group) {
+					if (item->GetKind() != wxITEM_NORMAL) continue;
+					if (auto *command = cmd::get_if(name)) item->SetBitmap(command->IconBundle(direction));
+				}
+			}
+		}
+#endif
 
 		// wxEVT_MENU_OPEN is not reliable for submenus on every platform. Refresh
 		// all items once per popup session so nested toggle/radio state is ready

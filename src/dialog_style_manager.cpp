@@ -27,6 +27,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_parse_error.h"
@@ -110,6 +111,7 @@ wxString display_name(AssStyle const& row) {
 // Keep native list selection, type-ahead and accessible strings. The visual
 // label can be shortened without losing the original list item text.
 class StyleList final : public wxListBox {
+	agi::signal::Connection theme_connection;
 	struct Row {
 		wxString name, reason, number;
 		bool conflict;
@@ -126,7 +128,7 @@ class StyleList final : public wxListBox {
 		bool OnDrawItem(wxDC& dc, wxRect const& rect, wxODAction, wxODStatus state) override {
 			bool selected = state & wxODSelected;
 			dc.SetPen(*wxTRANSPARENT_PEN);
-			dc.SetBrush(wxBrush(selected ? wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT) : list.GetBackgroundColour()));
+			dc.SetBrush(wxBrush(selected ? to_wx(aegisub::theme::Themes().Current().ui.selection_bg) : list.GetBackgroundColour()));
 			dc.DrawRectangle(rect);
 			list.LayoutRow(dc, rect, index, selected, true);
 			if (state & wxODHasFocus) wxRendererNative::Get().DrawFocusRect(&list, dc, rect);
@@ -137,9 +139,9 @@ class StyleList final : public wxListBox {
 
 	bool LayoutRow(wxDC& dc, wxRect rect, size_t index, bool selected, bool draw) const {
 		auto const& row = rows.at(index);
-		auto fg = selected ? wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT) : GetForegroundColour();
-		auto subtle = selected ? fg : wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
-		auto warning = selected ? fg : row.conflict ? (GetBackgroundColour().GetLuminance() > 0.5 ? wxColour(166, 74, 0) : wxColour(255, 195, 118)) : subtle;
+		auto fg = selected ? to_wx(aegisub::theme::Themes().Current().ui.selection_fg) : GetForegroundColour();
+		auto subtle = selected ? fg : to_wx(aegisub::theme::Themes().Current().ui.disabled_fg);
+		auto warning = selected ? fg : row.conflict ? to_wx(aegisub::theme::Themes().Current().ui.warning) : subtle;
 		int gap = FromDIP(5);
 		rect.Deflate(gap, 0);
 		dc.SetBackgroundMode(wxTRANSPARENT);
@@ -178,7 +180,7 @@ public:
 #if defined(__WXMSW__) && wxUSE_OWNER_DRAWN
 		| wxLB_OWNERDRAW
 #endif
-	) {}
+	) { theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { Refresh(); }); }
 	void ResetRows() {
 		Clear();
 		rows.clear();
@@ -321,9 +323,9 @@ public:
 	~DialogStyleManager() override;
 };
 
-wxBitmapButton *add_bitmap_button(wxWindow *parent, wxSizer *sizer, wxBitmapBundle const& img, wxString const& tooltip) {
+wxBitmapButton *add_bitmap_button(wxWindow *parent, wxSizer *sizer, std::function<wxBitmapBundle()> img, wxString const& tooltip) {
 	wxBitmapButton *btn = new wxBitmapButton(parent, -1, wxNullBitmap);
-	btn->SetBitmap(img);
+	aegisub::theme::BindButtonIcon(btn, std::move(img));
 	btn->SetToolTip(tooltip);
 	btn->SetName(tooltip);
 	sizer->Add(btn, wxSizerFlags().Expand());
@@ -334,19 +336,12 @@ wxSizer *make_move_buttons(wxWindow *parent, wxButton **up, wxButton **down, wxB
 	wxSizer *sizer = new wxBoxSizer(wxVERTICAL);
 	sizer->AddStretchSpacer(1);
 
-#if defined(__WXMSW__)
-	*up     = add_bitmap_button(parent, sizer, CMD_ICON_BUNDLE_GET(arrow_up, wxLayout_Default), _("Move style up"));
-	*down   = add_bitmap_button(parent, sizer, CMD_ICON_BUNDLE_GET(arrow_down, wxLayout_Default), _("Move style down"));
-	*top    = add_bitmap_button(parent, sizer, CMD_ICON_BUNDLE_GET(arrow_up_stop, wxLayout_Default), _("Move style to top"));
-	*bottom = add_bitmap_button(parent, sizer, CMD_ICON_BUNDLE_GET(arrow_down_stop, wxLayout_Default), _("Move style to bottom"));
-	*sort   = add_bitmap_button(parent, sizer, CMD_ICON_BUNDLE_GET(arrow_sort, wxLayout_Default), _("Sort styles alphabetically"));
-#else
-	*up     = add_bitmap_button(parent, sizer, wxBitmapBundle::FromBitmap(GETIMAGE(arrow_up_24)), _("Move style up"));
-	*down   = add_bitmap_button(parent, sizer, wxBitmapBundle::FromBitmap(GETIMAGE(arrow_down_24)), _("Move style down"));
-	*top    = add_bitmap_button(parent, sizer, wxBitmapBundle::FromBitmap(GETIMAGE(arrow_up_stop_24)), _("Move style to top"));
-	*bottom = add_bitmap_button(parent, sizer, wxBitmapBundle::FromBitmap(GETIMAGE(arrow_down_stop_24)), _("Move style to bottom"));
-	*sort   = add_bitmap_button(parent, sizer, wxBitmapBundle::FromBitmap(GETIMAGE(arrow_sort_24)), _("Sort styles alphabetically"));
-#endif
+	*up     = add_bitmap_button(parent, sizer, [] { return CMD_ICON_BUNDLE_GET(arrow_up, wxLayout_Default); }, _("Move style up"));
+	*down   = add_bitmap_button(parent, sizer, [] { return CMD_ICON_BUNDLE_GET(arrow_down, wxLayout_Default); }, _("Move style down"));
+	*top    = add_bitmap_button(parent, sizer, [] { return CMD_ICON_BUNDLE_GET(arrow_up_stop, wxLayout_Default); }, _("Move style to top"));
+	*bottom = add_bitmap_button(parent, sizer, [] { return CMD_ICON_BUNDLE_GET(arrow_down_stop, wxLayout_Default); }, _("Move style to bottom"));
+	*sort   = add_bitmap_button(parent, sizer, [] { return CMD_ICON_BUNDLE_GET(arrow_sort, wxLayout_Default); }, _("Sort styles alphabetically"));
+
 
 	sizer->AddStretchSpacer(1);
 	return sizer;
@@ -436,6 +431,23 @@ public:
 };
 
 class ImpactTable {
+	agi::signal::Connection theme_connection;
+	void ApplyTheme() {
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		table->SetDefaultCellBackgroundColour(to_wx(ui.window));
+		table->SetDefaultCellTextColour(to_wx(ui.text));
+		table->SetLabelBackgroundColour(to_wx(ui.surface));
+		table->SetLabelTextColour(to_wx(ui.text));
+		table->SetGridLineColour(to_wx(ui.border));
+		for (int row = 0; row < table->GetNumberRows(); ++row) {
+			for (int col : {3, 4}) {
+				if (table->GetCellValue(row, col) == table->GetCellValue(row, col - 2)) continue;
+				table->SetCellBackgroundColour(row, col, to_wx(ui.warning_bg));
+				table->SetCellTextColour(row, col, to_wx(ui.warning_fg));
+			}
+		}
+		table->ForceRefresh();
+	}
 	wxGrid *table;
 	wxStaticText *page_label;
 	wxButton *go;
@@ -462,6 +474,8 @@ public:
 	ImpactTable(wxDialog *parent, wxSizer *sizer, std::function<void(int)> const& inspect) {
 		table = new wxGrid(parent, -1, wxDefaultPosition, parent->FromDIP(wxSize(740, 146)));
 		table->CreateGrid(0, 5);
+		theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { ApplyTheme(); });
+		ApplyTheme();
 		table->EnableEditing(false);
 		// Treat the read-only preview as one tab stop. Arrow keys navigate its cells.
 		table->Bind(wxEVT_GRID_TABBING, [this](wxGridEvent& e) {
@@ -537,8 +551,6 @@ public:
 				table->SetCellValue(i, col, old);
 				if (from == to && replaced.contains(to.row)) next += wxS("\n") + _("Style properties changed");
 				if (old != next) {
-					table->SetCellBackgroundColour(i, col + 2, wxColour(255, 242, 220));
-					table->SetCellTextColour(i, col + 2, wxColour(115, 58, 0));
 					table->SetCellFont(i, col + 2, table->GetDefaultCellFont().Bold());
 				}
 				table->SetCellValue(i, col + 2, next);
@@ -546,6 +558,7 @@ public:
 			compare(1, group.before.libass, group.after.libass);
 			if (split) compare(2, group.before.xy, group.after.xy);
 		}
+		ApplyTheme();
 		table->ShowCol(2);
 		table->ShowCol(4);
 		table->AutoSizeColumns(false);
@@ -607,7 +620,7 @@ DialogStyleManager::DialogStyleManager(agi::Context *context)
 		callback();
 		perf_trace::ObserveWindowOpenPhase("style_manager", phase, duration_ms(started));
 	};
-	SetIcon(GETICON(style_toolbutton_16));
+	SetIcon(GETICON(style_toolbutton));
 	auto const create_controls_started = std::chrono::steady_clock::now();
 
 	// Catalog

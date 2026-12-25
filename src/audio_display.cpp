@@ -28,6 +28,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "audio_display.h"
 
 #include "audio_controller.h"
@@ -123,15 +124,14 @@ public:
 	/// @param name Name of the colour scheme
 	void SetColourScheme(std::string const& name)
 	{
-		std::string opt_prefix = "Colour/Schemes/" + name + "/UI/";
-		light_colour = to_wx(OPT_GET(opt_prefix + "Light")->GetColor());
-		dark_colour = to_wx(OPT_GET(opt_prefix + "Dark")->GetColor());
-		sel_colour = to_wx(OPT_GET(opt_prefix + "Selection")->GetColor());
-
-		opt_prefix = "Colour/Schemes/" + name + "/UI Focused/";
-		light_focused_colour = to_wx(OPT_GET(opt_prefix + "Light")->GetColor());
-		dark_focused_colour = to_wx(OPT_GET(opt_prefix + "Dark")->GetColor());
-		sel_focused_colour = to_wx(OPT_GET(opt_prefix + "Selection")->GetColor());
+		auto const& audio = aegisub::theme::Themes().Current().audio;
+		auto const& chrome = audio.chrome.at(audio.Scheme(name));
+		light_colour = to_wx(chrome[0].light);
+		dark_colour = to_wx(chrome[0].dark);
+		sel_colour = to_wx(chrome[0].selection);
+		light_focused_colour = to_wx(chrome[1].light);
+		dark_focused_colour = to_wx(chrome[1].dark);
+		sel_focused_colour = to_wx(chrome[1].selection);
 	}
 
 	/// Set whether to use the focused or unfocused colours
@@ -886,7 +886,7 @@ void AudioDisplay::ReloadRenderingSettings()
 	request.spectrum_threads = request.spectrum ? SpectrumThreads() : 1;
 	if (request.spectrum)
 	{
-		colour_scheme_name = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
+		colour_scheme_name = aegisub::theme::Themes().Current().audio.Scheme(OPT_GET("Colour/Audio Display/Spectrum")->GetString());
 		auto audio_spectrum_renderer = agi::make_unique<AudioSpectrumRenderer>(colour_scheme_name);
 
 		int64_t spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
@@ -916,7 +916,7 @@ void AudioDisplay::ReloadRenderingSettings()
 	}
 	else
 	{
-		colour_scheme_name = OPT_GET("Colour/Audio Display/Waveform")->GetString();
+		colour_scheme_name = aegisub::theme::Themes().Current().audio.Scheme(OPT_GET("Colour/Audio Display/Waveform")->GetString());
 		audio_renderer_provider = agi::make_unique<AudioWaveformRenderer>(colour_scheme_name);
 	}
 
@@ -1494,7 +1494,7 @@ void AudioDisplay::PaintLabels(wxDC &dc, TimeRange updtime)
 	wxFont font = dc.GetFont();
 	font.SetWeight(wxFONTWEIGHT_BOLD);
 	fc.Set(font);
-	dc.SetTextForeground(*wxWHITE);
+	dc.SetTextForeground(to_wx(aegisub::theme::Themes().Current().audio.label));
 	for (auto const& label : labels)
 	{
 		wxSize extent = dc.GetTextExtent(label.text);
@@ -1517,7 +1517,7 @@ void AudioDisplay::PaintLabels(wxDC &dc, TimeRange updtime)
 }
 
 void AudioDisplay::PaintTrackCursor(wxDC &dc) {
-	wxDCPenChanger penchanger(dc, wxPen(*wxWHITE));
+	wxDCPenChanger penchanger(dc, wxPen(to_wx(aegisub::theme::Themes().Current().audio.label)));
 	dc.DrawLine(track_cursor_pos-scroll_left, audio_top, track_cursor_pos-scroll_left, audio_top+audio_height);
 
 	if (track_cursor_label.empty()) return;
@@ -1539,14 +1539,14 @@ void AudioDisplay::PaintTrackCursor(wxDC &dc) {
 	dc.SetBackgroundMode(wxTRANSPARENT);
 
 	// Draw border
-	dc.SetTextForeground(wxColour(64, 64, 64));
+	dc.SetTextForeground(to_wx(aegisub::theme::Themes().Current().audio.outline));
 	dc.DrawText(track_cursor_label, label_pos.x+1, label_pos.y+1);
 	dc.DrawText(track_cursor_label, label_pos.x+1, label_pos.y-1);
 	dc.DrawText(track_cursor_label, label_pos.x-1, label_pos.y+1);
 	dc.DrawText(track_cursor_label, label_pos.x-1, label_pos.y-1);
 
 	// Draw fill
-	dc.SetTextForeground(*wxWHITE);
+	dc.SetTextForeground(to_wx(aegisub::theme::Themes().Current().audio.label));
 	dc.DrawText(track_cursor_label, label_pos.x, label_pos.y);
 	dc.SetBackgroundMode(old_bg_mode);
 
@@ -2185,6 +2185,12 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 				OPT_SUB("Audio/Renderer/Spectrum/FreqCurve", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Mono Mix Mode", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 			});
+			connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Audio, [this] {
+				auto const& scheme = OPT_GET(request.spectrum ? "Colour/Audio Display/Spectrum" : "Colour/Audio Display/Waveform")->GetString();
+				scrollbar->SetColourScheme(scheme);
+				timeline->SetColourScheme(scheme);
+				Refresh(false);
+			}));
 			OnTimingController();
 		}
 

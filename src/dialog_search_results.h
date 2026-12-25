@@ -68,7 +68,7 @@ class DialogSearchResults final : public wxDialog {
 	ResultsModel *model = nullptr;
 	wxStaticText *status = nullptr;
 	wxButton *copy_button = nullptr;
-	agi::signal::Connection file_changed_slot;
+	agi::signal::Connection file_changed_slot, theme_connection;
 
 	std::vector<ResultRow> rows;
 	std::unordered_map<int, std::size_t> row_index_by_line;

@@ -161,9 +161,8 @@ public:
 
 protected:
 	wxString DoValueToText(double val) override {
-		auto text = wxSpinCtrlDouble::DoValueToText(val);
-		wxNumberFormatter::RemoveTrailingZeroes(text);
-		return text;
+		return wxNumberFormatter::ToString(val, GetDigits(),
+			wxNumberFormatter::Style_WithThousandsSep | wxNumberFormatter::Style_NoTrailingZeroes);
 	}
 };
 #else
@@ -209,7 +208,7 @@ DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Con
 		});
 	}
 
-	SetIcon(GETICON(style_toolbutton_16));
+	SetIcon(GETICON(style_toolbutton));
 
 	auto add_with_label = [&](wxSizer *sizer, wxString const& label, wxWindow *ctrl) {
 		sizer->Add(new wxStaticText(this, -1, label), wxSizerFlags().Center().Border(wxLEFT | wxRIGHT));

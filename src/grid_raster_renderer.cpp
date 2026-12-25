@@ -1,4 +1,5 @@
 #include "grid_raster_renderer.h"
+#include "theme/refresh_counts.h"
 
 #include "grid_column_painter.h"
 #include "grid_paint_trace.h"
@@ -494,6 +495,11 @@ std::unique_ptr<GridColumnPainter> GridRasterRenderer::CreateMeasurementPainter(
 		return {};
 	}
 	return painter;
+}
+
+void GridRasterRenderer::InvalidatePalette() noexcept {
+	if (auto *probe = aegisub::theme::refresh_probe) ++probe->grid_palette;
+	impl_->initialized = false;
 }
 
 void GridRasterRenderer::InvalidateSystemFonts() noexcept {

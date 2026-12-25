@@ -14,30 +14,29 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "pen.h"
 
 #include "compat.h"
 #include "options.h"
 
-void Pen::OnColourChanged(agi::OptionValue const& opt) {
-	impl.SetColour(to_wx(opt.GetColor()));
-}
-
 void Pen::OnWidthChanged(agi::OptionValue const& opt) {
 	impl.SetWidth(opt.GetInt());
 }
 
-Pen::Pen(const char *colour_opt, const char *width_opt, wxPenStyle style)
-: impl(to_wx(OPT_GET(colour_opt)->GetColor()), OPT_GET(width_opt)->GetInt(), style)
-, colour_con(OPT_SUB(colour_opt, &Pen::OnColourChanged, this))
-, width_con(OPT_SUB(width_opt, &Pen::OnWidthChanged, this))
+Pen::Pen(Role role, const char *width_opt, wxPenStyle style)
+: Pen(role, OPT_GET(width_opt)->GetInt(), style)
+{
+	width_con = OPT_SUB(width_opt, &Pen::OnWidthChanged, this);
+}
+
+Pen::Pen(Role role, int width, wxPenStyle style)
+: impl(to_wx(aegisub::theme::Themes().Current().audio.*role), width, style)
+, colour_con(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Audio, [this, role] {
+	auto colour = to_wx(aegisub::theme::Themes().Current().audio.*role);
+	if (impl.GetColour() != colour) impl.SetColour(colour);
+}))
 {
 }
 
-Pen::Pen(const char *colour_opt, int width, wxPenStyle style)
-: impl(to_wx(OPT_GET(colour_opt)->GetColor()), width, style)
-, colour_con(OPT_SUB(colour_opt, &Pen::OnColourChanged, this))
-{
-}
-
-Pen::~Pen() { }
+Pen::~Pen() = default;

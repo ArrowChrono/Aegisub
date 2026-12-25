@@ -129,9 +129,9 @@ void VisualToolVectorClip::DrawOverlay(VideoOverlayDrawContext &context) {
 														  .pointer_valid = static_cast<bool>(mouse_pos),
 														  .holding = holding && static_cast<bool>(drag_start),
 														  .drag_start = drag_start,
-														  .line_colour = line_color_primary_opt->GetColor(),
-														  .highlight_primary = highlight_color_primary_opt->GetColor(),
-														  .highlight_secondary = highlight_color_secondary_opt->GetColor(),
+														  .line_colour = Palette().primary,
+														  .highlight_primary = Palette().highlight_primary,
+														  .highlight_secondary = Palette().highlight_secondary,
 														  .shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble()),
 													  });
 }

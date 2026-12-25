@@ -20,7 +20,7 @@ class ToolContext final : public VideoOverlayDrawContext {
 	ComPtr<ID2D1DeviceContext> dc;
 	ComPtr<ID2D1Factory> factory;
 	ComPtr<IDWriteFactory> write;
-	ComPtr<ID2D1SolidColorBrush> line, fill, ink;
+	ComPtr<ID2D1SolidColorBrush> line, fill, ink, outline;
 	ComPtr<ID2D1ImageBrush> inverted;
 	D2D1_ANTIALIAS_MODE saved_antialias{};
 	float width = 1;
@@ -76,6 +76,12 @@ class ToolContext final : public VideoOverlayDrawContext {
 	}
 	void SetLineColour(agi::Color const& c, float alpha = 1, int w = 1) override {
 		line->SetColor(Color(c, alpha));
+		if (outline_colour && alpha > 0) {
+			auto tool_outline = outline_colour(c);
+			if (!outline) Check(dc->CreateSolidColorBrush(Color(tool_outline, alpha), &outline), "Tool outline brush");
+			else outline->SetColor(Color(tool_outline, alpha));
+		}
+		else outline.Reset();
 		width = static_cast<float>(w);
 	}
 	void SetFillColour(agi::Color const& c, float alpha = 1) override { fill->SetColor(Color(c, alpha)); }
@@ -183,25 +189,34 @@ class ToolContext final : public VideoOverlayDrawContext {
 		draw(axes, false);
 		draw(arrows, false);
 	}
+	template<class Draw>
+	void DrawStrokes(Draw draw) {
+		if (line->GetColor().a <= 0) return;
+		if (inverted) return draw(inverted.Get(), width);
+		if (outline) draw(outline.Get(), width + 2);
+		draw(line.Get(), width);
+	}
 	void DrawLine(Vector2D a, Vector2D b) override {
-		ID2D1Brush *brush = line.Get();
-		if (inverted) brush = inverted.Get();
-		dc->DrawLine(Point(a), Point(b), brush, width);
+		DrawStrokes([&](ID2D1Brush *brush, float w) { dc->DrawLine(Point(a), Point(b), brush, w); });
 	}
 	void DrawLines(size_t dim, float const *points, size_t n) override {
 		if (dim != 2) throw UnsupportedTool{};
-		for (size_t i = 0; i + 1 < n; i += 2) {
-			auto p = points + i * dim;
-			DrawLine({p[0], p[1]}, {p[2], p[3]});
-		}
+		DrawStrokes([&](ID2D1Brush *brush, float w) {
+			for (size_t i = 0; i + 1 < n; i += 2) {
+				auto p = points + i * dim;
+				dc->DrawLine(Point({p[0], p[1]}), Point({p[2], p[3]}), brush, w);
+			}
+		});
 	}
 	void DrawLineStrip(Vector2D const *points, size_t n) override {
-		for (size_t i = 1; i < n; ++i) DrawLine(points[i - 1], points[i]);
+		DrawStrokes([&](ID2D1Brush *brush, float w) {
+			for (size_t i = 1; i < n; ++i) dc->DrawLine(Point(points[i - 1]), Point(points[i]), brush, w);
+		});
 	}
 	void DrawRectangle(Vector2D a, Vector2D b) override {
 		auto r = D2D1::RectF(std::min(a.X(), b.X()), std::min(a.Y(), b.Y()), std::max(a.X(), b.X()), std::max(a.Y(), b.Y()));
 		dc->FillRectangle(r, fill.Get());
-		dc->DrawRectangle(r, line.Get(), width);
+		DrawStrokes([&](ID2D1Brush *brush, float w) { dc->DrawRectangle(r, brush, w); });
 	}
 	void DrawPolygon(Vector2D const *points, size_t n) override {
 		if (n < 3) return;
@@ -211,7 +226,7 @@ class ToolContext final : public VideoOverlayDrawContext {
 			sink.EndFigure(D2D1_FIGURE_END_CLOSED);
 		});
 		dc->FillGeometry(path.Get(), fill.Get());
-		dc->DrawGeometry(path.Get(), line.Get(), width);
+		DrawStrokes([&](ID2D1Brush *brush, float w) { dc->DrawGeometry(path.Get(), brush, w); });
 	}
 	void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& starts, std::vector<int> const& counts, Vector2D pos, Vector2D size, bool invert) override {
 		if (starts.size() != counts.size()) throw VideoOutRenderException("Invalid clip contours");
@@ -233,12 +248,12 @@ class ToolContext final : public VideoOverlayDrawContext {
 		Check(factory->CreateRectangleGeometry(D2D1::RectF(pos.X(), pos.Y(), pos.X() + size.X(), pos.Y() + size.Y()), &bounds), "Create video bounds");
 		auto mask = Path([&](ID2D1GeometrySink& sink) { Check(bounds->CombineWithGeometry(path.Get(), invert ? D2D1_COMBINE_MODE_EXCLUDE : D2D1_COMBINE_MODE_INTERSECT, nullptr, &sink), "Combine clip mask"); });
 		dc->FillGeometry(mask.Get(), fill.Get());
-		dc->DrawGeometry(path.Get(), line.Get(), width);
+		DrawStrokes([&](ID2D1Brush *brush, float w) { dc->DrawGeometry(path.Get(), brush, w); });
 	}
 	void DrawCircle(Vector2D center, float radius) override {
 		auto e = D2D1::Ellipse(Point(center), radius, radius);
 		dc->FillEllipse(e, fill.Get());
-		dc->DrawEllipse(e, line.Get(), width);
+		DrawStrokes([&](ID2D1Brush *brush, float w) { dc->DrawEllipse(e, brush, w); });
 	}
 	void DrawTriangle(Vector2D a, Vector2D b, Vector2D c) override {
 		Vector2D points[] = {a, b, c};

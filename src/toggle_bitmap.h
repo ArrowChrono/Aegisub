@@ -33,6 +33,7 @@
 ///
 
 #include <wx/bitmap.h>
+#include <libaegisub/signal.h>
 #include <wx/control.h>
 
 namespace agi { struct Context; }
@@ -42,6 +43,7 @@ class ToggleBitmap final : public wxControl {
 	agi::Context *context;
 	cmd::Command &command;
 	wxBitmap img;
+	agi::signal::Connection theme_connection;
 
 	void OnMouseEvent(wxMouseEvent &evt);
 	void OnPaint(wxPaintEvent &evt);

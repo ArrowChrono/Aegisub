@@ -144,7 +144,7 @@ void VisualToolClip::DrawOverlay(VideoOverlayDrawContext &context) {
 
 	DrawAllFeatures(context);
 
-	auto const line_color = line_color_primary_opt->GetColor();
+	auto const line_color = Palette().primary;
 	float const shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble());
 	DrawClipRectangles(context, cur_1, cur_2, video_pos, video_res, inverse, line_color, shaded_alpha);
 }
@@ -161,10 +161,10 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolClip::CaptureRenderSna
 	snapshot->video_res = video_res;
 	snapshot->inverse = inverse;
 	snapshot->shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble());
-	snapshot->grid_colour = to_wx(line_color_secondary_opt->GetColor()).GetRGB();
-	snapshot->line_colour = to_wx(line_color_primary_opt->GetColor()).GetRGB();
-	auto const base_fill = to_wx(highlight_color_primary_opt->GetColor()).GetRGB();
-	auto const active_fill = to_wx(highlight_color_secondary_opt->GetColor()).GetRGB();
+	snapshot->grid_colour = to_wx(Palette().secondary).GetRGB();
+	snapshot->line_colour = to_wx(Palette().primary).GetRGB();
+	auto const base_fill = to_wx(Palette().highlight_primary).GetRGB();
+	auto const active_fill = to_wx(Palette().highlight_secondary).GetRGB();
 	for (size_t i = 0; auto const& feature : features) {
 		auto const fill = &feature == active_feature                            ? active_fill
 						  : sel_features.count(const_cast<Feature *>(&feature)) ? snapshot->line_colour

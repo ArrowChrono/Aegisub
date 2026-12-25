@@ -47,7 +47,8 @@
 #include "perf_trace_log.h"
 #include "selection_controller.h"
 #include "automation/lua_source_tools.h"
-#include "stc_compat.h"
+#include "theme/wx_theme_helpers.h"
+#include "theme/refresh_counts.h"
 #include "text_selection_controller.h"
 #include "subtitle_character_markers.h"
 #include "subtitle_edit_ops.h"
@@ -112,6 +113,7 @@ namespace {
 	// per-range indicator value (INDICFLAG_VALUEFORE); the value must carry
 	// wxSTC_INDICVALUEBIT or a pure-black swatch would vanish.
 	constexpr int COLOR_SWATCH_BOX_INDICATOR = 10;
+	constexpr int COLOR_SWATCH_FRAME_INDICATOR = 17;
 	constexpr int ASS_DIAGNOSTIC_INDICATOR = 11;
 	constexpr int ASS_RELATED_INDICATOR = 12;
 	constexpr int ASS_SCOPE_INDICATOR = 13;
@@ -363,7 +365,6 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 , actions(*this, context, [this] { return composing; }, [this] { return code_mode; },
 	[this] { CancelCompletion(); RefreshLanguageTime(); }, [this] { UpdateLanguageHints(); })
 {
-	aegisub::stc::ConfigureWindowsSelectionRendering(this);
 	ApplyScintillaTuning();
 
 #if wxUSE_DRAG_AND_DROP
@@ -482,22 +483,10 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 		ApplyScintillaTuning();
 		SetStyles();
 	});
-	Subscribe("Normal");
-	Subscribe("Comment");
-	Subscribe("Drawing Command");
-	Subscribe("Drawing X");
-	Subscribe("Drawing Y");
-	OPT_SUB("Colour/Subtitle/Syntax/Underline/Drawing Endpoint", &SubsStyledTextEditCtrl::SetStyles, this);
-	Subscribe("Brackets");
-	Subscribe("Slashes");
-	Subscribe("Tags");
-	Subscribe("Error");
-	Subscribe("Parameters");
-	Subscribe("Line Break");
-	Subscribe("Karaoke Template");
-	Subscribe("Karaoke Variable");
-
-	OPT_SUB("Colour/Subtitle/Background", &SubsStyledTextEditCtrl::SetStyles, this);
+	language_options.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Editor, [this] {
+		SetStyles();
+		UpdateColorSwatches();
+	}));
 	OPT_SUB("Subtitle/Highlight/Syntax", [this](agi::OptionValue const&) {
 		if (code_mode)
 			SetStyles();
@@ -651,12 +640,6 @@ void SubsStyledTextEditCtrl::ApplyScintillaTuning() {
 			<< " actual_code=" << actual;
 	}
 #endif
-}
-
-void SubsStyledTextEditCtrl::Subscribe(std::string const& name) {
-	OPT_SUB("Colour/Subtitle/Syntax/" + name, &SubsStyledTextEditCtrl::SetStyles, this);
-	OPT_SUB("Colour/Subtitle/Syntax/Background/" + name, &SubsStyledTextEditCtrl::SetStyles, this);
-	OPT_SUB("Colour/Subtitle/Syntax/Bold/" + name, &SubsStyledTextEditCtrl::SetStyles, this);
 }
 
 BEGIN_EVENT_TABLE(SubsStyledTextEditCtrl,wxStyledTextCtrl)
@@ -1003,11 +986,12 @@ void SubsStyledTextEditCtrl::OnDoDrop(wxStyledTextEvent &event) {
 	event.Skip();
 }
 
-void SubsStyledTextEditCtrl::SetSyntaxStyle(int id, wxFont const& font, std::string const& name, wxColor const& default_background) {
+void SubsStyledTextEditCtrl::SetSyntaxStyle(int id, wxFont const& font, std::string const& name) {
 	// Size/encoding come from a valid GDI-facing wxFont. DirectWrite family
 	// names must not pass through wxFont::SetFaceName — IsValidFacename only
 	// knows GDI EnumFontFamiliesEx names and UnRef()s the font on failure.
-	bool const syntax_bold = OPT_GET("Colour/Subtitle/Syntax/Bold/" + name)->GetBool();
+	auto const& style = editor_palette.syntax.at(name);
+	bool const syntax_bold = style.bold;
 #ifdef __WXMSW__
 	if (!directwrite_face.empty()) {
 		// One StyleSetFontAttr instead of StyleSetFont (GDI face) followed by
@@ -1029,15 +1013,12 @@ void SubsStyledTextEditCtrl::SetSyntaxStyle(int id, wxFont const& font, std::str
 		StyleSetFont(id, font);
 		StyleSetBold(id, syntax_bold);
 	}
-	StyleSetForeground(id, to_wx(OPT_GET("Colour/Subtitle/Syntax/" + name)->GetColor()));
-	const agi::OptionValue *background = OPT_GET("Colour/Subtitle/Syntax/Background/" + name);
-	if (background->GetType() == agi::OptionType::Color)
-		StyleSetBackground(id, to_wx(background->GetColor()));
-	else
-		StyleSetBackground(id, default_background);
+	StyleSetForeground(id, to_wx(style.fg));
+	StyleSetBackground(id, to_wx(style.bg));
 }
 
 void SubsStyledTextEditCtrl::SetStyles() {
+	if (auto *probe = aegisub::theme::refresh_probe) ++probe->editor_styles;
 	wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
 	font.SetEncoding(wxFONTENCODING_DEFAULT); // this solves problems with some fonts not working properly
 	wxString fontname = FontFace("Subtitle/Edit Box");
@@ -1137,7 +1118,7 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	}
 #endif
 
-	auto default_background = to_wx(OPT_GET("Colour/Subtitle/Background")->GetColor());
+	editor_palette = aegisub::theme::Themes().Current().editor;
 
 	namespace ss = agi::ass::SyntaxStyle;
 	// STYLE_DEFAULT participates in line metrics (ascent/descent, tab width).
@@ -1158,42 +1139,41 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	{
 		StyleSetFont(wxSTC_STYLE_DEFAULT, font);
 	}
-	SetSyntaxStyle(ss::NORMAL, font, "Normal", default_background);
-	SetSyntaxStyle(ss::COMMENT, font, "Comment", default_background);
-	SetSyntaxStyle(ss::DRAWING_CMD, font, "Drawing Command", default_background);
-	SetSyntaxStyle(ss::DRAWING_X, font, "Drawing X", default_background);
-	SetSyntaxStyle(ss::DRAWING_Y, font, "Drawing Y", default_background);
-	SetSyntaxStyle(ss::DRAWING_ENDPOINT_X, font, "Drawing X", default_background);
-	SetSyntaxStyle(ss::DRAWING_ENDPOINT_Y, font, "Drawing Y", default_background);
-	StyleSetUnderline(ss::DRAWING_ENDPOINT_X, OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool());
-	StyleSetUnderline(ss::DRAWING_ENDPOINT_Y, OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool());
-	SetSyntaxStyle(ss::OVERRIDE, font, "Brackets", default_background);
-	SetSyntaxStyle(ss::PUNCTUATION, font, "Slashes", default_background);
-	SetSyntaxStyle(ss::TAG, font, "Tags", default_background);
-	SetSyntaxStyle(ss::ERROR, font, "Error", default_background);
-	SetSyntaxStyle(ss::PARAMETER, font, "Parameters", default_background);
-	SetSyntaxStyle(ss::LINE_BREAK, font, "Line Break", default_background);
-	SetSyntaxStyle(ss::KARAOKE_TEMPLATE, font, "Karaoke Template", default_background);
-	SetSyntaxStyle(ss::KARAOKE_VARIABLE, font, "Karaoke Variable", default_background);
+	SetSyntaxStyle(ss::NORMAL, font, "Normal");
+	SetSyntaxStyle(ss::COMMENT, font, "Comment");
+	SetSyntaxStyle(ss::DRAWING_CMD, font, "Drawing Command");
+	SetSyntaxStyle(ss::DRAWING_X, font, "Drawing X");
+	SetSyntaxStyle(ss::DRAWING_Y, font, "Drawing Y");
+	SetSyntaxStyle(ss::DRAWING_ENDPOINT_X, font, "Drawing X");
+	SetSyntaxStyle(ss::DRAWING_ENDPOINT_Y, font, "Drawing Y");
+	StyleSetUnderline(ss::DRAWING_ENDPOINT_X, editor_palette.underline_endpoint);
+	StyleSetUnderline(ss::DRAWING_ENDPOINT_Y, editor_palette.underline_endpoint);
+	SetSyntaxStyle(ss::OVERRIDE, font, "Brackets");
+	SetSyntaxStyle(ss::PUNCTUATION, font, "Slashes");
+	SetSyntaxStyle(ss::TAG, font, "Tags");
+	SetSyntaxStyle(ss::ERROR, font, "Error");
+	SetSyntaxStyle(ss::PARAMETER, font, "Parameters");
+	SetSyntaxStyle(ss::LINE_BREAK, font, "Line Break");
+	SetSyntaxStyle(ss::KARAOKE_TEMPLATE, font, "Karaoke Template");
+	SetSyntaxStyle(ss::KARAOKE_VARIABLE, font, "Karaoke Variable");
 	if (code_mode) {
 		for (int style = wxSTC_LUA_DEFAULT; style <= wxSTC_LUA_WORD8; ++style) {
-			SetSyntaxStyle(style, font, "Normal", default_background);
+			SetSyntaxStyle(style, font, "Normal");
 			StyleSetUnderline(style, false);
 		}
 		if (OPT_GET("Subtitle/Highlight/Syntax")->GetBool()) {
 			for (int style : {wxSTC_LUA_COMMENT, wxSTC_LUA_COMMENTLINE, wxSTC_LUA_COMMENTDOC})
-				SetSyntaxStyle(style, font, "Comment", default_background);
+				SetSyntaxStyle(style, font, "Comment");
 			for (int style : {wxSTC_LUA_STRING, wxSTC_LUA_CHARACTER, wxSTC_LUA_LITERALSTRING})
-				SetSyntaxStyle(style, font, "Karaoke Variable", default_background);
-			SetSyntaxStyle(wxSTC_LUA_WORD, font, "Tags", default_background);
-			SetSyntaxStyle(wxSTC_LUA_NUMBER, font, "Parameters", default_background);
-			SetSyntaxStyle(wxSTC_LUA_OPERATOR, font, "Brackets", default_background);
-			SetSyntaxStyle(wxSTC_LUA_STRINGEOL, font, "Error", default_background);
+				SetSyntaxStyle(style, font, "Karaoke Variable");
+			SetSyntaxStyle(wxSTC_LUA_WORD, font, "Tags");
+			SetSyntaxStyle(wxSTC_LUA_NUMBER, font, "Parameters");
+			SetSyntaxStyle(wxSTC_LUA_OPERATOR, font, "Brackets");
+			SetSyntaxStyle(wxSTC_LUA_STRINGEOL, font, "Error");
 		}
 	}
 
-	SetCaretForeground(StyleGetForeground(ss::NORMAL));
-	StyleSetBackground(wxSTC_STYLE_DEFAULT, default_background);
+	aegisub::theme::ApplyStcBaseTheme(this, editor_palette);
 
 	// IME pending text indicator
 	IndicatorSetStyle(1, wxSTC_INDIC_PLAIN);
@@ -1202,29 +1182,29 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	// Matching brace indicators. Keep them separate from syntax
 	// styles so the active pair does not overwrite the existing ASS colours.
 	IndicatorSetStyle(BRACE_HIGHLIGHT_INDICATOR, wxSTC_INDIC_ROUNDBOX);
-	IndicatorSetForeground(BRACE_HIGHLIGHT_INDICATOR, to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()));
+	IndicatorSetForeground(BRACE_HIGHLIGHT_INDICATOR, to_wx(editor_palette.syntax.at("Brackets").fg));
 	IndicatorSetAlpha(BRACE_HIGHLIGHT_INDICATOR, 40);
 	IndicatorSetOutlineAlpha(BRACE_HIGHLIGHT_INDICATOR, 180);
 	IndicatorSetUnder(BRACE_HIGHLIGHT_INDICATOR, true);
 	BraceHighlightIndicator(true, BRACE_HIGHLIGHT_INDICATOR);
 
 	ConfigureCharacterMarkerIndicator(this, ASS_DIAGNOSTIC_INDICATOR, wxSTC_INDIC_SQUIGGLE,
-		to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()), 80, 220);
+		to_wx(editor_palette.syntax.at("Error").fg), 80, 220);
 	ConfigureCharacterMarkerIndicator(this, ASS_WARNING_INDICATOR, wxSTC_INDIC_DOTS,
-		to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()), 80, 220);
+		to_wx(editor_palette.syntax.at("Error").fg), 80, 220);
 	ConfigureCharacterMarkerIndicator(this, ASS_INCOMPLETE_INDICATOR, wxSTC_INDIC_DASH,
-		to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 80, 220);
-	ConfigureCharacterMarkerIndicator(this, ASS_SCOPE_INDICATOR, wxSTC_INDIC_STRAIGHTBOX, to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 50, 180);
+		to_wx(editor_palette.syntax.at("Brackets").fg), 80, 220);
+	ConfigureCharacterMarkerIndicator(this, ASS_SCOPE_INDICATOR, wxSTC_INDIC_STRAIGHTBOX, to_wx(editor_palette.syntax.at("Brackets").fg), 50, 180);
 	ConfigureCharacterMarkerIndicator(this, ASS_RELATED_INDICATOR, wxSTC_INDIC_ROUNDBOX,
-									  to_wx(OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor()), 40, 180);
+									  to_wx(editor_palette.syntax.at("Brackets").fg), 40, 180);
 	IndicatorSetStyle(BRACE_BAD_INDICATOR, wxSTC_INDIC_SQUIGGLE);
-	IndicatorSetForeground(BRACE_BAD_INDICATOR, to_wx(OPT_GET("Colour/Subtitle/Syntax/Error")->GetColor()));
+	IndicatorSetForeground(BRACE_BAD_INDICATOR, to_wx(editor_palette.syntax.at("Error").fg));
 	IndicatorSetUnder(BRACE_BAD_INDICATOR, true);
 	BraceBadLightIndicator(true, BRACE_BAD_INDICATOR);
 
 	// Character marker indicators (independent of brace indicators).
-	auto marker_colour = to_wx(OPT_GET("Colour/Subtitle/Character Marker")->GetColor());
-	auto error_colour = to_wx(OPT_GET("Colour/Subtitle/Character Marker Error")->GetColor());
+	auto marker_colour = to_wx(editor_palette.marker);
+	auto error_colour = to_wx(editor_palette.marker_error);
 
 	ConfigureCharacterMarkerIndicator(this, CHAR_MARKER_SPACE_INDICATOR, wxSTC_INDIC_DOTBOX, marker_colour, 0, 200);
 	ConfigureCharacterMarkerIndicator(this, CHAR_MARKER_SPACE_ALT_INDICATOR, wxSTC_INDIC_DOTBOX, marker_colour, 0, 200);
@@ -1248,6 +1228,11 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	IndicatorSetUnder(COLOR_SWATCH_BOX_INDICATOR, true);
 	IndicatorSetAlpha(COLOR_SWATCH_BOX_INDICATOR, 40);
 	IndicatorSetOutlineAlpha(COLOR_SWATCH_BOX_INDICATOR, 220);
+	IndicatorSetStyle(COLOR_SWATCH_FRAME_INDICATOR, wxSTC_INDIC_STRAIGHTBOX);
+	IndicatorSetUnder(COLOR_SWATCH_FRAME_INDICATOR, true);
+	IndicatorSetForeground(COLOR_SWATCH_FRAME_INDICATOR, to_wx(editor_palette.swatch_frame_fallback));
+	IndicatorSetAlpha(COLOR_SWATCH_FRAME_INDICATOR, 0);
+	IndicatorSetOutlineAlpha(COLOR_SWATCH_FRAME_INDICATOR, 255);
 }
 
 aegisub::subtitle_edit_ops::DialogueAnalysis SubsStyledTextEditCtrl::AnalyzeText(std::string text) const {
@@ -2170,8 +2155,6 @@ void SubsStyledTextEditCtrl::SubscribeCharacterMarkerOptions() {
 	OPT_SUB("Subtitle/Edit Box/Character Markers/Error/Join Control Context Policy", queue);
 	OPT_SUB("Subtitle/Edit Box/Character Markers/Error/Variation Selector Context Policy", queue);
 
-	OPT_SUB("Colour/Subtitle/Character Marker", queue);
-	OPT_SUB("Colour/Subtitle/Character Marker Error", queue);
 }
 
 void SubsStyledTextEditCtrl::QueueCharacterMarkerRefresh() {
@@ -2368,6 +2351,8 @@ void SubsStyledTextEditCtrl::ClearColorSwatchIndicators() {
 
 	SetIndicatorCurrent(COLOR_SWATCH_BOX_INDICATOR);
 	IndicatorClearRange(0, length);
+	SetIndicatorCurrent(COLOR_SWATCH_FRAME_INDICATOR);
+	IndicatorClearRange(0, length);
 }
 
 void SubsStyledTextEditCtrl::UpdateColorSwatches() {
@@ -2388,6 +2373,10 @@ void SubsStyledTextEditCtrl::UpdateColorSwatches() {
 		SetIndicatorCurrent(COLOR_SWATCH_BOX_INDICATOR);
 		SetIndicatorValue(wxSTC_INDICVALUEBIT | ScintillaColourOf(span.rgb()));
 		IndicatorFillRange(value_bounds.first, value_bounds.second);
+		if (aegisub::theme::ResolveColourSwatchFrame(span.rgb(), editor_palette.bg, aegisub::theme::Themes().Current()) != span.rgb()) {
+			SetIndicatorCurrent(COLOR_SWATCH_FRAME_INDICATOR);
+			IndicatorFillRange(value_bounds.first, value_bounds.second);
+		}
 	}
 }
 

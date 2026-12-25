@@ -144,14 +144,16 @@ do not provide `PL_ALPHA_NONE`, which the current renderer uses. With compatible
 newer headers and runtime, pass `-DWITH_LIBPLACEBO=ON` explicitly. A successful
 baseline build does not validate this optional renderer.
 
-Aegisub requires wxWidgets 3.2 or later. On Debian/Ubuntu, start with these packages.
+Aegisub requires wxWidgets 3.2 or later with SVG support (NanoSVG on 3.2).
+If the distribution disables SVG support, use a build with SVG enabled and point
+CMake at its `wx-config`. On Debian/Ubuntu, start with these packages.
 
 ```sh
 sudo apt-get update
 sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 \
-    libass-dev libboost-container-dev libboost-regex-dev \
+    libwxgtk3.2-dev libass-dev libboost-container-dev libboost-regex-dev \
     libicu-dev zlib1g-dev libfontconfig1-dev \
-    libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
+    libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
     libebml-dev libmatroska-dev libgtest-dev \
     libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev
 ```

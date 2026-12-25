@@ -29,12 +29,10 @@ VisualGuide const* FindGuide(
 	return found == snapshot.guides.end() ? nullptr : &*found;
 }
 
-VisualGuideOverlayStyle MakeOverlayStyle(
-	agi::OptionValue const* line_colour,
-	agi::OptionValue const* highlight_colour) {
+VisualGuideOverlayStyle MakeOverlayStyle(aegisub::theme::VideoPalette const& palette) {
 	VisualGuideOverlayStyle style;
-	style.line_colour = line_colour->GetColor();
-	style.highlight_colour = highlight_colour->GetColor();
+	style.line_colour = palette.primary;
+	style.highlight_colour = palette.highlight_primary;
 	// Fixed white label border for contrast; the selected state borrows the
 	// highlight colour instead. Not user-configurable to avoid a new option.
 	style.label_border_colour = {255, 255, 255};
@@ -292,7 +290,7 @@ void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 	VisualGuideOverlay overlay;
 	auto const& viewport = parent->GetVisualGuideViewport();
 	if (preview_guide) {
-		auto const style = MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt);
+		auto const style = MakeOverlayStyle(Palette());
 		overlay.DrawGuide(context, viewport, *preview_guide, true, style);
 		overlay.DrawHandles(context, viewport, *preview_guide, style);
 		return;
@@ -304,7 +302,7 @@ void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 	if (!view.selected_id)
 		return;
 	if (auto const* guide = FindGuide(view, *view.selected_id))
-		overlay.DrawHandles(context, viewport, *guide, MakeOverlayStyle(line_color_primary_opt, highlight_color_primary_opt));
+		overlay.DrawHandles(context, viewport, *guide, MakeOverlayStyle(Palette()));
 }
 
 void VisualToolMeasure::OnSubTool(wxCommandEvent& event) {

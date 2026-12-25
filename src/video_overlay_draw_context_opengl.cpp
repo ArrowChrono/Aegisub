@@ -212,10 +212,19 @@ OpenGLVideoOverlayDrawContext::OpenGLVideoOverlayDrawContext(OpenGLWrapper& gl, 
 	if (!pass.active)
 		throw std::logic_error("window overlay context requires an active pass");
 }
-void OpenGLVideoOverlayDrawContext::SetLineColour(agi::Color const& colour, float alpha, int width) { gl.SetLineColour(colour, alpha, width); }
-void OpenGLVideoOverlayDrawContext::SetFillColour(agi::Color const& colour, float alpha) { gl.SetFillColour(colour, alpha); }
-void OpenGLVideoOverlayDrawContext::SetInvert() { gl.SetInvert(); }
-void OpenGLVideoOverlayDrawContext::ClearInvert() { gl.ClearInvert(); }
+void OpenGLVideoOverlayDrawContext::SetLineColour(agi::Color const& colour, float alpha, int width) {
+	stroke = colour;
+	stroke_alpha = alpha;
+	stroke_width = width;
+	gl.SetLineColour(colour, alpha, width);
+}
+void OpenGLVideoOverlayDrawContext::SetFillColour(agi::Color const& colour, float alpha) {
+	fill = colour;
+	fill_alpha = alpha;
+	gl.SetFillColour(colour, alpha);
+}
+void OpenGLVideoOverlayDrawContext::SetInvert() { inverted = true; gl.SetInvert(); }
+void OpenGLVideoOverlayDrawContext::ClearInvert() { inverted = false; gl.ClearInvert(); }
 void OpenGLVideoOverlayDrawContext::ValidatePerspectiveTransform(VideoOverlayPerspectiveTransform const& transform, int width) const {
 	if (window_pass && !window_pass->active)
 		throw std::logic_error("window overlay context outlived its active pass");
@@ -446,7 +455,7 @@ void OpenGLVideoOverlayDrawContext::SubmitPerspectiveBatches(std::span<VideoOver
 	glDisableClientState(GL_COLOR_ARRAY);
 	check("disable colours");
 	colours_enabled = false;
-	gl.SetLineColour(primary, 1, width);
+	SetLineColour(primary, 1, width);
 	gl.ApplyLineColour();
 	check("primary style");
 	glVertexPointer(3, GL_FLOAT, sizeof(VideoOverlayPerspectiveVertex), &axes.front().x);
@@ -460,14 +469,34 @@ void OpenGLVideoOverlayDrawContext::SubmitPerspectiveBatches(std::span<VideoOver
 	restore();
 	on_exit.release();
 }
-void OpenGLVideoOverlayDrawContext::DrawLine(Vector2D p1, Vector2D p2) { gl.DrawLine(p1, p2); }
-void OpenGLVideoOverlayDrawContext::DrawLines(size_t dim, float const *lines, size_t n) { gl.DrawLines(dim, lines, n); }
-void OpenGLVideoOverlayDrawContext::DrawLineStrip(Vector2D const *points, size_t n) { gl.DrawLineStrip(points, n); }
-void OpenGLVideoOverlayDrawContext::DrawRectangle(Vector2D p1, Vector2D p2) { gl.DrawRectangle(p1, p2); }
-void OpenGLVideoOverlayDrawContext::DrawPolygon(Vector2D const *points, size_t n) { gl.DrawPolygon(points, n); }
-void OpenGLVideoOverlayDrawContext::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) { gl.DrawMultiPolygon(points, start, count, video_pos, video_size, invert); }
-void OpenGLVideoOverlayDrawContext::DrawCircle(Vector2D center, float radius) { gl.DrawCircle(center, radius); }
-void OpenGLVideoOverlayDrawContext::DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) { gl.DrawTriangle(p1, p2, p3); }
+template<class Draw>
+void OpenGLVideoOverlayDrawContext::DrawOutlined(Draw draw) {
+	if (outline_colour && !inverted && stroke_alpha > 0) {
+		// Draw the fill under both strokes, matching Direct2D.
+		gl.SetLineColour(outline_colour(stroke), stroke_alpha, stroke_width + 2);
+		auto restore = agi::make_scope_exit([this] {
+			gl.SetLineColour(stroke, stroke_alpha, stroke_width);
+			gl.SetFillColour(fill, fill_alpha);
+		});
+		draw();
+		gl.SetFillColour(fill, 0);
+		gl.SetLineColour(stroke, stroke_alpha, stroke_width);
+		return draw();
+	}
+	draw();
+}
+
+void OpenGLVideoOverlayDrawContext::DrawLine(Vector2D p1, Vector2D p2) { DrawOutlined([&] { gl.DrawLine(p1, p2); }); }
+void OpenGLVideoOverlayDrawContext::DrawLines(size_t dim, float const *lines, size_t n) { DrawOutlined([&] { gl.DrawLines(dim, lines, n); }); }
+void OpenGLVideoOverlayDrawContext::DrawLineStrip(Vector2D const *points, size_t n) { DrawOutlined([&] { gl.DrawLineStrip(points, n); }); }
+void OpenGLVideoOverlayDrawContext::DrawRectangle(Vector2D p1, Vector2D p2) { DrawOutlined([&] { gl.DrawRectangle(p1, p2); }); }
+void OpenGLVideoOverlayDrawContext::DrawPolygon(Vector2D const *points, size_t n) { DrawOutlined([&] { gl.DrawPolygon(points, n); }); }
+void OpenGLVideoOverlayDrawContext::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) {
+	auto outline = outline_colour && !inverted && stroke_alpha > 0 ? outline_colour(stroke) : agi::Color{};
+	gl.DrawMultiPolygon(points, start, count, video_pos, video_size, invert, outline_colour && !inverted ? &outline : nullptr);
+}
+void OpenGLVideoOverlayDrawContext::DrawCircle(Vector2D center, float radius) { DrawOutlined([&] { gl.DrawCircle(center, radius); }); }
+void OpenGLVideoOverlayDrawContext::DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) { DrawOutlined([&] { gl.DrawTriangle(p1, p2, p3); }); }
 VideoOverlayTextExtent OpenGLVideoOverlayDrawContext::MeasureText(std::string const&, VideoOverlayTextStyle const&) { throw std::logic_error("This OpenGL overlay context has no text renderer"); }
 void OpenGLVideoOverlayDrawContext::DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) { throw std::logic_error("This OpenGL overlay context has no text renderer"); }
 

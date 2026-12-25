@@ -53,7 +53,10 @@ struct VideoOverlayPerspectiveTransform {
 };
 
 class VideoOverlayDrawContext {
+protected:
+	agi::Color (*outline_colour)(agi::Color) = nullptr;
 public:
+	void SetToolOutline(agi::Color (*resolve)(agi::Color)) { outline_colour = resolve; }
 	virtual ~VideoOverlayDrawContext() = default;
 
 	virtual void SetLineColour(agi::Color const& colour, float alpha = 1.0f, int width = 1) = 0;

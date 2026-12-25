@@ -32,6 +32,7 @@
 #include "subtitle_edit_ops.h"
 
 #include <libaegisub/signal.h>
+#include "theme/theme_palette.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -147,8 +148,8 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	int MapTextDragPreviewPosition(int position) const;
 	void SetTextDragPreview(std::string const& text, int selection_start, int selection_end);
 
-	void SetSyntaxStyle(int id, wxFont const& font, std::string const& name, wxColor const& default_background);
-	void Subscribe(std::string const& name);
+	void SetSyntaxStyle(int id, wxFont const& font, std::string const& name);
+	aegisub::theme::EditorPalette editor_palette;
 
 	void UpdateCallTip();
 	void UpdateBraceHighlight();

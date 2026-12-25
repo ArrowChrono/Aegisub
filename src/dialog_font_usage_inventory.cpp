@@ -1,3 +1,4 @@
+#include "theme/wx_theme_helpers.h"
 #include "dialog_font_usage_inventory.h"
 
 #include "compat.h"
@@ -294,6 +295,7 @@ struct DialogFontUsageInventory::Impl {
 	wxStaticText *result_status = nullptr;
 	FontUsageInventoryWatcher watcher;
 	agi::ui::UiActivationScope activation;
+	agi::signal::Connection theme_connection;
 	std::shared_ptr<Receiver> receiver = std::make_shared<Receiver>();
 	std::vector<agi::fs::path> inputs;
 	std::optional<InputRequest> pending_inputs;
@@ -307,6 +309,7 @@ struct DialogFontUsageInventory::Impl {
 	uint64_t generation = 0;
 	uint64_t validation_generation = 0;
 	int valid_threshold = 5;
+	bool threshold_error = false;
 	bool has_directory = false;
 	bool active = false;
 	bool validating = false;
@@ -434,9 +437,8 @@ struct DialogFontUsageInventory::Impl {
 		AcceptDrops(records);
 		activation.AddConnections(
 			OPT_SUB("Subtitle/Edit Box/Font Face", &Impl::ApplyFont, this),
-			OPT_SUB("Subtitle/Edit Box/Font Size", &Impl::ApplyFont, this),
-			OPT_SUB("Colour/Subtitle/Background", &Impl::ApplyFont, this),
-			OPT_SUB("Colour/Subtitle/Syntax/Normal", &Impl::ApplyFont, this));
+			OPT_SUB("Subtitle/Edit Box/Font Size", &Impl::ApplyFont, this));
+		theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui | aegisub::theme::Domain::Editor, [this] { ApplyFont(); });
 		receiver->publish = [this](Completion completion) { Complete(std::move(completion)); };
 		ApplyFont();
 	}
@@ -460,6 +462,7 @@ struct DialogFontUsageInventory::Impl {
 		watcher.Stop();
 		receiver->stopped = true;
 		receiver->publish = {};
+		theme_connection.Disconnect();
 		activation.Deactivate();
 	}
 
@@ -550,20 +553,27 @@ struct DialogFontUsageInventory::Impl {
 		if (!face.empty()) font.SetFaceName(face);
 		font.SetPointSize(static_cast<int>(OPT_GET("Subtitle/Edit Box/Font Size")->GetInt()));
 		SetClientFont(window, font);
-		auto background = to_wx(OPT_GET("Colour/Subtitle/Background")->GetColor());
-		auto foreground = to_wx(OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor());
-		bool dark = background.Red() * 299 + background.Green() * 587 + background.Blue() * 114 < 128000;
-		row_colours[0] = foreground;
-		row_colours[1] = dark ? wxColour(255, 115, 115) : wxColour(185, 0, 0);
-		row_colours[2] = dark ? wxColour(245, 201, 80) : wxColour(136, 100, 0);
-		row_colours[3] = dark ? wxColour(120, 180, 255) : wxColour(0, 75, 185);
-		records->SetBackgroundColour(background);
-		records->SetForegroundColour(foreground);
+		auto const& theme = aegisub::theme::Themes().Current();
+		row_colours[0] = to_wx(theme.editor.syntax.at("Normal").fg);
+		row_colours[1] = to_wx(theme.editor.error);
+		row_colours[2] = to_wx(theme.editor.warning);
+		row_colours[3] = to_wx(theme.editor.info);
+		records->SetBackgroundColour(to_wx(theme.editor.bg));
+		records->SetForegroundColour(row_colours[0]);
+		if (threshold_error) ShowThresholdError();
 		threshold->SetMinSize(wxSize(threshold->GetTextExtent(wxS("2147483647")).x + window->FromDIP(20), -1));
 		choose->InvalidateBestSize();
 		recursive->InvalidateBestSize();
 		LayoutSource();
 		Render();
+	}
+
+	void ShowThresholdError() {
+		threshold_error = true;
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		threshold->SetBackgroundColour(to_wx(ui.error_bg));
+		threshold->SetForegroundColour(to_wx(ui.error_fg));
+		threshold->Refresh();
 	}
 
 	bool CommitThreshold() {
@@ -574,12 +584,14 @@ struct DialogFontUsageInventory::Impl {
 		if (!digits || conversion.ec != std::errc{} || conversion.ptr != value.data() + value.size() || parsed < 0) {
 			threshold->ChangeValue(wxString::Format(wxS("%d"), valid_threshold));
 			threshold_spin->SetValue(valid_threshold);
-			threshold->SetBackgroundColour(wxColour(255, 220, 220));
+			ShowThresholdError();
 			SetTipText(threshold, _("Enter a whole number from 0 to 2147483647. The last valid value was restored."));
 			threshold->Refresh();
 			return false;
 		}
-		threshold->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+		threshold_error = false;
+		threshold->SetBackgroundColour(wxNullColour);
+		threshold->SetForegroundColour(wxNullColour);
 		SetTipText(threshold, {});
 		threshold->Refresh();
 		threshold_spin->SetValue(parsed);
@@ -1065,7 +1077,7 @@ DialogFontUsageInventory::DialogFontUsageInventory(agi::Context *context)
 	: wxDialog(context->GetUI().parent, wxID_ANY, _("Font Usage List"),
 			   wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
 	  impl(std::make_unique<Impl>(this)) {
-	SetIcon(GETICON(font_collector_button_16));
+	SetIcon(GETICON(font_collector_button));
 	SetMinSize(FromDIP(wxSize(360, 240)));
 	SetSize(FromDIP(wxSize(600, 560)));
 	CenterOnParent();

@@ -38,6 +38,11 @@ class OpenGLWindowOverlayPass {
 
 class OpenGLVideoOverlayDrawContext : public VideoOverlayDrawContext {
 	OpenGLWrapper& gl;
+	agi::Color stroke, fill;
+	float stroke_alpha = 0, fill_alpha = 0;
+	int stroke_width = 1;
+	bool inverted = false;
+	template<class Draw> void DrawOutlined(Draw draw);
 	OpenGLWindowOverlayPass *window_pass = nullptr;
 	void ValidatePerspectiveTransform(VideoOverlayPerspectiveTransform const& transform, int width) const;
 	void SubmitPerspectiveBatches(std::span<VideoOverlayPerspectiveVertex const> grid,

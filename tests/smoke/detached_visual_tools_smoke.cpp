@@ -8,6 +8,7 @@
 #endif
 
 #include <libaegisub/exception.h>
+#include <libaegisub/format.h>
 
 #include "../../src/async_video_provider_host.h"
 #include "../../src/ivideo_renderer.h"
@@ -41,6 +42,7 @@
 #undef GetMessage
 #endif
 
+#include "../../src/video_overlay_draw_context_d2d.h"
 #include "../../src/video_render_opengl_proc_loader.h"
 #ifdef GetMessage
 #undef GetMessage
@@ -477,6 +479,68 @@ std::vector<unsigned char> RenderDragTestPixels(HiddenGLWindow& window, int widt
 	auto pixels = window.ReadBackRgbaTopLeft();
 	RequireSnapshotPixel(glGetError() == GL_NO_ERROR, "render/readback generated a GL error");
 	return pixels;
+}
+
+void ValidateToolStrokes() {
+	using namespace video_d3d11;
+	ComPtr<ID3D11Device> device;
+	ComPtr<ID3D11DeviceContext> immediate;
+	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+		D3D11_SDK_VERSION, &device, nullptr, &immediate), "Create overlay test device");
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = desc.Height = 64;
+	desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	ComPtr<ID3D11Texture2D> texture, readback;
+	Check(device->CreateTexture2D(&desc, nullptr, &texture), "Create overlay target");
+	desc.BindFlags = 0;
+	desc.Usage = D3D11_USAGE_STAGING;
+	desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	Check(device->CreateTexture2D(&desc, nullptr, &readback), "Create overlay readback");
+	HiddenGLWindow window(64, 64);
+	ToolContext d2d(texture.Get());
+	for (auto background : {agi::Color{}, agi::Color{255, 255, 255}, agi::Color{30, 125, 210}}) {
+		for (bool invert : {false, true}) {
+			auto draw = [&](VideoOverlayDrawContext& ctx) {
+				ctx.SetLineColour({}, 0);
+				ctx.SetFillColour(background);
+				ctx.DrawRectangle({0, 0}, {64, 64});
+				ctx.SetToolOutline([](agi::Color ink) { return ink.r ? agi::Color{} : agi::Color{255, 255, 255}; });
+				ctx.SetFillColour({240, 32, 96}, 0.5f);
+				ctx.SetLineColour({255, 255, 255}, 1, 3);
+				ctx.DrawMultiPolygon({6, 6, 58, 6, 58, 58, 6, 58}, {0}, {4}, {0, 0}, {64, 64}, invert);
+				float const lines[] = {12, 32, 52, 32, 32, 12, 32, 52};
+				ctx.DrawLines(2, lines, 4);
+				ctx.SetLineColour({}, 1, 3);
+				Vector2D const strip[] = {{12, 24}, {20, 24}, {20, 12}};
+				ctx.DrawLineStrip(strip, 3);
+				ctx.SetLineColour({255, 0, 0}, 0, 5);
+				ctx.DrawLine({38, 44}, {54, 44});
+			};
+			auto pixels = RenderDragTestPixels(window, 64, 64, [&](OpenGLWrapper& gl) {
+				OpenGLVideoOverlayDrawContext target(gl);
+				draw(target);
+			});
+			d2d.Draw(96, draw);
+			immediate->CopyResource(readback.Get(), texture.Get());
+			D3D11_MAPPED_SUBRESOURCE data{};
+			Check(immediate->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &data), "Read back overlay");
+			auto unmap = agi::make_scope_exit([&] { immediate->Unmap(readback.Get(), 0); });
+			auto check = [&](int x, int y, int expected) {
+				auto gl = pixels[(y * 64 + x) * 4];
+				auto dx = static_cast<unsigned char*>(data.pData)[y * data.RowPitch + x * 4 + 2];
+				if (std::abs(gl - expected) > 2 || std::abs(dx - expected) > 2)
+					throw std::runtime_error(agi::format("Overlay (%d,%d) expected %d, GL %d, D2D %d", x, y, expected, static_cast<int>(gl), static_cast<int>(dx)));
+			};
+			check(32, 32, 255);
+			check(30, 32, 255);
+			check(20, 23, 0);
+			check(44, 44, invert ? background.r : (background.r + 240) / 2);
+			check(2, 2, invert ? (background.r + 240) / 2 : background.r);
+		}
+	}
+	std::cout << "OpenGL and D2D tool strokes passed\n";
 }
 
 void ValidateMultiPolygon() {
@@ -3093,6 +3157,7 @@ int main() try {
 	auto scenarios = BuildScenarios();
 	bool passed = true;
 	ValidateMultiPolygon();
+	ValidateToolStrokes();
 	passed = ValidateXYPerspectiveBatchNearPlane() && passed;
 	passed = ValidateXYOwnedPass() && passed;
 	passed = ValidateXYOwnedPassStackBoundaries() && passed;

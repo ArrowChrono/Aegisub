@@ -160,6 +160,8 @@ struct ContentFrame {
 	/// legacy hardcodes (tick heights, label insets, cursor label border).
 	float content_scale = 1.f;
 	TextStyleFrame text_style;
+	std::uint32_t label_color = 0xFFFFFFFF;
+	std::uint32_t outline_color = 0xFF404040;
 	std::uint32_t background_color = 0xFF182230;
 	std::uint32_t waveform_peak_color = 0xFF2A9D8F;
 	std::uint32_t waveform_average_color = 0xFFE9C46A;

@@ -4,6 +4,8 @@ For binaries and general information see [the homepage](https://arrowchrono.gith
 
 Changelogs: [Stable](https://arrowchrono.github.io/aegisite/changelog/), [Beta](https://arrowchrono.github.io/aegisite/changelog/beta/)
 
+See [Color themes](docs/color-themes.md) for theme files, preferences and SVG icon maintenance.
+
 ## Development and building
 
 Aegisub uses C++20 and CMake, with bundled LuaJIT. Run commands from the

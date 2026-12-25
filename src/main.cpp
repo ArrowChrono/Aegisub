@@ -33,6 +33,8 @@
 ///
 
 #include "main.h"
+#include "theme/wx_theme_helpers.h"
+#include "libresrc/libresrc.h"
 
 #include "command/command.h"
 #include "include/aegisub/hotkey.h"
@@ -100,6 +102,19 @@
 #include <wx/utils.h>
 
 wxIMPLEMENT_APP_NO_MAIN(AegisubApp);
+
+wxString AegisubApp::AppearanceDescription() const { return appearance.Description(themes->Current()); }
+
+aegisub::theme::ThemeService& aegisub::theme::Themes() { return wxGetApp().Themes(); }
+
+void AegisubApp::QueueSystemColorsRefresh() {
+	if (!themes || system_refresh_queued || appearance.IsApplying()) return;
+	system_refresh_queued = true;
+	CallAfter([this] {
+		system_refresh_queued = false;
+		if (themes) appearance.RefreshSystemColors(*themes);
+	});
+}
 
 static const char *LastStartupState = nullptr;
 
@@ -324,6 +339,16 @@ bool AegisubApp::OnInit() {
 				launch_plan->gui_test_open_files.begin(),
 				launch_plan->gui_test_open_files.end());
 		}
+		auto apply_appearance = [this] {
+			return appearance.ApplyRuntimeAppearance(*this, aegisub::theme::ParseAppearance(OPT_GET("App/Appearance")->GetString()));
+		};
+		auto const state = apply_appearance();
+		themes = std::make_unique<aegisub::theme::ThemeService>(*config::opt, state.tone, state.high_contrast, state.system, config::path->Decode("?user/themes"));
+		IconProvider::Bind(&themes->Current().icons);
+		appearance_connection = OPT_SUB("App/Appearance", [this, apply_appearance] {
+			auto const effective = apply_appearance();
+			themes->RefreshSystemColors(effective.tone, effective.high_contrast, effective.system);
+		});
 		RunGuiWxAppStartupSequence(startup_args,
 			[this] { NewProjectContext(); },
 			[this](std::vector<std::string> const& files) {
@@ -685,6 +710,9 @@ int AegisubApp::OnExit() {
 	}
 	record_exit_phase("exit.clipboard-flushed");
 
+	appearance_connection.Disconnect();
+	IconProvider::Bind(nullptr);
+	themes.reset();
 	runtime.reset();
 	record_exit_phase("exit.runtime-reset");
 	if (automation_profile) {

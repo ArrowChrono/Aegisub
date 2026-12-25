@@ -41,6 +41,7 @@
 #include "base_grid.h"
 #include "command/command.h"
 #include "compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "dialog_style_editor.h"
 #include "dialogs.h"
 #include "flyweight_hash.h"
@@ -264,6 +265,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	top_sizer->Add(effect_box, wxSizerFlags(3).Expand());
 
 	char_count = new wxTextCtrl(this, -1, wxS("0"), wxDefaultPosition, wxDefaultSize, wxTE_READONLY | wxTE_CENTER);
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { ApplyCountColours(); });
 	char_count->SetInitialSize(char_count->GetSizeFromText(wxS("000")));
 	char_count->SetToolTip(_("Number of characters in the longest line of this subtitle."));
 	top_sizer->Add(char_count, wxSizerFlags().Expand());
@@ -712,9 +714,10 @@ void SubsEditBox::MakeButton(const char *cmd_name) {
 	cmd::Command *command = cmd::get(cmd_name);
 #ifdef __WXMSW__
 	wxBitmapButton* btn = new wxBitmapButton(this, -1, wxNullBitmap);
-	btn->SetBitmap(command->IconBundle(GetLayoutDirection()));
+	aegisub::theme::BindButtonIcon(btn, [btn, command] { return command->IconBundle(btn->GetLayoutDirection()); });
 #else
-	wxBitmapButton *btn = new wxBitmapButton(this, -1, command->Icon(OPT_GET("App/Toolbar Icon Size")->GetInt()));
+	wxBitmapButton *btn = new wxBitmapButton(this, -1, wxNullBitmap);
+	aegisub::theme::BindButtonIcon(btn, [command] { return wxBitmapBundle::FromBitmap(command->Icon(OPT_GET("App/Toolbar Icon Size")->GetInt())); });
 #endif
 	btn->SetLabel(command->StrDisplay(c));
 	btn->SetName(command->StrDisplay(c));
@@ -728,9 +731,10 @@ void SubsEditBox::MakeColorButton(const char *open_cmd_name, const char *pick_cm
 	cmd::Command *command = cmd::get(open_cmd_name);
 #ifdef __WXMSW__
 	wxBitmapButton *btn = new wxBitmapButton(this, -1, wxNullBitmap);
-	btn->SetBitmap(command->IconBundle(GetLayoutDirection()));
+	aegisub::theme::BindButtonIcon(btn, [btn, command] { return command->IconBundle(btn->GetLayoutDirection()); });
 #else
-	wxBitmapButton *btn = new wxBitmapButton(this, -1, command->Icon(OPT_GET("App/Toolbar Icon Size")->GetInt()));
+	wxBitmapButton *btn = new wxBitmapButton(this, -1, wxNullBitmap);
+	aegisub::theme::BindButtonIcon(btn, [command] { return wxBitmapBundle::FromBitmap(command->Icon(OPT_GET("App/Toolbar Icon Size")->GetInt())); });
 #endif
 	btn->SetLabel(command->StrDisplay(c));
 	btn->SetName(command->StrDisplay(c));
@@ -1649,8 +1653,14 @@ void SubsEditBox::UpdateCharacterCount(std::string const& text) {
 	wxString const value = std::to_wstring(length);
 	if (char_count->GetValue() != value) char_count->ChangeValue(value);
 	auto const limit = static_cast<size_t>(OPT_GET("Subtitle/Character Limit")->GetInt());
-	auto const color = limit && length > limit
-		? to_wx(OPT_GET("Colour/Subtitle/Syntax/Background/Error")->GetColor())
-		: wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
-	if (char_count->GetBackgroundColour() != color) char_count->SetBackgroundColour(color);
+	count_exceeded = limit && length > limit;
+	ApplyCountColours();
+}
+
+void SubsEditBox::ApplyCountColours() {
+	auto const& theme = aegisub::theme::Themes().Current();
+	auto const& ui = theme.ui;
+	auto const background = theme.high_contrast ? ui.window : ui.surface;
+	char_count->SetBackgroundColour(to_wx(count_exceeded ? ui.error_bg : background));
+	char_count->SetForegroundColour(to_wx(count_exceeded ? ui.error_fg : ui.text));
 }

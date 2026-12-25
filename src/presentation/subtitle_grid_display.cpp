@@ -16,7 +16,7 @@ namespace {
 agi::Color blend(agi::Color fg, agi::Color bg, double alpha) {
 	auto channel = [](unsigned char foreground, unsigned char background, double ratio) -> unsigned char {
 		double value = static_cast<double>(background) + (static_cast<double>(foreground) - static_cast<double>(background)) * ratio;
-		return value < 0.0 ? 0 : (value > 255.0 ? 255 : static_cast<unsigned char>(value));
+		return value < 0.0 ? 0 : (value > 255.0 ? 255 : static_cast<unsigned char>(value + 0.5));
 	};
 	return agi::Color(channel(fg.r, bg.r, alpha), channel(fg.g, bg.g, alpha), channel(fg.b, bg.b, alpha), bg.a);
 }
@@ -162,15 +162,16 @@ SubtitleGridCpsColors ResolveSubtitleGridCpsColors(
 	int error_threshold,
 	agi::Color error_color,
 	agi::Color row_background,
-	agi::Color text_color) {
+	agi::Color text_color,
+	agi::Color error_text) {
 	SubtitleGridCpsColors colors{.background = row_background, .text = text_color};
 	if (cps < 0 || cps > 100 || !(cps > warning_threshold))
 		return colors;
 
 	int maximum = std::max(warning_threshold, error_threshold);
 	double alpha = std::min((cps - warning_threshold + 1) / (maximum - warning_threshold + 1), 1.0);
-	colors.background = blend(error_color, row_background, alpha);
-	colors.text = blend(agi::Color(0, 0, 0), text_color, alpha);
+	colors.background = blend(error_color, row_background, alpha * (255 - error_color.a) / 255.0);
+	colors.text = blend(error_text, text_color, alpha);
 	colors.highlighted = true;
 	return colors;
 }

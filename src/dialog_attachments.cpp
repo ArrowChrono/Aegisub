@@ -76,7 +76,7 @@ DialogAttachments::DialogAttachments(agi::Context *c)
 , ass(c->GetCore().ass.get())
 , path_helper(*c->GetCore().path)
 {
-	d.SetIcon(GETICON(attach_button_16));
+	d.SetIcon(GETICON(attach_button));
 
 	listView = new wxListView(&d, -1, wxDefaultPosition, d.FromDIP(wxSize(500, 200)));
 	UpdateList();

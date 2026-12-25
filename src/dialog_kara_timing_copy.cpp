@@ -28,6 +28,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_karaoke.h"
@@ -59,6 +60,7 @@ namespace {
 #define TEXT_LABEL_DEST _("Dest: ")
 
 class KaraokeLineMatchDisplay final : public wxControl {
+	agi::signal::Connection theme_connection;
 	typedef AssKaraoke::Syllable MatchSyllable;
 
 	struct MatchGroup {
@@ -122,6 +124,7 @@ KaraokeLineMatchDisplay::KaraokeLineMatchDisplay(wxWindow *parent)
 
 	Bind(wxEVT_SET_FOCUS, std::bind(&wxControl::Refresh, this, true, nullptr));
 	Bind(wxEVT_KILL_FOCUS, std::bind(&wxControl::Refresh, this, true, nullptr));
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { Refresh(false); });
 	Bind(wxEVT_PAINT, &KaraokeLineMatchDisplay::OnPaint, this);
 }
 
@@ -167,13 +170,14 @@ void KaraokeLineMatchDisplay::OnPaint(wxPaintEvent &)
 {
 	wxPaintDC dc(this);
 
-	wxColour outer_text(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT));
-	wxColour outer_back(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
-	wxColour outer_frame(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT));
-	wxColour inner_back(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
-	wxColour inner_text(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
-	wxColour sel_back(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT));
-	wxColour sel_text(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT));
+	auto const& ui = aegisub::theme::Themes().Current().ui;
+	wxColour outer_text(to_wx(ui.text));
+	wxColour outer_back(to_wx(ui.surface));
+	wxColour outer_frame(to_wx(ui.text));
+	wxColour inner_back(to_wx(ui.window));
+	wxColour inner_text(to_wx(ui.text));
+	wxColour sel_back(to_wx(ui.selection_bg));
+	wxColour sel_text(to_wx(ui.selection_fg));
 
 	// Y coordinates of the top and bottom lines
 	int y_line1, y_line2, y_line3;
@@ -199,7 +203,7 @@ void KaraokeLineMatchDisplay::OnPaint(wxPaintEvent &)
 	if (FindFocus() == this)
 		dc.SetTextForeground(outer_text);
 	else
-		dc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+		dc.SetTextForeground(to_wx(ui.disabled_fg));
 	dc.SetFont(GetFont());
 	dc.SetBackgroundMode(wxTRANSPARENT);
 	dc.DrawText(label_source, wxPoint(0, y_line1));
@@ -471,7 +475,7 @@ DialogKanjiTimer::DialogKanjiTimer(agi::Context *c)
 : wxDialog(c->GetUI().parent, -1, _("Kanji timing"))
 , subs(c->GetCore().ass.get())
 {
-	SetIcon(GETICON(kara_timing_copier_16));
+	SetIcon(GETICON(kara_timing_copier));
 
 	wxSizer *DisplayBoxSizer = new wxStaticBoxSizer(wxVERTICAL,this,_("Text"));
 	wxSizer *StylesBoxSizer = new wxStaticBoxSizer(wxVERTICAL,this,_("Styles"));

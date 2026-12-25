@@ -572,7 +572,7 @@ if(WIN32)
     if(MSVC)
         set_source_files_properties(src/gl_wrap.cpp PROPERTIES COMPILE_OPTIONS /FIwindows.h)
     endif()
-    target_link_libraries(detached-visual-tools-smoke PRIVATE aegisub_features libaegisub OpenGL::GL ${wxWidgets_LIBRARIES})
+    target_link_libraries(detached-visual-tools-smoke PRIVATE aegisub_features libaegisub d3d11 d2d1 dwrite OpenGL::GL ${wxWidgets_LIBRARIES})
     if(WITH_LIBPLACEBO)
         target_sources(detached-visual-tools-smoke PRIVATE
             libaegisub/common/native_library.cpp
@@ -804,6 +804,12 @@ endif()
 if(WIN32 AND WITH_WXSTC)
     add_executable(subs-edit-stc-smoke EXCLUDE_FROM_ALL
         tests/smoke/subs_edit_stc_smoke.cpp
+        src/theme/color_contrast.cpp
+        src/theme/color_scheme_keys.cpp
+        src/theme/theme_file.cpp
+        src/theme/theme_palette.cpp
+        src/theme/theme_service.cpp
+        src/theme/wx_theme_helpers.cpp
         src/subs_edit_ctrl_stc.cpp
         src/ass_language_actions.cpp
         src/ass_diagnostics.cpp

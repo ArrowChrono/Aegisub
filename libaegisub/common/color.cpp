@@ -28,6 +28,15 @@ Color::Color(std::string const& str) {
 	parser::parse(*this, str);
 }
 
+std::optional<Color> Color::ParseLiteral(std::string const& text) {
+	auto size = text.size();
+	bool literal = text.starts_with("rgb(") || (text.starts_with('#') && (size == 4 || size == 7)) ||
+		(text.starts_with("&H") && ((size == 10 && !text.ends_with('&')) || ((size == 9 || size == 11) && text.ends_with('&'))));
+	Color color;
+	if (!literal || !parser::parse(color, text)) return std::nullopt;
+	return color;
+}
+
 std::string Color::GetAssStyleFormatted() const {
 	return agi::format("&H%02X%02X%02X%02X", a, b, g, r);
 }

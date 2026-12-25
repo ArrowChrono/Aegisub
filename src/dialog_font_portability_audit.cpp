@@ -251,7 +251,7 @@ DialogFontPortabilityAudit::DialogFontPortabilityAudit(
 , context(c)
 , catalog(font_family_catalog_cache::TryGetSnapshot())
 {
-	SetIcon(GETICON(font_collector_button_16));
+	SetIcon(GETICON(font_collector_button));
 
 	wxString filters[] = {
 		_("All findings"),

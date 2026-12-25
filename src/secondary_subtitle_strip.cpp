@@ -4,9 +4,11 @@
 // purpose with or without fee is hereby granted, provided that the above
 // copyright notice and this permission notice appear in all copies.
 
+#include "theme/wx_theme_helpers.h"
 #include "secondary_subtitle_strip.h"
 
 #include "compat.h"
+#include "theme/color_contrast.h"
 #include "colour_button.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/subtitles_provider.h"
@@ -281,6 +283,7 @@ SecondarySubtitleStrip::SecondarySubtitleStrip(
 	bind_scroll(wxEVT_SCROLL_THUMBRELEASE);
 	bind_scroll(wxEVT_SCROLL_CHANGED);
 
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Video | aegisub::theme::Domain::Ui, [this] { Refresh(false); });
 	Bind(wxEVT_PAINT, &SecondarySubtitleStrip::OnPaint, this);
 	Bind(wxEVT_SIZE, &SecondarySubtitleStrip::OnSize, this);
 	Bind(wxEVT_LEFT_DOWN, &SecondarySubtitleStrip::OnMouseEvent, this);
@@ -653,8 +656,9 @@ void SecondarySubtitleStrip::OnPaint(wxPaintEvent &) {
 	dc.SetBackground(wxBrush(GetBackgroundColour()));
 	dc.Clear();
 
-	auto panel_colour = wxSystemSettings::GetColour(wxSYS_COLOUR_3DFACE);
-	auto shadow_colour = wxSystemSettings::GetColour(wxSYS_COLOUR_3DSHADOW);
+	auto const& theme = aegisub::theme::Themes().Current();
+	auto panel_colour = to_wx(theme.video.face);
+	auto shadow_colour = to_wx(theme.video.strip_shadow);
 	wxRect gutter_rect = GetGutterRect();
 	if (gutter_rect.width > 0 && gutter_rect.height > 0) {
 		dc.SetPen(*wxTRANSPARENT_PEN);
@@ -733,8 +737,8 @@ void SecondarySubtitleStrip::OnPaint(wxPaintEvent &) {
 
 			wxRect ruler_rect = GetRulerOverlayRect(content_rect);
 			if (ruler_rect.width > 0 && ruler_rect.height > 0) {
-				auto ruler_text_colour = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT);
-				auto ruler_shadow_colour = wxColour(0, 0, 0);
+				auto ruler_text_colour = to_wx(theme.video.ruler_text);
+				auto ruler_shadow_colour = to_wx(theme.video.ruler_shadow);
 				dc.SetPen(wxPen(shadow_colour));
 				dc.SetTextForeground(ruler_text_colour);
 
@@ -785,10 +789,17 @@ void SecondarySubtitleStrip::OnPaint(wxPaintEvent &) {
 
 	wxRect resize_handle_rect = GetResizeHandleRect();
 	if (resize_handle_rect.width > 0 && resize_handle_rect.height > 0) {
-		auto handle_line_colour = shadow_colour.ChangeLightness(resize_dragging ? 85 : (resize_handle_hot ? 100 : 115));
-		auto grip_colour = resize_dragging
-			? wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT)
-			: shadow_colour.ChangeLightness(resize_handle_hot ? 85 : 100);
+		auto handle_line_colour = shadow_colour;
+		auto grip_colour = shadow_colour;
+		if (!theme.high_contrast && theme.tone == aegisub::theme::ThemeTone::Light) {
+			handle_line_colour = shadow_colour.ChangeLightness(resize_dragging ? 85 : resize_handle_hot ? 100 : 115);
+			if (resize_handle_hot) grip_colour = shadow_colour.ChangeLightness(85);
+		}
+		else if (!theme.high_contrast) {
+			handle_line_colour = to_wx(aegisub::theme::ShiftLightness(theme.video.strip_shadow, resize_dragging ? 76 : resize_handle_hot ? 40 : 0));
+			if (resize_handle_hot) grip_colour = to_wx(aegisub::theme::ShiftLightness(theme.video.strip_shadow, 40));
+		}
+		if (resize_dragging) grip_colour = to_wx(theme.ui.focus);
 		dc.SetPen(wxPen(handle_line_colour));
 		dc.DrawLine(
 			resize_handle_rect.x,
@@ -812,7 +823,7 @@ void SecondarySubtitleStrip::OnPaint(wxPaintEvent &) {
 	// margins. Frame the actual video viewport so its boundary stays visible
 	// even when the subtitle bitmap is empty or mostly transparent.
 	if (detached_mode && content_rect.width > 0 && content_rect.height > 0) {
-		auto frame_highlight = wxSystemSettings::GetColour(wxSYS_COLOUR_3DLIGHT);
+		auto frame_highlight = to_wx(theme.video.light);
 		dc.SetPen(wxPen(shadow_colour));
 		dc.DrawLine(content_rect.GetLeft(), content_rect.GetTop(), content_rect.GetRight(), content_rect.GetTop());
 		dc.DrawLine(content_rect.GetLeft(), content_rect.GetTop(), content_rect.GetLeft(), content_rect.GetBottom());

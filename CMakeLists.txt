@@ -1290,6 +1290,13 @@ add_executable(Aegisub WIN32
     src/gl_wrap_wx.cpp
     ${AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES}
     src/grid_column.cpp
+    src/theme/color_contrast.cpp
+    src/theme/color_scheme_keys.cpp
+    src/theme/theme_file.cpp
+    src/theme/theme_palette.cpp
+    src/theme/theme_service.cpp
+    src/theme/appearance_host.cpp
+    src/theme/wx_theme_helpers.cpp
     src/grid_column_painter.cpp
     ${AEGISUB_SHARED_CLI_INSPECT_SERVICE_SOURCES}
     ${AEGISUB_SHARED_PROJECT_MEDIA_OPEN_QUERY_SOURCES}
@@ -1621,6 +1628,24 @@ if(NOT WIN32 OR WITH_SKIA_AUDIO_DISPLAY)
     list(APPEND AEGISUB_WX_COMPONENTS gl)
 endif()
 find_package(wxWidgets 3.2 REQUIRED COMPONENTS ${AEGISUB_WX_COMPONENTS})
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_INCLUDES ${wxWidgets_INCLUDE_DIRS})
+set(CMAKE_REQUIRED_FLAGS "${wxWidgets_CXX_FLAGS}")
+foreach(definition IN LISTS wxWidgets_DEFINITIONS)
+    list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${definition}")
+endforeach()
+check_cxx_source_compiles("#include <wx/defs.h>
+#include <wx/features.h>
+#ifndef wxHAS_SVG
+#error SVG support required
+#endif
+int main() { return 0; }" AEGISUB_WX_HAS_SVG)
+cmake_pop_check_state()
+if(NOT AEGISUB_WX_HAS_SVG)
+    message(FATAL_ERROR "Aegisub icons require wxWidgets with wxHAS_SVG (NanoSVG or LunaSVG).")
+endif()
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
     # wxStyledTextCtrl 3.2 uses narrow default names in its public header.
@@ -1818,15 +1843,17 @@ if(NOT WIN32)
     set_target_properties(Aegisub PROPERTIES OUTPUT_NAME "${AEGISUB_COMMAND}")
     configure_file("packages/desktop/aegisub.desktop.template.in" "aegisub.desktop" @ONLY)
     install(FILES "${CMAKE_BINARY_DIR}/aegisub.desktop" DESTINATION "share/applications")
-    install(FILES "packages/desktop/16x16.png" DESTINATION "share/icons/hicolor/16x16/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/22x22.png" DESTINATION "share/icons/hicolor/22x22/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/24x24.png" DESTINATION "share/icons/hicolor/24x24/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/32x32.png" DESTINATION "share/icons/hicolor/32x32/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/48x48.png" DESTINATION "share/icons/hicolor/48x48/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/64x64.png" DESTINATION "share/icons/hicolor/64x64/apps" RENAME aegisub.png)
-    install(FILES "packages/desktop/scalable.svg" DESTINATION "share/icons/hicolor/scalable/apps" RENAME aegisub.svg)
+    install(FILES "src/bitmaps/misc/wxicon.svg" DESTINATION "share/icons/hicolor/scalable/apps" RENAME aegisub.svg)
 endif()
 install(TARGETS Aegisub DESTINATION bin)
+
+# Stage even when only a theme changed and the executable doesn't need relinking.
+set(stage_themes "${CMAKE_CURRENT_BINARY_DIR}/stage-themes-$<CONFIG>.cmake")
+file(GENERATE OUTPUT "${stage_themes}" CONTENT
+    "set(app_dir [[$<TARGET_FILE_DIR:Aegisub>]])\ninclude([[${PROJECT_SOURCE_DIR}/cmake/StageThemes.cmake]])\n")
+add_custom_target(aegisub_themes COMMAND "${CMAKE_COMMAND}" -P "${stage_themes}" VERBATIM)
+add_dependencies(Aegisub aegisub_themes)
+install(SCRIPT cmake/StageThemes.cmake)
 
 # Font collector C API
 #

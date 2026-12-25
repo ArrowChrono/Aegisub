@@ -53,10 +53,10 @@ static const DraggableFeatureType DRAG_END = DRAG_BIG_CIRCLE;
 std::shared_ptr<const VisualToolRenderSnapshot> VisualToolDrag::CaptureRenderSnapshot(
 	std::shared_ptr<const VisualToolRenderContext> const& context) const {
 	auto snapshot = std::make_shared<VisualToolDragSnapshot>(context);
-	snapshot->grid_colour = to_wx(line_color_secondary_opt->GetColor()).GetRGB();
-	snapshot->line_colour = to_wx(line_color_primary_opt->GetColor()).GetRGB();
-	auto const base_fill = to_wx(highlight_color_primary_opt->GetColor()).GetRGB();
-	auto const active_fill = to_wx(highlight_color_secondary_opt->GetColor()).GetRGB();
+	snapshot->grid_colour = to_wx(Palette().secondary).GetRGB();
+	snapshot->line_colour = to_wx(Palette().primary).GetRGB();
+	auto const base_fill = to_wx(Palette().highlight_primary).GetRGB();
+	auto const active_fill = to_wx(Palette().highlight_secondary).GetRGB();
 	for (auto const& feature : features) {
 		auto const fill = &feature == active_feature                            ? active_fill
 						  : sel_features.count(const_cast<Feature *>(&feature)) ? snapshot->line_colour
@@ -288,7 +288,7 @@ void VisualToolDrag::OnSelectedSetChanged() {
 void VisualToolDrag::DrawOverlay(VideoOverlayDrawContext &context) {
 	DrawAllFeatures(context);
 
-	auto const line_color = line_color_primary_opt->GetColor();
+	auto const line_color = Palette().primary;
 
 	for (auto& feature : features) {
 		if (feature.type == DRAG_START) continue;

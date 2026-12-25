@@ -94,12 +94,12 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolRotateZ::CaptureRender
 	std::shared_ptr<const VisualToolRenderContext> const& context) const {
 	if (!active_line)
 		return {};
-	unsigned long const primary = to_wx(line_color_primary_opt->GetColor()).GetRGB();
-	unsigned long const secondary = to_wx(line_color_secondary_opt->GetColor()).GetRGB();
-	unsigned long const highlight = to_wx(highlight_color_primary_opt->GetColor()).GetRGB();
+	unsigned long const primary = to_wx(Palette().primary).GetRGB();
+	unsigned long const secondary = to_wx(Palette().secondary).GetRGB();
+	unsigned long const highlight = to_wx(Palette().highlight_primary).GetRGB();
 	unsigned long feature_fill = highlight;
 	if (org == active_feature)
-		feature_fill = to_wx(highlight_color_secondary_opt->GetColor()).GetRGB();
+		feature_fill = to_wx(Palette().highlight_secondary).GetRGB();
 	else if (sel_features.count(org))
 		feature_fill = primary;
 	RotateZState const state{
@@ -129,11 +129,11 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 															   .rotation_y = rotation_y,
 															   .angle = angle,
 															   .perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-															   .primary_colour = line_color_primary_opt->GetColor(),
-															   .secondary_colour = line_color_secondary_opt->GetColor(),
-															   .highlight_colour = highlight_color_primary_opt->GetColor(),
+															   .primary_colour = Palette().primary,
+															   .secondary_colour = Palette().secondary,
+															   .highlight_colour = Palette().highlight_primary,
 														   });
-	DrawRotateZMouseGuide(context, org->pos, mouse_pos, line_color_secondary_opt->GetColor());
+	DrawRotateZMouseGuide(context, org->pos, mouse_pos, Palette().secondary);
 }
 
 bool VisualToolRotateZ::InitializeHold() {

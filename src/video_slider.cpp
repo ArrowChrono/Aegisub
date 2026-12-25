@@ -32,6 +32,8 @@
 /// @ingroup custom_control
 ///
 
+#include "theme/wx_theme_helpers.h"
+#include "compat.h"
 #include "video_slider.h"
 
 #include "async_video_provider.h"
@@ -86,6 +88,7 @@ VideoSlider::VideoSlider (wxWindow* parent, agi::Context *c)
 	c->GetCore().project->AddKeyframesListener(&VideoSlider::KeyframesChanged, this),
 }))
 {
+	connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Video, [this] { Refresh(false); }));
 	if (auto ms = ReadEnvInt("AEGISUB_VIDEO_SLIDER_SEEK_INTERVAL_MS"))
 		seek_min_interval_forward = std::chrono::milliseconds(std::max(1, *ms));
 	seek_min_interval_backward = std::max(seek_min_interval_backward, seek_min_interval_forward);
@@ -340,13 +343,14 @@ void VideoSlider::OnPaint(wxPaintEvent &) {
 	const int selection_height = std::max(1, ScaleVideoUi(this, 4));
 
 	// Colors
-	wxColour shad = wxSystemSettings::GetColour(wxSYS_COLOUR_3DDKSHADOW);
-	wxColour high = wxSystemSettings::GetColour(wxSYS_COLOUR_3DLIGHT);
-	wxColour face = wxSystemSettings::GetColour(wxSYS_COLOUR_3DFACE);
-	wxColour sel(123,251,232);
-	wxColour notSel(sel.Red()*2/5,sel.Green()*2/5,sel.Blue()*2/5);
-	wxColour bord(0,0,0);
-	int x1,x2,y1,y2;
+	auto const& video = aegisub::theme::Themes().Current().video;
+	auto shad = to_wx(video.shadow);
+	auto high = to_wx(video.light);
+	auto face = to_wx(video.face);
+	auto sel = to_wx(video.slider);
+	auto notSel = to_wx(video.slider_inactive);
+	auto bord = to_wx(video.border);
+	int x1, x2, y1, y2;
 
 	// Background
 	dc.SetPen(*wxTRANSPARENT_PEN);

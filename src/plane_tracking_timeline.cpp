@@ -1,3 +1,5 @@
+#include "theme/wx_theme_helpers.h"
+#include "compat.h"
 #include "plane_tracking_timeline.h"
 
 #include "video_box.h"
@@ -56,6 +58,7 @@ PlaneTrackingTimeline::PlaneTrackingTimeline(VideoBox& owner, std::function<void
 	SetLabel(_("Tracking coverage"));
 	SetToolTip(_("Green: tracked. Amber: held. Red: missing. Gray: outside tracking. Drag between fixed frames to repair the current line or choose Retrack range. Use arrows for the start and Shift+arrows for the end."));
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Video, [this] { Refresh(false); });
 	Bind(wxEVT_PAINT, [this](wxPaintEvent&) { Paint(); });
 	auto frame_at = [this](int x) {
 		auto const span = snapshot->decode_interval;
@@ -111,7 +114,8 @@ PlaneTrackingTimeline::PlaneTrackingTimeline(VideoBox& owner, std::function<void
 
 void PlaneTrackingTimeline::Paint() {
 	wxAutoBufferedPaintDC dc(this);
-	dc.SetBackground(wxBrush(wxColour(85, 89, 98)));
+	auto const& video = aegisub::theme::Themes().Current().video;
+	dc.SetBackground(wxBrush(to_wx(video.timeline)));
 	dc.Clear();
 	if (!snapshot) return;
 	auto const span = snapshot->decode_interval;
@@ -122,17 +126,17 @@ void PlaneTrackingTimeline::Paint() {
 	};
 	dc.SetPen(*wxTRANSPARENT_PEN);
 	int const height = std::max(1, size.y - GetCharHeight() - FromDIP(4));
-	wxBrush const tracked(wxColour(22, 130, 99)), held(wxColour(215, 146, 38)), missing(wxColour(193, 59, 65));
+	wxBrush const tracked(to_wx(video.tracked)), held(to_wx(video.held)), missing(to_wx(video.missing));
 	auto paint = [&](wxRect rect, wxBrush const& brush, wxBrushStyle pattern) {
 		dc.SetBrush(brush);
 		dc.DrawRectangle(rect);
 		if (pattern != wxBRUSHSTYLE_SOLID) {
-			dc.SetBrush(wxBrush(*wxBLACK, pattern));
+			dc.SetBrush(wxBrush(to_wx(video.pattern), pattern));
 			dc.DrawRectangle(rect);
 		}
 	};
 	int offset = FromDIP(4);
-	dc.SetTextForeground(*wxWHITE);
+	dc.SetTextForeground(to_wx(video.label));
 	auto legend = [&](wxString const& text, wxBrush const& brush, wxBrushStyle pattern) {
 		paint(wxRect(offset, height + FromDIP(3), FromDIP(16), GetCharHeight() - 2), brush, pattern);
 		offset += FromDIP(20);
@@ -150,20 +154,20 @@ void PlaneTrackingTimeline::Paint() {
 	for (auto const& run : bands)
 		band(run.frames.first, run.frames.last, run.held ? held : tracked, run.held ? wxBRUSHSTYLE_FDIAGONAL_HATCH : wxBRUSHSTYLE_SOLID);
 	if (HasFocus()) {
-		dc.SetPen(wxPen(*wxWHITE, 1, wxPENSTYLE_DOT));
+		dc.SetPen(wxPen(to_wx(video.label), 1, wxPENSTYLE_DOT));
 		dc.SetBrush(*wxTRANSPARENT_BRUSH);
 		dc.DrawRectangle(0, 0, size.x, height);
 	}
-	dc.SetPen(*wxWHITE_PEN);
+	dc.SetPen(wxPen(to_wx(video.label)));
 	if (presented >= span.first && presented <= span.last) dc.DrawLine(x(presented), 0, x(presented), height);
 	if (auto selected = range_drag ? range_drag : interval) {
 		auto const [first, last] = std::minmax(selected->first, selected->last);
 		dc.SetBrush(*wxTRANSPARENT_BRUSH);
-		dc.SetPen(wxPen(*wxWHITE, FromDIP(2)));
+		dc.SetPen(wxPen(to_wx(video.label), FromDIP(2)));
 		dc.DrawRectangle(x(first), 0, std::max(1, x(last + 1) - x(first)), height);
 		auto const label = wxString::Format(wxS("%d – %d"), first, last);
-		dc.SetTextForeground(*wxWHITE);
-		dc.SetTextBackground(*wxBLACK);
+		dc.SetTextForeground(to_wx(video.label));
+		dc.SetTextBackground(to_wx(video.pattern));
 		dc.SetBackgroundMode(wxSOLID);
 		auto const extent = dc.GetTextExtent(label);
 		dc.DrawText(label, std::clamp(x(first) + 3, 0, std::max(0, size.x - extent.x)), (height - extent.y) / 2);

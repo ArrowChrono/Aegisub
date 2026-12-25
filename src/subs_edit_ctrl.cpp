@@ -32,6 +32,7 @@
 #include "automation/lua_source_tools.h"
 #include "command/command.h"
 #include "compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "options.h"
 #include "utils.h"
 
@@ -106,8 +107,7 @@ SubsTextEditCtrl::SubsTextEditCtrl(wxWindow* parent, wxSize wsize, long style, a
 
 	OPT_SUB("Subtitle/Edit Box/Font Face", &SubsTextEditCtrl::SetStyles, this);
 	OPT_SUB("Subtitle/Edit Box/Font Size", &SubsTextEditCtrl::SetStyles, this);
-	OPT_SUB("Colour/Subtitle/Background", &SubsTextEditCtrl::SetStyles, this);
-	OPT_SUB("Colour/Subtitle/Syntax/Normal", &SubsTextEditCtrl::SetStyles, this);
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Editor, [this] { ApplyColours(); });
 }
 
 SubsTextEditCtrl::~SubsTextEditCtrl() {
@@ -148,9 +148,13 @@ void SubsTextEditCtrl::SetStyles() {
 	if (!fontname.empty()) font.SetFaceName(fontname);
 	font.SetPointSize(OPT_GET("Subtitle/Edit Box/Font Size")->GetInt());
 	SetFont(font);
+	ApplyColours();
+}
 
-	SetBackgroundColour(to_wx(OPT_GET("Colour/Subtitle/Background")->GetColor()));
-	SetForegroundColour(to_wx(OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor()));
+void SubsTextEditCtrl::ApplyColours() {
+	SetBackgroundColour(to_wx(aegisub::theme::Themes().Current().editor.bg));
+	SetForegroundColour(to_wx(aegisub::theme::Themes().Current().editor.syntax.at("Normal").fg));
+	Refresh(false);
 }
 
 void SubsTextEditCtrl::Paste() {

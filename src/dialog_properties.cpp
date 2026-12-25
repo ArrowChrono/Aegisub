@@ -97,7 +97,7 @@ DialogProperties::DialogProperties(agi::Context *c)
 , c(c)
 {
 	auto core = c->GetCore();
-	d.SetIcon(GETICON(properties_toolbutton_16));
+	d.SetIcon(GETICON(properties_toolbutton));
 
 	// Button sizer
 	// Create buttons first. See:

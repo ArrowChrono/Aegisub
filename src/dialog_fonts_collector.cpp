@@ -26,7 +26,7 @@
 #include "include/aegisub/context_ui.h"
 #include "libresrc/libresrc.h"
 #include "options.h"
-#include "stc_compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "subs_controller.h"
 #include "ui_dispatch.h"
 #include "ui_services.h"
@@ -65,6 +65,7 @@ class DialogFontsCollector final : public wxDialog {
 	agi::ui::UiActivationScope ui_activation;
 
 	wxStyledTextCtrl *collection_log;
+	agi::signal::Connection theme_connection;
 	wxButton *close_btn;
 	wxButton *dest_browse_button;
 	wxButton *start_btn;
@@ -264,7 +265,7 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 , path(*c->GetCore().path)
 {
 	auto core = c->GetCore();
-	SetIcon(GETICON(font_collector_button_16));
+	SetIcon(GETICON(font_collector_button));
 
 	wxString modes[] = {
 		 _("Check fonts for availability")
@@ -304,13 +305,19 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 
 	wxStaticBoxSizer *log_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Log"));
 	collection_log = new wxStyledTextCtrl(this, -1, wxDefaultPosition, FromDIP(wxSize(600, 300)));
-	aegisub::stc::ConfigureWindowsSelectionRendering(collection_log);
+	auto apply_theme = [this] {
+		auto const& theme = aegisub::theme::Themes().Current();
+		aegisub::theme::ApplyStcBaseTheme(collection_log, theme.editor);
+		collection_log->StyleClearAll();
+		collection_log->StyleSetForeground(1, to_wx(theme.editor.success));
+		collection_log->StyleSetForeground(2, to_wx(theme.editor.error));
+		collection_log->StyleSetForeground(3, to_wx(theme.editor.warning));
+	};
+	apply_theme();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Editor, apply_theme);
 	collection_log->SetWrapMode(wxSTC_WRAP_WORD);
 	collection_log->SetMarginWidth(1, 0);
 	collection_log->SetReadOnly(true);
-	collection_log->StyleSetForeground(1, wxColour(0, 200, 0));
-	collection_log->StyleSetForeground(2, wxColour(200, 0, 0));
-	collection_log->StyleSetForeground(3, wxColour(200, 100, 0));
 	log_box->Add(collection_log, wxSizerFlags().Border());
 
 	wxStdDialogButtonSizer *button_sizer = CreateStdDialogButtonSizer(wxOK | wxCANCEL | wxHELP);

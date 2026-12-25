@@ -1,0 +1,10 @@
+# A portable build can have edited themes beside the executable.
+if(NOT DEFINED app_dir)
+    set(app_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin")
+endif()
+foreach(theme IN ITEMS Light Dark)
+    set(destination "${app_dir}/themes/${theme}.json")
+    if(NOT EXISTS "${destination}" OR NOT EXISTS "${app_dir}/config.json")
+        configure_file("${CMAKE_CURRENT_LIST_DIR}/../themes/${theme}.json" "${destination}" COPYONLY)
+    endif()
+endforeach()

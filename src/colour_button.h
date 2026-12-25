@@ -17,6 +17,7 @@
 #include <wx/button.h>
 
 #include <libaegisub/color.h>
+#include <libaegisub/signal.h>
 
 #include "value_event.h"
 
@@ -27,6 +28,7 @@ AGI_DECLARE_EVENT(EVT_COLOR, agi::Color)
 /// A button which displays a currently-selected color and lets the user pick
 /// a new color when clicked
 class ColourButton: public wxButton {
+	agi::signal::Connection theme_connection;
 	wxImage bmp;       ///< The button's bitmap label
 	agi::Color colour; ///< The current colour
 

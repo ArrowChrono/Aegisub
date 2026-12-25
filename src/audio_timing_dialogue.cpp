@@ -294,11 +294,11 @@ void DialogueTimingMarker::SetPosition(int new_position) {
 /// active line's markers, updating those lines as well.
 class AudioTimingControllerDialogue final : public AudioTimingController {
 	/// The rendering style for the active line's start marker
-	Pen style_left{"Colour/Audio Display/Line boundary Start", "Audio/Line Boundaries Thickness"};
+	Pen style_left{&aegisub::theme::AudioPalette::start, "Audio/Line Boundaries Thickness"};
 	/// The rendering style for the active line's end marker
-	Pen style_right{"Colour/Audio Display/Line boundary End", "Audio/Line Boundaries Thickness"};
+	Pen style_right{&aegisub::theme::AudioPalette::end, "Audio/Line Boundaries Thickness"};
 	/// The rendering style for the start and end markers of inactive lines
-	Pen style_inactive{"Colour/Audio Display/Line Boundary Inactive Line", "Audio/Line Boundaries Thickness"};
+	Pen style_inactive{&aegisub::theme::AudioPalette::inactive, "Audio/Line Boundaries Thickness"};
 
 	/// The currently active line
 	TimeableLine active_line;

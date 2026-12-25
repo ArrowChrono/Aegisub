@@ -135,8 +135,8 @@ void VisualToolShear::DrawOverlay(VideoOverlayDrawContext& target) {
 	state.coefficients = shear;
 	state.video_position = video_pos;
 	state.video_size = video_res;
-	state.primary_colour = line_color_primary_opt->GetColor();
-	state.secondary_colour = line_color_secondary_opt->GetColor();
+	state.primary_colour = Palette().primary;
+	state.secondary_colour = Palette().secondary;
 	state.font_size = static_cast<int>(OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt());
 	state.diagnostic = diagnostic;
 	if (diagnostic.empty()) {
@@ -144,9 +144,9 @@ void VisualToolShear::DrawOverlay(VideoOverlayDrawContext& target) {
 		std::array handles{fax_handle, fay_handle};
 		for (std::size_t i = 0; i < handles.size(); ++i) {
 			auto *feature = handles[i];
-			state.handle_fill_colours[i] = feature == active_feature     ? highlight_color_secondary_opt->GetColor()
-										   : sel_features.count(feature) ? line_color_primary_opt->GetColor()
-																		 : highlight_color_primary_opt->GetColor();
+			state.handle_fill_colours[i] = feature == active_feature     ? Palette().highlight_secondary
+										   : sel_features.count(feature) ? Palette().primary
+																		 : Palette().highlight_primary;
 		}
 		state.hint = from_wx(_("Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0"));
 	}

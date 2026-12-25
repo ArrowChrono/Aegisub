@@ -38,6 +38,8 @@
 #include "automation_scenario.h"
 #include "automation_runtime_profile.h"
 #include "ui_dispatch.h"
+#include "theme/appearance_host.h"
+#include <libaegisub/signal.h>
 
 #include <string>
 
@@ -47,6 +49,7 @@
 
 class FrameMain;
 class DiscordPresence;
+namespace aegisub::theme { class ThemeService; }
 namespace agi {
 	struct Context;
 }
@@ -86,6 +89,9 @@ public:
 	agi::Context& NewProjectContext();
 	void CloseAll();
 	agi::ui::WeakLifetime GetAsyncUiLifetime() const { return ui_activation.GetLifetime(); }
+	aegisub::theme::ThemeService& Themes() { return *themes; }
+	wxString AppearanceDescription() const;
+	void QueueSystemColorsRefresh();
 	AppRuntime& GetRuntime() { return *runtime; }
 	AppRuntime const& GetRuntime() const { return *runtime; }
 	AegisubLocale& GetLocale() { return runtime->Locale(); }
@@ -103,6 +109,10 @@ private:
 	std::unique_ptr<DiscordPresence> discord_presence;
 #endif
 	std::unique_ptr<AppRuntime> runtime;
+	aegisub::theme::AppearanceHost appearance;
+	std::unique_ptr<aegisub::theme::ThemeService> themes;
+	agi::signal::Connection appearance_connection;
+	bool system_refresh_queued = false;
 	std::optional<AppLaunchPlan> launch_plan;
 	std::unique_ptr<AutomationRuntimeProfile> automation_profile;
 	std::optional<aegisub::automation_scenario::Scenario> gui_test_scenario;

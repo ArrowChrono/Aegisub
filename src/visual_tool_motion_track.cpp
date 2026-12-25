@@ -98,8 +98,7 @@ VisualToolMotionTrack::VisualToolMotionTrack(VideoDisplay *parent, agi::Context 
 	  fit_text_to_target(OPT_GET(kPerspectiveFitTextOption)->GetBool()),
 	  best_fit(OPT_GET(kTagPolicy)->GetInt() == 2), fax_frz_only(OPT_GET(kTagPolicy)->GetInt() == 1),
 	  perspective_decimal_places(perspective::ClampPerspectiveDecimalPlaces(OPT_GET(kPerspectiveDecimalPlacesOption)->GetInt())),
-	  perspective_shape_tolerance(OPT_GET(kPerspectiveShapeToleranceOption)->GetDouble()),
-	  invalid_line_color_opt(OPT_GET("Colour/Visual Tools/Perspective Invalid Line")), invalid_handle_color_opt(OPT_GET("Colour/Visual Tools/Perspective Invalid Handle")) {
+	  perspective_shape_tolerance(OPT_GET(kPerspectiveShapeToleranceOption)->GetDouble()) {
 	auto& owner = context->GetUI().planeEditor;
 	if (!owner) owner = std::make_unique<PlaneEditingSession>(context);
 	editor = owner.get();
@@ -194,18 +193,8 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	int const size = GetVideoUiIconSize(toolbar, OPT_GET("App/Toolbar Icon Size")->GetInt());
 	toolbar->SetToolBitmapSize({size, size});
 	toolbar->AddSeparator();
-#ifdef wxHAS_SVG
-	auto const quad = wxBitmapBundle::FromSVG(R"(<svg width="24" height="24" xmlns="http://www.w3.org/2000/svg">
-		<path d="M4 6L20 3V21L4 18Z" fill="#d2eaff" stroke="#1769ab" stroke-width="2"/>
-		<path fill="#124d85" d="M1 3h6v6H1zM17 0h6v6h-6zM17 18h6v6h-6zM1 15h6v6H1z"/></svg>)", {size, size});
-	auto const track = wxBitmapBundle::FromSVG(R"(<svg width="24" height="24" xmlns="http://www.w3.org/2000/svg">
-		<path d="M2 18L10 7L17 14L22 5M16 5H22V11" stroke="#168448" stroke-width="2.5" fill="none"/>
-		<g fill="#66ed98" stroke="#10613c" stroke-width="1.5"><circle cx="4" cy="17" r="3"/>
-		<circle cx="10" cy="7" r="3"/><circle cx="17" cy="14" r="3"/></g></svg>)", {size, size});
-#else
-	auto const quad = CMD_ICON_BUNDLE_GET(visual_rotatexy, wxLayout_Default);
-	auto const track = CMD_ICON_BUNDLE_GET(visual_move_conv_move, wxLayout_Default);
-#endif
+	auto const quad = wxBitmapBundle::FromBitmap(CMD_ICON_GET(motion_perspective, wxLayout_Default, size));
+	auto const track = wxBitmapBundle::FromBitmap(CMD_ICON_GET(motion_path, wxLayout_Default, size));
 	toolbar->AddRadioTool(perspective_id, _("Static perspective"), quad, wxNullBitmap, _("Static perspective"));
 	toolbar->AddRadioTool(tracking_id, _("Motion Track"), track, wxNullBitmap, _("Motion Track"));
 	toolbar->Realize();
@@ -1105,16 +1094,16 @@ void VisualToolMotionTrack::DrawOverlay(VideoOverlayDrawContext& draw) {
 			{.editor = editor->edits.QuadEditor(), .creation = perspective_creation ? &perspective_creation->preview : nullptr,
 			 .reachable = perspective_preview, .verified = perspective_plan.has_value(),
 			 .active_line = active_line != nullptr, .protected_line = active_line && !editor->IndependentLine(*active_line), .best_fit = best_fit, .edge_anchor = perspective_edge_anchor},
-			{.line_primary = agi::Color(42, 152, 255), .line_secondary = line_color_secondary_opt->GetColor(),
-			 .highlight_primary = highlight_color_primary_opt->GetColor(), .highlight_secondary = highlight_color_secondary_opt->GetColor(),
-			 .invalid_line = invalid_line_color_opt->GetColor(), .invalid_handle = invalid_handle_color_opt->GetColor(), .ui_scale = UiScale()});
+			{.line_primary = agi::Color(42, 152, 255), .line_secondary = Palette().secondary,
+			 .highlight_primary = Palette().highlight_primary, .highlight_secondary = Palette().highlight_secondary,
+			 .invalid_line = Palette().invalid_line, .invalid_handle = Palette().invalid_handle, .ui_scale = UiScale()});
 		if (handle_latency) handle_latency->SetDetails(coalesced_inputs);
 		handle_latency.reset();
 		release_latency.reset();
 		coalesced_inputs = 0;
 	}
 	auto overlay = CaptureOverlay(parent->ComposingFrame());
-	roi::DrawOverlay(draw, overlay, {.primary = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor(), .secondary = OPT_GET("Colour/Visual Tools/Lines Secondary")->GetColor()});
+	roi::DrawOverlay(draw, overlay, {.primary = Palette().primary, .secondary = Palette().secondary});
 	auto const hit = editor->edits.SnapPoint();
 	if (!hit || !editor->edits.DragMatches(CurrentGestureContext(parent->ComposingFrame()))) {
 		return;
@@ -1128,8 +1117,8 @@ void VisualToolMotionTrack::DrawOverlay(VideoOverlayDrawContext& draw) {
 		center = {video_pos.X() + (mapped->X() * video_res.X() / overlay.viewport.storage_width),
 			video_pos.Y() + (mapped->Y() * video_res.Y() / overlay.viewport.storage_height)};
 	}
-	draw.SetLineColour(highlight_color_primary_opt->GetColor(), 1.F, 2);
-	draw.SetFillColour(highlight_color_primary_opt->GetColor(), 0.F);
+	draw.SetLineColour(Palette().highlight_primary, 1.F, 2);
+	draw.SetFillColour(Palette().highlight_primary, 0.F);
 	draw.DrawCircle(center, static_cast<float>(10 * UiScale()));
 }
 

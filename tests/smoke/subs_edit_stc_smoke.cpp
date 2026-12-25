@@ -1,5 +1,6 @@
 #include "../support/ass_language_cases.h"
 #include "options.h"
+#include "theme/wx_theme_helpers.h"
 #include "ass/workspace.h"
 #include "ass/output_export.h"
 #include "ass_diagnostics.h"
@@ -63,10 +64,13 @@
 
 class SubsEditSmokeApp final : public wxApp {
 	public:
+	std::unique_ptr<aegisub::theme::ThemeService> themes;
 	bool OnInit() override { return true; }
 };
 
 wxIMPLEMENT_APP_NO_MAIN(SubsEditSmokeApp);
+
+aegisub::theme::ThemeService& aegisub::theme::Themes() { return *wxGetApp().themes; }
 
 // Null-context SetTextTo must never invoke application commands. Keep this
 // boundary fail-fast instead of hosting the unrelated application controllers.
@@ -113,6 +117,7 @@ class Runtime final {
 		options = std::make_unique<agi::Options>(
 			std::filesystem::path{}, std::pair{defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
 		config::opt = options.get();
+		wxGetApp().themes = std::make_unique<aegisub::theme::ThemeService>(*options, aegisub::theme::ThemeTone::Light, false, aegisub::theme::SystemColorInputs{});
 		config::path = &paths;
 		paths.SetToken("?data", std::filesystem::current_path());
 		paths.SetToken("?user", std::filesystem::temp_directory_path());
@@ -128,6 +133,7 @@ class Runtime final {
 	~Runtime() {
 		agi::dispatch::Shutdown();
 		config::path = nullptr;
+		wxGetApp().themes.reset();
 		config::opt = nullptr;
 		options.reset();
 		agi::log::log = nullptr;
@@ -217,8 +223,12 @@ class Fixture final {
 	}
 
 	void DrainPaintWithoutRefresh() const {
+		int const before = paints;
 		control->Update();
 		wxTheApp->ProcessPendingEvents();
+		// wxSTC 3.2 can abandon a partial paint when wrapping changes line heights.
+		// Update consumes its queued full repaint without invalidating the control.
+		if (paints == before) control->Update();
 	}
 };
 
@@ -2564,6 +2574,42 @@ void UnfrozenNaturalPaint() {
 }
 
 #ifdef __WXMSW__
+void ThemeIsolation() {
+	using namespace aegisub::theme;
+	auto& service = Themes();
+	Fixture fixture;
+	auto& ctrl = *fixture.control;
+	ctrl.SetTextTo("{\\c&H000000&}\xe5\xad\x97\xe5\xb9\x95");
+	ctrl.SetSelection(13, 19);
+	auto const edits = fixture.text_modifications;
+	SystemColorInputs system;
+	system.highlight = {26, 235, 255};
+	system.highlight_text = {};
+	system.text = {255, 255, 255};
+	service.RefreshSystemColors(ThemeTone::Dark, true, system);
+	Require(service.Current().editor.selection_fg == system.highlight_text, "missing high contrast selection foreground");
+	for (auto tone : {ThemeTone::Dark, ThemeTone::Light}) {
+		service.RefreshSystemColors(tone, false, {});
+		auto const revision = service.Current().revision;
+		auto const dark = tone == ThemeTone::Dark;
+		auto *inactive = OPT_SET(dark ? "Colour/Subtitle/Background" : "Colour/Dark/Subtitle/Background");
+		inactive->SetColor(agi::Color(3, 4, 5));
+		Require(service.Current().revision == revision, "inactive editor theme broadcast");
+		auto *active = OPT_SET(dark ? "Colour/Dark/Subtitle/Background" : "Colour/Subtitle/Background");
+		OPT_SET("Subtitle/Edit Box/Use DirectWrite")->SetBool(dark);
+		auto const technology = ctrl.GetTechnology();
+		std::cout << "STC technology " << technology << '\n';
+		auto const background = dark ? agi::Color(44, 55, 66) : agi::Color(220, 230, 240);
+		active->SetColor(background);
+		Require(ctrl.GetTechnology() == technology, "palette edit changed rendering technology");
+		Require(ctrl.StyleGetBackground(wxSTC_STYLE_DEFAULT) == wxColour(background.r, background.g, background.b), "editor theme did not refresh");
+		RequireIndicators(ctrl, 5, 11, 0, -1);
+		Require((ctrl.IndicatorValueAt(17, 5) != 0) == dark, "black ASS swatch frame did not follow contrast");
+		Require(ctrl.GetSelectionStart() == 13 && ctrl.GetSelectionEnd() == 19 && fixture.text_modifications == edits,
+			"theme changed text or selection");
+	}
+}
+
 void CoalescedPaintRequests() {
 	Fixture fixture;
 	fixture.TracePaintEvents();
@@ -2716,6 +2762,7 @@ int main(int argc, char **argv) {
 								 std::pair{"OuterFreezeAndFinalPaint", OuterFreezeAndFinalPaint},
 								 std::pair{"UnfrozenNaturalPaint", UnfrozenNaturalPaint},
 #ifdef __WXMSW__
+								 std::pair{"ThemeIsolation", ThemeIsolation},
 								 std::pair{"CoalescedPaintRequests", CoalescedPaintRequests},
 #endif
 								 std::pair{"WrapAndScrollbarThresholds", WrapAndScrollbarThresholds}}) {

@@ -56,6 +56,7 @@
 #include "font_family_catalog_cache.h"
 #include "libresrc/libresrc.h"
 #include "main.h"
+#include "theme/theme_service.h"
 #ifdef WITH_WXSTC
 #include "lua_workspace_frame.h"
 #endif
@@ -226,7 +227,19 @@ FrameMain::FrameMain()
 	observe_phase("startup.frame.context.install_ui_services");
 
 	StartupLog("Set frame background for resize painting");
-	SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_APPWORKSPACE));
+	Bind(wxEVT_SYS_COLOUR_CHANGED, [](wxSysColourChangedEvent& event) {
+		wxGetApp().QueueSystemColorsRefresh();
+		event.Skip();
+	});
+	auto apply_theme = [this] {
+		auto const& ui = wxGetApp().Themes().Current().ui;
+		SetBackgroundColour(to_wx(ui.workspace));
+		// wxMSW 3.4 otherwise paints transparent panels with the frame's resize brush.
+		if (contentsPanel) contentsPanel->SetBackgroundColour(to_wx(ui.surface));
+		Refresh(false);
+	};
+	apply_theme();
+	theme_connection = wxGetApp().Themes().Subscribe(aegisub::theme::Domain::Ui, apply_theme);
 
 	StartupLog("Apply saved Maximized state");
 	if (OPT_GET("App/Maximized")->GetBool()) Maximize(true);
@@ -258,12 +271,13 @@ FrameMain::FrameMain()
 	SetIcon(wxICON(wxicon));
 #else
 	wxIcon icon;
-	icon.CopyFromBitmap(GETIMAGE(wxicon));
+	icon.CopyFromBitmap(CMD_ICON_GET(wxicon, wxLayout_Default, 64));
 	SetIcon(icon);
 #endif
 
 	StartupLog("Create views and inner main window controls");
 	InitContents();
+	apply_theme();
 	OPT_SUB("Video/Detached/Enabled", &FrameMain::OnVideoDetach, this);
 	observe_phase("startup.frame.contents.total");
 

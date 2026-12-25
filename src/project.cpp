@@ -974,7 +974,7 @@ bool Project::PromptAndGenerateSceneChangeKeyframes(scenechange::KeyframeRequest
 		ShowError(err.GetMessage(), "Error generating keyframes");
 	}
 	catch (std::exception const& err) {
-		ShowError(err.what(), "Error generating keyframes");
+		ShowError(std::string(err.what()), "Error generating keyframes");
 	}
 
 	return false;

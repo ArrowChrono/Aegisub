@@ -1,6 +1,7 @@
 /// @file dialog_search_results.cpp
 /// @see dialog_search_results.h
 
+#include "theme/wx_theme_helpers.h"
 #include "dialog_search_results.h"
 
 #include "ass_dialogue.h"
@@ -70,15 +71,13 @@ wxVariant highlighted_value(std::string const& text,
 class HighlightedTextRenderer final : public wxDataViewCustomRenderer {
 	wxString text;
 	std::vector<std::pair<std::size_t, std::size_t>> highlights;
-	wxColour highlight_colour;
+	HighlightKind kind;
 
 	public:
 	explicit HighlightedTextRenderer(HighlightKind kind)
 		: wxDataViewCustomRenderer(wxS("list"), wxDATAVIEW_CELL_INERT,
 								   wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL),
-		  highlight_colour(kind == HighlightKind::Original
-							   ? wxColour(255, 184, 108)
-							   : wxColour(126, 220, 150)) {
+		  kind(kind) {
 		EnableEllipsize(wxELLIPSIZE_END);
 	}
 
@@ -100,7 +99,7 @@ class HighlightedTextRenderer final : public wxDataViewCustomRenderer {
 		wxRect clip;
 		if (dc->GetClippingBox(clip))
 			visible.Intersect(clip);
-		if (!highlights.empty() && !visible.IsEmpty()) {
+		if (!(state & wxDATAVIEW_CELL_SELECTED) && !highlights.empty() && !visible.IsEmpty()) {
 			// Measure cumulative advances once so overlapping matches share the same coordinates.
 			wxArrayInt widths;
 			bool const measured = dc->GetPartialTextExtents(text, widths);
@@ -111,7 +110,9 @@ class HighlightedTextRenderer final : public wxDataViewCustomRenderer {
 			};
 			auto const view = GetView();
 			int const marker_width = view ? view->FromDIP(3) : 3;
-			wxDCBrushChanger const set_brush(*dc, wxBrush(highlight_colour));
+			auto const& ui = aegisub::theme::Themes().Current().ui;
+			auto const highlight = kind == HighlightKind::Original ? ui.diff_removed : ui.diff_added;
+			wxDCBrushChanger const set_brush(*dc, wxBrush(to_wx(highlight)));
 			wxDCPenChanger const set_pen(*dc, *wxTRANSPARENT_PEN);
 			for (auto const& [start, length] : highlights) {
 				int const left = prefix_width(start);
@@ -150,7 +151,6 @@ class HighlightedTextRenderer final : public wxDataViewCustomRenderer {
 
 class DialogSearchResults::ResultsModel final : public wxDataViewVirtualListModel {
 	DialogSearchResults *owner;
-	wxColour const stale_colour = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
 
 public:
 	explicit ResultsModel(DialogSearchResults *owner)
@@ -199,7 +199,7 @@ public:
 	bool GetAttrByRow(unsigned row, unsigned, wxDataViewItemAttr& attr) const override {
 		if (row >= owner->rows.size() || !owner->rows[row].stale)
 			return false;
-		attr.SetColour(stale_colour);
+		attr.SetColour(to_wx(aegisub::theme::Themes().Current().ui.disabled_fg));
 		return true;
 	}
 };
@@ -212,6 +212,7 @@ void DialogSearchResults::InitCommon() {
 
 	list = new wxDataViewCtrl(this, -1, wxDefaultPosition, FromDIP(wxSize(980, 320)),
 	                          wxDV_MULTIPLE | wxDV_ROW_LINES | wxDV_VERT_RULES);
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { list->Refresh(); });
 	model = new ResultsModel(this);
 	list->AssociateModel(model);
 	model->DecRef(); // owned by the control after AssociateModel

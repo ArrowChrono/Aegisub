@@ -1,0 +1,24 @@
+--- a/include/wx/msw/private/accessible.h
++++ b/include/wx/msw/private/accessible.h
+@@ -43,6 +43,9 @@
+             return wxACC_NOT_IMPLEMENTED;
+
+-        TControl* const ctrl = wxStaticCast(GetWindow(), TControl);
+-        wxCHECK(ctrl, wxACC_FAIL);
++        // MSAA can still query the HWND from wxWindow::~wxWindow(), after
++        // the derived checkbox or radio button has already been destroyed.
++        TControl* const ctrl = wxDynamicCast(GetWindow(), TControl);
++        if ( !ctrl )
++            return wxACC_FAIL;
+
+         if ( !ctrl->MSWIsOwnerDrawn() )
+@@ -59,6 +62,7 @@
+             return wxACC_NOT_IMPLEMENTED;
+
+-        TControl* const ctrl = wxStaticCast(GetWindow(), TControl);
+-        wxCHECK(ctrl, wxACC_FAIL);
++        TControl* const ctrl = wxDynamicCast(GetWindow(), TControl);
++        if ( !ctrl )
++            return wxACC_FAIL;
+
+         if ( !ctrl->MSWIsOwnerDrawn() )

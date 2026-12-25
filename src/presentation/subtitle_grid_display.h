@@ -59,5 +59,6 @@ SubtitleGridCpsColors ResolveSubtitleGridCpsColors(
 	int error_threshold,
 	agi::Color error_color,
 	agi::Color row_background,
-	agi::Color text_color);
+	agi::Color text_color,
+	agi::Color error_text);
 }

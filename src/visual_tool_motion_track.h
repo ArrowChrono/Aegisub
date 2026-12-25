@@ -149,8 +149,6 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void RefreshTrackingPreview();
 	void CommitPerspective(bool nudge = false);
 	void ResetOutline(bool use_current);
-	const agi::OptionValue *invalid_line_color_opt;
-	const agi::OptionValue *invalid_handle_color_opt;
 	[[nodiscard]] bool IsInsideVideoViewport(Vector2D point) const;
 	/// Canvas-pixel tolerances and handle radii scale with the display DPI so
 	/// handles stay grabbable on high-DPI screens.

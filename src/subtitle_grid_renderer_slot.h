@@ -45,6 +45,7 @@ public:
 
 	std::unique_ptr<GridColumnPainter> CreateMeasurementPainter(wxFont const& font);
 	void FallbackToWx(std::string_view error);
+	void InvalidatePalette() noexcept;
 	void InvalidateSystemFonts() noexcept;
 };
 

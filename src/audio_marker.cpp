@@ -51,7 +51,7 @@ AudioMarkerProviderKeyframes::AudioMarkerProviderKeyframes(agi::Context *c, cons
 , timecode_slot(p->AddTimecodesListener(&AudioMarkerProviderKeyframes::Update, this))
 , enabled_slot(OPT_SUB(opt_name, &AudioMarkerProviderKeyframes::Update, this))
 , enabled_opt(OPT_GET(opt_name))
-, style(agi::make_unique<Pen>("Colour/Audio Display/Keyframe"))
+, style(agi::make_unique<Pen>(&aegisub::theme::AudioPalette::keyframe))
 {
 	Update();
 }
@@ -103,7 +103,7 @@ void AudioMarkerProviderKeyframes::GetMarkers(TimeRange const& range, AudioMarke
 }
 
 class VideoPositionMarker final : public AudioMarker {
-	Pen style{"Colour/Audio Display/Play Cursor"};
+	Pen style{&aegisub::theme::AudioPalette::play};
 	int position = -1;
 
 public:
@@ -152,7 +152,7 @@ void VideoPositionMarkerProvider::GetMarkers(const TimeRange &range, AudioMarker
 }
 
 SecondsMarkerProvider::SecondsMarkerProvider()
-: pen(agi::make_unique<Pen>("Colour/Audio Display/Seconds Line", 1, wxPENSTYLE_DOT))
+: pen(agi::make_unique<Pen>(&aegisub::theme::AudioPalette::seconds, 1, wxPENSTYLE_DOT))
 , enabled(OPT_GET("Audio/Display/Draw/Seconds"))
 , enabled_opt_changed(OPT_SUB("Audio/Display/Draw/Seconds", &SecondsMarkerProvider::EnabledOptChanged, this))
 {

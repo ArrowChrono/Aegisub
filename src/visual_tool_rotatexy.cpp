@@ -83,12 +83,12 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolRotateXY::CaptureRende
 	std::shared_ptr<const VisualToolRenderContext> const& context) const {
 	if (!active_line)
 		return {};
-	unsigned long const primary = to_wx(line_color_primary_opt->GetColor()).GetRGB();
-	unsigned long const secondary = to_wx(line_color_secondary_opt->GetColor()).GetRGB();
-	unsigned long const highlight = to_wx(highlight_color_primary_opt->GetColor()).GetRGB();
+	unsigned long const primary = to_wx(Palette().primary).GetRGB();
+	unsigned long const secondary = to_wx(Palette().secondary).GetRGB();
+	unsigned long const highlight = to_wx(Palette().highlight_primary).GetRGB();
 	unsigned long feature_fill = highlight;
 	if (org == active_feature)
-		feature_fill = to_wx(highlight_color_secondary_opt->GetColor()).GetRGB();
+		feature_fill = to_wx(Palette().highlight_secondary).GetRGB();
 	else if (sel_features.count(org))
 		feature_fill = primary;
 	RotateXYState const state{
@@ -109,7 +109,7 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolRotateXY::CaptureRende
 void VisualToolRotateXY::DrawOverlay(VideoOverlayDrawContext& context) {
 	if (!active_line) return;
 	DrawAllFeatures(context);
-	auto const secondary = line_color_secondary_opt->GetColor();
+	auto const secondary = Palette().secondary;
 	aegisub::visual_transform::DrawRotateXYOverlay(context, {
 																.origin = org->pos,
 																.angle_x = angle_x,
@@ -118,7 +118,7 @@ void VisualToolRotateXY::DrawOverlay(VideoOverlayDrawContext& context) {
 																.fax = fax,
 																.fay = fay,
 																.perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-																.primary_colour = line_color_primary_opt->GetColor(),
+																.primary_colour = Palette().primary,
 																.secondary_colour = secondary,
 																.feature_fill_colour = {},
 															},

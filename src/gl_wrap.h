@@ -81,7 +81,7 @@ public:
 	/// @param video_pos Top-left corner of the visible area
 	/// @param video_size Bottom-right corner of the visible area
 	/// @param invert Draw the area outside the polygons instead
-	void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert);
+	void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert, agi::Color const *outline = nullptr);
 
 	static bool IsExtensionSupported(const char *ext);
 };

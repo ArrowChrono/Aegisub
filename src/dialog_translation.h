@@ -50,6 +50,7 @@ class DialogTranslation final : public wxDialog {
 	wxWindow *editor;
 	wxStaticText *line_number_display;
 	wxStyledTextCtrl *original_text;
+	agi::signal::Connection theme_connection;
 #ifdef WITH_WXSTC
 	const bool use_stc;
 	SubsStyledTextEditCtrl *translated_text_stc;

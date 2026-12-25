@@ -38,6 +38,7 @@
 #include "ass_file.h"
 #include "audio_box.h"
 #include "compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "grid_core/grid_layout.h"
 #include "grid_column.h"
 #include "grid_column_painter.h"
@@ -154,6 +155,10 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 		columns[i]->SetVisible(columns_visible[i]);
 	}
 
+	ApplyTheme();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Grid, [this] {
+		ApplyTheme();
+	});
 	UpdateStyle();
 	OnHighlightVisibleChange(*OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame"));
 
@@ -189,18 +194,6 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 
 		OPT_SUB("Subtitle/Grid/Font Face", &BaseGrid::UpdateStyle, this),
 		OPT_SUB("Subtitle/Grid/Font Size", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Active Border", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Background/Background", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Background/Comment", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Background/Inframe", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Background/Selected Comment", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Background/Selection", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Collision", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Header", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Left Column", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Lines", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Selection", &BaseGrid::UpdateStyle, this),
-		OPT_SUB("Colour/Subtitle Grid/Standard", &BaseGrid::UpdateStyle, this),
 
 		OPT_SUB("Subtitle/Grid/Highlight Subtitles in Frame", &BaseGrid::OnHighlightVisibleChange, this),
 		OPT_SUB("Subtitle/Grid/Hide Overrides", [&](agi::OptionValue const&) { Refresh(false); }),
@@ -410,6 +403,24 @@ void BaseGrid::OnHighlightVisibleChange(agi::OptionValue const& opt) {
 	Refresh(false);
 }
 
+void BaseGrid::ApplyTheme() {
+	palette = aegisub::theme::Themes().Current().grid;
+	// Set row brushes
+	row_colors.Default.SetColour(to_wx(palette.background));
+	row_colors.Header.SetColour(to_wx(palette.header));
+	row_colors.Selection.SetColour(to_wx(palette.selection_bg));
+	row_colors.Comment.SetColour(to_wx(palette.comment));
+	row_colors.Visible.SetColour(to_wx(palette.inframe));
+	row_colors.SelectedComment.SetColour(to_wx(palette.selected_comment));
+	row_colors.LeftCol.SetColour(to_wx(palette.left_column));
+
+#ifdef AEGISUB_WITH_GRID_RASTER
+	renderer_slot->InvalidatePalette();
+#endif
+	++grid_revision;
+	Refresh(false);
+}
+
 void BaseGrid::UpdateStyle() {
 	wxString fontname = FontFace("Subtitle/Grid");
 	if (fontname.empty()) fontname = wxS("Tahoma");
@@ -417,15 +428,6 @@ void BaseGrid::UpdateStyle() {
 	font.SetPointSize(OPT_GET("Subtitle/Grid/Font Size")->GetInt());
 	font.SetWeight(wxFONTWEIGHT_NORMAL);
 	width_helper.reset();
-
-	// Set row brushes
-	row_colors.Default.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Background")->GetColor()));
-	row_colors.Header.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Header")->GetColor()));
-	row_colors.Selection.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Selection")->GetColor()));
-	row_colors.Comment.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Comment")->GetColor()));
-	row_colors.Visible.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor()));
-	row_colors.SelectedComment.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Selected Comment")->GetColor()));
-	row_colors.LeftCol.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Left Column")->GetColor()));
 
 	// Font metrics are independent of rows. Column projection must wait for rebind.
 	SetColumnWidths(nullptr, !row_borrows_ready);
@@ -685,10 +687,10 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	background.Stop();
 
 	// Row colors
-	auto const text_standard = OPT_GET("Colour/Subtitle Grid/Standard")->GetColor();
-	auto const text_selection = OPT_GET("Colour/Subtitle Grid/Selection")->GetColor();
-	auto const text_collision = OPT_GET("Colour/Subtitle Grid/Collision")->GetColor();
-	auto const grid_line_color = OPT_GET("Colour/Subtitle Grid/Lines")->GetColor();
+	auto const text_standard = palette.standard;
+	auto const text_selection = palette.selection_fg;
+	auto const text_collision = palette.collision;
+	auto const grid_line_color = palette.lines;
 
 	auto paint_text = [&](wxString const& str, int x, int y, int col) {
 		int left = x + 4;
@@ -797,7 +799,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	}
 	if (active_screen_row >= 0 && active_screen_row < nDraw) {
 		painter->StrokeRectangle(0, (active_screen_row + 1) * lineHeight, w, lineHeight + 1,
-			OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor());
+			palette.active_border);
 	}
 	};
 	auto log_host_frame = [&](char const *backend, bool presented) {

@@ -33,6 +33,7 @@
 #include "libresrc/libresrc.h"
 #include "options.h"
 #include "persist_location.h"
+#include "theme/wx_theme_helpers.h"
 #include "utils.h"
 #include "value_event.h"
 
@@ -54,7 +55,6 @@
 #include <wx/event.h>
 #include <wx/image.h>
 #include <wx/rawbmp.h>
-#include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
 #include <wx/statbmp.h>
@@ -69,21 +69,6 @@
 
 namespace {
 
-wxBitmap MakeMaskedBitmap(wxBitmap bitmap) {
-	bitmap.SetMask(new wxMask(bitmap, wxColour(255, 0, 255)));
-	return bitmap;
-}
-
-wxBitmapBundle MakeMaskedEyedropperBundle(int dir) {
-	wxVector<wxBitmap> bitmaps;
-	bitmaps.push_back(MakeMaskedBitmap(GETIMAGEDIR(eyedropper_tool_16, dir, 16)));
-	bitmaps.push_back(MakeMaskedBitmap(GETIMAGEDIR(eyedropper_tool_24, dir, 24)));
-	bitmaps.push_back(MakeMaskedBitmap(GETIMAGEDIR(eyedropper_tool_32, dir, 32)));
-	bitmaps.push_back(MakeMaskedBitmap(GETIMAGEDIR(eyedropper_tool_48, dir, 48)));
-	bitmaps.push_back(MakeMaskedBitmap(GETIMAGEDIR(eyedropper_tool_64, dir, 64)));
-	return wxBitmapBundle::FromBitmaps(bitmaps);
-}
-
 enum class PickerDirection {
 	HorzVert,
 	Horz,
@@ -95,6 +80,7 @@ static const int spectrum_horz_vert_arrow_size = 4;
 wxDEFINE_EVENT(EVT_SPECTRUM_CHANGE, wxCommandEvent);
 
 class ColorPickerSpectrum final : public wxControl {
+	agi::signal::Connection theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { Refresh(false); });
 	int x;
 	int y;
 	int arrow_size;
@@ -145,20 +131,26 @@ class ColorPickerSpectrum final : public wxControl {
 		wxPoint arrow[3];
 		wxRect arrow_box;
 
-		wxPen invpen(*wxWHITE, 3);
-		invpen.SetCap(wxCAP_BUTT);
-		dc.SetLogicalFunction(wxXOR);
-		dc.SetPen(invpen);
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		// XOR disappears over mid-grey. Keep both edges visible on the spectrum.
+		auto draw_marker = [&](int x1, int y1, int x2, int y2) {
+			for (int width : {3, 1}) {
+				wxPen pen(width == 3 ? *wxBLACK : *wxWHITE, width);
+				pen.SetCap(wxCAP_BUTT);
+				dc.SetPen(pen);
+				dc.DrawLine(x1, y1, x2, y2);
+			}
+		};
 
 		switch (direction) {
 			case PickerDirection::HorzVert:
 				// Make a little cross
-				dc.DrawLine(display_x - arrow_size, display_y + 1, display_x + arrow_size + 3, display_y + 1);
-				dc.DrawLine(display_x + 1, display_y - arrow_size, display_x + 1, display_y + arrow_size + 3);
+				draw_marker(display_x - arrow_size, display_y + 1, display_x + arrow_size + 3, display_y + 1);
+				draw_marker(display_x + 1, display_y - arrow_size, display_x + 1, display_y + arrow_size + 3);
 				break;
 			case PickerDirection::Horz:
 				// Make a vertical line stretching all the way across
-				dc.DrawLine(display_x + 1, 1, display_x + 1, height + 1);
+				draw_marker(display_x + 1, 1, display_x + 1, height + 1);
 				// Points for arrow
 				arrow[0] = wxPoint(display_x + 1, height + 2);
 				arrow[1] = wxPoint(display_x + 1 - arrow_size, height + 2 + arrow_size);
@@ -171,7 +163,7 @@ class ColorPickerSpectrum final : public wxControl {
 				break;
 			case PickerDirection::Vert:
 				// Make a horizontal line stretching all the way across
-				dc.DrawLine(1, display_y + 1, width + 1, display_y + 1);
+				draw_marker(1, display_y + 1, width + 1, display_y + 1);
 				// Points for arrow
 				arrow[0] = wxPoint(width + 2, display_y + 1);
 				arrow[1] = wxPoint(width + 2 + arrow_size, display_y + 1 - arrow_size);
@@ -193,12 +185,12 @@ class ColorPickerSpectrum final : public wxControl {
 			dc.DrawRectangle(arrow_box);
 
 			// Arrow pointing at current point
-			dc.SetBrush(*wxBLACK_BRUSH);
+			dc.SetBrush(wxBrush(to_wx(ui.text)));
 			dc.DrawPolygon(3, arrow);
 		}
 
 		// Border around the spectrum
-		wxPen blkpen(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT), 1);
+		wxPen blkpen(to_wx(ui.text), 1);
 		blkpen.SetCap(wxCAP_BUTT);
 
 		dc.SetLogicalFunction(wxCOPY);
@@ -504,6 +496,7 @@ class DialogColorPicker final : public wxDialog {
 
 	/// The eyedropper is set to a blank icon when it's clicked, so store its normal bitmap
 	wxBitmapBundle eyedropper_bitmap;
+	agi::signal::Connection icon_connection;
 
 	/// The point where the eyedropper was click, used to make it possible to either
 	/// click the eyedropper or drag the eyedropper
@@ -650,12 +643,16 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	preview_box = new wxStaticBitmap(this, -1, wxBitmap(preview_size.x, preview_size.y, 24), wxDefaultPosition, preview_size, STATIC_BORDER_FLAG);
 	recent_box = new ColorPickerRecent(this, 8, 4, recent_cell_size);
 
-	eyedropper_bitmap = MakeMaskedEyedropperBundle(wxLayout_Default);
+	eyedropper_bitmap = IconProvider::Bundle(svg_eyedropper_tool, wxLayout_Default);
 #ifdef __WXMAC__
 	screen_dropper_icon = new wxGenericStaticBitmap(this, -1, eyedropper_bitmap, wxDefaultPosition, wxDefaultSize, wxRAISED_BORDER);
 #else
 	screen_dropper_icon = new wxStaticBitmap(this, -1, eyedropper_bitmap, wxDefaultPosition, wxDefaultSize, wxRAISED_BORDER);
 #endif
+	icon_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Icons, [this] {
+		eyedropper_bitmap = IconProvider::Bundle(svg_eyedropper_tool, wxLayout_Default);
+		if (!screen_dropper_icon->HasCapture()) screen_dropper_icon->SetBitmap(eyedropper_bitmap);
+	});
 	screen_dropper = new ColorPickerScreenDropper(this, 7, 7, dropper_magnification);
 
 	// Arrange the controls in a nice way

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <path d="M10 20h44M10 16v8M54 16v8M10 20l8-6M10 20l8 6M54 20l-8-6M54 20l-8 6" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10 20h44M10 16v8M54 16v8" fill="none" stroke="#00ccff" stroke-width="3" stroke-linecap="round"/>
+  <path transform="translate(14 35)" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M1 5L6 1V16M2 16H10M17 1Q13 1 13 8.5T17 16 21 8.5 17 1ZM30 1Q26 1 26 8.5T30 16 34 8.5 30 1Z"/>
+</svg>

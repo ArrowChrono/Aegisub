@@ -104,6 +104,9 @@ class SubsEditBox final : public wxPanel {
 	aegisub::SubtitleCommandSession command_session;
 
 	agi::signal::Connection file_changed_slot;
+	agi::signal::Connection theme_connection;
+	bool count_exceeded = false;
+	void ApplyCountColours();
 
 	// Box controls
 	wxCheckBox *comment_box;

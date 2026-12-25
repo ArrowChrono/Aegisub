@@ -1,0 +1,58 @@
+{
+  "Dark": false,
+  "UseLegacyDefaults": true,
+  "Colour": {
+    "Subtitle Grid": {
+      "Active Border": "#FF5BEF",
+      "Background": {
+        "Background": "#FFFFFF",
+        "Comment": "#D8DEF5",
+        "Inframe": "#FFFDEA",
+        "Selected Comment": "#D3EEEE",
+        "Selection": "#CEFFE7"
+      },
+      "Collision": "#FF0000",
+      "CPS Error": "#FF0000",
+      "Header": "#A5CFE7",
+      "Left Column": "#C4ECC9",
+      "Lines": "#BEBEBE",
+      "Selection": "#000000",
+      "Standard": "#000000"
+    },
+    "Subtitle": {
+      "Background": "#FFFFFF",
+      "Character Marker": "#5A78B4",
+      "Character Marker Error": "#D23C3C",
+      "Syntax": {
+        "Background": {
+          "Brackets": "",
+          "Comment": "",
+          "Drawing Command": "",
+          "Drawing X": "",
+          "Drawing Y": "",
+          "Error": "#FFC8C8",
+          "Karaoke Template": "",
+          "Karaoke Variable": "",
+          "Line Break": "",
+          "Normal": "",
+          "Parameters": "",
+          "Slashes": "",
+          "Tags": ""
+        },
+        "Brackets": "#1432FF",
+        "Comment": "#000000",
+        "Drawing Command": "#000000",
+        "Drawing X": "#2882C8",
+        "Drawing Y": "#288246",
+        "Error": "#C80000",
+        "Karaoke Template": "#8000C0",
+        "Karaoke Variable": "#8000C0",
+        "Line Break": "#A0A0A0",
+        "Normal": "#000000",
+        "Parameters": "#285A28",
+        "Slashes": "#FF00C8",
+        "Tags": "#5A5A5A"
+      }
+    }
+  }
+}

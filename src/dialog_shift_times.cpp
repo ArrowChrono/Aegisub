@@ -121,7 +121,7 @@ static wxString get_history_string(aegisub::ShiftHistoryEntry const& entry) {
 
 DialogShiftTimes::DialogShiftTimes(agi::Context *context)
 	: wxDialog(context->GetUI().parent, -1, _("Shift Times")), context(context), history_filename(config::path->Decode("?user/shift_history.json")), timecodes_loaded_slot(context->GetCore().project->AddTimecodesListener(&DialogShiftTimes::OnTimecodesLoaded, this)), selected_set_changed_slot(context->GetCore().selectionController->AddSelectionListener(&DialogShiftTimes::OnSelectedSetChanged, this)) {
-	SetIcon(GETICON(shift_times_toolbutton_16));
+	SetIcon(GETICON(shift_times_toolbutton));
 
 	// Create controls
 	shift_by_time = new wxRadioButton(this, -1, _("&Time: "), wxDefaultPosition, wxDefaultSize, wxRB_GROUP);

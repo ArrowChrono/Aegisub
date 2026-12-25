@@ -30,6 +30,7 @@ class SecondarySubtitleStrip final : public wxPanel {
 	wxToolBar *entry_button = nullptr;
 	wxToolBar *reload_button = nullptr;
 	wxScrollBar *scroll_bar = nullptr;
+	agi::signal::Connection theme_connection;
 	agi::signal::Connection bitmap_updated_connection;
 	agi::signal::Connection height_option_connection;
 	agi::signal::Connection scroll_offset_option_connection;

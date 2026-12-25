@@ -82,11 +82,11 @@ class AudioTimingControllerKaraoke final : public AudioTimingController {
 	size_t cur_syl = 0; ///< Index of currently selected syllable in the line
 
 	/// Pen used for the mid-syllable markers
-	Pen separator_pen{"Colour/Audio Display/Syllable Boundaries", "Audio/Line Boundaries Thickness", wxPENSTYLE_DOT};
+	Pen separator_pen{&aegisub::theme::AudioPalette::syllable, "Audio/Line Boundaries Thickness", wxPENSTYLE_DOT};
 	/// Pen used for the start-of-line marker
-	Pen start_pen{"Colour/Audio Display/Line boundary Start", "Audio/Line Boundaries Thickness"};
+	Pen start_pen{&aegisub::theme::AudioPalette::start, "Audio/Line Boundaries Thickness"};
 	/// Pen used for the end-of-line marker
-	Pen end_pen{"Colour/Audio Display/Line boundary End", "Audio/Line Boundaries Thickness"};
+	Pen end_pen{&aegisub::theme::AudioPalette::end, "Audio/Line Boundaries Thickness"};
 
 	/// Immobile marker for the beginning of the line
 	KaraokeMarker start_marker;

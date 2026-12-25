@@ -351,7 +351,7 @@ static void APIENTRY glMultiDrawArraysFallback(GLenum mode, const GLint *first, 
 }
 #endif
 
-void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) {
+void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert, agi::Color const *outline) {
 #ifdef __APPLE__
 	auto const multi_draw = glMultiDrawArrays;
 #else
@@ -406,10 +406,17 @@ void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vect
 
 	// Draw lines
 	line_a = real_line_a;
+	if (line_a <= 0.f) return;
 	SetModeLine();
 	glEnableClientState(GL_VERTEX_ARRAY);
-	glVertexPointer(2, GL_FLOAT, 0, &points[0]);
-	multi_draw(GL_LINE_LOOP, &start[0], &count[0], start.size());
+	glVertexPointer(2, GL_FLOAT, 0, points.data());
+	if (outline) {
+		glColor4f(outline->r / 255.f, outline->g / 255.f, outline->b / 255.f, line_a);
+		glLineWidth(line_width + 2);
+		multi_draw(GL_LINE_LOOP, start.data(), count.data(), start.size());
+		SetModeLine();
+	}
+	multi_draw(GL_LINE_LOOP, start.data(), count.data(), start.size());
 
 	glDisableClientState(GL_VERTEX_ARRAY);
 }

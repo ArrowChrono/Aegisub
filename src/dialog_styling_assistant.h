@@ -38,7 +38,8 @@ class DialogStyling final : public wxDialog {
 	bool row_borrows_ready = true;
 	agi::Context *c;
 	agi::signal::Connection active_line_connection;
-	agi::signal::Connection styles_connection;
+	agi::signal::Connection styles_connection, theme_connection;
+	void ApplyStyleColour(bool error);
 	void RefreshStyles(int type);
 	void UpdateStyleFeedback();
 	std::unique_ptr<aegisub::SubtitleCommandSession> command_session;

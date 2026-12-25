@@ -106,7 +106,7 @@ DialogSelection::DialogSelection(agi::Context *c) :
 wxDialog (c->GetUI().parent, -1, _("Select"), wxDefaultPosition, wxDefaultSize, wxCAPTION)
 , con(c)
 {
-	SetIcon(GETICON(select_lines_button_16));
+	SetIcon(GETICON(select_lines_button));
 
 	wxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
 

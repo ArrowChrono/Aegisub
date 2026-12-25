@@ -48,6 +48,50 @@ protected:
 	}
 };
 
+TEST_F(lagi_option, syntax_background_round_trip) {
+	std::ifstream defaults(std::string(AEGISUB_PROJECT_SOURCE_DIR) + "/src/libresrc/default_config.json");
+	ASSERT_TRUE(defaults);
+	std::string json{std::istreambuf_iterator<char>(defaults), std::istreambuf_iterator<char>()};
+	constexpr auto file = "data/options/tmp";
+	constexpr char legacy[] = R"({"Colour":{"Subtitle":{"Background":"#fff"}},"String":""})";
+	std::ofstream(file) << R"({"Colour":{"Subtitle":{"Background":"#123456"}}})";
+	for (auto literal : {"rgb(10, 20, 30)", "#abc", "#AABBCC", "&H332211&", "&H80332211", "&H80332211&", ""}) {
+		agi::Options options(file, {json.data(), json.size()}, agi::Options::FLUSH_SKIP);
+		options.ConfigUser();
+		EXPECT_EQ(agi::Color(18, 52, 86), options.Get("Colour/Subtitle/Background")->GetColor());
+		std::vector<std::string> keys;
+		for (std::string prefix : {"Colour/Subtitle/Syntax/Background/", "Colour/Dark/Subtitle/Syntax/Background/"}) {
+			EXPECT_NO_THROW(options.Get(prefix + "Error")->GetColor());
+			for (auto name : {"Brackets", "Comment", "Drawing Command", "Drawing X", "Drawing Y", "Karaoke Template",
+			                  "Karaoke Variable", "Line Break", "Normal", "Parameters", "Slashes", "Tags"}) {
+				keys.push_back(prefix + name);
+				options.Get(keys.back())->SetString(literal);
+			}
+		}
+		options.Flush();
+		agi::Options reopened(file, {json.data(), json.size()}, agi::Options::FLUSH_SKIP);
+		reopened.ConfigUser();
+		for (auto const& key : keys)
+			EXPECT_EQ(literal, reopened.Get(key)->GetString()) << key;
+	}
+	agi::Options old(file, legacy, agi::Options::FLUSH_SKIP);
+	old.ConfigUser();
+	EXPECT_EQ(agi::Color(18, 52, 86), old.Get("Colour/Subtitle/Background")->GetColor());
+}
+
+TEST_F(lagi_option, syntax_background_rejects_invalid_values_and_unrelated_type_changes) {
+	constexpr auto file = "data/options/tmp";
+	constexpr char defaults[] = R"({"Colour/Subtitle/Syntax/Background/Normal":"","String":"ok","Color":"#fff"})";
+	for (auto bad : {"rgb(256,0,0)", "#12345678", "#ggg", "123", "oops"}) {
+		std::ofstream(file) << R"({"String":"#abc","Color":"text","Colour/Subtitle/Syntax/Background/Normal":")" << bad << R"("})";
+		agi::Options options(file, defaults, agi::Options::FLUSH_SKIP);
+		options.ConfigUser();
+		EXPECT_EQ("", options.Get("Colour/Subtitle/Syntax/Background/Normal")->GetString());
+		EXPECT_EQ("ok", options.Get("String")->GetString());
+		EXPECT_EQ(agi::Color(255, 255, 255), options.Get("Color")->GetColor());
+	}
+}
+
 TEST_F(lagi_option, spectrum_threads_upgrade_and_round_trip) {
 	constexpr auto key = "Audio/Renderer/Spectrum/Threads";
 	for (auto file : {"default_config.json", "osx/default_config.json"}) {

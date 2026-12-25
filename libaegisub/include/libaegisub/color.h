@@ -15,6 +15,7 @@
 #pragma once
 
 #include <string>
+#include <optional>
 
 namespace agi {
 	struct Color {
@@ -26,6 +27,7 @@ namespace agi {
 		Color() = default;
 		Color(unsigned char r, unsigned char g, unsigned char b, unsigned char a = 0);
 		Color(std::string const& str);
+		static std::optional<Color> ParseLiteral(std::string const& text);
 
 		bool operator==(Color const& col) const;
 		bool operator!=(Color const& col) const;

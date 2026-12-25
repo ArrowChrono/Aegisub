@@ -38,6 +38,7 @@ namespace agi { struct SaveFileDialogRequest; }
 namespace agi { struct SelectDirectoryDialogRequest; }
 namespace agi { enum class InteractionResult : int; }
 
+namespace aegisub::theme { class ThemeFiles; }
 class Preferences final : public wxDialog {
 public:
 	typedef std::function<void ()> Thunk;
@@ -61,14 +62,19 @@ private:
 	void OnOK(wxCommandEvent &);
 	void OnCancel(wxCommandEvent &);
 	void OnApply(wxCommandEvent &);
+	bool Apply();
 	void OnResetDefault(wxCommandEvent&);
 
 public:
 	Preferences(wxWindow *parent);
+	std::unique_ptr<aegisub::theme::ThemeFiles> theme_files;
+	void EnableApply();
+	~Preferences() override;
 
 	/// Add an option to be set when the OK or Apply button is clicked
 	/// @param new_value Clone of the option with the new value to copy over
 	void SetOption(std::unique_ptr<agi::OptionValue> new_value);
+	agi::OptionValue const& Draft(std::string const& key) const;
 
 	/// All a function to call when the OK or Apply button is clicked
 	/// @param callback Function to call

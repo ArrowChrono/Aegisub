@@ -16,6 +16,8 @@
 /// @brief Dynamic menu toolbar generator.
 /// @ingroup toolbar menu
 
+#include "theme/wx_theme_helpers.h"
+#include "theme/refresh_counts.h"
 #include "automation/automation_debug_service.h"
 #include "include/aegisub/toolbar.h"
 
@@ -48,6 +50,9 @@
 #include <wx/tglbtn.h>
 #include <wx/toolbar.h>
 #include <wx/wrapsizer.h>
+#ifdef __WXMSW__
+#include <wx/msw/wrapcctl.h>
+#endif
 
 namespace {
 	constexpr size_t kMaxConfigurableToolbarItems = 64;
@@ -101,11 +106,12 @@ namespace {
 		wxBitmap bitmap(width, size);
 		wxMemoryDC dc(bitmap);
 
-		auto const face = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		auto const face = to_wx(ui.surface);
 		dc.SetBackground(wxBrush(face));
 		dc.Clear();
 
-		dc.SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNSHADOW)));
+		dc.SetPen(wxPen(to_wx(ui.border)));
 		dc.SetBrush(wxBrush(face));
 		dc.DrawRectangle(inset, inset, width - inset * 2, size - inset * 2);
 
@@ -114,7 +120,7 @@ namespace {
 			font.SetWeight(wxFONTWEIGHT_BOLD);
 			dc.SetFont(font);
 		}
-		dc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT));
+		dc.SetTextForeground(to_wx(ui.text));
 
 		wxString label = wide ? strip_accelerators(display) : make_badge_text(display, command_name);
 		if (label.empty() && !wide)
@@ -172,6 +178,9 @@ namespace {
 		/// Listener for hotkey change signal
 		agi::signal::Connection hotkeys_changed_slot;
 		agi::signal::Connection video_dpi_slot;
+		agi::signal::Connection theme_slot = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Icons, [this] {
+			RegenerateToolbar();
+		});
 
 		bool UsesVideoUiToolbarIcons() const {
 			return name == "video" || name == "visual_tools";
@@ -196,8 +205,17 @@ namespace {
 				}
 				if (commands[i]->Type() & cmd::COMMAND_TOGGLE || commands[i]->Type() & cmd::COMMAND_RADIO) {
 					bool active = commands[i]->IsActive(context);
-					if (GetToolState(id) != active)
+					if (GetToolState(id) != active) {
 						ToggleTool(id, active);
+						auto bundle = commands[i]->StateIcon(active ? IconState::Selected : IconState::Normal, GetLayoutDirection());
+						if (bundle.IsOk()) {
+							if (UsesVideoUiToolbarIcons()) {
+								int const size = GetVideoToolbarIconSize();
+								bundle = wxBitmapBundle::FromBitmap(bundle.GetBitmap({size, size}));
+							}
+							SetToolNormalBitmap(id, bundle);
+						}
+					}
 				}
 			}
 		}
@@ -224,6 +242,7 @@ namespace {
 
 		/// Clear the toolbar and recreate it
 		void RegenerateToolbar() {
+			if (auto *probe = aegisub::theme::refresh_probe) ++probe->toolbar;
 			Unbind(wxEVT_IDLE, &Toolbar::OnIdle, this);
 			ClearTools();
 			commands.clear();
@@ -301,23 +320,29 @@ namespace {
 					wxITEM_NORMAL;
 
 				auto const layout_direction = GetLayoutDirection();
+				wxBitmapBundle bundle;
 				if (UsesVideoUiToolbarIcons()) {
 					int const tool_icon_size = GetVideoToolbarIconSize();
 					wxBitmap bitmap = command->Icon(tool_icon_size, layout_direction);
 					if (!bitmap.IsOk())
 						bitmap = make_text_tool_bitmap(this, display, cmd_name, tool_icon_size, !command_option.empty());
-					AddTool(TOOL_ID_BASE + commands.size(), display, bitmap, GetTooltip(command), kind);
+					bundle = wxBitmapBundle::FromBitmap(bitmap);
 				}
 				else {
 					// Ask for the bundle directly: probing with Icon() first would
 					// decode and rescale a bitmap that is then thrown away, and
 					// both accessors come from the same CMD_ICON macro, so an
 					// empty bundle already means "this command has no icon".
-					wxBitmapBundle bundle = command->IconBundle(layout_direction);
+					bundle = command->IconBundle(layout_direction);
 					if (!bundle.IsOk())
 						bundle = wxBitmapBundle::FromBitmap(make_text_tool_bitmap(this, display, cmd_name, icon_size, !command_option.empty()));
-					AddTool(TOOL_ID_BASE + commands.size(), display, bundle, GetTooltip(command), kind);
 				}
+				auto disabled = command->StateIcon(IconState::Disabled, layout_direction);
+				if (disabled.IsOk() && UsesVideoUiToolbarIcons()) {
+					int const size = GetVideoToolbarIconSize();
+					disabled = wxBitmapBundle::FromBitmap(disabled.GetBitmap({size, size}));
+				}
+				AddTool(TOOL_ID_BASE + commands.size(), display, bundle, disabled, kind, GetTooltip(command));
 
 				commands.push_back(command);
 				needs_onidle = needs_onidle || flags != cmd::COMMAND_NORMAL;
@@ -329,6 +354,16 @@ namespace {
 			}
 
 			Realize();
+#ifdef __WXMSW__
+			// wxMSW scales the padding before the first layout, but the native toolbar
+			// only applies it on the next Realize(). Keep the original button footprint.
+			if (!commands.empty()) {
+				auto const padding = GetToolSize() - GetToolBitmapSize();
+				if (padding.x >= 0 && padding.y >= 0) {
+					::SendMessageW(GetHandle(), TB_SETPADDING, 0, MAKELPARAM(padding.x, padding.y));
+				}
+			}
+#endif
 		}
 
 		wxString GetTooltip(cmd::Command *command) {

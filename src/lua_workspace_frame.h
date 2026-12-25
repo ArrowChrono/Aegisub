@@ -100,6 +100,7 @@ class LuaWorkspaceFrame : public wxFrame {
 	agi::signal::Connection editor_font_face_connection;
 	agi::signal::Connection editor_font_size_connection;
 	agi::signal::Connection editor_wrap_connection;
+	agi::signal::Connection theme_connection;
 
 	void SetEditorSource();
 	void ApplyEditorPreferences();

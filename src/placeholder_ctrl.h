@@ -14,7 +14,8 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
-#include <wx/settings.h>
+#include "theme/wx_theme_helpers.h"
+#include "compat.h"
 
 // Defined in osx_utils.mm
 void SetPlaceholderText(wxWindow *window, wxString const& placeholder);
@@ -38,13 +39,18 @@ class Placeholder final : public BaseCtrl {
 	}
 
 #ifndef __WXOSX__
+	agi::signal::Connection theme_connection;
+	void ApplyTheme() {
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		BaseCtrl::SetForegroundColour(to_wx(is_placeholder && !this->HasFocus() ? ui.disabled_fg : ui.text));
+	}
 	/// Focus gained event handler
 	void OnSetFocus(wxFocusEvent& evt) {
 		evt.Skip();
 
 		if (is_placeholder) {
 			BaseCtrl::ChangeValue(wxString());
-			BaseCtrl::SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+			BaseCtrl::SetForegroundColour(to_wx(aegisub::theme::Themes().Current().ui.text));
 		}
 	}
 
@@ -67,7 +73,8 @@ public:
 	{
 		Create(parent, size, style);
 		BaseCtrl::SetToolTip(tooltip);
-		BaseCtrl::SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+		theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { ApplyTheme(); });
+		ApplyTheme();
 
 		BaseCtrl::Bind(wxEVT_SET_FOCUS, &Placeholder::OnSetFocus, this);
 		BaseCtrl::Bind(wxEVT_KILL_FOCUS, &Placeholder::OnKillFocus, this);
@@ -81,11 +88,11 @@ public:
 		if (new_value.empty() && !this->HasFocus()) {
 			is_placeholder = true;
 			new_value = placeholder;
-			BaseCtrl::SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+			ApplyTheme();
 		}
 		else {
 			is_placeholder = false;
-			BaseCtrl::SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+			BaseCtrl::SetForegroundColour(to_wx(aegisub::theme::Themes().Current().ui.text));
 		}
 
 		// This check should be pointless, but wxGTK is awesome and generates

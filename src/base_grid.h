@@ -39,6 +39,7 @@
 
 #include "presentation/subtitle_grid_diff.h"
 #include "time_display_mode.h"
+#include "theme/theme_service.h"
 
 namespace agi {
 	struct Context;
@@ -138,6 +139,8 @@ class BaseGrid final : public wxWindow {
 		wxBrush SelectedComment;
 		wxBrush LeftCol;
 	} row_colors;
+	aegisub::theme::GridPalette palette;
+	aegisub::theme::ThemeSubscription theme_connection;
 
 	std::uint64_t mapped_document_generation = 0;
 	std::vector<AssDialogue*> index_line_map;  ///< Row number -> dialogue line
@@ -195,6 +198,7 @@ class BaseGrid final : public wxWindow {
 	/// lines can skip the full-file remeasure.
 	void UpdateMaps(bool remeasure_columns = true, bool preserve_anchor = true);
 	void UpdateDisplayMap(bool preserve_anchor = true);
+	void ApplyTheme();
 	void UpdateStyle();
 
 	int GetRows() const { return index_line_map.size(); }

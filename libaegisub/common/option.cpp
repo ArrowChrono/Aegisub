@@ -139,6 +139,21 @@ class ConfigVisitor final : public json::ConstVisitor {
 		if (!defaults.empty() && name == "Colour/Audio Display/Spectrum" && string == "Ember") {
 			return;
 		}
+		// Only registered, inheritable backgrounds retain their literal spelling.
+		if (!defaults.empty() && (name.starts_with("Colour/Subtitle/Syntax/Background/") ||
+		                          name.starts_with("Colour/Dark/Subtitle/Syntax/Background/"))) {
+			auto const existing = std::ranges::lower_bound(defaults, name, {}, &OptionValue::GetName);
+			if (existing != defaults.end() && (*existing)->GetName() == name && (*existing)->GetType() == OptionType::String) {
+				if (!string.empty() && !Color::ParseLiteral(string))
+					return Error(("Invalid optional colour for " + name).c_str());
+				values.push_back(agi::make_unique<OptionValueString>(name, string));
+				return;
+			}
+		}
+		if (name == "App/Light Theme" || name == "App/Dark Theme") {
+			values.push_back(agi::make_unique<OptionValueString>(name, string));
+			return;
+		}
 		size_t size = string.size();
 		if ((size == 4 && string[0] == '#') ||
 			(size == 7 && string[0] == '#') ||

@@ -64,6 +64,9 @@ class ManifestTest(PackageCliTestCase):
         self.assertFalse(any(rule["source"].startswith("licenses/") for rule in legacy["path"]))
         repo = [item for item in manifest["package"] if item["sourceType"] == "repo"]
         with ZipFile(self.run_package({"package": repo})) as package:
+            for name in ("Light.json", "Dark.json"):
+                self.assertEqual(package.read(f"themes/{name}"), (Path("themes") / name).read_bytes())
+                self.assertNotIn(f"defaults/themes/{name}", package.namelist())
             self.assertEqual(package.read("licenses/Aegisub.txt"), Path("LICENCE").read_bytes())
             index = package.read("licenses/README.txt").decode("utf-8")
             for component in ("Matroska", "EBML", "Highway", "StringZilla", "Boost.Regex"):

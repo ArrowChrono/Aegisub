@@ -11,10 +11,24 @@
 #include "audio_karaoke.h"
 #include "audio_box.h"
 #include "audio_display.h"
+#include "audio_renderer.h"
+#include <chrono>
 #include "audio_controller.h"
 #include "audio_timing.h"
 #include "auto4_base.h"
 #include "base_grid.h"
+#include "theme/wx_theme_helpers.h"
+#include "theme/refresh_counts.h"
+#include <libaegisub/path.h>
+#ifdef WITH_WXSTC
+#include "lua_workspace_frame.h"
+#endif
+#include "preferences.h"
+#include <wx/choice.h>
+#include <wx/button.h>
+#include <wx/propgrid/advprops.h>
+#include <wx/propgrid/propgrid.h>
+#include <wx/treebook.h>
 #include "command/command.h"
 #include "plane_editing_session.h"
 #include "motion_track/raw_batch_motion_frame_reader.h"
@@ -26,6 +40,11 @@
 #include "placeholder_ctrl.h"
 #include "options.h"
 #include "subs_edit_box.h"
+#include "text_selection_controller.h"
+#ifdef WITH_WXSTC
+#include "subs_edit_ctrl_stc.h"
+#endif
+#include <tuple>
 #include "compat.h"
 #include "frame_main.h"
 #include "grid_column.h"
@@ -368,7 +387,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		result["grid_line_height"] = ui.subsGrid->lineHeight;
 		result["grid_background"] = static_cast<int64_t>(ui.subsGrid->row_colors.Default.GetColour().GetRGB());
 		result["requested_grid_font_size"] = static_cast<int64_t>(OPT_GET("Subtitle/Grid/Font Size")->GetInt());
-		result["requested_grid_background"] = static_cast<int64_t>(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Background")->GetColor()).GetRGB());
+		result["requested_grid_background"] = static_cast<int64_t>(to_wx(aegisub::theme::Themes().Current().grid.background).GetRGB());
 		auto *drag = dynamic_cast<VisualToolDrag *>(display.tool.get());
 		if (!drag)
 			throw std::runtime_error("Motion Apply native probe requires Drag");
@@ -1196,6 +1215,272 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		if (!image.SaveFile(to_wx(agi::fs::PathToString(path)), wxBITMAP_TYPE_BMP)) throw std::runtime_error("cannot save grid surface");
 	}
 
+	static json::Object CheckAppearance(agi::Context& context, FrameMain& frame, int index, bool stress) {
+		using namespace aegisub::theme;
+		constexpr std::array modes{"system", "light", "dark"};
+		if (index < 0 || std::cmp_greater_equal(index, modes.size())) throw std::runtime_error("Invalid appearance index");
+		auto core = context.GetCore();
+		auto& selection = *core.selectionController;
+		auto& history = *core.subsController;
+		auto *line = selection.GetActiveLine();
+		auto *box = context.GetUI().subsEditBox;
+		if (!line || !box) throw std::runtime_error("Missing editor fixture");
+		if (stress) {
+			line->Text = "Recorded change";
+			core.ass->Commit("appearance probe", AssFile::COMMIT_DIAG_TEXT);
+#ifdef WITH_WXSTC
+			if (box->use_stc) box->edit_ctrl_stc->SetTextTo("Pending text");
+			else
+#endif
+				box->edit_ctrl_tc->ChangeValue(wxS("Pending text"));
+			box->FocusEditControl();
+			core.textSelectionController->SetSelection(1, 5);
+			if (box->GetEditControlSelectedText() != "endi" || history.IsUndoStackEmpty() || line->Text.get() != "Recorded change")
+				throw std::runtime_error("Missing pending editor state");
+		}
+		auto snapshot = [&] {
+			return std::tuple{history.GetDocumentRevision(), history.GetDocumentGeneration(), history.IsModified(), history.IsUndoStackEmpty(),
+				history.GetUndoDescription(), history.IsRedoStackEmpty(), history.GetRedoDescription(), selection.GetActiveLine(), selection.GetSelectedSet(),
+				selection.GetActiveLine()->Text.get(), box->GetEditControlSelectedText(), core.textSelectionController->GetSelectionStart(), core.textSelectionController->GetSelectionEnd()};
+		};
+		auto before = snapshot();
+		auto& service = Themes();
+		auto undo = agi::make_scope_exit([&] { if (stress) history.Undo(); });
+		auto apply = [&](int mode) {
+			auto revision = service.Current().revision;
+			OPT_SET("App/Appearance")->SetString(modes.at(mode));
+			if (service.Current().revision > revision + 1 || snapshot() != before) throw std::runtime_error("Theme change modified editing state or published twice");
+			if (mode && !service.Current().high_contrast && (service.Current().tone == ThemeTone::Dark) != (mode == 2))
+				throw std::runtime_error("Requested appearance did not take effect");
+		};
+		if (stress) {
+			apply(1);
+			{
+				Preferences prefs(&frame);
+				wxTreebook *book = nullptr;
+				for (auto *child : prefs.GetChildren())
+					if (auto *tree = dynamic_cast<wxTreebook *>(child)) book = tree;
+				if (!book) throw std::runtime_error("Missing preference pages");
+				wxPropertyGrid *appearance = nullptr;
+				for (size_t i = 0; !appearance && i < book->GetPageCount(); ++i) {
+					book->SetSelection(i);
+					for (auto *child : book->GetCurrentPage()->GetChildren()) {
+						auto *grid = dynamic_cast<wxPropertyGrid *>(child);
+						if (grid && grid->GetPropertyByName(wxS("App/Appearance"))) appearance = grid;
+					}
+				}
+				if (!appearance || !appearance->ChangePropertyValue(wxS("App/Appearance"), wxVariant(2L)) || OPT_GET("App/Appearance")->GetString() != "light")
+					throw std::runtime_error("Appearance preference missing or applied before Apply");
+				auto revision = service.Current().revision;
+				wxCommandEvent commit(wxEVT_BUTTON, wxID_APPLY);
+				prefs.ProcessWindowEvent(commit);
+				if (OPT_GET("App/Appearance")->GetString() != "dark" || snapshot() != before ||
+					(!service.Current().high_contrast && (service.Current().tone != ThemeTone::Dark || service.Current().revision != revision + 1)))
+					throw std::runtime_error("Appearance Apply did not switch cleanly");
+			}
+			for (int round = 0; round < 5; ++round) {
+				apply(1);
+				auto prefs = std::make_unique<Preferences>(&frame);
+				auto close = service.Subscribe([&] { prefs.reset(); });
+				apply(2);
+				if (prefs) throw std::runtime_error("Missing close during theme publication");
+				apply(0);
+				apply(1);
+			}
+		}
+		else apply(index);
+		json::Object result;
+		result["theme_name"] = service.Current().name;
+		result["editor_background"] = service.Current().editor.bg.GetHexFormatted();
+		result["icon_foreground"] = service.Current().icons.foreground.GetHexFormatted();
+		result["dark"] = service.Current().tone == ThemeTone::Dark;
+		result["high_contrast"] = service.Current().high_contrast;
+		result["revision"] = static_cast<int64_t>(service.Current().revision);
+		return result;
+	}
+
+	static void CheckSchemeDraft(FrameMain& frame, bool persist) {
+		constexpr auto light = "Colour/Subtitle/Background";
+		constexpr auto dark = "Colour/Dark/Subtitle/Background";
+		auto const original_light = OPT_GET(light)->GetColor();
+		auto const original_dark = OPT_GET(dark)->GetColor();
+		auto const original_page = OPT_GET("Tool/Preferences/Page")->GetInt();
+		auto dir = config::path->Decode("?user/themes");
+		auto dark_file = dir / "Dark.json";
+		if (std::filesystem::exists(dark_file) || std::filesystem::exists(dir / "Light.json"))
+			throw std::runtime_error("Draft probe requires a fresh profile");
+		auto const& keys = aegisub::theme::ColorSchemeKeyTable().paired;
+		auto const& background = *std::ranges::find(keys, light, &aegisub::theme::SchemeKey::light);
+		auto read_dark = [&](auto& files) {
+			return files.Select("Dark", aegisub::theme::ThemeTone::Dark).Get(*config::opt, background);
+		};
+		auto restore = agi::make_scope_exit([&] {
+			if (persist) return;
+			std::filesystem::remove(dark_file);
+			aegisub::theme::Themes().ReloadFiles();
+			OPT_SET(light)->SetColor(original_light);
+			OPT_SET("Tool/Preferences/Page")->SetInt(original_page);
+			config::opt->Flush();
+		});
+		enum class DraftAction : std::uint8_t { CancelCopy,
+												ApplyReset,
+												ApplyInactive };
+		for (auto action : {DraftAction::CancelCopy, DraftAction::ApplyReset, DraftAction::ApplyInactive}) {
+			Preferences prefs(&frame);
+			wxTreebook *book = nullptr;
+			for (auto *child : prefs.GetChildren())
+				if (auto *tree = dynamic_cast<wxTreebook *>(child)) book = tree;
+			if (!book) throw std::runtime_error("Preferences book unavailable");
+			for (size_t i = 0; i < book->GetPageCount(); ++i) {
+				book->SetSelection(i); // Pages build their controls on first selection.
+				bool found = false;
+				for (auto *child : book->GetPage(i)->GetChildren())
+					if (auto *pg = dynamic_cast<wxPropertyGrid *>(child); pg && pg->GetPropertyByName(to_wx(light))) found = true;
+				if (found) break;
+			}
+			wxChoice *choice = nullptr, *source = nullptr;
+			wxPropertyGrid *grid = nullptr;
+			std::vector<wxButton *> buttons;
+			for (auto *child : book->GetCurrentPage()->GetChildren()) {
+				if (auto *schemes = dynamic_cast<wxChoice *>(child)) {
+					if (schemes->GetName() == _("Edit color scheme")) choice = schemes;
+					else source = schemes;
+				}
+				if (auto *properties = dynamic_cast<wxPropertyGrid *>(child)) grid = properties;
+				if (auto *button = dynamic_cast<wxButton *>(child)) buttons.push_back(button);
+			}
+			if (!choice || !source || !grid || buttons.size() != 3) throw std::runtime_error("Missing color scheme controls");
+			source->SetSelection(0);
+			auto select = [&](int index) {
+				choice->SetSelection(index);
+				wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
+				choice->ProcessWindowEvent(event);
+			};
+			auto edit = [&](wxColour const& colour) {
+				wxVariant value;
+				value << colour;
+				if (!grid->ChangePropertyValue(to_wx(light), value)) throw std::runtime_error("Colour edit rejected");
+			};
+			auto const& current = aegisub::theme::Themes().Current();
+			auto const revision = current.revision;
+			wxCommandEvent commit(wxEVT_BUTTON, wxID_APPLY);
+			if (action == DraftAction::ApplyInactive) {
+				bool const edit_dark = current.tone == aegisub::theme::ThemeTone::Light;
+				select(edit_dark ? 1 : 0);
+				edit(wxColour(71, 23, 89));
+				prefs.ProcessWindowEvent(commit);
+				aegisub::theme::ThemeFiles saved_files(dir);
+				if (current.revision != revision || (edit_dark ? read_dark(saved_files) : OPT_GET(light)->GetColor()) != agi::Color(71, 23, 89))
+					throw std::runtime_error("Inactive scheme edit lost or triggered a theme refresh");
+				continue;
+			}
+			bool const apply = action == DraftAction::ApplyReset;
+			if (persist) {
+				prefs.SetOption(std::make_unique<agi::OptionValueColor>("Colour/Visual Tools/Lines Primary", agi::Color(23, 45, 67)));
+				prefs.SetOption(std::make_unique<agi::OptionValueBool>("Colour/Subtitle/Syntax/Bold/Normal", !OPT_GET("Colour/Subtitle/Syntax/Bold/Normal")->GetBool()));
+			}
+			select(0);
+			edit(wxColour(12, 34, 56));
+			select(1);
+			auto *button = buttons[apply ? 0 : 1];
+			wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+			button->ProcessWindowEvent(click);
+			if (!apply && read_dark(*prefs.theme_files) != agi::Color(12, 34, 56)) throw std::runtime_error("Copy ignored staged light color");
+			edit(wxColour(65, 43, 21));
+			if (OPT_GET(light)->GetColor() != original_light || OPT_GET(dark)->GetColor() != original_dark)
+				throw std::runtime_error("Draft escaped preferences");
+			if (apply) {
+				prefs.ProcessWindowEvent(commit);
+				if (!current.high_contrast && current.revision != revision + 1)
+					throw std::runtime_error("Applying a color draft did not publish exactly once");
+				aegisub::theme::ThemeFiles saved_files(dir);
+				if (OPT_GET(dark)->GetColor() != original_dark || read_dark(saved_files) != agi::Color(65, 43, 21) || OPT_GET(light)->GetColor() != agi::Color(12, 34, 56))
+					throw std::runtime_error("Apply lost edits after reset");
+			}
+		}
+	}
+
+	static json::Object GridTheme(agi::Context& context, agi::fs::path const& artifacts) {
+		using namespace aegisub::theme;
+		auto& service = Themes();
+		auto& grid = *context.GetUI().subsGrid;
+		auto const& theme = service.Current();
+		bool const dark = theme.tone == ThemeTone::Dark;
+		auto *light = OPT_SET("Colour/Subtitle Grid/Background/Background");
+		auto *night = OPT_SET("Colour/Dark/Subtitle Grid/Background/Background");
+		auto *active = dark ? night : light;
+		auto *inactive = dark ? light : night;
+		auto const initial = active->GetColor();
+		auto const other = inactive->GetColor();
+		auto *editor = OPT_SET(dark ? "Colour/Subtitle/Background" : "Colour/Dark/Subtitle/Background");
+		auto const previous_editor = editor->GetColor();
+		auto restore = agi::make_scope_exit([&] {
+			editor->SetColor(previous_editor);
+			inactive->SetColor(other);
+			active->SetColor(initial);
+		});
+		auto const revision = theme.revision;
+		auto const grid_revision = grid.grid_revision;
+		RefreshCounts counts;
+		refresh_probe = &counts;
+		auto disconnect_probe = agi::make_scope_exit([] { refresh_probe = nullptr; });
+		auto *box = context.GetUI().audioBox;
+		auto *audio = box ? box->audioDisplay : nullptr;
+		auto const serial = audio ? audio->analysis_serial : 0;
+		inactive->SetColor(agi::Color(19, 87, 105));
+		editor->SetColor(agi::Color(38, 81, 124));
+		if (counts != RefreshCounts{} || (audio && serial != audio->analysis_serial))
+			throw std::runtime_error("Inactive scheme rebuilt grid, STC, toolbar or audio resources");
+		if (theme.revision != revision || grid.grid_revision != grid_revision)
+			throw std::runtime_error("Inactive colour scheme invalidated the grid");
+		auto const original = grid.row_colors.Default.GetColour();
+		CaptureGrid(grid, artifacts / "theme-before.bmp");
+		agi::Color changed(255 - initial.r, 255 - initial.g, 255 - initial.b);
+		active->SetColor(changed);
+		if (grid.row_colors.Default.GetColour() != (theme.high_contrast ? original : to_wx(changed)))
+			throw std::runtime_error("Grid did not follow the effective theme");
+		CaptureGrid(grid, artifacts / "theme-after.bmp");
+		json::Object reply;
+		reply["dark"] = dark;
+		reply["high_contrast"] = theme.high_contrast;
+		reply["revision_delta"] = static_cast<int64_t>(theme.revision - revision);
+		reply["grid_delta"] = static_cast<int64_t>(grid.grid_revision - grid_revision);
+		reply["layout"] = GridLayout(context);
+		return reply;
+	}
+
+	static json::Object AudioThemeBenchmark(agi::Context& context) {
+		auto *box = context.GetUI().audioBox;
+		auto *audio = box ? box->audioDisplay : nullptr;
+		if (!audio || !audio->IsShownOnScreen() || audio->pixel_audio_width < audio->GetClientSize().x + 400)
+			throw std::runtime_error("audio viewport missing or too short");
+		json::Object result;
+		result["width"] = audio->GetClientSize().x;
+		result["height"] = audio->GetClientSize().y;
+		result["ms_per_pixel"] = audio->ms_per_pixel;
+		result["spectrum"] = audio->request.spectrum;
+		for (bool play : {false, true}) {
+			json::Array samples;
+			for (int i = 0; i < 144; ++i) {
+				auto start = std::chrono::steady_clock::now();
+				if (play)
+					audio->OnPlaybackPosition(audio->TimeFromRelativeX(100 + i));
+				else
+					audio->ScrollPixelToLeft(100 + (i % 2) * 120);
+				for (;;) {
+					audio->DrainAnalysis();
+					audio->Update();
+					if (audio->scroll_left == audio->scroll_target && !audio->audio_renderer->HasPendingBitmaps() && !GetUpdateRect(static_cast<HWND>(audio->GetHandle()), nullptr, FALSE)) break;
+					if (std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) throw std::runtime_error("paint did not finish");
+				}
+				GdiFlush();
+				if (i >= 16) samples.emplace_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+			}
+			result[play ? "cursor" : "scroll"] = std::move(samples);
+		}
+		return result;
+	}
+
 	static json::Array TimecodeChanges(agi::Context& context, agi::fs::path const& artifacts) {
 		auto core = context.GetCore();
 		auto& grid = *context.GetUI().subsGrid;
@@ -1334,6 +1619,58 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					reply["events"] = DocumentSwitch(context, artifacts);
 				else if (kind == "lua-macro-fault")
 					reply["events"] = LuaMacroFault(context, artifacts);
+				else if (kind == "grid-media-snapshot") {
+					auto *video = context.GetUI().videoDisplay;
+					if (!video || !context.GetCore().project->VideoProvider()) throw std::runtime_error("Video is not loaded");
+					for (bool raw : {true, false}) {
+						auto image = video->GetFrameImage(raw);
+						auto path = artifacts / (raw ? "raw.png" : "subtitled.png");
+						if (!image.IsOk() || !image.SaveFile(path.wstring(), wxBITMAP_TYPE_PNG)) throw std::runtime_error("Cannot capture video image");
+					}
+					cmd::call("video/tool/drag", &context);
+				}
+				else if (kind == "grid-viewport") {
+					auto *video = context.GetUI().videoDisplay;
+					if (!video) throw std::runtime_error("Missing video display");
+					auto capture = video->CaptureRenderedViewport();
+					if (!capture.current || !capture.swapped || !capture.image.IsOk()) throw std::runtime_error("Unavailable viewport: " + capture.error);
+					if (!capture.image.SaveFile((artifacts / "viewport.png").wstring(), wxBITMAP_TYPE_PNG)) throw std::runtime_error("Cannot save viewport");
+				}
+				else if (kind == "grid-karaoke-play") {
+					auto *karaoke = context.GetUI().karaoke;
+					if (!karaoke) throw std::runtime_error("Missing karaoke control");
+					karaoke->SetEnabled(true);
+					cmd::call("audio/play/line", &context);
+				}
+				else if (kind == "grid-playback-state") {
+					auto& controller = *context.GetCore().audioController;
+					reply["playing"] = controller.IsPlaying();
+					if (controller.IsPlaying()) reply["position"] = controller.GetPlaybackPosition();
+				}
+#ifdef WITH_WXSTC
+				else if (kind == "grid-lua-editor") {
+					auto *workspace = frame.GetLuaWorkspace();
+					if (!workspace->OpenFile(artifacts / "theme.lua")) throw std::runtime_error("Cannot open Lua fixture");
+					if (x) {
+						auto *source = dynamic_cast<wxStyledTextCtrl *>(wxWindow::FindWindowByName(wxS("Lua source"), workspace));
+						if (!source || source->GetLineCount() < 4) throw std::runtime_error("Missing Lua editor fixture");
+						source->MarkerAdd(1, 1);
+						source->MarkerAdd(2, 2);
+						source->SetIndicatorCurrent(8);
+						source->IndicatorFillRange(source->PositionFromLine(2) + 4, 6);
+						source->GotoLine(3);
+						source->AutoCompShow(0, wxS("greet print"));
+					}
+				}
+#endif
+				else if (kind == "grid-appearance")
+					reply["appearance"] = CheckAppearance(context, frame, static_cast<int>(x), y != 0);
+				else if (kind == "grid-scheme-draft")
+					CheckSchemeDraft(frame, x == 1);
+				else if (kind == "grid-theme")
+					reply["theme"] = GridTheme(context, artifacts);
+				else if (kind == "grid-audio-benchmark")
+					reply["audio"] = AudioThemeBenchmark(context);
 				else if (kind == "grid-fallback" || kind == "grid-measurement")
 					reply["fallback"] = GridFallback(context, artifacts, kind == "grid-measurement");
 #ifdef AEGISUB_WITH_GRID_RASTER
@@ -1450,8 +1787,10 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						if (context.GetUI().subsGrid->row_borrows_ready)
 							throw std::runtime_error("Grid style recovery probe requires retired row borrows");
 						OPT_SET("Subtitle/Grid/Font Size")->SetInt(OPT_GET("Subtitle/Grid/Font Size")->GetInt() + 5);
-						auto const previous = OPT_GET("Colour/Subtitle Grid/Background/Background")->GetColor();
-						OPT_SET("Colour/Subtitle Grid/Background/Background")->SetColor(agi::Color(255 - previous.r, 255 - previous.g, 255 - previous.b));
+						auto *background = OPT_SET(aegisub::theme::Themes().Current().tone == aegisub::theme::ThemeTone::Dark
+							? "Colour/Dark/Subtitle Grid/Background/Background" : "Colour/Subtitle Grid/Background/Background");
+						auto const previous = background->GetColor();
+						background->SetColor(agi::Color(255 - previous.r, 255 - previous.g, 255 - previous.b));
 						reply["motion_apply"] = MotionBorrowState(context, *display);
 					}
 					else if (kind == "motion-apply-inspect") {

@@ -46,6 +46,7 @@ for line in manifest:lines() do
   if line:find('.') then
     local file = try_open(path..line, 'rb')
     local id = line:gsub('^.*/', ''):gsub('%.[a-z]+$', '')
+    if line:match("%.svg$") then id = "svg_" .. id end
     out_cpp:write("const unsigned char " .. id .. "[] = {")
 
     local len = 0

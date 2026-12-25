@@ -142,7 +142,7 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 	using std::bind;
 	auto core = c->GetCore();
 
-	d.SetIcon(GETICON(timing_processor_toolbutton_16));
+	d.SetIcon(GETICON(timing_processor_toolbutton));
 
 	auto const saved = aegisub::LoadTimingProcessorPreferences(*config::opt);
 	auto const& preferences = saved.parameters;

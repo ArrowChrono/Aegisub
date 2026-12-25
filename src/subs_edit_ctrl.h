@@ -28,6 +28,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include <memory>
+#include <libaegisub/signal.h>
 #include <string>
 #include <vector>
 
@@ -50,7 +51,9 @@ class SubsTextEditCtrl final : public wxTextCtrl {
 	void OnContextMenu(wxContextMenuEvent &);
 	void OnKeyDown(wxKeyEvent &event);
 
+	agi::signal::Connection theme_connection;
 	void SetStyles();
+	void ApplyColours();
 
 #ifdef __WXMSW__
 	WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) override;

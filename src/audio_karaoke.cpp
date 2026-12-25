@@ -19,6 +19,7 @@
 /// @ingroup audio_ui
 ///
 
+#include "theme/wx_theme_helpers.h"
 #include "audio_karaoke.h"
 
 #include "include/aegisub/context.h"
@@ -31,7 +32,6 @@
 #include "audio_controller.h"
 #include "compat.h"
 #include "audio_timing.h"
-#include "compat.h"
 #include "libresrc/libresrc.h"
 #include "options.h"
 #include "project.h"
@@ -72,15 +72,10 @@ AudioKaraoke::AudioKaraoke(wxWindow *parent, agi::Context *c)
 {
 	using std::bind;
 
-#if defined(__WXMSW__)
 	cancel_button = new wxBitmapButton(this, -1, wxNullBitmap);
 	accept_button = new wxBitmapButton(this, -1, wxNullBitmap);
-	cancel_button->SetBitmap(CMD_ICON_BUNDLE_GET(kara_split_cancel, wxLayout_Default));
-	accept_button->SetBitmap(CMD_ICON_BUNDLE_GET(kara_split_accept, wxLayout_Default));
-#else
-	cancel_button = new wxBitmapButton(this, -1, GETIMAGE(kara_split_cancel_16));
-	accept_button = new wxBitmapButton(this, -1, GETIMAGE(kara_split_accept_16));
-#endif
+	aegisub::theme::BindButtonIcon(cancel_button, [] { return CMD_ICON_BUNDLE_GET(kara_split_cancel, wxLayout_Default); });
+	aegisub::theme::BindButtonIcon(accept_button, [] { return CMD_ICON_BUNDLE_GET(kara_split_accept, wxLayout_Default); });
 	cancel_button->SetToolTip(_("Discard all uncommitted splits"));
 	cancel_button->Bind(wxEVT_BUTTON, bind(&AudioKaraoke::CancelSplit, this));
 
@@ -99,6 +94,20 @@ AudioKaraoke::AudioKaraoke(wxWindow *parent, agi::Context *c)
 	split_font.SetFaceName(FontFace("Audio/Karaoke"));
 	split_font.SetPointSize(OPT_GET("Audio/Karaoke/Font Size")->GetInt());
 
+	auto update_font = [this](agi::OptionValue const&) {
+		split_font.SetFaceName(FontFace("Audio/Karaoke"));
+		split_font.SetPointSize(OPT_GET("Audio/Karaoke/Font Size")->GetInt());
+		char_widths.clear();
+		char_height = 0;
+		if (subtitle_rows_ready && kara && kara->size()) SetDisplayText();
+		split_area->Refresh(false);
+	};
+	style_connections.emplace_back(OPT_SUB("Audio/Karaoke/Font Size", update_font));
+	style_connections.emplace_back(OPT_SUB("Audio/Karaoke/Font Face", update_font));
+	style_connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Audio, [this] {
+		if (subtitle_rows_ready) RenderText();
+		split_area->Refresh(false);
+	}));
 	split_area->Bind(wxEVT_SIZE, &AudioKaraoke::OnSize, this);
 	split_area->Bind(wxEVT_PAINT, &AudioKaraoke::OnPaint, this);
 	split_area->Bind(wxEVT_LEFT_DOWN, &AudioKaraoke::OnMouse, this);
@@ -188,6 +197,7 @@ void AudioKaraoke::OnPaint(wxPaintEvent &) {
 	const int arrow_inner = split_area->FromDIP(4);
 	const int arrow_outer = split_area->FromDIP(10);
 
+	auto const& audio = aegisub::theme::Themes().Current().audio;
 	wxPaintDC dc(split_area);
 	if (!subtitle_rows_ready) return;
 	wxMemoryDC bmp_dc(rendered_line);
@@ -197,15 +207,15 @@ void AudioKaraoke::OnPaint(wxPaintEvent &) {
 
 	// Draw the split line under the mouse
 	if (click_will_remove_split)
-		dc.SetPen(*wxRED);
+		dc.SetPen(to_wx(audio.remove));
 	else
-		dc.SetPen(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT));
+		dc.SetPen(to_wx(audio.split));
 	dc.DrawLine(mouse_pos, 0, mouse_pos, h);
 
 	dc.SetPen(*wxTRANSPARENT_PEN);
 
 	int width_past_bmp = w + scroll_x - rendered_line.GetWidth();
-	dc.SetBrush(*wxWHITE_BRUSH);
+	dc.SetBrush(wxBrush(to_wx(audio.background)));
 	if (width_past_bmp > 0)
 		dc.DrawRectangle(w - width_past_bmp, 0, width_past_bmp, h);
 
@@ -218,12 +228,12 @@ void AudioKaraoke::OnPaint(wxPaintEvent &) {
 			wxPoint(arrow_inner, h / 2),
 			wxPoint(arrow_outer, h / 2 + arrow_half_height)
 		};
-		dc.SetBrush(*wxBLACK_BRUSH);
+		dc.SetBrush(wxBrush(to_wx(audio.text)));
 		dc.DrawPolygon(3, triangle);
 	}
 
 	if (rendered_line.GetWidth() - scroll_x > w) {
-		dc.SetBrush(*wxWHITE_BRUSH);
+		dc.SetBrush(wxBrush(to_wx(audio.background)));
 		dc.DrawRectangle(w - arrow_width, 0, arrow_width, h);
 
 		wxPoint triangle[] = {
@@ -231,12 +241,13 @@ void AudioKaraoke::OnPaint(wxPaintEvent &) {
 			wxPoint(w - arrow_inner, h / 2),
 			wxPoint(w - arrow_outer, h / 2 + arrow_half_height)
 		};
-		dc.SetBrush(*wxBLACK_BRUSH);
+		dc.SetBrush(wxBrush(to_wx(audio.text)));
 		dc.DrawPolygon(3, triangle);
 	}
 }
 
 void AudioKaraoke::RenderText() {
+	auto const& audio = aegisub::theme::Themes().Current().audio;
 	wxSize bmp_size = split_area->GetClientSize();
 	int line_width = spaced_text.size() * char_width + 5;
 	if (line_width > bmp_size.GetWidth())
@@ -248,12 +259,12 @@ void AudioKaraoke::RenderText() {
 	wxMemoryDC dc(rendered_line);
 
 	// Draw background
-	dc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+	dc.SetBrush(wxBrush(to_wx(audio.background)));
 	dc.SetPen(*wxTRANSPARENT_PEN);
 	dc.DrawRectangle(wxPoint(), bmp_size);
 
 	dc.SetFont(split_font);
-	dc.SetTextForeground(wxColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)));
+	dc.SetTextForeground(to_wx(audio.text));
 
 	// Draw each character in the line
 	int y = (bmp_size.GetHeight() - char_height) / 2;
@@ -261,7 +272,7 @@ void AudioKaraoke::RenderText() {
 		dc.DrawText(spaced_text[i], char_x[i], y);
 
 	// Draw the lines between each syllable
-	dc.SetPen(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT));
+	dc.SetPen(to_wx(audio.split));
 	for (auto syl_line : syl_lines)
 		dc.DrawLine(syl_line, 0, syl_line, bmp_size.GetHeight());
 }

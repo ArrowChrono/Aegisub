@@ -1,4 +1,9 @@
 {
+	"App" : {
+		"Appearance" : "light",
+		"Light Theme" : "Light",
+		"Dark Theme" : "Dark"
+	},
 	"Audio" : {
 		"Player" : "@DEFAULT_PLAYER_AUDIO@"
 	},

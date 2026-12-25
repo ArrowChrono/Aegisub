@@ -15,6 +15,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "grid_column.h"
+#include "theme/wx_theme_helpers.h"
 
 #include "compat.h"
 #include "grid_column_painter.h"
@@ -376,7 +377,6 @@ class GridColumnCPS final : public GridColumn {
 	const agi::OptionValue *cps_warn = OPT_GET("Subtitle/Character Counter/CPS Warning Threshold");
 	const agi::OptionValue *cps_error = OPT_GET("Subtitle/Character Counter/CPS Error Threshold");
 	const agi::OptionValue *show_decimal_cps = OPT_GET("Subtitle/Character Counter/Show Decimal CPS");
-	const agi::OptionValue *bg_color = OPT_GET("Colour/Subtitle Grid/CPS Error");
 	SubtitleTimeDisplayMode display_mode = SubtitleTimeDisplayMode::Ass;
 
 public:
@@ -427,9 +427,10 @@ public:
 		painter.MeasureText(Wide(str), ext_w, ext_h);
 		auto tc = painter.CurrentTextColor();
 
+		auto const& palette = aegisub::theme::Themes().Current().grid;
 		auto const colors = aegisub::presentation::ResolveSubtitleGridCpsColors(
-			cps, cps_warn->GetInt(), cps_error->GetInt(), bg_color->GetColor(),
-			painter.CurrentRowBackground(), tc);
+			cps, cps_warn->GetInt(), cps_error->GetInt(), palette.cps_error,
+			painter.CurrentRowBackground(), tc, palette.cps_error_fg_target);
 		if (colors.highlighted) {
 			TimedPaint(PaintStage::Background, [&] { painter.FillRectangle(x, y + 1, width, ext_h + 3, colors.background); });
 			painter.SetTextColor(colors.text);

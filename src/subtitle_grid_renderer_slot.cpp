@@ -136,6 +136,10 @@ std::unique_ptr<GridColumnPainter> SubtitleGridRendererSlot::CreateMeasurementPa
 	return {};
 }
 
+void SubtitleGridRendererSlot::InvalidatePalette() noexcept {
+	if (renderer_) renderer_->InvalidatePalette();
+}
+
 void SubtitleGridRendererSlot::InvalidateSystemFonts() noexcept {
 	if (renderer_)
 		renderer_->InvalidateSystemFonts();

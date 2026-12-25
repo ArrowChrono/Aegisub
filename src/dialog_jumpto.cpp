@@ -81,7 +81,7 @@ DialogJumpTo::DialogJumpTo(agi::Context *c, JumpToTarget preferred)
 {
 	auto core = c->GetCore();
 	auto *video = core.project->VideoProvider();
-	d.SetIcon(GETICON(jumpto_button_16));
+	d.SetIcon(GETICON(jumpto_button));
 
 	auto frame_label = new wxStaticText(&d, -1, _("Frame: "));
 	frame = new wxTextCtrl(&d, -1, wxString(), wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER, IntValidator(jump_frame));

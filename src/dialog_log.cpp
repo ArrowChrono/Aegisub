@@ -27,6 +27,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "compat.h"
 #include "dialog_manager.h"
 #include "format.h"
@@ -405,6 +406,7 @@ class LogWindow : public wxDialog {
 	std::unordered_set<std::string> seen_message_keys;
 	wxTextAttr match_text_style;
 	wxTextAttr active_match_text_style;
+	agi::signal::Connection theme_connection;
 	size_t visible_entries = 0;
 	size_t active_match = 0;
 	agi::ui::UiActivationScope ui_activation;
@@ -467,10 +469,18 @@ LogWindow::LogWindow(agi::Context *c)
 	text_ctrl = new wxTextCtrl(this, -1, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(700, 320)), text_style);
 
 	auto mono_font = wxFont(8, wxFONTFAMILY_MODERN, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL);
-	match_text_style = wxTextAttr(text_ctrl->GetForegroundColour(), wxColour(255, 245, 157), mono_font);
-	active_match_text_style = wxTextAttr(text_ctrl->GetForegroundColour(), wxColour(255, 204, 128), mono_font);
 	text_ctrl->SetFont(mono_font);
-	text_ctrl->SetDefaultStyle(wxTextAttr(text_ctrl->GetForegroundColour(), text_ctrl->GetBackgroundColour(), mono_font));
+	auto apply_theme = [this, mono_font] {
+		auto const& ui = aegisub::theme::Themes().Current().ui;
+		match_text_style = wxTextAttr(to_wx(ui.match_fg), to_wx(ui.match_bg), mono_font);
+		active_match_text_style = wxTextAttr(to_wx(ui.active_match_fg), to_wx(ui.active_match_bg), mono_font);
+		wxTextAttr normal(to_wx(ui.text), to_wx(ui.window), mono_font);
+		text_ctrl->SetDefaultStyle(normal);
+		text_ctrl->SetStyle(0, text_ctrl->GetLastPosition(), normal);
+		ApplyHighlights();
+	};
+	apply_theme();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, apply_theme);
 
 	status_text = new wxStaticText(this, -1, wxEmptyString);
 	auto bottom = new wxBoxSizer(wxHORIZONTAL);

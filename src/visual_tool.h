@@ -23,6 +23,7 @@
 #include "deadline_pacing_policy.h"
 #include "vector2d.h"
 #include "options.h"
+#include "theme/theme_palette.h"
 #include "subtitle_command_session.h"
 #include "ui_deadline_timer.h"
 #include "visual_geometry_link.h"
@@ -172,10 +173,7 @@ Vector2D canvas_size; ///< Size of the display canvas
 Vector2D video_pos; ///< Top-left corner of the video in the display area
 Vector2D video_res; ///< Video resolution
 
-const agi::OptionValue *highlight_color_primary_opt;
-const agi::OptionValue *highlight_color_secondary_opt;
-const agi::OptionValue *line_color_primary_opt;
-const agi::OptionValue *line_color_secondary_opt;
+aegisub::theme::VideoPalette const& Palette() const;
 const agi::OptionValue *shaded_area_alpha_opt;
 
 aegisub::SubtitleCommandSession command_session;

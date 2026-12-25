@@ -1,3 +1,4 @@
+#include "theme/wx_theme_helpers.h"
 #include "lua_workspace_frame.h"
 #include "lua_workspace_language.h"
 
@@ -518,7 +519,7 @@ class WorkspaceInvocationObserver final : public AutomationInvocationObserver {
 LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 	: wxFrame(value ? value->GetUI().parent : nullptr, wxID_ANY, wxS("Lua Workspace"), wxDefaultPosition, wxSize(1000, 720)), context(value) {
 	SetName(wxS("Lua Workspace"));
-	SetIcon(GETICON(automation_toolbutton_16));
+	SetIcon(GETICON(automation_toolbutton));
 	auto panel = new wxPanel(this);
 	auto layout = new wxBoxSizer(wxVERTICAL);
 	auto actions = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
@@ -528,9 +529,9 @@ LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 		actions->Add(row, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, panel->FromDIP(8));
 		return row;
 	};
-	auto icon_button = [panel, button_height](wxBoxSizer *row, int id, wxString const& name, wxBitmapBundle const& icon) {
+	auto icon_button = [panel, button_height](wxBoxSizer *row, int id, wxString const& name, std::function<wxBitmapBundle()> icon) {
 		auto button = new wxButton(panel, id, {}, wxDefaultPosition, wxSize(panel->FromDIP(32), button_height), wxBU_EXACTFIT | wxBU_NOTEXT);
-		button->SetBitmap(icon);
+		aegisub::theme::BindButtonIcon(button, std::move(icon));
 		button->SetLabel(name);
 		button->SetName(name);
 		button->SetToolTip(name);
@@ -544,22 +545,22 @@ LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 		return button;
 	};
 	auto file_actions = group();
-	auto open = icon_button(file_actions, wxID_OPEN, _("Open File"), CMD_ICON_BUNDLE_GET(open_toolbutton, wxLayout_Default));
+	auto open = icon_button(file_actions, wxID_OPEN, _("Open File"), [] { return CMD_ICON_BUNDLE_GET(open_toolbutton, wxLayout_Default); });
 	open_button = open;
-	apply = icon_button(file_actions, wxID_SAVE, _("Apply"), CMD_ICON_BUNDLE_GET(save_toolbutton, wxLayout_Default));
-	format = icon_button(file_actions, wxID_ANY, _("Format"), CMD_ICON_BUNDLE_GET(format_toolbutton, wxLayout_Default));
-	reload = icon_button(file_actions, wxID_ANY, _("Reload"), CMD_ICON_BUNDLE_GET(reload_toolbutton, wxLayout_Default));
-	auto copy = icon_button(file_actions, wxID_COPY, _("Copy source"), CMD_ICON_BUNDLE_GET(copy_button, wxLayout_Default));
+	apply = icon_button(file_actions, wxID_SAVE, _("Apply"), [] { return CMD_ICON_BUNDLE_GET(save_toolbutton, wxLayout_Default); });
+	format = icon_button(file_actions, wxID_ANY, _("Format"), [] { return CMD_ICON_BUNDLE_GET(format_toolbutton, wxLayout_Default); });
+	reload = icon_button(file_actions, wxID_ANY, _("Reload"), [] { return CMD_ICON_BUNDLE_GET(reload_toolbutton, wxLayout_Default); });
+	auto copy = icon_button(file_actions, wxID_COPY, _("Copy source"), [] { return CMD_ICON_BUNDLE_GET(copy_button, wxLayout_Default); });
 	auto run_actions = group();
-	run_button = icon_button(run_actions, wxID_ANY, _("Run"), CMD_ICON_BUNDLE_GET(button_play, wxLayout_Default));
+	run_button = icon_button(run_actions, wxID_ANY, _("Run"), [] { return CMD_ICON_BUNDLE_GET(button_play, wxLayout_Default); });
 	debug_button = text_button(run_actions, _("Debug"));
 	pause_on_entry = new wxCheckBox(panel, wxID_ANY, _("Pause on entry"));
 	pause_on_entry->SetName(wxS("Pause on entry"));
 	pause_on_entry->SetToolTip(_("By default, Debug runs to the next breakpoint or completes if none is set."));
 	run_actions->Add(pause_on_entry, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, panel->FromDIP(5));
 	continue_button = text_button(run_actions, _("Continue"));
-	pause_button = icon_button(run_actions, wxID_ANY, _("Pause"), CMD_ICON_BUNDLE_GET(button_pause, wxLayout_Default));
-	stop_button = icon_button(run_actions, wxID_ANY, _("Stop"), CMD_ICON_BUNDLE_GET(button_stop, wxLayout_Default));
+	pause_button = icon_button(run_actions, wxID_ANY, _("Pause"), [] { return CMD_ICON_BUNDLE_GET(button_pause, wxLayout_Default); });
+	stop_button = icon_button(run_actions, wxID_ANY, _("Stop"), [] { return CMD_ICON_BUNDLE_GET(button_stop, wxLayout_Default); });
 	detach_button = text_button(run_actions, _("Detach"));
 	auto step_actions = group();
 	step_in_button = text_button(step_actions, _("Step In"));
@@ -605,10 +606,7 @@ LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 	editor->SetMarginType(2, wxSTC_MARGIN_NUMBER);
 	editor->SetMarginMask(2, 0);
 	editor->SetMarginWidth(2, FromDIP(24));
-	editor->MarkerDefine(1, wxSTC_MARK_CIRCLE, wxColour(180, 30, 30), wxColour(180, 30, 30));
-	editor->MarkerDefine(2, wxSTC_MARK_ARROW, wxColour(35, 70, 180), wxColour(35, 70, 180));
 	editor->IndicatorSetStyle(diagnostic_indicator, wxSTC_INDIC_SQUIGGLE);
-	editor->IndicatorSetForeground(diagnostic_indicator, wxColour(200, 40, 40));
 	editor->IndicatorSetUnder(diagnostic_indicator, true);
 	editor->SetReadOnly(true);
 	runtime_tabs = new wxNotebook(source_splitter, wxID_ANY);
@@ -644,7 +642,6 @@ LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 	execution_source->SetMarginType(1, wxSTC_MARGIN_NUMBER);
 	execution_source->SetMarginMask(1, 0);
 	execution_source->SetMarginWidth(1, FromDIP(24));
-	execution_source->MarkerDefine(2, wxSTC_MARK_ARROW, wxColour(35, 70, 180), wxColour(35, 70, 180));
 	execution_source->SetReadOnly(true);
 	execution_layout->Add(execution_identity, 0, wxEXPAND | wxALL, 4);
 	execution_layout->Add(execution_source, 1, wxEXPAND | wxALL, 4);
@@ -686,6 +683,7 @@ LuaWorkspaceFrame::LuaWorkspaceFrame(agi::Context *value)
 	layout->Add(output_splitter, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 	panel->SetSizer(layout);
 	ApplyEditorPreferences();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui | aegisub::theme::Domain::Editor | aegisub::theme::Domain::Lua, [this] { ApplyEditorPreferences(); });
 	editor_font_face_connection = OPT_SUB("Automation/Lua Workspace/Editor/Font Face", [this] { ApplyEditorPreferences(); });
 	editor_font_size_connection = OPT_SUB("Automation/Lua Workspace/Editor/Font Size", [this] { ApplyEditorPreferences(); });
 	editor_wrap_connection = OPT_SUB("Automation/Lua Workspace/Editor/Wrap", [this] { ApplyEditorPreferences(); });
@@ -1862,15 +1860,23 @@ void LuaWorkspaceFrame::ApplyEditorPreferences() {
 		font.SetFaceName(to_wx(face));
 	int wrap = OPT_GET("Automation/Lua Workspace/Editor/Wrap")->GetBool() ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
 	for (auto source : {editor, execution_source}) {
+		auto const& theme = aegisub::theme::Themes().Current();
+		auto const& lua = theme.lua;
+		aegisub::theme::ApplyStcBaseTheme(source, theme.editor);
+		source->MarkerDefine(1, wxSTC_MARK_CIRCLE, to_wx(lua.breakpoint), to_wx(lua.breakpoint));
+		source->MarkerDefine(2, wxSTC_MARK_ARROW, to_wx(lua.keyword), to_wx(lua.keyword));
+		source->IndicatorSetForeground(diagnostic_indicator, to_wx(lua.diagnostic));
 		source->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
 		source->StyleClearAll();
-		source->StyleSetForeground(wxSTC_LUA_COMMENT, wxColour(80, 125, 80));
-		source->StyleSetForeground(wxSTC_LUA_COMMENTLINE, wxColour(80, 125, 80));
-		source->StyleSetForeground(wxSTC_LUA_WORD, wxColour(35, 70, 180));
-		source->StyleSetForeground(wxSTC_LUA_STRING, wxColour(155, 60, 45));
-		source->StyleSetForeground(wxSTC_LUA_CHARACTER, wxColour(155, 60, 45));
-		source->StyleSetForeground(wxSTC_LUA_LITERALSTRING, wxColour(155, 60, 45));
-		source->StyleSetForeground(wxSTC_LUA_NUMBER, wxColour(125, 55, 135));
+		source->StyleSetBackground(wxSTC_STYLE_LINENUMBER, to_wx(theme.ui.surface));
+		source->StyleSetForeground(wxSTC_STYLE_LINENUMBER, to_wx(theme.ui.text));
+		source->StyleSetForeground(wxSTC_LUA_COMMENT, to_wx(lua.comment));
+		source->StyleSetForeground(wxSTC_LUA_COMMENTLINE, to_wx(lua.comment));
+		source->StyleSetForeground(wxSTC_LUA_WORD, to_wx(lua.keyword));
+		source->StyleSetForeground(wxSTC_LUA_STRING, to_wx(lua.string_literal));
+		source->StyleSetForeground(wxSTC_LUA_CHARACTER, to_wx(lua.string_literal));
+		source->StyleSetForeground(wxSTC_LUA_LITERALSTRING, to_wx(lua.string_literal));
+		source->StyleSetForeground(wxSTC_LUA_NUMBER, to_wx(lua.number));
 		source->SetWrapMode(wrap);
 	}
 	UpdateLineNumberMargins();

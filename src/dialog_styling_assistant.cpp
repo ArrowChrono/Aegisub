@@ -19,6 +19,7 @@
 /// @ingroup tools_ui
 ///
 
+#include "theme/wx_theme_helpers.h"
 #include "dialog_styling_assistant.h"
 
 #include "include/aegisub/context.h"
@@ -63,7 +64,7 @@ DialogStyling::DialogStyling(agi::Context *context)
 , styles_connection(context->GetCore().ass->AddCommitListener(&DialogStyling::RefreshStyles, this))
 , command_session(agi::make_unique<aegisub::SubtitleCommandSession>(context->GetCore().ass.get()))
 {
-	SetIcon(GETICON(styling_toolbutton_16));
+	SetIcon(GETICON(styling_toolbutton));
 
 	wxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
 	wxSizer *bottom_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -77,7 +78,12 @@ DialogStyling::DialogStyling(agi::Context *context)
 
 	{
 		wxSizer *styles_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Styles available"));
-		style_list = new wxListBox(this, -1, wxDefaultPosition, FromDIP(wxSize(150, 180)), wxArrayString{});
+		// The native list draws an unfocused dark selection white on white on Windows 11 26100.
+		long list_style = wxLB_SINGLE;
+#if defined(__WXMSW__) && wxUSE_OWNER_DRAWN
+		list_style |= wxLB_OWNERDRAW;
+#endif
+		style_list = new wxListBox(this, -1, wxDefaultPosition, FromDIP(wxSize(150, 180)), wxArrayString{}, list_style);
 		styles_box->Add(style_list, 1, wxEXPAND, 0);
 		bottom_sizer->Add(styles_box, 1, wxEXPAND | wxRIGHT, 5);
 	}
@@ -85,6 +91,7 @@ DialogStyling::DialogStyling(agi::Context *context)
 	wxSizer *right_sizer = new wxBoxSizer(wxVERTICAL);
 	{
 		wxSizer *style_text_box = new wxStaticBoxSizer(wxHORIZONTAL, this, _("Set style"));
+		theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] { ApplyStyleColour(!typed_prefix.empty() && FindCompletion(typed_prefix) == wxNOT_FOUND); });
 		style_name = new wxTextCtrl(this, -1, wxEmptyString, wxDefaultPosition, wxSize(180, -1), wxTE_PROCESS_ENTER);
 		style_text_box->Add(style_name, 1, wxEXPAND);
 		right_sizer->Add(style_text_box, 0, wxEXPAND | wxBOTTOM, 5);
@@ -244,10 +251,17 @@ void DialogStyling::OnActivate(wxActivateEvent &) {
 	style_name->SetFocus();
 }
 
+void DialogStyling::ApplyStyleColour(bool error) {
+	auto const& ui = aegisub::theme::Themes().Current().ui;
+	style_name->SetBackgroundColour(error ? to_wx(ui.error_bg) : wxNullColour);
+	style_name->SetForegroundColour(error ? to_wx(ui.error_fg) : wxNullColour);
+	style_name->Refresh();
+}
+
 void DialogStyling::SetStyleName(wxString const& name) {
 	typed_prefix.clear();
 	style_name->ChangeValue(name);
-	style_name->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+	ApplyStyleColour(false);
 	style_list->SetSelection(style_list->FindString(name, true));
 }
 
@@ -285,9 +299,7 @@ void DialogStyling::OnStyleBoxModified(wxCommandEvent &) {
 		style_name->ChangeValue(style_list->GetString(match));
 		style_name->SetSelection(from, style_name->GetLastPosition());
 	}
-	style_name->SetBackgroundColour(prefix.empty() || match != wxNOT_FOUND
-		? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW) : wxColour(255, 108, 108));
-	style_name->Refresh();
+	ApplyStyleColour(!prefix.empty() && match == wxNOT_FOUND);
 }
 
 void DialogStyling::OnListClicked(wxCommandEvent &evt) {

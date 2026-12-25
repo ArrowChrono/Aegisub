@@ -108,7 +108,7 @@ DialogExport::DialogExport(agi::Context *c)
 {
 	auto core = c->GetCore();
 	d.SetSize(d.FromDIP(wxSize(200, 100)));
-	d.SetIcon(GETICON(export_menu_16));
+	d.SetIcon(GETICON(export_menu));
 	d.SetExtraStyle(wxWS_EX_VALIDATE_RECURSIVELY);
 
 	filter_list = new wxCheckListBox(&d, -1, wxDefaultPosition, d.FromDIP(wxSize(200, 100)));

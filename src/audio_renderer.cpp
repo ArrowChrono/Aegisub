@@ -32,6 +32,7 @@
 /// @ingroup audio_ui
 
 #include "audio_renderer.h"
+#include "theme/refresh_counts.h"
 #include "audio_display_analysis.h"
 #include "audio_analysis_session.h"
 
@@ -462,6 +463,7 @@ void AudioRenderer::ResetPaintState() {
 }
 
 void AudioRenderer::Invalidate() {
+	if (auto *probe = aegisub::theme::refresh_probe) ++probe->audio_cache;
 	bitmaps->Clear();
 	ResetPaintState();
 	bitmap_cache_hits = 0;

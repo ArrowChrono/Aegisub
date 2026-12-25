@@ -64,6 +64,7 @@ class GridRasterRenderer final {
 	std::unique_ptr<GridColumnPainter> CreateMeasurementPainter(
 		wxFont const& font,
 		std::string& error);
+	void InvalidatePalette() noexcept;
 	void InvalidateSystemFonts() noexcept;
 	/// The host must project the whole viewport before painting a fresh surface.
 	bool NeedsFullPaint(wxSize const& size) const noexcept;

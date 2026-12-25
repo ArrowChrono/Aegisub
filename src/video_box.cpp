@@ -33,6 +33,7 @@
 #include "ass_file.h"
 #include "async_video_provider.h"
 #include "compat.h"
+#include "theme/wx_theme_helpers.h"
 #include "format.h"
 #include "frame_main.h"
 #include "include/aegisub/context.h"
@@ -173,6 +174,7 @@ VideoBox::VideoBox(
 		OPT_SUB("Video/Detached/Enabled", &VideoBox::OnDetachedVideoChanged, this),
 		OPT_SUB("Video/Secondary Subtitles/Enabled", &VideoBox::OnSecondarySubtitleStripEnabledChanged, this),
 	});
+	connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Grid, [this] { UpdateTimeBoxes(); }));
 }
 
 void VideoBox::ShowVisualToolRow(wxWindow *bar, bool show) {
@@ -272,8 +274,8 @@ void VideoBox::UpdateTimeBoxes() {
 	VideoPosition->SetValue(to_wx(agi::Time(time).GetAssFormatted(true)));
 	if (std::ranges::binary_search(core.project->Keyframes().Frames(), frame)) {
 		// Set the background color to indicate this is a keyframe
-		VideoPosition->SetBackgroundColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Selection")->GetColor()));
-		VideoPosition->SetForegroundColour(to_wx(OPT_GET("Colour/Subtitle Grid/Selection")->GetColor()));
+		VideoPosition->SetBackgroundColour(to_wx(aegisub::theme::Themes().Current().grid.video_keyframe_bg));
+		VideoPosition->SetForegroundColour(to_wx(aegisub::theme::Themes().Current().grid.video_keyframe_fg));
 	}
 	else {
 		VideoPosition->SetBackgroundColour(wxNullColour);

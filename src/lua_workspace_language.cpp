@@ -1,3 +1,4 @@
+#include "theme/wx_theme_helpers.h"
 #include "lua_workspace_language.h"
 
 #include "automation/lua_language_environment.h"
@@ -94,7 +95,9 @@ LuaWorkspaceLanguage::LuaWorkspaceLanguage(wxStyledTextCtrl *editor, wxNotebook 
 	panel->SetSizer(layout);
 	notebook->AddPage(panel, _("Language"));
 	editor->IndicatorSetStyle(language_indicator, wxSTC_INDIC_SQUIGGLE);
-	editor->IndicatorSetForeground(language_indicator, wxColour(195, 130, 20));
+	auto apply_theme = [this] { this->editor->IndicatorSetForeground(language_indicator, to_wx(aegisub::theme::Themes().Current().lua.warning)); };
+	apply_theme();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Lua, apply_theme);
 	editor->IndicatorSetUnder(language_indicator, true);
 	editor->AutoCompSetSeparator('\n');
 	editor->AutoCompSetTypeSeparator('\t');

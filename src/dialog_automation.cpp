@@ -27,6 +27,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "theme/wx_theme_helpers.h"
 #include "auto4_base.h"
 #include "automation/automation_debug_ui.h"
 #include "automation/automation_script_collection.h"
@@ -140,7 +141,7 @@ class DialogAutomation final : public wxDialog {
 	Automation4::ScriptManager *global_manager;
 
 	/// Listener for external changes to the global scripts
-	agi::signal::Connection global_scripts_changed;
+	agi::signal::Connection global_scripts_changed, theme_connection;
 
 
 	/// List of loaded scripts
@@ -185,7 +186,7 @@ DialogAutomation::DialogAutomation(agi::Context *c)
 , global_manager(config::global_scripts)
 , global_scripts_changed(global_manager->AddScriptChangeListener(&DialogAutomation::RebuildList, this))
 {
-	SetIcon(GETICON(automation_toolbutton_16));
+	SetIcon(GETICON(automation_toolbutton));
 
 	// create main controls
 	list = new wxListView(this, -1, wxDefaultPosition, FromDIP(wxSize(600, 175)), wxLC_REPORT|wxLC_SINGLE_SEL);
@@ -249,6 +250,10 @@ DialogAutomation::DialogAutomation(agi::Context *c)
 	close_button->SetDefault();
 
 	RebuildList();
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] {
+		for (int i = 0; i < list->GetItemCount(); ++i)
+			SetScriptInfo(i, script_info.at(list->GetItemData(i)).script);
+	});
 }
 
 void DialogAutomation::RebuildList()
@@ -267,10 +272,9 @@ void DialogAutomation::SetScriptInfo(int i, Automation4::Script *script)
 	list->SetItem(i, 1, to_wx(script->GetName()));
 	list->SetItem(i, 2, script->GetPrettyFilename().wstring());
 	list->SetItem(i, 3, to_wx(script->GetDescription()));
-	if (!script->GetLoadedState())
-		list->SetItemBackgroundColour(i, wxColour(255,128,128));
-	else
-		list->SetItemBackgroundColour(i, list->GetBackgroundColour());
+	auto const& ui = aegisub::theme::Themes().Current().ui;
+	list->SetItemBackgroundColour(i, script->GetLoadedState() ? list->GetBackgroundColour() : to_wx(ui.error_bg));
+	list->SetItemTextColour(i, script->GetLoadedState() ? list->GetForegroundColour() : to_wx(ui.error_fg));
 }
 
 void DialogAutomation::AddScript(Automation4::Script *script, bool is_global)

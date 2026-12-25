@@ -194,9 +194,9 @@ void VisualToolScale::DrawOverlay(VideoOverlayDrawContext &context) {
 		.ry = ry,
 		.rz = rz,
 		.perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-		.line_color_primary = to_wx(line_color_primary_opt->GetColor()).GetRGB(),
-		.line_color_secondary = to_wx(line_color_secondary_opt->GetColor()).GetRGB(),
-		.highlight_color = to_wx(highlight_color_primary_opt->GetColor()).GetRGB(),
+		.line_color_primary = to_wx(Palette().primary).GetRGB(),
+		.line_color_secondary = to_wx(Palette().secondary).GetRGB(),
+		.highlight_color = to_wx(Palette().highlight_primary).GetRGB(),
 	};
 	DrawScaleOverlay(context, state);
 }
@@ -214,9 +214,9 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolScale::CaptureRenderSn
 		.ry = ry,
 		.rz = rz,
 		.perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-		.line_color_primary = to_wx(line_color_primary_opt->GetColor()).GetRGB(),
-		.line_color_secondary = to_wx(line_color_secondary_opt->GetColor()).GetRGB(),
-		.highlight_color = to_wx(highlight_color_primary_opt->GetColor()).GetRGB(),
+		.line_color_primary = to_wx(Palette().primary).GetRGB(),
+		.line_color_secondary = to_wx(Palette().secondary).GetRGB(),
+		.highlight_color = to_wx(Palette().highlight_primary).GetRGB(),
 	};
 	return std::make_shared<ScaleRenderSnapshot>(context, state);
 }

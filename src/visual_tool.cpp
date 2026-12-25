@@ -18,6 +18,7 @@
 /// @brief Base class for visual typesetting functions
 /// @ingroup visual_ts
 
+#include "theme/wx_theme_helpers.h"
 #include "visual_tool.h"
 #include "visual_ass_edit.h"
 
@@ -52,8 +53,10 @@
 #include <cstdint>
 #include <limits>
 
+aegisub::theme::VideoPalette const& VisualToolBase::Palette() const { return aegisub::theme::Themes().Current().video; }
+
 VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
-	: c(context), parent(parent), command_session(context->GetCore().ass.get()), frame_number(c->GetCore().videoController->GetFrameN()), highlight_color_primary_opt(OPT_GET("Colour/Visual Tools/Highlight Primary")), highlight_color_secondary_opt(OPT_GET("Colour/Visual Tools/Highlight Secondary")), line_color_primary_opt(OPT_GET("Colour/Visual Tools/Lines Primary")), line_color_secondary_opt(OPT_GET("Colour/Visual Tools/Lines Secondary")), shaded_area_alpha_opt(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")), file_changed_connection(c->GetCore().ass->AddCommitListener(&VisualToolBase::OnCommit, this)), interaction_render_timer([this] { OnInteractionRenderTimer(); }) {
+	: c(context), parent(parent), command_session(context->GetCore().ass.get()), frame_number(c->GetCore().videoController->GetFrameN()), shaded_area_alpha_opt(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")), file_changed_connection(c->GetCore().ass->AddCommitListener(&VisualToolBase::OnCommit, this)), interaction_render_timer([this] { OnInteractionRenderTimer(); }) {
 	auto core = c->GetCore();
 	UpdateScriptResolution();
 	UpdateLayoutResolution();
@@ -685,11 +688,11 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 
 template<class FeatureType>
 void VisualTool<FeatureType>::DrawAllFeatures(VideoOverlayDrawContext &context) {
-	wxColour const grid_color = to_wx(line_color_secondary_opt->GetColor());
+	wxColour const grid_color = to_wx(Palette().secondary);
 	context.SetLineColour(from_wx(grid_color), 1.0f, 1);
-	wxColour const base_fill = to_wx(highlight_color_primary_opt->GetColor());
-	wxColour const active_fill = to_wx(highlight_color_secondary_opt->GetColor());
-	wxColour const alt_fill = to_wx(line_color_primary_opt->GetColor());
+	wxColour const base_fill = to_wx(Palette().highlight_primary);
+	wxColour const active_fill = to_wx(Palette().highlight_secondary);
+	wxColour const alt_fill = to_wx(Palette().primary);
 	for (auto& feature : features) {
 		wxColour fill = base_fill;
 		if (&feature == active_feature)

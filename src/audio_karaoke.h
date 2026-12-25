@@ -83,6 +83,7 @@ class AudioKaraoke final : public wxWindow {
 
 	/// spaced_text + syl_lines rendered to a bitmap
 	wxBitmap rendered_line;
+	std::vector<agi::signal::Connection> style_connections;
 
 	/// Indexes in spaced_text which are the beginning of syllables
 	std::vector<int> syl_start_points;

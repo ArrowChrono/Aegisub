@@ -3,6 +3,7 @@
 #include "motion_track/session.h"
 
 #include <wx/panel.h>
+#include <libaegisub/signal.h>
 
 #include <functional>
 #include <memory>
@@ -12,6 +13,7 @@
 class VideoBox;
 
 class PlaneTrackingTimeline final : public wxPanel {
+	agi::signal::Connection theme_connection;
 	using Range = aegisub::motion_track::FrameInterval;
 	using Snapshot = aegisub::motion_track::MotionTrackSnapshot;
 	VideoBox& box;

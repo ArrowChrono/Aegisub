@@ -32,6 +32,8 @@
 /// @ingroup custom_control
 ///
 
+#include "theme/wx_theme_helpers.h"
+#include "compat.h"
 #include "toggle_bitmap.h"
 
 #include "command/command.h"
@@ -56,6 +58,10 @@ ToggleBitmap::ToggleBitmap(wxWindow *parent, agi::Context *context, const char *
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 
 	ToolTipManager::Bind(this, command.StrHelp(), ht_ctx, cmd_name);
+	theme_connection = aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Ui, [this] {
+		img = command.IconBundle(GetLayoutDirection()).GetBitmapFor(this);
+		Refresh(false);
+	});
 	Bind(wxEVT_PAINT, &ToggleBitmap::OnPaint, this);
 	Bind(wxEVT_LEFT_DOWN, &ToggleBitmap::OnMouseEvent, this);
 }
@@ -69,15 +75,8 @@ void ToggleBitmap::OnMouseEvent(wxMouseEvent &) {
 void ToggleBitmap::OnPaint(wxPaintEvent &) {
 	wxBufferedPaintDC dc(this);
 
-	wxColour bgColor = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-	if (IsEnabled()) {
-		auto const active = command.IsActive(context);
-		auto const sysCol = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNHIGHLIGHT);
-		bgColor.Set(
-			(sysCol.Red() + (active ? 0 : 255)) / 2,
-			(sysCol.Green() + (active ? 255 : 0)) / 2,
-			sysCol.Blue() / 2);
-	}
+	auto const& ui = aegisub::theme::Themes().Current().ui;
+	auto const bgColor = to_wx(!IsEnabled() ? ui.surface : command.IsActive(context) ? ui.toggle_on_bg : ui.toggle_off_bg);
 
 	dc.SetPen(*wxTRANSPARENT_PEN);
 	dc.SetBrush(wxBrush(bgColor));

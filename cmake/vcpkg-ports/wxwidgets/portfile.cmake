@@ -15,6 +15,7 @@ vcpkg_from_github(
         libsecret-link-dirs.patch
         msw-propgrid-skip-preview-font.patch
         msw-stc-skip-calltip-animation.patch
+        msw-accessible-during-destruction.patch
 )
 
 # Submodule dependencies
