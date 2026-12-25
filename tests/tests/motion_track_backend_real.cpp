@@ -1,7 +1,7 @@
 #include <main.h>
 
 #include "../../src/motion_track/synthetic_frame_reader.h"
-#include "../../src/motion_track/translation_backend.h"
+#include "../../src/plane_edit/translation_backend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +10,8 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
+using aegisub::plane_edit::TranslationTrackerConfig;
 
 RoiRect const kObject{20, 12, 24, 16};
 
@@ -76,6 +78,26 @@ TrackStepResult StepAt(TranslationTrackerBackend& backend,
 }
 }
 
+TEST(motion_track_backend_real, masked_translation_ignores_background_changes) {
+	auto seed = FetchPatch(MakeScene(), 0, kObject);
+	auto input = SeedFrom(seed);
+	input.region = perspective::Quad{{{.x = 32, .y = 12}, {.x = 44, .y = 20}, {.x = 32, .y = 28}, {.x = 20, .y = 20}}};
+	TranslationTrackerBackend backend;
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(input));
+	for (int y = 0; y < seed.height; ++y) {
+		for (int x = 0; x < seed.width; ++x) {
+			if ((std::abs(x - 11.5) / 12) + (std::abs(y - 7.5) / 8) > 1) {
+				seed.gray[(static_cast<size_t>(y) * seed.stride) + x] = 255;
+			}
+		}
+	}
+	auto const result = backend.Step({.image = seed.View(), .image_origin_x = kObject.x,
+		.image_origin_y = kObject.y, .search_center_x = 31.5, .search_center_y = 19.5});
+	ASSERT_EQ(TrackStatus::Ok, result.status);
+	EXPECT_DOUBLE_EQ(1, result.fade_visibility);
+	EXPECT_DOUBLE_EQ(0, result.residual);
+}
+
 TEST(motion_track_backend_real, gain_and_bias_keep_ok_with_same_center) {
 	auto scene = MakeScene();
 	TranslationTrackerBackend backend(
@@ -111,6 +133,39 @@ TEST(motion_track_backend_real, gain_and_bias_keep_ok_with_same_center) {
 	EXPECT_EQ(TrackStatus::Ok, result.status);
 	EXPECT_NEAR(center_x, result.candidate_center_x, 0.25);
 	EXPECT_NEAR(center_y, result.candidate_center_y, 0.15);
+}
+
+namespace {
+void CheckMovingExposure(int direction) {
+	SCOPED_TRACE(direction);
+	auto scene = MakeScene(2.0 * direction, 0.0);
+	TranslationTrackerBackend backend;
+	auto seed = FetchPatch(scene, 0, kObject);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(SeedFrom(seed)));
+	double x = scene.ObjectCenterX(0);
+	double const y = scene.ObjectCenterY(0);
+	for (int frame = 1; frame <= 6; ++frame) {
+		SCOPED_TRACE(frame);
+		RoiRect const crop{.x = static_cast<int>(std::round(x - ((kObject.w - 1) * 0.5))) - 8,
+			.y = kObject.y - 8, .w = kObject.w + 16, .h = kObject.h + 16};
+		auto image = FetchPatch(scene, frame, crop);
+		double const wave = (direction * frame) / 6.0;
+		for (auto& pixel : image.gray) {
+			pixel = static_cast<std::uint8_t>(std::clamp(((pixel - 128) * (1 + (0.45 * wave))) + 128 + (42 * wave), 0.0, 255.0));
+		}
+		auto const result = backend.Step({.frame = frame, .image = image.View(), .image_origin_x = crop.x,
+			.image_origin_y = crop.y, .search_center_x = x, .search_center_y = y});
+		ASSERT_EQ(TrackStatus::Ok, result.status);
+		EXPECT_NEAR(scene.ObjectCenterX(frame), result.candidate_center_x, 0.15);
+		EXPECT_NEAR(y, result.candidate_center_y, 0.15);
+		x = result.candidate_center_x;
+	}
+}
+} // namespace
+
+TEST(motion_track_backend_real, follows_moving_texture_through_exposure_changes) {
+	CheckMovingExposure(-1);
+	CheckMovingExposure(1);
 }
 
 TEST(motion_track_backend_real, occlusion_of_half_template_fails_single_frame) {

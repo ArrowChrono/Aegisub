@@ -1,6 +1,6 @@
 #include <main.h>
 
-#include "../../src/motion_track/planar_backend.h"
+#include "../../src/plane_edit/registration.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +9,9 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::PlanarTrackerBackend;
+using aegisub::plane_edit::PlanarTrackerConfig;
+using aegisub::plane_edit::SeedTexture;
 
 constexpr RoiRect kPlane{.x = 64, .y = 48, .w = 64, .h = 48};
 constexpr double kCenterX = 95.5;
@@ -142,6 +145,85 @@ TEST(motion_track_planar, rejects_flat_template_and_fully_occluded_frame) {
 	EXPECT_EQ(TrackFailureReason::NccLow, flat.failure);
 	EXPECT_EQ(0, flat.texture_balance);
 	EXPECT_EQ(0, flat.inlier_fraction);
+}
+
+TEST(motion_track_planar, seed_texture_distinguishes_weak_detail_from_a_single_edge) {
+	for (auto model : {TrackModel::Translation, TrackModel::Similarity, TrackModel::Affine, TrackModel::Homography}) {
+		SCOPED_TRACE(static_cast<int>(model));
+		PlanarTrackerBackend backend(model);
+		auto seed = Render(model, 0, kPlane);
+		auto const check = [&](SeedTexture expected) {
+			ASSERT_EQ(TrackStatus::Ok, backend.Reset(Seed(model, seed)));
+			EXPECT_EQ(expected, backend.Texture());
+		};
+		check(SeedTexture::Sufficient);
+		for (auto& value : seed.gray) {
+			value = static_cast<std::uint8_t>(120 + (value % 2));
+		}
+		check(SeedTexture::Weak);
+		std::fill_n(seed.gray.begin(), seed.gray.size() / 2, 30);
+		check(SeedTexture::SingleDirection);
+		std::ranges::fill(seed.gray, 100);
+		check(SeedTexture::Weak);
+	}
+}
+
+namespace {
+void CheckDiamondLevel(PlanarTrackerBackend const& backend, int level) {
+	auto const view = backend.Template(level);
+	auto const rows = backend.Support(level);
+	ASSERT_EQ(view.height, std::ssize(rows));
+	int const scale = 1 << level;
+	for (int y = 0; y < view.height; ++y) {
+		auto const *line = view.data + (static_cast<std::int64_t>(y) * view.stride);
+		EXPECT_TRUE(std::all_of(line + rows[y].begin, line + rows[y].end, [](auto v) { return v == 90; }));
+		for (int x = 0; x < view.width; ++x) {
+			// Farthest source pixel center in this cell along each axis.
+			double const dx = std::abs(((x + 0.5) * scale) - 32) + ((scale - 1) * 0.5);
+			double const dy = std::abs(((y + 0.5) * scale) - 24) + ((scale - 1) * 0.5);
+			EXPECT_EQ((dx / 32) + (dy / 24) <= 1, x >= rows[y].begin && x < rows[y].end);
+		}
+	}
+}
+} // namespace
+
+TEST(motion_track_planar, diamond_excludes_background_from_every_pyramid_level) {
+	PlanarTrackerBackend backend(TrackModel::Homography);
+	auto seed = Render(TrackModel::Homography, 0, kPlane);
+	for (int y = 0; y < seed.height; ++y) {
+		for (int x = 0; x < seed.width; ++x) {
+			if ((std::abs(x - 31.5) / 32) + (std::abs(y - 23.5) / 24) <= 1) {
+				seed.gray[(static_cast<size_t>(y) * seed.stride) + x] = 90;
+			}
+		}
+	}
+	auto input = Seed(TrackModel::Homography, seed);
+	input.region = perspective::Quad{{{.x = 96, .y = 48}, {.x = 128, .y = 72}, {.x = 96, .y = 96}, {.x = 64, .y = 72}}};
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(input));
+	EXPECT_EQ(SeedTexture::Weak, backend.Texture());
+	EXPECT_EQ(TrackStatus::Failed, backend.Step(Request(seed, 1)).status);
+	for (int level = 0; level < 3; ++level) {
+		CheckDiamondLevel(backend, level);
+	}
+}
+
+TEST(motion_track_planar, recovers_large_motion_under_gain_and_bias) {
+	for (auto model : {TrackModel::Affine, TrackModel::Homography}) {
+		PlanarTrackerBackend backend(model);
+		auto seed = Render(model, 0, kPlane);
+		ASSERT_EQ(TrackStatus::Ok, backend.Reset(Seed(model, seed)));
+		for (int shift : {-16, 12}) {
+			auto patch = Render(model, 0, {.x = 32 - shift, .y = 24, .w = 144, .h = 112});
+			patch.origin_x = 32;
+			patch.origin_y = 16;
+			for (auto& pixel : patch.gray) {
+				pixel = static_cast<std::uint8_t>((0.65 * pixel) + 4);
+			}
+			auto const result = backend.Step(Request(patch, 1));
+			ASSERT_EQ(TrackStatus::Ok, result.status) << static_cast<int>(model) << " shift " << shift;
+			ExpectCorners(result, {}, kCenterX + shift, kCenterY - 8);
+		}
+	}
 }
 
 TEST(motion_track_planar, partial_occlusion_retains_visible_plane) {

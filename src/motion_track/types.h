@@ -3,10 +3,13 @@
 // Frozen sample layout for the translation tracking slice: later slices may
 // only add fields, never repurpose them.
 
+#include "../geometry/perspective_quad_geometry.h"
 #include "../video_analysis/frame.h"
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace aegisub::motion_track {
@@ -113,12 +116,6 @@ struct TrackStepRequest {
 	int image_origin_y = 0;
 	double search_center_x = 0.0; // last accepted ROI pixel-center, storage
 	double search_center_y = 0.0;
-	// Pose carried from the previous accepted step (rotation in radians,
-	// uniform scale), seed-relative. Similarity backends use it as the
-	// starting point of the per-frame refinement; translation backends
-	// ignore it.
-	double init_rotation = 0.0;
-	double init_scale = 1.0;
 	// Previous accepted center-relative planar warp, normalized to matrix[8]=1.
 	// Translation is supplied by search_center_x/y; matrix[2] and [5] are zero.
 	TrackTransform init_transform;
@@ -150,8 +147,41 @@ struct TrackStepResult {
 	double inlier_fraction = -1;
 };
 
-// samples are stored in ascending frame order; linear scan by design
-// (n <= 10000). Returns nullptr when not present.
+struct TrackerSeed {
+	TrackModel model = TrackModel::Translation;
+	RoiRect roi;
+	GrayView template_gray; // valid only during the Reset call; Reset must copy
+	int seed_frame = -1;
+	// Storage-space pixel boundaries, clockwise. Absence selects the entire crop.
+	std::optional<perspective::Quad> region;
+};
+
+class TrackerBackend {
+public:
+	virtual ~TrackerBackend() = default;
+
+	[[nodiscard]] virtual TrackModel Model() const = 0;
+
+	// Valid for the backend's lifetime; snapshot publishers must copy.
+	[[nodiscard]] virtual std::string_view Name() const noexcept = 0;
+
+	// Copies template pixels into backend-owned storage. Models not supported
+	// by this backend return Unsupported; invalid views return InvalidInput.
+	virtual TrackStatus Reset(TrackerSeed const& seed) = 0;
+
+	// One estimate per call; no unbounded retries inside the backend.
+	virtual TrackStepResult Step(TrackStepRequest const& request) = 0;
+
+	/// Signals that a new direction arm of a bidirectional run is about to
+	/// step through the shared backend instance. Implementations must drop
+	/// per-arm tracking state (last match, held window, fade state machine)
+	/// while keeping the template and configuration, so the previous arm's
+	/// history cannot leak into the new arm's first steps. The default does
+	/// nothing (stateless backends).
+	virtual void BeginDirectionArm() {}
+};
+
+// Samples must be sorted by frame. Returns nullptr when the frame is absent.
 TrackSample const* FindSample(
 	std::vector<TrackSample> const& samples, int frame);
 

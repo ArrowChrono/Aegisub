@@ -1,27 +1,26 @@
 #pragma once
 
-// Coarse-to-fine translation estimation: a two-level spatial NCC pyramid
-// (half-resolution scan over the search radius, then a full-resolution
-// +-refine_radius refinement) with parabolic subpixel interpolation.
+// NCC initializes the shared two-parameter registration. Translation alone
+// tracks duplicate frames, fade holds and template refresh.
 //
 // Not implemented here (session responsibility): consecutive-failure stop and
 // the velocity prior of the search center — both need per-direction history
 // that outlives a single Step call and must survive Bidirectional's two
 // independent cursors sharing one backend instance.
 
-#include "types.h"
+#include "registration.h"
 
 #include <cstdint>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-namespace aegisub::motion_track {
+namespace aegisub::plane_edit {
 
 struct TranslationTrackerConfig {
 	double ncc_min = 0.55;
 	double residual_max = 22.0;
-	/// +- around the level-1 guess for the full-resolution refinement pass.
+	/// Search radius around a peak propagated from the coarser level.
 	int refine_radius = 3;
 	/// Reject a step whose NCC surface has a competing local maximum
 	/// displaced well beyond the accepted peak's shoulder and scoring at
@@ -55,7 +54,7 @@ struct TranslationTrackerConfig {
 	double max_occlusion_fraction = 0.5;
 	/// Held/duplicate-frame pre-check: before the pyramid search, compare
 	/// the previous accepted match window against the same absolute region
-	/// of the incoming frame. An exact (signature-equal) or near-identical
+	/// of the incoming frame. An exact or near-identical
 	/// (mean |difference| within the encoder-dither gate) frame keeps the
 	/// previous integer offset with zero subpixel delta instead of
 	/// searching, so luma noise on static content cannot produce spurious
@@ -103,47 +102,16 @@ struct TranslationTrackerConfig {
 	int fade_probe_interval = 8;
 };
 
-struct TrackerSeed {
-	TrackModel model = TrackModel::Translation;
-	RoiRect roi;
-	GrayView template_gray; // valid only during the Reset call; Reset must copy
-	int seed_frame = -1;
-};
-
-class TrackerBackend {
-public:
-	virtual ~TrackerBackend() = default;
-
-	virtual TrackModel Model() const = 0;
-
-	// Valid for the backend's lifetime; snapshot publishers must copy.
-	virtual std::string_view Name() const noexcept = 0;
-
-	// Copies template pixels into backend-owned storage. Models not supported
-	// by this backend return Unsupported; invalid views return InvalidInput.
-	virtual TrackStatus Reset(TrackerSeed const& seed) = 0;
-
-	// One estimate per call; no unbounded retries inside the backend.
-	virtual TrackStepResult Step(TrackStepRequest const& request) = 0;
-
-	/// Signals that a new direction arm of a bidirectional run is about to
-	/// step through the shared backend instance. Implementations must drop
-	/// per-arm tracking state (last match, held window, fade state machine)
-	/// while keeping the template and configuration, so the previous arm's
-	/// history cannot leak into the new arm's first steps. The default does
-	/// nothing (stateless backends).
-	virtual void BeginDirectionArm() {}
-};
-
-class TranslationTrackerBackend final : public TrackerBackend {
+class TranslationTrackerBackend final : public motion_track::TrackerBackend {
 public:
 	TranslationTrackerBackend() = default;
 	explicit TranslationTrackerBackend(TranslationTrackerConfig config);
 
-	TrackModel Model() const override;
+	[[nodiscard]] SeedTexture Texture() const noexcept { return registration_.Texture(); }
+	[[nodiscard]] motion_track::TrackModel Model() const override;
 	std::string_view Name() const noexcept override;
-	TrackStatus Reset(TrackerSeed const& seed) override;
-	TrackStepResult Step(TrackStepRequest const& request) override;
+	motion_track::TrackStatus Reset(motion_track::TrackerSeed const& seed) override;
+	motion_track::TrackStepResult Step(motion_track::TrackStepRequest const& request) override;
 	/// Clears the per-arm tracking state (held window, previous match,
 	/// fade state machine) while keeping the template and config; see
 	/// TrackerBackend::BeginDirectionArm.
@@ -172,18 +140,18 @@ private:
 		/// Median |template - window| at the accepted match (MadResidual's
 		/// lower-median convention), held and fade-held steps included.
 		double residual = 0.0;
+		double compensated_residual = -1;
 		int match_ox = 0; // integer window offset of the match inside the image
 		int match_oy = 0;
-		TrackFailureReason failure = TrackFailureReason::None;
+		motion_track::TrackFailureReason failure = motion_track::TrackFailureReason::None;
 		/// Set when the fade gate inside the search claimed the frame: Step
 		/// assembles the actual held result from backend state and ignores
 		/// the offset fields.
 		bool fade_held = false;
 	};
-	Estimate SpatialPyramidFallback(GrayView image, int anchor_x,
+	Estimate SearchPyramid(video_analysis::GrayView image, int anchor_x,
 									int anchor_y, int radius_x, int radius_y,
 									bool allow_fade_enter);
-	void RefreshTemplate(GrayView image, int ox, int oy);
 
 	void ClearTemplate();
 
@@ -192,15 +160,8 @@ private:
 	/// e.g. a flat window) and the least-squares contrast slope (0.0 for a
 	/// flat window, pinned 1.0 for a flat template; see ZeroMeanNccScalar).
 	/// Returns false when the window lies outside the image.
-	///
-	/// `out_mean_abs`, when given, also receives the mean
-	/// |template - window| difference. It costs a second pass over the
-	/// window and no caller needs it since the published residual became
-	/// MadResidual, so it is opt-in rather than a required out-param every
-	/// call site has to declare a variable for.
-	bool MeasureFadeSignal(GrayView image, int ox, int oy,
-						   double& out_ncc, double& out_slope,
-						   double *out_mean_abs = nullptr) const;
+	bool MeasureFadeSignal(video_analysis::GrayView image, int ox, int oy,
+						   double& out_ncc, double& out_slope) const;
 
 	/// Occlusion fallback for the pyramid search; see
 	/// TranslationTrackerConfig::robust_inlier_scoring. When the
@@ -211,19 +172,17 @@ private:
 	/// match. The match is then verified by a pixel-level inlier mask: on
 	/// at least 1 - max_occlusion_fraction of the template pixels the
 	/// per-pixel difference must sit inside a robust noise gate. On success
-	/// fills the out params (offset, masked ncc and median, kept pixel
-	/// mask) and returns true.
-	bool RobustInlierSearch(GrayView image, int anchor_x, int anchor_y,
+	/// fills the out params (offset, masked ncc and median) and returns true.
+	bool RobustInlierSearch(video_analysis::GrayView image, int anchor_x, int anchor_y,
 							int radius_x, int radius_y,
 							int& out_offset_x, int& out_offset_y,
-							double& out_ncc, double& out_median,
-							std::vector<bool>& out_kept);
+							double& out_ncc, double& out_median);
 
 	TranslationTrackerConfig config_;
 	bool has_template_ = false;
 	int roi_w_ = 0;
 	int roi_h_ = 0;
-	std::vector<std::uint8_t> template_pixels_; // roi_w_ * roi_h_, row-packed
+	PlanarTrackerBackend registration_{motion_track::TrackModel::Translation};
 	// Held-frame pre-check state (config_.held_frame_check): the last
 	// full-search match, in absolute storage coordinates, with a row-packed
 	// copy of its pixels. Held steps deliberately leave it alone (comparing
@@ -270,4 +229,4 @@ private:
 	double template_mad_ = 0.0;
 };
 
-} // namespace aegisub::motion_track
+} // namespace aegisub::plane_edit

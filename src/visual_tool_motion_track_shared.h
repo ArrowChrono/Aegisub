@@ -69,6 +69,7 @@ struct OverlaySnapshot {
 	FrameIdentity identity;
 	Viewport viewport;
 	std::optional<motion_track::RoiRect> roi;
+	std::optional<perspective::Quad> region;
 	motion_track::RoiRideAnchor anchor;
 	std::shared_ptr<const motion_track::MotionTrackSnapshot> track;
 	std::shared_ptr<const PlanPreviewData> plan;
@@ -95,6 +96,7 @@ enum class RoiGrab : std::uint8_t { None,
 struct RoiEdit {
 	motion_track::RoiRect roi;
 	bool reanchor = true;
+	std::optional<perspective::Quad> region;
 };
 
 struct InteractionResult {
@@ -112,7 +114,7 @@ struct InteractionResult {
 [[nodiscard]] std::optional<Vector2D> CanvasToStorage(Viewport const& viewport, Vector2D point);
 [[nodiscard]] RoiGrab HitTest(Vector2D point, motion_track::RoiRect roi, float tolerance_x, float tolerance_y);
 
-[[nodiscard]] RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point);
+[[nodiscard]] RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point, bool reshape = false);
 
 class RoiController {
 	RoiGrab grab = RoiGrab::None;
@@ -122,14 +124,17 @@ class RoiController {
 	int storage_height = 0;
 	Vector2D last_point{0, 0};
 	Vector2D drag_offset{0, 0};
+	std::optional<perspective::Quad> original_quad;
+	Vector2D press_point{0, 0};
 	Vector2D band_start{0, 0};
 	float fixed_left = 0.f, fixed_top = 0.f, fixed_right = 0.f, fixed_bottom = 0.f;
 
 	[[nodiscard]] std::optional<RoiEdit> Normalize(motion_track::RoiRect roi) const;
+	[[nodiscard]] InteractionResult MoveQuad(Vector2D point) const;
 	[[nodiscard]] bool Matches(OverlaySnapshot const& snapshot) const;
 
 	public:
-	[[nodiscard]] InteractionResult Press(OverlaySnapshot const& snapshot, Vector2D point);
+	[[nodiscard]] InteractionResult Press(OverlaySnapshot const& snapshot, Vector2D point, bool reshape = false);
 	[[nodiscard]] InteractionResult Move(OverlaySnapshot const& snapshot, Vector2D point);
 	[[nodiscard]] InteractionResult Release(OverlaySnapshot const& snapshot, Vector2D point);
 	void CaptureLost();

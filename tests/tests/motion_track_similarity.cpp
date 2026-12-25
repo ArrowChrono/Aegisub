@@ -1,16 +1,19 @@
 #include <main.h>
 
 #include "../../src/motion_track/session.h"
-#include "../../src/motion_track/similarity_backend.h"
+#include "../../src/plane_edit/registration.h"
 #include "../../src/motion_track/types.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::PlanarTrackerBackend;
+using aegisub::plane_edit::PlanarTrackerConfig;
 
 RoiRect const kObj{60, 40, 44, 32};
 constexpr double kPi = 3.14159265358979323846;
@@ -127,7 +130,7 @@ GrayPatch SeedPatch(SimilarityScene const& scene) {
 	return patch;
 }
 
-TrackStepResult StepSim(SimilarityTrackerBackend& backend,
+TrackStepResult StepSim(PlanarTrackerBackend& backend,
                         SimilarityScene const& scene, int frame,
                         SimilarityMotion const& expected, double init_rot,
                         double init_scale, int radius) {
@@ -149,8 +152,9 @@ TrackStepResult StepSim(SimilarityTrackerBackend& backend,
 	request.image_origin_y = crop.y;
 	request.search_center_x = expected.cx;
 	request.search_center_y = expected.cy;
-	request.init_rotation = init_rot;
-	request.init_scale = init_scale;
+	double const a = init_scale * std::cos(init_rot);
+	double const b = init_scale * std::sin(init_rot);
+	request.init_transform.matrix = {a, -b, 0, b, a, 0, 0, 0, 1};
 	return backend.Step(request);
 }
 
@@ -165,7 +169,7 @@ double EstimatedScale(TrackStepResult const& r) {
 // Runs the backend over frames [1..last] chaining the previous estimate as
 // the init pose (exactly what the session does); caller must have Reset the
 // backend with the scene's frame-0 seed.
-std::vector<TrackStepResult> TrackOverScene(SimilarityTrackerBackend& backend,
+std::vector<TrackStepResult> TrackOverScene(PlanarTrackerBackend& backend,
                                             SimilarityScene const& scene,
                                             int last, int radius = 16) {
 	std::vector<TrackStepResult> results;
@@ -186,10 +190,12 @@ std::vector<TrackStepResult> TrackOverScene(SimilarityTrackerBackend& backend,
 }
 
 TEST(motion_track_similarity, model_name_and_reset_validation) {
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	EXPECT_EQ(TrackModel::Similarity, backend.Model());
 	EXPECT_EQ("ecc-similarity", backend.Name());
-	EXPECT_EQ(0u, backend.TemplateHash());
+	SimilarityScene scene(1.0, 0.0, 0.0, 0.0);
+	auto const motion = scene.MotionAt(1);
+	EXPECT_EQ(TrackStatus::InvalidInput, StepSim(backend, scene, 1, motion, 0.0, 1.0, 16).status);
 
 	TrackerSeed bad_model;
 	bad_model.model = TrackModel::Translation;
@@ -199,12 +205,10 @@ TEST(motion_track_similarity, model_name_and_reset_validation) {
 	bad_view.model = TrackModel::Similarity;
 	EXPECT_EQ(TrackStatus::InvalidInput, backend.Reset(bad_view));
 
-	SimilarityScene scene(1.0, 0.0, 0.0, 0.0);
-	EXPECT_EQ(TrackStatus::Ok,
-	          backend.Reset(MakeSeed(SeedPatch(scene))));
-	EXPECT_NE(0u, backend.TemplateHash());
+	auto seed = SeedPatch(scene);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(seed)));
+	std::ranges::fill(seed.gray, 0);
 
-	auto const motion = scene.MotionAt(1);
 	auto const result = StepSim(backend, scene, 1, motion, 0.0, 1.0, 16);
 	EXPECT_EQ(TrackStatus::Ok, result.status);
 	EXPECT_GT(result.confidence, 0.9);
@@ -214,10 +218,23 @@ TEST(motion_track_similarity, model_name_and_reset_validation) {
 	EXPECT_NEAR(motion.cy, result.candidate_center_y, 0.3);
 }
 
+TEST(motion_track_similarity, recovers_large_motion_from_previous_center) {
+	SimilarityScene scene(-12, 8, 0.025, 0.02, 4.0);
+	PlanarTrackerBackend backend(TrackModel::Similarity);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
+	auto const result = StepSim(backend, scene, 1, scene.MotionAt(0), 0, 1, 20);
+	ASSERT_EQ(TrackStatus::Ok, result.status);
+	auto const truth = scene.MotionAt(1);
+	EXPECT_NEAR(truth.cx, result.candidate_center_x, 0.15);
+	EXPECT_NEAR(truth.cy, result.candidate_center_y, 0.15);
+	EXPECT_NEAR(truth.rot, EstimatedRotation(result), 0.005);
+	EXPECT_NEAR(truth.scale, EstimatedScale(result), 0.005);
+}
+
 TEST(motion_track_similarity, recovers_cumulative_rotation) {
 	// 0.5 deg/frame for 25 frames = 12.5 degrees total.
 	SimilarityScene scene(1.5, 0.8, 0.5 * kPi / 180.0, 0.0);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
 	auto const results = TrackOverScene(backend, scene, 25);
 	ASSERT_EQ(25u, results.size());
@@ -237,7 +254,7 @@ TEST(motion_track_similarity, recovers_cumulative_rotation) {
 TEST(motion_track_similarity, recovers_cumulative_scale) {
 	// +0.5%/frame for 25 frames = 1.125 total.
 	SimilarityScene scene(1.0, -0.6, 0.0, 0.005);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
 	auto const results = TrackOverScene(backend, scene, 25);
 	ASSERT_EQ(25u, results.size());
@@ -254,7 +271,7 @@ TEST(motion_track_similarity, recovers_cumulative_scale) {
 
 TEST(motion_track_similarity, recovers_combined_rotation_scale_translation) {
 	SimilarityScene scene(1.2, 0.9, 0.3 * kPi / 180.0, 0.004);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
 	auto const results = TrackOverScene(backend, scene, 25);
 	ASSERT_EQ(25u, results.size());
@@ -277,7 +294,7 @@ TEST(motion_track_similarity, converges_from_identity_on_moderate_pose) {
 	// the Gauss-Newton basin must cover it without a prior. ~8 degrees,
 	// scale 1.08, small translation by frame 27.
 	SimilarityScene big(1.0, 0.5, 8.0 * kPi / 180.0 / 27.0, 0.08 / 27.0);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(big))));
 	auto const motion = big.MotionAt(27);
 	auto const result = StepSim(backend, big, 27, motion, 0.0, 1.0, 20);
@@ -295,7 +312,7 @@ TEST(motion_track_similarity, subpixel_pose_stays_stable_through_scale_and_direc
 	for (double scale_step : {-0.008, 0.008}) {
 		SCOPED_TRACE(scale_step);
 		SimilarityScene scene(0.23, -0.17, 0.003, scale_step, 4.0, 2.0);
-		SimilarityTrackerBackend backend;
+		PlanarTrackerBackend backend(TrackModel::Similarity);
 		ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
 		auto prior = scene.MotionAt(0);
 		double previous_error_x[5] = {}, previous_error_y[5] = {};
@@ -332,7 +349,7 @@ TEST(motion_track_similarity, subpixel_pose_stays_stable_through_scale_and_direc
 TEST(motion_track_similarity, session_keeps_enlarged_rotated_template_inside_search_crop) {
 	SimilarityScene scene(0.0, 0.0, 0.004, 0.04, 4.0);
 	SimilarityFrameReader reader(scene);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	SessionDomains domains;
 	domains.decode_interval = {.first = 0, .last = 29};
 	domains.direction_domain = {.first = 0, .last = 29};
@@ -363,7 +380,7 @@ TEST(motion_track_similarity, partial_occlusion_keeps_pose_but_full_occlusion_is
 	for (double motion : {0.0, 1.0}) {
 		SCOPED_TRACE(motion);
 		SimilarityScene scene(0.3 * motion, -0.2 * motion, 0.003 * motion, 0.005 * motion, 4.0);
-		SimilarityTrackerBackend backend;
+		PlanarTrackerBackend backend(TrackModel::Similarity);
 		ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
 		SimilarityFrameReader reader(scene);
 		GrayPatch image;
@@ -418,7 +435,7 @@ TEST(motion_track_similarity, sparse_edges_preserve_motion_or_fail_when_unobserv
 			for (int y = 10; y < 22; ++y)
 				for (int x = 12; x < 28; ++x)
 					image[static_cast<size_t>(y + radius + dy) * width + x + radius + dx] = 200;
-			SimilarityTrackerBackend backend;
+			PlanarTrackerBackend backend(TrackModel::Similarity);
 			ASSERT_EQ(TrackStatus::Ok, backend.Reset(seed));
 			TrackStepRequest request;
 			request.frame = 1;
@@ -456,8 +473,98 @@ TEST(motion_track_similarity, sparse_edges_preserve_motion_or_fail_when_unobserv
 	}
 }
 
+TEST(motion_track_similarity, sparse_stationary_target_ignores_adjacent_distractors) {
+	constexpr int pad = 24;
+	int const width = kObj.w + (2 * pad);
+	int const height = kObj.h + (2 * pad);
+	std::vector<std::uint8_t> image(static_cast<size_t>(width) * height, 30);
+	auto paint = [&](int x, int y, int w, int h, std::uint8_t value) {
+		for (int row = y; row < y + h; ++row) {
+			std::fill_n(image.data() + ((row + pad) * width) + x + pad, w, value);
+		}
+	};
+	paint(12, 10, 16, 12, 200);
+	PlanarTrackerBackend backend(TrackModel::Similarity);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset({.model = TrackModel::Similarity, .roi = kObj,
+		.template_gray = {.data = image.data() + (pad * width) + pad, .stride = width, .width = kObj.w, .height = kObj.h}}));
+	TrackStepRequest const request{.image = {.data = image.data(), .stride = width, .width = width, .height = height},
+		.search_center_x = pad + ((kObj.w - 1) * 0.5), .search_center_y = pad + ((kObj.h - 1) * 0.5)};
+	struct Distractor {
+		int y, width, height;
+		std::uint8_t value;
+	};
+	for (auto const d : {Distractor{.y = 10, .width = 16, .height = 12, .value = 200},
+						 Distractor{.y = 10, .width = 16, .height = 12, .value = 240},
+						 Distractor{.y = 0, .width = 15, .height = kObj.h, .value = 240}}) {
+		SCOPED_TRACE(d.height);
+		SCOPED_TRACE(d.value);
+		paint(29, 0, 16, kObj.h, 30);
+		paint(29, d.y, d.width, d.height, d.value);
+		auto const result = backend.Step(request);
+		EXPECT_EQ(TrackStatus::Ok, result.status);
+		EXPECT_NEAR(request.search_center_x, result.candidate_center_x, 0.05);
+		EXPECT_NEAR(request.search_center_y, result.candidate_center_y, 0.05);
+	}
+}
+
+namespace {
+void RenderSoftRectangle(std::vector<std::uint8_t>& image, int width, int height, SimilarityMotion pose) {
+	auto const [cx, cy, angle, scale] = pose;
+	auto edge = [](double d) { return 0.5 * std::erfc(d / (1.2 * std::numbers::sqrt2)); };
+	for (int y = 0; y < height; ++y) {
+		for (int x = 0; x < width; ++x) {
+			double const u = (((x - cx) * std::cos(angle)) + ((y - cy) * std::sin(angle))) / scale;
+			double const v = (((y - cy) * std::cos(angle)) - ((x - cx) * std::sin(angle))) / scale;
+			image[(static_cast<size_t>(y) * width) + x] = static_cast<std::uint8_t>(std::round(30 + (170 * edge(std::abs(u) - 8) * edge(std::abs(v) - 6))));
+		}
+	}
+}
+
+void ExpectSoftEdgePose(TrackStepResult const& result, SimilarityMotion expected) {
+	EXPECT_NEAR(expected.cx, result.candidate_center_x, 0.15);
+	EXPECT_NEAR(expected.cy, result.candidate_center_y, 0.15);
+	EXPECT_NEAR(expected.rot, EstimatedRotation(result), 0.015);
+	EXPECT_NEAR(expected.scale, EstimatedScale(result), 0.02);
+}
+
+void CheckSoftEdges(SimilarityMotion prior) {
+	constexpr int pad = 24;
+	int const width = kObj.w + (2 * pad);
+	int const height = kObj.h + (2 * pad);
+	std::vector<std::uint8_t> image(static_cast<size_t>(width) * height);
+	double const cx = pad + ((kObj.w - 1) * 0.5);
+	double const cy = pad + ((kObj.h - 1) * 0.5);
+	RenderSoftRectangle(image, width, height, {.cx = cx, .cy = cy});
+	PlanarTrackerBackend backend(TrackModel::Similarity);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset({.model = TrackModel::Similarity, .roi = kObj,
+		.template_gray = {.data = image.data() + (pad * width) + pad, .stride = width, .width = kObj.w, .height = kObj.h}}));
+	TrackStepRequest request{.image = {.data = image.data(), .stride = width, .width = width, .height = height},
+		.search_center_x = cx, .search_center_y = cy};
+	double const a = prior.scale * std::cos(prior.rot);
+	double const b = prior.scale * std::sin(prior.rot);
+	request.init_transform.matrix = {a, -b, 0, b, a, 0, 0, 0, 1};
+	for (int frame = 1; frame <= 20; ++frame) {
+		SCOPED_TRACE(frame);
+		SimilarityMotion const truth{.cx = cx + (0.6 * frame), .cy = cy - (0.4 * frame),
+			.rot = prior.rot + (0.01 * frame), .scale = prior.scale + (0.008 * frame)};
+		RenderSoftRectangle(image, width, height, truth);
+		auto const result = backend.Step(request);
+		ASSERT_EQ(TrackStatus::Ok, result.status);
+		ExpectSoftEdgePose(result, truth);
+		request.search_center_x = result.candidate_center_x;
+		request.search_center_y = result.candidate_center_y;
+		request.init_transform = result.transform;
+	}
+}
+} // namespace
+
+TEST(motion_track_similarity, sparse_soft_edges_follow_subpixel_motion_with_a_shape_prior) {
+	CheckSoftEdges({});
+	CheckSoftEdges({.rot = 0.35, .scale = 1.3});
+}
+
 TEST(motion_track_similarity, flat_template_fails_with_ncc_low) {
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 	std::vector<std::uint8_t> flat(size_t(kObj.w) * kObj.h, 90);
 	TrackerSeed seed;
 	seed.model = TrackModel::Similarity;
@@ -477,9 +584,9 @@ TEST(motion_track_similarity, per_step_bound_violation_reports_jump) {
 	// Tighten the per-step rotation bound below the true motion: the
 	// refinement converges, but the sanity gate must reject the step.
 	SimilarityScene turning(1.0, 0.0, 0.02, 0.0); // 0.02 rad at frame 1
-	SimilarityTrackerConfig config;
+	PlanarTrackerConfig config;
 	config.max_rotation_per_step = 0.01;
-	SimilarityTrackerBackend strict(config);
+	PlanarTrackerBackend strict(TrackModel::Similarity, config);
 	ASSERT_EQ(TrackStatus::Ok,
 	          strict.Reset(MakeSeed(SeedPatch(turning))));
 	auto const motion = turning.MotionAt(1);
@@ -491,7 +598,7 @@ TEST(motion_track_similarity, per_step_bound_violation_reports_jump) {
 TEST(motion_track_similarity, session_runs_similarity_and_fills_transform) {
 	SimilarityScene scene(1.2, 0.6, 0.4 * kPi / 180.0, 0.003);
 	SimilarityFrameReader reader(scene);
-	SimilarityTrackerBackend backend;
+	PlanarTrackerBackend backend(TrackModel::Similarity);
 
 	SessionDomains domains;
 	domains.decode_interval = FrameInterval{0, 29};

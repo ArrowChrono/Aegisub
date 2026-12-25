@@ -1,5 +1,7 @@
 #include "visual_tool_motion_track.h"
 
+#include <array>
+
 #include "ass_file.h"
 #include "ass_dialogue.h"
 #include "ass/workspace.h"
@@ -677,12 +679,16 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 		return;
 	}
 
-	auto roi = editor->roi_draft;
-	if (auto snap = editor->CaptureForOverlay()) roi = MapRoiToFrame(*snap, frame, roi, editor->roi_anchor_);
+	auto mapped_region = editor->roi_draft;
+	if (auto snap = editor->CaptureForOverlay()) {
+		mapped_region = MapRegionToFrame(*snap, frame, mapped_region, editor->roi_anchor_);
+	}
+	auto const roi = mapped_region.bounds;
 	auto *x = spin(_("ROI X"), roi.x, 0, 32767);
 	auto *y = spin(_("ROI Y"), roi.y, 0, 32767);
 	auto *w = spin(_("ROI W"), roi.w, roi::RoiMinSide, roi::RoiMaxSide);
 	auto *h = spin(_("ROI H"), roi.h, roi::RoiMinSide, roi::RoiMaxSide);
+	auto const initial_box = std::array{x->GetValue(), y->GetValue(), w->GetValue(), h->GetValue()};
 	auto& options = editor->options;
 	label(_("Output"));
 	auto *mode = new wxComboBox(&dialog, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
@@ -718,6 +724,7 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 	};
 	availability();
 	BindDialogOptionChanges(*mode, DialogOptionControl::Choice, availability);
+	bool suggested = false;
 	auto *suggest = new wxButton(&dialog, wxID_ANY, _("Suggest region from text"));
 	suggest->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
 		auto region = editor->SuggestedRegion();
@@ -726,6 +733,7 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 				_("Tracking settings"), wxOK | wxICON_INFORMATION, &dialog);
 			return;
 		}
+		suggested = true;
 		x->SetValue(region->x);
 		y->SetValue(region->y);
 		w->SetValue(region->w);
@@ -742,9 +750,9 @@ void VisualToolMotionTrack::ShowPlaneSettings() {
 	layout->Add(export_btn, 0, wxLEFT, 10);
 	int const result = show();
 	if ((result != wxID_OK && result != wxID_SAVE && result != wxID_EXECUTE) || generation != editor->analysis_generation) return;
-	if (x->GetValue() != roi.x || y->GetValue() != roi.y || w->GetValue() != roi.w || h->GetValue() != roi.h) {
+	if (suggested || initial_box != std::array{x->GetValue(), y->GetValue(), w->GetValue(), h->GetValue()}) {
 		if (frame < 0 || frame != video->GetPresentedFrameN()) return;
-		editor->SetOverlayRoi({.x = x->GetValue(), .y = y->GetValue(), .w = w->GetValue(), .h = h->GetValue()}, true);
+		editor->SetOverlayRoi({.bounds = {.x = x->GetValue(), .y = y->GetValue(), .w = w->GetValue(), .h = h->GetValue()}}, true);
 		RefreshBar();
 		parent->Render();
 	}
@@ -822,7 +830,10 @@ roi::OverlaySnapshot VisualToolMotionTrack::CaptureOverlay(int frame) const {
 		if (editor->edits.QuadEditor().IsProjectedGesture() && editor->edits.DragMatches(CurrentGestureContext(frame)))
 			snapshot.draft = editor->edits.QuadEditor().Target();
 	}
-	if (editor->region_visible) snapshot.roi = editor->roi_draft;
+	if (editor->region_visible) {
+		snapshot.roi = editor->roi_draft.bounds;
+		snapshot.region = editor->roi_draft.quad;
+	}
 	snapshot.anchor = editor->roi_anchor_;
 	if (auto *provider = context->GetCore().project->VideoProvider()) {
 		snapshot.identity.source_id = reinterpret_cast<std::uintptr_t>(provider);
@@ -875,7 +886,7 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 			handle = HitTestPerspectiveQuad(canvas, {.x = point.X(), .y = point.Y()}, 8 * UiScale());
 		}
 		bool const hit_text = handle != PerspectiveQuadHandle::None;
-		bool const hit_region = snapshot.roi && roi::HitRegion(snapshot, point) != roi::RoiGrab::None;
+		bool const hit_region = snapshot.roi && roi::HitRegion(snapshot, point, event.ShiftDown()) != roi::RoiGrab::None;
 		if (!locked && hit_text != hit_region && editing_text != hit_text) SelectText(hit_text);
 	}
 	if (editing_text && !snapshot.track) {
@@ -925,7 +936,7 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 	}
 	roi::InteractionResult result;
 	if (event.LeftDown()) {
-		result = roi_controller.Press(snapshot, point);
+		result = roi_controller.Press(snapshot, point, event.ShiftDown());
 		if (roi_controller.Active()) {
 			roi_changed_before_drag = editor->roi_changed;
 			roi_before_drag = editor->roi_draft;
@@ -942,7 +953,7 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 		return;
 	}
 	if (result.edit) {
-		editor->SetOverlayRoi(result.edit->roi, result.edit->reanchor);
+		editor->SetOverlayRoi({.bounds = result.edit->roi, .quad = result.edit->region}, result.edit->reanchor);
 		editor->roi_changed = editor->session != nullptr;
 		parent->Render();
 	}

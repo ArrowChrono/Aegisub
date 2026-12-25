@@ -7,10 +7,10 @@
 #include "automation/automation_text_extents.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "motion_track/geometry_preview.h"
-#include "motion_track/planar_backend.h"
+#include "plane_edit/registration.h"
 #include "motion_track/raw_batch_motion_frame_reader.h"
+#include "plane_edit/translation_backend.h"
 #include "motion_track/session.h"
-#include "motion_track/similarity_backend.h"
 #include "perspective_apply_plan.h"
 #include "perspective_ass_state.h"
 #include "video_provider_manager.h"
@@ -36,6 +36,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
 using namespace perspective;
 using Clock = std::chrono::steady_clock;
 
@@ -273,10 +274,8 @@ void Track(char const *path, TrackModel model, int frames, RoiRect roi) {
 		std::unique_ptr<TrackerBackend> backend;
 		if (model == TrackModel::Translation)
 			backend = std::make_unique<TranslationTrackerBackend>();
-		else if (model == TrackModel::Similarity)
-			backend = std::make_unique<SimilarityTrackerBackend>();
 		else
-			backend = std::make_unique<PlanarTrackerBackend>(model);
+			backend = std::make_unique<aegisub::plane_edit::PlanarTrackerBackend>(model);
 		MotionTrackSession session(domains, roi, TrackDirection::Bidirectional, model);
 		session.SetBackendSeed(frames / 2, roi, roi.x + 31.5, roi.y + 23.5);
 		auto handle = leases->Acquire();
@@ -290,6 +289,8 @@ void Track(char const *path, TrackModel model, int frames, RoiRect roi) {
 			} else if (phase == "motion.decode_crop") {
 				decode += ms;
 				++reads;
+			} else if (phase == "motion.window_crop") {
+				decode += ms;
 			}
 		};
 		RawBatchMotionFrameReader reader(provider, id, hooks.observe_duration);

@@ -789,13 +789,12 @@ set(AEGISUB_CORE_SOURCES
     src/motion_track/geometry_apply.cpp
     src/motion_track/geometry_preview.cpp
     src/motion_track/geometry_tags.cpp
-    src/motion_track/planar_backend.cpp
     src/motion_track/raw_batch_motion_frame_reader.cpp
     src/motion_track/session.cpp
     src/plane_edit/session.cpp
-    src/motion_track/similarity_backend.cpp
+    src/plane_edit/registration.cpp
+    src/plane_edit/translation_backend.cpp
     src/motion_track/synthetic_frame_reader.cpp
-    src/motion_track/translation_backend.cpp
     src/translation_service.cpp
     # ASS data model
     src/ass/tag_definition.cpp

@@ -6,7 +6,6 @@
 
 #include "apply_plan.h"
 #include "frame_reader.h"
-#include "translation_backend.h"
 #include "types.h"
 #include "../video/provider_lease.h"
 
@@ -103,6 +102,15 @@ RoiRideAnchor RideAnchorAtFrame(MotionTrackSnapshot const& snap, int frame);
 RoiRideAnchor ReseedRoiAnchor(MotionTrackSnapshot const& snap, int frame,
 							  double center_x, double center_y);
 
+struct SamplingRegion {
+	RoiRect bounds;
+	std::optional<perspective::Quad> quad;
+};
+
+[[nodiscard]] std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners);
+[[nodiscard]] SamplingRegion MapRegionToFrame(MotionTrackSnapshot const& snap, int frame,
+	SamplingRegion const& region, RoiRideAnchor const& anchor);
+
 /// Maps an ROI expressed at `anchor`'s frame to storage coordinates at
 /// `frame`, riding the trajectory between the two: the bounding box of the
 /// mapped corners (exact for Translation, inflating slightly for rotated
@@ -112,7 +120,8 @@ RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
 					  RoiRideAnchor const& anchor);
 
 struct AnalyzeRunHooks {
-	std::function<bool()> user_cancelled;              // polled between frames
+	// Also polled on the provider worker during synchronous window reads.
+	std::function<bool()> user_cancelled;
 	std::function<void(int done, int total)> progress; // optional
 	std::function<void(char const *phase, double milliseconds)> observe_duration;
 };
@@ -144,11 +153,10 @@ class MotionTrackSession {
 	public:
 	/// Fork accepted samples before reseeding. Only a successful run replaces the original.
 	std::unique_ptr<MotionTrackSession> ContinueTracking() const;
-	std::unique_ptr<MotionTrackSession> IntervalArm(FrameInterval interval, TrackDirection direction, RoiRect roi) const;
+	std::unique_ptr<MotionTrackSession> IntervalArm(FrameInterval interval, TrackDirection direction, SamplingRegion const& region) const;
 	bool AcceptInterval(IntervalCandidate const& candidate);
 	MotionTrackSession(SessionDomains domains, RoiRect roi,
-					   TrackDirection direction, TrackModel model,
-					   TranslationTrackerConfig backend_config = {});
+					   TrackDirection direction, TrackModel model);
 
 	RangeCheck CheckRange() const;
 
@@ -158,8 +166,8 @@ class MotionTrackSession {
 	///  (mirroring the user dragging the box), then seeds there.
 	/// Returns the anchor matching this session's new seed. A fresh session
 	/// returns identity; Continue retains the accumulated tracked shape.
-	RoiRideAnchor SetBackendSeed(int frame, RoiRect roi, double center_x,
-								 double center_y);
+	RoiRideAnchor SetBackendSeed(int frame, SamplingRegion const& region);
+	RoiRideAnchor SetBackendSeed(int frame, RoiRect roi, double center_x, double center_y);
 	int BackendSeedFrame() const { return backend_seed_frame_; }
 
 	/// Runs the analyze protocol on the current thread (the progress-task
@@ -199,19 +207,16 @@ class MotionTrackSession {
 		double v_pred_x = 0.0, v_pred_y = 0.0; // EMA of accepted velocities
 		double prev_x = 0.0, prev_y = 0.0;
 		bool has_prev = false;
-		/// Seed-relative pose carried between steps (similarity models use
-		/// it to initialize the per-frame refinement); reset on re-seed.
-		double last_rotation = 0.0;
-		double last_scale = 1.0;
+		/// Seed-relative shape of the last accepted step, reset on re-seed.
 		TrackTransform last_transform;
 		int consecutive_failures = 0;
 	};
 
 	SessionDomains domains_;
 	RoiRect roi_;
+	std::optional<perspective::Quad> seed_region_;
 	TrackDirection direction_;
 	TrackModel model_;
-	TranslationTrackerConfig backend_config_;
 
 	// Working state (analyze-thread confined).
 	int origin_seed_frame_ = -1;

@@ -9,7 +9,12 @@ Apply uses the verified outline from the generated tags.
 
 Choose **Add tracking** to sample motion without moving the subtitle. Pause within
 the selected lines, draw a rectangle over textured detail and select **Start tracking**.
-The first track uses the edited corners as its layout. Click the text or sampling
+To follow a tilted plane, hold Shift and drag a corner or edge handle of the
+sampling rectangle. Once reshaped, drag its handles directly. The region must
+stay convex. Drag inside to move it, or draw a new rectangle to clear the mask.
+Changing the ROI fields in Settings also selects a rectangle. Tracking samples
+only the selected region. Editing it leaves subtitles and document undo unchanged.
+The first track uses the edited text corners as its layout. Click the text or sampling
 rectangle to switch objects. Use **Adjust text** or **Select region** when they overlap.
 The video canvas accepts Enter to apply the verified result. If an outline cannot
 be written, drag its corners back or press Escape to discard the rejected edit.
@@ -45,7 +50,7 @@ Replacing the video or changing the timecode mapping clears the track.
 Use **Try tracking** in Settings for a short test of the selected region. It
 samples up to 12 frames on either side of the displayed frame, stopping at
 fixed frames and scene boundaries without replacing the accepted track. The trial checks the selected model and suggests changes
-when edges have little directional variety or too few samples remain visible.
+when the seed has too little contrast, edges run mostly in one direction, or too few samples remain visible.
 It never changes the model automatically. Loaded keyframes serve as conservative
 scene boundaries for trials and repairs. Check the keyframe list first if it
 includes encoding keyframes within a shot.
@@ -90,7 +95,9 @@ subtitle plan. Cancellation or failed validation keeps the previous samples.
 
 ## Measuring tracking work
 
-Run the [native tracking scenario](../tests/gui-automation/visual-tool-input-contracts.md) with `--track` and inspect the `video_ui_duration` events in the profile's `trace.ndjson`. `motion.decode_crop` measures the raw frame read and crop inside the provider batch. `motion.registration` times each tracker step, and `motion.batch_publish` includes merging the batch and publishing its snapshot. `motion.plan_and_projection` covers plan construction and outline readback. Use `video_display.render` for display costs. The phases run on different threads and can overlap.
+Run the [native tracking scenario](../tests/gui-automation/visual-tool-input-contracts.md) with `--track` and inspect the `video_ui_duration` events in the profile's `trace.ndjson`. `motion.decode_crop` measures the frame read and grayscale conversion inside the provider batch. Forward steps and the seed convert only the requested region. Backward steps decode up to 32 frames in ascending order with a 64 MiB grayscale budget. The reader reserves room for the largest predicted crop, template, pyramid levels and previous translation match before sizing the window. If fewer than two frames fit, tracking reads each crop directly. Decoder scratch space and solver allocations are separate.
+
+The tracker crops buffered frames in tracking order using the latest prediction. Add `motion.window_crop` to include this work in the decode and crop time. `motion.registration` times each tracker step, and `motion.batch_publish` includes merging the batch and publishing its snapshot. `motion.plan_and_projection` covers plan construction and outline readback. Use `video_display.render` for display costs. The phases run on different threads and can overlap.
 
 In the 24-frame stationary texture scenario, the initial analysis produced 24 reads and 23 tracker steps. After the first plan, dragging the text, resetting the layout and updating the translation produced three more plans and no further tracker steps. This short run does not establish long-sequence scaling.
 
@@ -124,28 +131,30 @@ its existing strategy pending independent annotated footage and timing data.
 | Affine | Translation, rotation, shear and independent horizontal/vertical scale |
 | Perspective | A planar homography: perspective deformation of all four ROI corners |
 
-Similarity retains the subpixel position prior and refines its pose against the
-frozen reference patch. Bounded backtracking accepts only an improved fit on the
-same pixels; an inner sampling margin avoids mixing in the unknown background at
-the reference boundary after resampling. An initial fit keeps sparse motion edges
-available and is accepted only when it reduces the robust loss on the same pixels.
-Robust refinement excludes gradients beside rejected pixels and fails if no
-gradient remains on either translation axis. The search crop expands with the
-estimated rotation and scale. These changes reduce numerical oscillation without
-temporally smoothing away real motion or delaying
-direction changes; the existing confidence, residual and jump limits still apply.
-
-Affine and Perspective use direct grayscale registration against the reference
-patch. They need texture and sufficiently small changes between adjacent frames.
+Similarity, Affine and Perspective align a grayscale reference patch using inverse
+compositional Lucas–Kanade. A reliable motion prediction is refined at full
+resolution. Otherwise a coarse translation search and up to three pyramid
+levels help recover larger displacements. The fit compensates for changes in
+contrast and brightness and downweights occluded regions. The final check
+resamples the full template support, including blocks excluded from the fit.
+Similarity constrains the shape to rotation and uniform scale. On mostly flat
+patches, moving edges can be mistaken for occlusion. Similarity fits these edges
+before rejecting outliers and checks any coarse proposal against the same
+full-resolution samples as the prior. The search
+crop expands with the last accepted shape. All three models need texture and
+sufficiently small changes between adjacent frames.
 They do not recognize object identities, estimate 3D depth, or follow independent
-objects within one ROI. Partial occlusion is handled with robust residual weights;
-severe occlusion, an invalid projection, or an excessive jump fails the frame.
+objects within one ROI. Severe occlusion, an invalid projection, or an excessive
+jump fails the frame.
 Three consecutive failed frames stop that direction. Forward and backward passes
 have independent motion priors. A one-way run checks coverage from its seed
 toward the selected endpoint. Continuing it keeps previously tracked frames.
 
-Translation additionally supports template refresh, duplicate-frame handling and
-fade detection/recovery. These options do not apply to the other backends.
+Translation searches up to three grayscale levels by normalized correlation,
+then refines the peak with the same solver constrained to horizontal and vertical
+motion. Only Translation supports template refresh, duplicate-frame handling
+and fade detection. Exposure changes on a moving target use the compensated
+residual. A static fade holds the last accepted position until recovery.
 
 ## ASS output
 

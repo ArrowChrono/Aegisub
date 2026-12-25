@@ -7,9 +7,18 @@
 #include "frame.h"
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace aegisub::video_analysis {
+
+// Optional template support. Supply one half-open range per row, or an
+// empty span for the full rectangle. Equal endpoints omit that row.
+struct PixelRange {
+	int begin = 0;
+	int end = 0;
+};
+using PixelRows = std::span<PixelRange const>;
 
 // Computes zero-mean NCC between templ (top-left anchored) and the image
 // window whose top-left sits at (ox, oy) relative to the image view origin.
@@ -29,7 +38,7 @@ namespace aegisub::video_analysis {
 // Not clamped; callers apply their own bounds.
 bool ZeroMeanNccScalar(
 	GrayView templ, GrayView image, int ox, int oy, double& out,
-	double *out_slope = nullptr);
+	double *out_slope = nullptr, PixelRows rows = {});
 
 struct BestNccResult {
 	double ncc = 0.0;
@@ -62,14 +71,13 @@ struct NccTieBreak {
 // candidate in scan order, i.e. smallest y, then x).
 BestNccResult FindBestNccScalar(GrayView templ, GrayView image,
 								int min_ox, int min_oy, int max_ox, int max_oy,
-								NccTieBreak tie = {});
+								NccTieBreak tie = {}, PixelRows rows = {});
 
-// Production entry point: Highway kernel when compiled with
-// AEGISUB_WITH_HIGHWAY, otherwise the scalar reference. Both implement the
-// same NccTieBreak semantics on identical doubles.
+// Full rectangles use Highway when available. Masked rows use the scalar
+// reference. Both use the same tie-breaking rules.
 BestNccResult FindBestNcc(GrayView templ, GrayView image,
 						  int min_ox, int min_oy, int max_ox, int max_oy,
-						  NccTieBreak tie = {});
+						  NccTieBreak tie = {}, PixelRows rows = {});
 
 // True when a candidate window displaced from (around_x, around_y) by more
 // than (excl_x, excl_y) on either axis is a strict local maximum of the NCC
@@ -80,13 +88,7 @@ BestNccResult FindBestNcc(GrayView templ, GrayView image,
 bool HasCompetingNccPeak(GrayView templ, GrayView image,
 	int min_ox, int min_oy, int max_ox, int max_oy,
 	int around_x, int around_y, int excl_x, int excl_y,
-	double ratio, double min_score);
-
-// Parabolic subpixel refinement around an integer peak. Returns delta in
-// [-0.75, 0.75]; 0 when the center is not a local maximum (e.g. a
-// candidate clamped at the search-window edge) or the curvature
-// denominator vanishes.
-double ParabolicSubpixel(double left, double center, double right);
+	double ratio, double min_score, PixelRows rows = {});
 
 // --- Occlusion-robust acceptance scoring -------------------------------
 //

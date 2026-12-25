@@ -13,7 +13,7 @@
 #include "../../src/video_analysis/ncc.h"
 #include "../../src/motion_track/session.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
-#include "../../src/motion_track/translation_backend.h"
+#include "../../src/plane_edit/translation_backend.h"
 
 #include <ass_dialogue.h>
 #include <ass_file.h>
@@ -31,6 +31,8 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
+using aegisub::plane_edit::TranslationTrackerConfig;
 using namespace aegisub::video_analysis;
 
 RoiRect const kObject{24, 16, 40, 28};

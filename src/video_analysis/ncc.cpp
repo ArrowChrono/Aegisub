@@ -11,25 +11,6 @@ namespace aegisub::video_analysis {
 
 namespace {
 
-// Raw int64 sums of a gray view. Exact for any 8-bit view: each accumulator
-// is bounded by N * 65025 <= 1.7e10 for the slice's frozen size caps.
-void AccumulateViewSums(GrayView view, long long& sum, long long& sum_sq) {
-	sum = 0;
-	sum_sq = 0;
-	for (int y = 0; y < view.height; ++y) {
-		auto const* row = view.data + int64_t(y) * view.stride;
-		for (int x = 0; x < view.width; ++x) {
-			int const v = row[x];
-			sum += v;
-			sum_sq += v * v;
-		}
-	}
-}
-
-} // namespace
-
-namespace {
-
 // Running-best update shared by both tie-break modes.
 // Adapted from croni1012/Aegisub src/typesetting_auto_motion.cpp
 // (ISC license): a strictly better score
@@ -62,7 +43,7 @@ struct NccBestState {
 
 bool ZeroMeanNccScalar(
 	GrayView templ, GrayView image, int ox, int oy, double& out,
-	double *out_slope) {
+	double *out_slope, PixelRows rows) {
 	if (!templ.data || !image.data || templ.width <= 0 || templ.height <= 0
 	    || templ.stride < templ.width || image.stride < image.width)
 		return false;
@@ -72,7 +53,10 @@ bool ZeroMeanNccScalar(
 
 	long long sum_t = 0;
 	long long sum_t2 = 0;
-	AccumulateViewSums(templ, sum_t, sum_t2);
+	if (!rows.empty() && std::ssize(rows) != templ.height) {
+		return false;
+	}
+	long long n = 0;
 
 	long long sum_i = 0;
 	long long sum_i2 = 0;
@@ -81,8 +65,15 @@ bool ZeroMeanNccScalar(
 		auto const* trow = templ.data + int64_t(y) * templ.stride;
 		auto const* irow =
 			image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < templ.width; ++x) {
+		auto const range = rows.empty() ? PixelRange{.end = templ.width} : rows[y];
+		if (range.begin < 0 || range.end > templ.width || range.begin > range.end) {
+			return false;
+		}
+		n += range.end - range.begin;
+		for (int x = range.begin; x < range.end; ++x) {
 			int const tv = trow[x];
+			sum_t += tv;
+			sum_t2 += tv * tv;
 			int const iv = irow[x];
 			sum_i += iv;
 			sum_i2 += iv * iv;
@@ -90,7 +81,9 @@ bool ZeroMeanNccScalar(
 		}
 	}
 
-	long long const n = int64_t(templ.width) * templ.height;
+	if (n == 0) {
+		return false;
+	}
 	long long const num = n * sum_ti - sum_t * sum_i;
 	long long const factor_t = n * sum_t2 - sum_t * sum_t;
 	long long const factor_i = n * sum_i2 - sum_i * sum_i;
@@ -113,35 +106,19 @@ bool ZeroMeanNccScalar(
 }
 
 BestNccResult FindBestNccScalar(GrayView templ, GrayView image,
-								int min_ox, int min_oy, int max_ox, int max_oy, NccTieBreak tie) {
+								int min_ox, int min_oy, int max_ox, int max_oy, NccTieBreak tie, PixelRows rows) {
 	NccBestState state;
 	state.tie = tie;
 	for (int oy = min_oy; oy <= max_oy; ++oy) {
 		for (int ox = min_ox; ox <= max_ox; ++ox) {
 			double ncc = 0.0;
-			if (!ZeroMeanNccScalar(templ, image, ox, oy, ncc))
+			if (!ZeroMeanNccScalar(templ, image, ox, oy, ncc, nullptr, rows)) {
 				continue;
+			}
 			state.Consider(ncc, ox, oy);
 		}
 	}
 	return state.best;
-}
-
-double ParabolicSubpixel(double left, double center, double right) {
-	// A parabola only models a peak through a local maximum. A candidate
-	// clamped at the search-window edge has its higher neighbour outside
-	// the window; through such a triple the parabola opens upward and its
-	// vertex sits on the side opposite the true peak -- P(1.0, 0.8, 0.79)
-	// = +0.553 steers half a pixel away from the higher left neighbour --
-	// and the clamp cannot undo it. Hold the integer peak instead of
-	// steering away from the true one.
-	if (center < left || center < right)
-		return 0.0;
-	double const denom = left - 2.0 * center + right;
-	if (denom == 0.0)
-		return 0.0;
-	double const delta = 0.5 * (left - right) / denom;
-	return std::clamp(delta, -0.75, 0.75);
 }
 
 namespace {
@@ -259,29 +236,30 @@ bool SelectInlierPixels(std::vector<double> const& pixel_diffs,
 }
 
 BestNccResult FindBestNcc(GrayView templ, GrayView image,
-						  int min_ox, int min_oy, int max_ox, int max_oy, NccTieBreak tie) {
+						  int min_ox, int min_oy, int max_ox, int max_oy, NccTieBreak tie, PixelRows rows) {
 #ifdef AEGISUB_WITH_HIGHWAY
-	return simd::FindBestNccSimd(templ, image, min_ox, min_oy, max_ox, max_oy,
-								 tie);
-#else
-	return FindBestNccScalar(templ, image, min_ox, min_oy, max_ox, max_oy, tie);
+	if (rows.empty()) {
+		return simd::FindBestNccSimd(templ, image, min_ox, min_oy, max_ox, max_oy, tie);
+	}
 #endif
+	return FindBestNccScalar(templ, image, min_ox, min_oy, max_ox, max_oy, tie, rows);
 }
 
 namespace {
 
 // NCC at one candidate offset, or a score below any real correlation when
 // the window is flat/invalid (never a competitor).
-double NccAt(GrayView templ, GrayView image, int ox, int oy) {
+double NccAt(GrayView templ, GrayView image, int ox, int oy, PixelRows rows) {
 	double ncc = 0.0;
-	if (!ZeroMeanNccScalar(templ, image, ox, oy, ncc))
+	if (!ZeroMeanNccScalar(templ, image, ox, oy, ncc, nullptr, rows)) {
 		return -2.0;
+	}
 	return ncc;
 }
 
 bool IsDisplacedLocalMax(GrayView templ, GrayView image,
                          int min_ox, int min_oy, int max_ox, int max_oy,
-                         int x, int y, double score) {
+                         int x, int y, double score, PixelRows rows) {
 	// Neighbours outside the scan rectangle do not block: the scan window is
 	// the tracker's actual search extent, not a periodic grid. Strictly
 	// greater blocks: a plateau (periodic texture flat along one axis) still
@@ -297,8 +275,9 @@ bool IsDisplacedLocalMax(GrayView templ, GrayView image,
 			int const ny = y + dy;
 			if (nx < min_ox || nx > max_ox || ny < min_oy || ny > max_oy)
 				continue;
-			if (NccAt(templ, image, nx, ny) > score)
+			if (NccAt(templ, image, nx, ny, rows) > score) {
 				return false;
+			}
 		}
 	return true;
 }
@@ -308,7 +287,7 @@ bool IsDisplacedLocalMax(GrayView templ, GrayView image,
 bool HasCompetingNccPeak(GrayView templ, GrayView image,
 	int min_ox, int min_oy, int max_ox, int max_oy,
 	int around_x, int around_y, int excl_x, int excl_y,
-	double ratio, double min_score) {
+	double ratio, double min_score, PixelRows rows) {
 	if (!templ.data || !image.data || templ.width <= 0 || templ.height <= 0
 	    || templ.stride < templ.width || image.stride < image.width)
 		return false;
@@ -319,12 +298,13 @@ bool HasCompetingNccPeak(GrayView templ, GrayView image,
 			if (std::abs(ox - around_x) <= excl_x
 			    && std::abs(oy - around_y) <= excl_y)
 				continue;
-			double const ncc = NccAt(templ, image, ox, oy);
+			double const ncc = NccAt(templ, image, ox, oy, rows);
 			if (ncc < threshold)
 				continue;
 			if (IsDisplacedLocalMax(templ, image, min_ox, min_oy, max_ox,
-			                        max_oy, ox, oy, ncc))
+			                        max_oy, ox, oy, ncc, rows)) {
 				return true;
+			}
 		}
 	}
 	return false;

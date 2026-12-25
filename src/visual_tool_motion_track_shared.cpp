@@ -201,19 +201,51 @@ std::optional<RoiEdit> RoiController::Normalize(RoiRect roi) const {
 	return RoiEdit{.roi = roi, .reanchor = pose.identity};
 }
 
-RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point) {
+namespace {
+perspective::Quad RectCorners(RoiRect roi) {
+	return perspective::MakeQuad({.left = static_cast<double>(roi.x), .top = static_cast<double>(roi.y),
+		.right = static_cast<double>(roi.x) + roi.w, .bottom = static_cast<double>(roi.y) + roi.h});
+}
+
+std::array<Vector2D, 8> RegionHandles(perspective::Quad const& corners) {
+	std::array<Vector2D, 8> handles;
+	for (size_t i = 0; i < corners.size(); ++i) {
+		auto const p = corners[i];
+		auto const mid = (p + corners[(i + 1) % corners.size()]) * 0.5;
+		handles[2 * i] = {static_cast<float>(p.x), static_cast<float>(p.y)};
+		handles[(2 * i) + 1] = {static_cast<float>(mid.x), static_cast<float>(mid.y)};
+	}
+	return handles;
+}
+
+RoiGrab HitQuad(perspective::Quad corners, Vector2D p, float tx, float ty) {
+	// Use one canvas tolerance even when storage pixels are non-square.
+	for (auto& corner : corners) {
+		corner.x /= tx;
+		corner.y /= ty;
+	}
+	auto const handle = perspective::HitTestPerspectiveQuad(corners, {.x = p.X() / tx, .y = p.Y() / ty}, 1);
+	constexpr std::array grabs{RoiGrab::None, RoiGrab::Nw, RoiGrab::Ne, RoiGrab::Se, RoiGrab::Sw,
+		RoiGrab::Move, RoiGrab::N, RoiGrab::E, RoiGrab::S, RoiGrab::W};
+	return grabs.at(static_cast<size_t>(handle));
+}
+} // namespace
+
+RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point, bool reshape) {
 	auto storage = CanvasToStorage(snapshot.viewport, point);
 	if (!storage) return RoiGrab::None;
 	auto const pose = CurrentPose(snapshot);
 	auto const anchor_point = PoseToAnchor(pose, *storage);
 	float const tolerance_x = HandleTolerance * static_cast<float>(snapshot.viewport.storage_width) / snapshot.viewport.extent.X();
 	float const tolerance_y = HandleTolerance * static_cast<float>(snapshot.viewport.storage_height) / snapshot.viewport.extent.Y();
-	return snapshot.roi && anchor_point && PoseSupportsRoi(pose, *snapshot.roi)
-						 ? HitTest(*anchor_point, *snapshot.roi, tolerance_x, tolerance_y)
-						 : RoiGrab::None;
+	if (!snapshot.roi || !anchor_point || !PoseSupportsRoi(pose, *snapshot.roi)) {
+		return RoiGrab::None;
+	}
+	return snapshot.region || reshape ? HitQuad(snapshot.region.value_or(RectCorners(*snapshot.roi)), *anchor_point, tolerance_x, tolerance_y)
+		: HitTest(*anchor_point, *snapshot.roi, tolerance_x, tolerance_y);
 }
 
-InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D point) {
+InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D point, bool reshape) {
 	CaptureLost();
 	auto const storage = CanvasToStorage(snapshot.viewport, point);
 	if (!storage)
@@ -224,8 +256,13 @@ InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D
 	last_point = point;
 	pose = CurrentPose(snapshot);
 	auto const anchor_point = PoseToAnchor(pose, *storage);
-	auto const hit = HitRegion(snapshot, point);
-	if (IsResize(hit)) {
+	auto const hit = HitRegion(snapshot, point, reshape);
+	if (hit != RoiGrab::None && (snapshot.region || (reshape && IsResize(hit)))) {
+		grab = hit;
+		original_quad = snapshot.region.value_or(RectCorners(*snapshot.roi));
+		press_point = *anchor_point;
+	}
+	else if (IsResize(hit)) {
 		grab = hit;
 		fixed_left = static_cast<float>(snapshot.roi->x);
 		fixed_top = static_cast<float>(snapshot.roi->y);
@@ -244,6 +281,33 @@ InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D
 		return {.handled = true, .edit = Normalize({.x = static_cast<int>(std::lround(storage->X())), .y = static_cast<int>(std::lround(storage->Y())), .w = 0, .h = 0})};
 	}
 	return {.handled = Active(), .edit = std::nullopt};
+}
+
+InteractionResult RoiController::MoveQuad(Vector2D point) const {
+	auto corners = *original_quad;
+	perspective::Vec2 const delta{.x = point.X() - press_point.X(), .y = point.Y() - press_point.Y()};
+	if (grab == RoiGrab::Move) {
+		for (auto& corner : corners) {
+			corner = corner + delta;
+		}
+	}
+	else {
+		auto const handle = static_cast<size_t>(grab) - static_cast<size_t>(RoiGrab::Nw);
+		auto const first = handle / 2;
+		auto const last = ((handle + 1) / 2) % corners.size();
+		corners[first] = (*original_quad)[first] + delta;
+		corners[last] = (*original_quad)[last] + delta;
+	}
+	auto const region = QuadRegion(corners);
+	if (!region || !PoseSupportsRoi(pose, region->bounds)) {
+		return {.handled = true};
+	}
+	auto const box = region->bounds;
+	if (std::min(box.w, box.h) < RoiMinSide || std::max(box.w, box.h) > RoiMaxSide ||
+		(pose.identity && (box.x < 0 || box.y < 0 || box.x + box.w > storage_width || box.y + box.h > storage_height))) {
+		return {.handled = true};
+	}
+	return {.handled = true, .edit = RoiEdit{.roi = box, .reanchor = pose.identity, .region = corners}};
 }
 
 InteractionResult RoiController::Move(OverlaySnapshot const& snapshot, Vector2D point) {
@@ -267,6 +331,9 @@ InteractionResult RoiController::Move(OverlaySnapshot const& snapshot, Vector2D 
 	auto const anchor_point = PoseToAnchor(pose, *storage);
 	if (!anchor_point)
 		return {.handled = true, .edit = std::nullopt};
+	if (original_quad) {
+		return MoveQuad(*anchor_point);
+	}
 	if (grab == RoiGrab::Move) {
 		if (!snapshot.roi)
 			return {.handled = true, .edit = std::nullopt};
@@ -298,6 +365,7 @@ InteractionResult RoiController::Release(OverlaySnapshot const& snapshot, Vector
 }
 
 void RoiController::CaptureLost() {
+	original_quad.reset();
 	grab = RoiGrab::None;
 }
 
@@ -407,15 +475,7 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 		auto const roi = *snapshot.roi;
 		EditPose const pose = CurrentPose(snapshot);
 
-		Vector2D const seed_pts[8] = {
-			Vector2D(static_cast<float>(roi.x), static_cast<float>(roi.y)),
-			Vector2D(roi.x + (roi.w - 1) / 2.0f, static_cast<float>(roi.y)),
-			Vector2D(static_cast<float>(roi.x + roi.w), static_cast<float>(roi.y)),
-			Vector2D(static_cast<float>(roi.x + roi.w), roi.y + (roi.h - 1) / 2.0f),
-			Vector2D(static_cast<float>(roi.x + roi.w), static_cast<float>(roi.y + roi.h)),
-			Vector2D(roi.x + (roi.w - 1) / 2.0f, static_cast<float>(roi.y + roi.h)),
-			Vector2D(static_cast<float>(roi.x), static_cast<float>(roi.y + roi.h)),
-			Vector2D(static_cast<float>(roi.x), roi.y + (roi.h - 1) / 2.0f)};
+		auto const seed_pts = RegionHandles(snapshot.region.value_or(RectCorners(roi)));
 		bool valid_roi = PoseSupportsRoi(pose, roi);
 		Vector2D storage_pts[8];
 		if (valid_roi) {

@@ -3,7 +3,7 @@
 #include "../../src/motion_track/session.h"
 #include "../../src/plane_edit/session.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
-#include "../../src/motion_track/translation_backend.h"
+#include "../../src/plane_edit/translation_backend.h"
 
 #include <cmath>
 #include <cstdint>
@@ -13,6 +13,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
 
 RoiRect const kObject{40, 30, 24, 16};
 double const kVx = 5.0;
@@ -140,8 +141,8 @@ TEST(motion_track_session, interval_candidates_detect_corner_drift_and_publish_o
 	ASSERT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(reader, backend, handle, {}));
 	auto original = session.Capture();
 	FrameInterval const interval{.first = 10, .last = 24};
-	auto forward = session.IntervalArm(interval, TrackDirection::Forward, {.x = 90, .y = 30, .w = 24, .h = 16});
-	auto backward = session.IntervalArm(interval, TrackDirection::Backward, {.x = 160, .y = 30, .w = 24, .h = 16});
+	auto forward = session.IntervalArm(interval, TrackDirection::Forward, {.bounds = {.x = 90, .y = 30, .w = 24, .h = 16}});
+	auto backward = session.IntervalArm(interval, TrackDirection::Backward, {.bounds = {.x = 160, .y = 30, .w = 24, .h = 16}});
 	ASSERT_TRUE(forward && backward);
 	for (auto *arm : {forward.get(), backward.get()}) {
 		handle = lease->Acquire();
@@ -382,7 +383,7 @@ TEST(motion_track_session, one_way_coverage_starts_at_seed_and_keeps_previous_ar
 		EXPECT_EQ(direction == TrackDirection::Backward ? 15 : 32, snapshot->direction_domain.last);
 		int const outside = direction == TrackDirection::Forward ? 14 : 16;
 		FrameInterval const range{.first = outside - 1, .last = outside + 1};
-		EXPECT_FALSE(session.IntervalArm(range, direction, kObject));
+		EXPECT_FALSE(session.IntervalArm(range, direction, {.bounds = kObject}));
 		IntervalCandidate candidate{.revision = snapshot->revision, .interval = range,
 			.samples = {{.frame = outside, .status = TrackStatus::Ok}}};
 		EXPECT_FALSE(session.AcceptInterval(candidate));
@@ -828,6 +829,20 @@ TEST(motion_track_session, ride_anchor_requires_ok_sample_at_frame) {
 
 	// Frame without a sample at all.
 	EXPECT_FALSE(RideAnchorAtFrame(snap, 5).valid);
+}
+
+TEST(motion_track_session, ride_preserves_quad_corners_before_rounding_the_crop) {
+	auto snap = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 100, 100), OkSample(10, 200.25, 150.5)});
+	SamplingRegion region{.bounds = {.x = 88, .y = 92, .w = 24, .h = 16},
+		.quad = perspective::Quad{{{.x = 92, .y = 92}, {.x = 112, .y = 96}, {.x = 108, .y = 108}, {.x = 88, .y = 104}}}};
+	auto const mapped = MapRegionToFrame(snap, 10, region, RideAnchorAtFrame(snap, 0));
+	ASSERT_TRUE(mapped.quad);
+	EXPECT_DOUBLE_EQ(192.25, mapped.quad->front().x);
+	EXPECT_DOUBLE_EQ(142.5, mapped.quad->front().y);
+	EXPECT_EQ(188, mapped.bounds.x);
+	EXPECT_EQ(142, mapped.bounds.y);
+	EXPECT_EQ(25, mapped.bounds.w);
+	EXPECT_EQ(17, mapped.bounds.h);
 }
 
 TEST(motion_track_session, map_roi_to_frame_rides_translation) {

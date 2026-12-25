@@ -1,25 +1,14 @@
 #include "translation_backend.h"
+#include "../video_analysis/gray_convert.h"
 #include "../video_analysis/ncc.h"
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
-#include <string>
+#include <array>
 
-namespace aegisub::motion_track {
+namespace aegisub::plane_edit {
+using namespace motion_track;
 using namespace video_analysis;
-
-TrackSample const* FindSample(
-	std::vector<TrackSample> const& samples, int frame) {
-	auto it = std::lower_bound(
-		samples.begin(), samples.end(), frame,
-		[](TrackSample const& sample, int wanted) {
-			return sample.frame < wanted;
-		});
-	if (it != samples.end() && it->frame == frame)
-		return &*it;
-	return nullptr;
-}
 
 namespace {
 
@@ -37,20 +26,31 @@ bool ValidView(GrayView const& view) {
 	    && view.stride >= view.width;
 }
 
-// Median absolute difference between template and image window at (ox, oy),
-// on the 0..255 gray scale. Window must lie fully inside the image.
-double MadResidual(GrayView templ, GrayView image, int ox, int oy) {
-	std::vector<int> diffs;
-	diffs.reserve(size_t(templ.width) * size_t(templ.height));
+PixelRange SelectedRow(PixelRows rows, int y, int width) {
+	return rows.empty() ? PixelRange{.end = width} : rows[y];
+}
+
+// Compact selected pixels in scan order so the occlusion gate measures
+// fractions of the same support as the search and exposure estimates.
+std::vector<double> PixelAbsDiffs(GrayView templ, GrayView image, int ox, int oy, PixelRows rows) {
+	std::vector<double> diffs;
+	diffs.reserve(static_cast<size_t>(templ.width) * templ.height);
 	for (int y = 0; y < templ.height; ++y) {
-		auto const* trow = templ.data + int64_t(y) * templ.stride;
-		auto const* irow = image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < templ.width; ++x)
-			diffs.push_back(std::abs(int(trow[x]) - int(irow[x])));
+		auto const *t = templ.data + (static_cast<std::int64_t>(y) * templ.stride);
+		auto const *i = image.data + (static_cast<std::int64_t>(oy + y) * image.stride) + ox;
+		auto const range = SelectedRow(rows, y, templ.width);
+		for (int x = range.begin; x < range.end; ++x) {
+			diffs.push_back(std::abs(t[x] - i[x]));
+		}
 	}
+	return diffs;
+}
+
+double MadResidual(GrayView templ, GrayView image, int ox, int oy, PixelRows rows) {
+	auto diffs = PixelAbsDiffs(templ, image, ox, oy, rows);
 	auto const mid = diffs.begin() + (diffs.size() - 1) / 2;
 	std::nth_element(diffs.begin(), mid, diffs.end());
-	return double(*mid);
+	return *mid;
 }
 
 // --- Occlusion-robust scoring -------------------------------------------
@@ -64,20 +64,13 @@ double MadResidual(GrayView templ, GrayView image, int ox, int oy) {
 // while keeping ~20 independent votes per typical ROI.
 constexpr int kOcclusionBlock = 8;
 
-// Per-pixel |template - window| at (ox, oy), row-packed. Window must lie
-// fully inside the image.
-std::vector<double> PixelAbsDiffs(
-	std::uint8_t const *templ, int roi_w, int roi_h,
-	GrayView image, int ox, int oy) {
-	std::vector<double> diffs(size_t(roi_w) * size_t(roi_h));
-	for (int y = 0; y < roi_h; ++y) {
-		auto const *trow = templ + int64_t(y) * roi_w;
-		auto const *irow = image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < roi_w; ++x)
-			diffs[size_t(y) * roi_w + x] =
-				double(std::abs(int(trow[x]) - int(irow[x])));
+std::array<PixelRange, kOcclusionBlock> BlockRows(PixelRows rows, int x, int y, int width, int height) {
+	std::array<PixelRange, kOcclusionBlock> block{};
+	for (int i = 0; i < height; ++i) {
+		auto const row = SelectedRow(rows, y + i, x + width);
+		block[i] = {.begin = std::clamp(row.begin - x, 0, width), .end = std::clamp(row.end - x, 0, width)};
 	}
-	return diffs;
+	return block;
 }
 
 // Zero-mean NCC and the median |difference| over the kept pixels only.
@@ -85,20 +78,23 @@ std::vector<double> PixelAbsDiffs(
 // inside the image scores false, like ZeroMeanNccScalar's own bounds check.
 bool MaskedNccAt(std::uint8_t const *templ, int roi_w, int roi_h,
 				 GrayView image, int ox, int oy,
-				 std::vector<bool> const& kept,
+				 PixelRows rows, std::vector<bool> const& kept,
 				 double& out_ncc, double& out_median) {
 	if (ox < 0 || oy < 0 || ox + roi_w > image.width || oy + roi_h > image.height)
 		return false;
 	long long sum_t = 0, sum_i = 0, sum_t2 = 0, sum_i2 = 0, sum_ti = 0;
 	std::vector<double> diffs;
 	long long kept_px = 0;
+	size_t index = 0;
 	for (int y = 0; y < roi_h; ++y) {
 		auto const *trow = templ + int64_t(y) * roi_w;
 		auto const *irow =
 			image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < roi_w; ++x) {
-			if (!kept[size_t(y) * roi_w + x])
+		auto const range = SelectedRow(rows, y, roi_w);
+		for (int x = range.begin; x < range.end; ++x) {
+			if (!kept[index++]) {
 				continue;
+			}
 			int const tv = trow[x];
 			int const iv = irow[x];
 			sum_t += tv;
@@ -129,24 +125,6 @@ bool MaskedNccAt(std::uint8_t const *templ, int roi_w, int roi_h,
 	return true;
 }
 
-GrayView Downsample(std::vector<std::uint8_t>& storage, GrayView src) {
-	int const w = src.width / 2;
-	int const h = src.height / 2;
-	if (w <= 0 || h <= 0)
-		return GrayView{};
-	storage.assign(size_t(w) * size_t(h), 0);
-	for (int y = 0; y < h; ++y) {
-		auto const* r0 = src.data + int64_t(2 * y) * src.stride;
-		auto const* r1 = r0 + src.stride;
-		auto* dst = storage.data() + size_t(y) * size_t(w);
-		for (int x = 0; x < w; ++x)
-			dst[x] = static_cast<std::uint8_t>(
-				(unsigned(r0[2 * x]) + r0[2 * x + 1] + r1[2 * x] + r1[2 * x + 1])
-				/ 4u);
-	}
-	return GrayView{storage.data(), w, w, h};
-}
-
 // --- Held/duplicate-frame pre-check -------------------------------------
 // Adapted from croni1012/Aegisub src/typesetting_auto_motion.cpp
 // (ISC license): the upstream tracker detects that a frame's tracked
@@ -158,7 +136,7 @@ GrayView Downsample(std::vector<std::uint8_t>& storage, GrayView src) {
 // 0.5% of pixels beyond 4), while inter-frame encoders routinely dither
 // every luma pixel by +-1..3.
 
-// Stage 2 gate: mean |difference| (0..255 scale) at which the window still
+// Dither gate: mean |difference| (0..255 scale) at which the window still
 // counts as held. Calibrated against the actual dither distribution: a
 // full-frame encoder nudge moves every luma pixel by a signed 1..3 — no
 // pixel stays unchanged — so two independent frames' dithers
@@ -173,11 +151,11 @@ GrayView Downsample(std::vector<std::uint8_t>& storage, GrayView src) {
 // full-search window, so accumulated displacement crosses 3.0 and the full
 // search recovers.
 constexpr double kHeldMeanAbsDiff = 3.0;
-// Stage 2 gate: pixels differing by more than this count as materially
+// Dither gate: pixels differing by more than this count as materially
 // changed. Double-sided +-3 dither can never exceed 6, so pure noise
 // scores zero; real motion pushes a large fraction of edge pixels past it.
 constexpr int kHeldMateriallyChanged = 6;
-// Stage 2 gate: fraction of materially changed pixels still allowed.
+// Dither gate: fraction of materially changed pixels still allowed.
 constexpr double kHeldChangedFraction = 0.01;
 
 // --- Fade detection, phase A ---------------------------------------------
@@ -196,41 +174,23 @@ constexpr double kFadeCorrelationFloor = 0.85;
 // while invisible; within it, subpixel and pyramid noise are the norm.
 constexpr int kFadeProbeLostPx = 2;
 
-// FNV-1a over the win_w x win_h window of `image` at (ox, oy)
-// (stride-aware), the Stage 1 signature of a held frame. Window must lie
-// fully inside the image.
-std::uint64_t HashWindow(GrayView image, int ox, int oy, int win_w, int win_h) {
-	std::uint64_t hash = 14695981039346656037ull; // FNV-1a 64-bit basis
-	for (int y = 0; y < win_h; ++y) {
-		auto const *irow = image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < win_w; ++x) {
-			hash ^= irow[x];
-			hash *= 1099511628211ull;
-		}
-	}
-	return hash;
-}
-
-// Stage 1 (exact signature) + Stage 2 (dither gate) over the whole window:
-// `prev` and the window at (ox, oy) must agree in size. The mean
-// |difference| is the held criterion's own threshold quantity, not the
-// published residual. Window must lie fully inside the image.
-bool WindowIsHeld(GrayView prev, GrayView image, int ox, int oy) {
-	if (HashWindow(prev, 0, 0, prev.width, prev.height) == HashWindow(image, ox, oy, prev.width, prev.height))
-		return true;
+// Exact duplicates have zero difference and pass the same dither gate.
+bool WindowIsHeld(GrayView prev, GrayView image, int ox, int oy, PixelRows rows) {
+	double count = 0;
 	long long sum = 0;
 	long long changed = 0;
 	for (int y = 0; y < prev.height; ++y) {
 		auto const *prow = prev.data + int64_t(y) * prev.stride;
 		auto const *irow = image.data + int64_t(oy + y) * image.stride + ox;
-		for (int x = 0; x < prev.width; ++x) {
+		auto const range = SelectedRow(rows, y, prev.width);
+		count += range.end - range.begin;
+		for (int x = range.begin; x < range.end; ++x) {
 			int const diff = std::abs(int(prow[x]) - int(irow[x]));
 			sum += diff;
 			if (diff > kHeldMateriallyChanged)
 				++changed;
 		}
 	}
-	double const count = double(prev.width) * double(prev.height);
 	double const mean_abs_diff = double(sum) / count;
 	return mean_abs_diff <= kHeldMeanAbsDiff && double(changed) <= kHeldChangedFraction * count;
 }
@@ -246,22 +206,14 @@ TrackModel TranslationTrackerBackend::Model() const {
 }
 
 std::string_view TranslationTrackerBackend::Name() const noexcept {
-	return "ncc-pyramid";
+	return registration_.Name();
 }
 
 void TranslationTrackerBackend::ClearTemplate() {
 	has_template_ = false;
 	roi_w_ = 0;
 	roi_h_ = 0;
-	template_pixels_.clear();
-	template_pixels_.shrink_to_fit();
-	held_has_previous_ = false;
-	prev_window_.clear();
-	prev_window_.shrink_to_fit();
-	fade_phase_ = FadePhase::NotFaded;
-	fade_frames_since_probe_ = 0;
-	fade_last_slope_ = -1.0;
-	fade_last_residual_ = 0.0;
+	BeginDirectionArm();
 }
 
 void TranslationTrackerBackend::BeginDirectionArm() {
@@ -281,20 +233,12 @@ void TranslationTrackerBackend::BeginDirectionArm() {
 TrackStatus TranslationTrackerBackend::Reset(TrackerSeed const& seed) {
 	ClearTemplate();
 
-	if (seed.model != TrackModel::Translation)
-		return TrackStatus::Unsupported;
-	if (!ValidView(seed.template_gray))
-		return TrackStatus::InvalidInput;
-
+	auto const status = registration_.Reset(seed);
+	if (status != TrackStatus::Ok) {
+		return status;
+	}
 	roi_w_ = seed.template_gray.width;
 	roi_h_ = seed.template_gray.height;
-	template_pixels_.resize(size_t(roi_w_) * size_t(roi_h_));
-	for (int y = 0; y < roi_h_; ++y) {
-		std::copy_n(
-			seed.template_gray.data + int64_t(y) * seed.template_gray.stride,
-			roi_w_,
-			template_pixels_.begin() + int64_t(y) * roi_w_);
-	}
 	// Fade reference statistic: the worst-case median |template - window| a
 	// certified scaled copy of this template can reach while fading, in
 	// MadResidual's convention (lower median, index (size - 1) / 2 -- the
@@ -306,9 +250,14 @@ TrackStatus TranslationTrackerBackend::Reset(TrackerSeed const& seed) {
 	// of the three so the residual gate's fade exemption is armed for every
 	// fade direction (see the ResidualHigh exemption in Step).
 	{
-		std::vector<double> vals(template_pixels_.size());
-		for (size_t i = 0; i < vals.size(); ++i)
-			vals[i] = double(template_pixels_[i]);
+		auto const *pixels = registration_.Template().data;
+		std::vector<double> vals;
+		vals.reserve(static_cast<size_t>(roi_w_) * roi_h_);
+		for (int y = 0; y < roi_h_; ++y) {
+			auto const row = SelectedRow(registration_.Support(), y, roi_w_);
+			auto const *line = pixels + (static_cast<std::int64_t>(y) * roi_w_);
+			vals.insert(vals.end(), line + row.begin, line + row.end);
+		}
 		auto const mid = vals.begin() + (vals.size() - 1) / 2;
 		std::nth_element(vals.begin(), mid, vals.end());
 		double const med = *mid;
@@ -323,93 +272,61 @@ TrackStatus TranslationTrackerBackend::Reset(TrackerSeed const& seed) {
 	return TrackStatus::Ok;
 }
 
+namespace {
+std::pair<BestNccResult, TrackFailureReason> FindPyramidPeak(
+	PlanarTrackerBackend const& registration, TranslationTrackerConfig const& config,
+	GrayView image, int anchor_x, int anchor_y, int radius_x, int radius_y) {
+	std::array<GrayPatch, 2> reduced;
+	int top = 0;
+	GrayView current = image;
+	while (top < 2 && registration.Template(top + 1).data != nullptr && DownsampleGray(current, reduced[top])) {
+		current = reduced[top].View();
+		++top;
+	}
+
+	BestNccResult best;
+	for (int level = top; level >= 0; --level) {
+		current = level == 0 ? image : reduced[level - 1].View();
+		auto const templ = registration.Template(level);
+		int const scale = 1 << level;
+		int const ax = anchor_x / scale;
+		int const ay = anchor_y / scale;
+		int const x = best.found ? best.offset_x * 2 : ax;
+		int const y = best.found ? best.offset_y * 2 : ay;
+		int const rx = best.found ? config.refine_radius : (radius_x + scale - 1) / scale;
+		int const ry = best.found ? config.refine_radius : (radius_y + scale - 1) / scale;
+		int const left = std::max(0, x - rx);
+		int const upper = std::max(0, y - ry);
+		int const right = std::min(current.width - templ.width, x + rx);
+		int const lower = std::min(current.height - templ.height, y + ry);
+		// A flat reduction has no peak. Search the next level from the prediction.
+		best = FindBestNcc(templ, current, left, upper, right, lower, {.enabled = true, .center_x = ax, .center_y = ay}, registration.Support(level));
+		if (best.found && config.ambiguity_check && HasCompetingNccPeak(templ, current, left, upper, right, lower, best.offset_x, best.offset_y, 3, 3, config.ambiguity_ratio, best.ncc, registration.Support(level))) {
+			// Quarter resolution can merge distinct features. Confirm ambiguous
+			// peaks across the full search window at the next finer scale.
+			if (level > 1) {
+				best = {};
+				continue;
+			}
+			return {{}, TrackFailureReason::AmbiguousPeak};
+		}
+	}
+	return {best, best.found ? TrackFailureReason::None : TrackFailureReason::NccLow};
+}
+} // namespace
+
 TranslationTrackerBackend::Estimate
-TranslationTrackerBackend::SpatialPyramidFallback(
+TranslationTrackerBackend::SearchPyramid(
 	GrayView image, int anchor_x, int anchor_y, int radius_x, int radius_y,
 	bool allow_fade_enter) {
 	Estimate est;
-	GrayView templ_full{template_pixels_.data(), roi_w_, roi_w_, roi_h_};
-
-	// Level 1: half resolution over half radius.
-	std::vector<std::uint8_t> templ_half_buf;
-	std::vector<std::uint8_t> image_half_buf;
-	GrayView const templ_half = Downsample(templ_half_buf, templ_full);
-	GrayView const image_half = Downsample(image_half_buf, image);
-
-	int found_x = -1;
-	int found_y = -1;
-	bool have_guess = false;
-	if (templ_half.data && image_half.data) {
-		int const ahx = anchor_x / 2;
-		int const ahy = anchor_y / 2;
-		int const rhx = std::max(1, radius_x / 2);
-		int const rhy = std::max(1, radius_y / 2);
-		int const min_ox = std::max(0, ahx - rhx);
-		int const min_oy = std::max(0, ahy - rhy);
-		int const max_ox = std::min(image_half.width - templ_half.width,
-		                            ahx + rhx);
-		int const max_oy = std::min(image_half.height - templ_half.height,
-		                            ahy + rhy);
-		if (min_ox <= max_ox && min_oy <= max_oy) {
-			// Ties resolve toward the prediction (the anchor): a flat or
-			// periodic template scores a whole family of offsets identically,
-			// and the scan-order default would walk the estimate toward the
-			// scan origin a little every frame.
-			auto best = FindBestNcc(templ_half, image_half,
-									min_ox, min_oy, max_ox, max_oy,
-									NccTieBreak{true, ahx, ahy});
-			if (best.found) {
-				if (config_.ambiguity_check
-				    && HasCompetingNccPeak(
-				        templ_half, image_half, min_ox, min_oy, max_ox,
-				        max_oy, best.offset_x, best.offset_y,
-				        /*excl_x*/ 3, /*excl_y*/ 3,
-				        config_.ambiguity_ratio, best.ncc)) {
-					est.failure = TrackFailureReason::AmbiguousPeak;
-					return est;
-				}
-				found_x = best.offset_x * 2;
-				found_y = best.offset_y * 2;
-				have_guess = true;
-			}
-		}
-	}
-
-	// Level 2: full resolution +-refine_radius around the level-1 guess, or
-	// a window centered on the anchor spanning the whole radius when no
-	// guess exists.
-	int const r = have_guess ? config_.refine_radius : std::max(radius_x, radius_y);
-	int const min_ox = have_guess ? std::max(0, found_x - r)
-	                              : std::max(0, anchor_x - radius_x);
-	int const min_oy = have_guess ? std::max(0, found_y - r)
-	                              : std::max(0, anchor_y - radius_y);
-	int const max_ox = have_guess
-	    ? std::min(image.width - roi_w_, found_x + r)
-	    : std::min(image.width - roi_w_, anchor_x + radius_x);
-	int const max_oy = have_guess
-	    ? std::min(image.height - roi_h_, found_y + r)
-	    : std::min(image.height - roi_h_, anchor_y + radius_y);
-	if (min_ox > max_ox || min_oy > max_oy) {
-		est.failure = TrackFailureReason::Offscreen;
+	auto [best, failure] = FindPyramidPeak(registration_, config_, image, anchor_x, anchor_y, radius_x, radius_y);
+	if (failure != TrackFailureReason::None) {
+		est.failure = failure;
 		return est;
 	}
 
-	auto best = FindBestNcc(templ_full, image,
-							min_ox, min_oy, max_ox, max_oy,
-							NccTieBreak{true, anchor_x, anchor_y});
-	if (!best.found) {
-		est.failure = TrackFailureReason::NccLow;
-		return est;
-	}
-	if (config_.ambiguity_check
-	    && HasCompetingNccPeak(templ_full, image, min_ox, min_oy, max_ox,
-	                           max_oy, best.offset_x, best.offset_y,
-	                           /*excl_x*/ 3, /*excl_y*/ 3,
-	                           config_.ambiguity_ratio, best.ncc)) {
-		est.failure = TrackFailureReason::AmbiguousPeak;
-		return est;
-	}
-
+	auto const templ_full = registration_.Template();
 	est.plain_ncc = best.ncc;
 	// Fade gate (config_.fade_detection), strictly before the occlusion
 	// rescue: the caller already certified the window at the held position
@@ -427,15 +344,14 @@ TranslationTrackerBackend::SpatialPyramidFallback(
 	// occluder alignment) that buries the true offset entirely, so the
 	// rescue must re-search on the surviving blocks, not just re-score the
 	// peak it landed on. Only frames whose plain peak is too weak take
-	// this path; clean frames stay on the historical pipeline.
+	// this path. The accepted peak initializes the shared subpixel fit.
 	bool masked = false;
-	std::vector<bool> kept;
 	double masked_median = 0.0;
 	if (config_.robust_inlier_scoring && best.ncc < config_.ncc_min) {
 		int mx = best.offset_x, my = best.offset_y;
 		double mn = 0.0;
 		if (RobustInlierSearch(image, anchor_x, anchor_y, radius_x, radius_y,
-							   mx, my, mn, masked_median, kept)) {
+							   mx, my, mn, masked_median)) {
 			best.offset_x = mx;
 			best.offset_y = my;
 			best.ncc = mn;
@@ -443,59 +359,23 @@ TranslationTrackerBackend::SpatialPyramidFallback(
 		}
 	}
 
-	// Subpixel parabola neighbours: masked scores in the occlusion path so
-	// the peak the parabola fits is the same peak that was accepted. An
-	// out-of-image or degenerate neighbour reports "unavailable" rather
-	// than the peak's own score: substituting center for a missing side
-	// makes the parabola's delta exactly -0.5 (left == center collapses
-	// the denominator onto the right neighbour), a constant half-pixel
-	// bias pointing at the unmeasured side, and the per-frame velocity
-	// feedback turns that one-shot error into a real drift.
-	constexpr double kScoreUnavailable =
-		std::numeric_limits<double>::quiet_NaN();
-	auto score_at = [&](int ox, int oy) -> double {
-		double v = 0.0;
-		if (masked) {
-			double median = 0.0;
-			return MaskedNccAt(template_pixels_.data(), roi_w_, roi_h_,
-							   image, ox, oy, kept, v, median)
-					   ? v
-					   : kScoreUnavailable;
-		}
-		return ZeroMeanNccScalar(templ_full, image, ox, oy, v)
-				   ? v
-				   : kScoreUnavailable;
-	};
-	double ncc_left = score_at(best.offset_x - 1, best.offset_y);
-	double ncc_right = score_at(best.offset_x + 1, best.offset_y);
-	double ncc_up = score_at(best.offset_x, best.offset_y - 1);
-	double ncc_down = score_at(best.offset_x, best.offset_y + 1);
-
-	// A perfect integer match has not moved by a fraction of anything, and
-	// fitting a parabola through its unequal neighbours invents a same-sign
-	// fraction on every frame, which accumulates into a creep. The
-	// correlation reaches one only where both pictures are identical, so the
-	// integer offset is already the whole answer.
-	// Adapted from croni1012/Aegisub src/typesetting_auto_motion.cpp
-	// (ISC license).
-	bool const exact_integer_match = best.ncc > 1.0 - 1e-9;
-	double const dx =
-		(exact_integer_match || std::isnan(ncc_left) || std::isnan(ncc_right))
-			? 0.0
-			: ParabolicSubpixel(ncc_left, best.ncc, ncc_right);
-	double const dy =
-		(exact_integer_match || std::isnan(ncc_up) || std::isnan(ncc_down))
-			? 0.0
-			: ParabolicSubpixel(ncc_up, best.ncc, ncc_down);
 	est.ok = true;
-	est.local_dx = double(best.offset_x - anchor_x) + dx;
-	est.local_dy = double(best.offset_y - anchor_y) + dy;
+	est.local_dx = static_cast<double>(best.offset_x - anchor_x);
+	est.local_dy = static_cast<double>(best.offset_y - anchor_y);
 	est.ncc = best.ncc;
-	est.residual = masked
-					   ? masked_median
-					   : MadResidual(templ_full, image, best.offset_x, best.offset_y);
+	est.residual = masked ? masked_median : MadResidual(templ_full, image, best.offset_x, best.offset_y, registration_.Support());
 	est.match_ox = best.offset_x;
 	est.match_oy = best.offset_y;
+	if (best.ncc >= config_.ncc_min && est.residual > 0) {
+		double const cx = best.offset_x + ((roi_w_ - 1) * 0.5);
+		double const cy = best.offset_y + ((roi_h_ - 1) * 0.5);
+		auto const fit = registration_.Step({.image = image, .search_center_x = cx, .search_center_y = cy});
+		if (fit.status == TrackStatus::Ok) {
+			est.local_dx += fit.candidate_center_x - cx;
+			est.local_dy += fit.candidate_center_y - cy;
+			est.compensated_residual = fit.residual;
+		}
+	}
 	return est;
 }
 
@@ -553,7 +433,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 		if (held_ox >= 0 && held_oy >= 0 && held_ox + roi_w_ <= image.width && held_oy + roi_h_ <= image.height) {
 			GrayView const prev_view{prev_window_.data(), roi_w_, roi_w_,
 									 roi_h_};
-			held = WindowIsHeld(prev_view, image, held_ox, held_oy);
+			held = WindowIsHeld(prev_view, image, held_ox, held_oy, registration_.Support());
 		}
 	}
 
@@ -579,7 +459,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 
 	// Template view shared by the held fast path and the fade-held
 	// assembly below.
-	GrayView const templ_full{template_pixels_.data(), roi_w_, roi_w_, roi_h_};
+	auto const templ_full = registration_.Template();
 
 	// Fade-held step assembly: Ok at the last accepted position with the
 	// measured contrast slope as visibility. Confidence is the slope
@@ -588,8 +468,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 	// the target still is instead of the brightness-invariant (and hence
 	// fade-blind) NCC. Residual is the median |template - window| at the
 	// reported position, the same statistic the regular path publishes and
-	// the residual gate is calibrated against; the mean |difference| the
-	// fade pass measures stays the held criterion's internal quantity.
+	// the residual gate is calibrated against.
 	// The stored accepted center is re-reported
 	// verbatim, so the hold is exactly static and the session's velocity
 	// prior decays on natural zero deltas. Held-window state and template
@@ -617,7 +496,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 		}
 		else {
 			fade_last_slope_ = slope;
-			fade_last_residual_ = MadResidual(templ_full, image, ox, oy);
+			fade_last_residual_ = MadResidual(templ_full, image, ox, oy, registration_.Support());
 			result.confidence = std::clamp(slope, 0.0, 1.0);
 			result.residual = fade_last_residual_;
 			result.fade_visibility = std::clamp(slope, 0.0, 2.0);
@@ -639,13 +518,16 @@ TrackStepResult TranslationTrackerBackend::Step(
 		double ncc = 0.0;
 		// A degenerate (flat) window at the kept offset has no plain score;
 		// fall through to the full search, which owns that failure mode.
-		if (ZeroMeanNccScalar(templ_full, image, held_ox, held_oy, ncc)) {
+		if (ZeroMeanNccScalar(templ_full, image, held_ox, held_oy, ncc, nullptr, registration_.Support())) {
 			est.ok = true;
 			est.local_dx = double(held_ox - anchor_x);
 			est.local_dy = double(held_oy - anchor_y);
 			est.ncc = ncc;
 			est.plain_ncc = ncc;
-			est.residual = MadResidual(templ_full, image, held_ox, held_oy);
+			est.residual = MadResidual(templ_full, image, held_ox, held_oy, registration_.Support());
+			// The duplicate shortcut cannot validate an exposure change against
+			// the seed. Let the normal fit distinguish motion from a fade.
+			held = est.residual <= config_.residual_max;
 			est.match_ox = held_ox;
 			est.match_oy = held_oy;
 		}
@@ -665,7 +547,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 			return result;
 		}
 		fade_frames_since_probe_ = 0;
-		est = SpatialPyramidFallback(image, anchor_x, anchor_y, radius_x,
+		est = SearchPyramid(image, anchor_x, anchor_y, radius_x,
 									 radius_y, /*allow_fade_enter=*/false);
 		double match_ncc = 0.0;
 		double match_slope = 2.0;
@@ -714,7 +596,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 		// occlusion and misalignment do not) whose contrast already
 		// collapsed below fade_enter_slope -- so the gate inside the search
 		// can claim the frame before the occlusion rescue runs.
-		est = SpatialPyramidFallback(image, anchor_x, anchor_y, radius_x,
+		est = SearchPyramid(image, anchor_x, anchor_y, radius_x,
 									 radius_y,
 									 fade_hold_in_crop && hold_ncc >= kFadeCorrelationFloor && hold_slope <= config_.fade_enter_slope);
 	}
@@ -743,13 +625,26 @@ TrackStepResult TranslationTrackerBackend::Step(
 		result.failure = TrackFailureReason::NccLow;
 		return result;
 	}
+	// A dimmer match at a new position is motion, not evidence for holding
+	// the previous window. Recovery probes retain their raw residual gate.
+	double const center_x = request.image_origin_x + anchor_x + est.local_dx + ((roi_w_ - 1) * 0.5);
+	double const center_y = request.image_origin_y + anchor_y + est.local_dy + ((roi_h_ - 1) * 0.5);
+	// A turn can give two consecutive frames the same rounded position.
+	// Enter a static hold only if both the motion prior and the fit agree.
+	constexpr double stationary_tolerance = 0.05;
+	bool const moved = held_has_previous_
+		? std::max(std::hypot(center_x - prev_center_abs_x_, center_y - prev_center_abs_y_),
+			std::hypot(request.search_center_x - prev_center_abs_x_, request.search_center_y - prev_center_abs_y_)) > stationary_tolerance
+		: est.match_ox != fade_hold_ox || est.match_oy != fade_hold_oy;
+	if (!pending_recovery && est.compensated_residual >= 0 && (moved || (fade_hold_in_crop && hold_slope >= 1.0))) {
+		est.residual = est.compensated_residual;
+	}
 	if (est.residual > config_.residual_max) {
 		// ResidualHigh exemption (config_.fade_detection): a found match
 		// whose window is a certified scaled copy of the template with
 		// collapsed contrast is a fade frame, not a bad match -- hold it
-		// exactly like the weak-peak path (the slope and mean difference
-		// are measured at the match position, the position the gate
-		// certified). The plain score, never the occlusion-rescored one,
+		// exactly like the weak-peak path. The plain score at the held
+		// position, never the occlusion-rescored one,
 		// certifies the copy; genuinely bad matches keep hard-failing
 		// because their slope or correlation does not read as a fade.
 		// The exemption must be armed by the time the residual gate can
@@ -766,7 +661,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 			config_.fade_enter_slope,
 			std::min(1.0 - config_.residual_max / std::max(template_mad_, 1.0),
 					 0.95));
-		if (config_.fade_detection && est.plain_ncc >= kFadeCorrelationFloor) {
+		if (!moved && config_.fade_detection && est.plain_ncc >= kFadeCorrelationFloor) {
 			double match_ncc = 0.0;
 			double match_slope = 2.0;
 			if (MeasureFadeSignal(image, est.match_ox, est.match_oy,
@@ -790,8 +685,8 @@ TrackStepResult TranslationTrackerBackend::Step(
 	result.status = TrackStatus::Ok;
 	result.confidence = est.ncc;
 	result.residual = est.residual;
-	result.candidate_center_x = request.image_origin_x + anchor_x + est.local_dx + (roi_w_ - 1) / 2.0;
-	result.candidate_center_y = request.image_origin_y + anchor_y + est.local_dy + (roi_h_ - 1) / 2.0;
+	result.candidate_center_x = center_x;
+	result.candidate_center_y = center_y;
 	// Recovery probe acceptance: the estimate passed the ncc and residual
 	// gates above, so the hold ends here (fade_visibility carries the probe
 	// slope measured at this accepted match position) and normal tracking
@@ -823,7 +718,7 @@ TrackStepResult TranslationTrackerBackend::Step(
 	// one, for the same reason. Fade-held steps never reach this point, so
 	// fade frames never refresh the template.
 	if (config_.template_refresh && est.plain_ncc >= config_.refresh_min_ncc)
-		RefreshTemplate(image, est.match_ox, est.match_oy);
+		registration_.RefreshTemplate(image, est.match_ox, est.match_oy, config_.refresh_alpha);
 
 	// Track the last full-search match for the held-frame pre-check. Held
 	// steps leave it untouched — the window they accepted is the same one —
@@ -849,38 +744,24 @@ TrackStepResult TranslationTrackerBackend::Step(
 }
 
 bool TranslationTrackerBackend::MeasureFadeSignal(
-	GrayView image, int ox, int oy, double& out_ncc, double& out_slope,
-	double *out_mean_abs) const {
+	GrayView image, int ox, int oy, double& out_ncc, double& out_slope) const {
 	if (ox < 0 || oy < 0 || ox + roi_w_ > image.width || oy + roi_h_ > image.height)
 		return false;
-	GrayView const templ{
-		.data = template_pixels_.data(), .stride = roi_w_, .width = roi_w_, .height = roi_h_};
+	auto const templ = registration_.Template();
 	double ncc = 0.0;
 	// ZeroMeanNccScalar fills the slope even when the NCC itself is
 	// undefined: a flat window reports the exact fully-faded 0.0, a flat
 	// template the pinned 1.0.
-	out_ncc = ZeroMeanNccScalar(templ, image, ox, oy, ncc, &out_slope)
+	out_ncc = ZeroMeanNccScalar(templ, image, ox, oy, ncc, &out_slope, registration_.Support())
 				  ? ncc
 				  : -1.0;
-	if (!out_mean_abs)
-		return true;
-	long long sum = 0;
-	for (int y = 0; y < roi_h_; ++y) {
-		auto const *trow =
-			template_pixels_.data() + static_cast<int64_t>(y) * roi_w_;
-		auto const *irow =
-			image.data + static_cast<int64_t>(oy + y) * image.stride + ox;
-		for (int x = 0; x < roi_w_; ++x)
-			sum += std::abs(static_cast<int>(trow[x]) - static_cast<int>(irow[x]));
-	}
-	*out_mean_abs = static_cast<double>(sum) / (static_cast<double>(roi_w_) * static_cast<double>(roi_h_));
 	return true;
 }
 
 bool TranslationTrackerBackend::RobustInlierSearch(
 	GrayView image, int anchor_x, int anchor_y, int radius_x, int radius_y,
 	int& out_offset_x, int& out_offset_y, double& out_ncc,
-	double& out_median, std::vector<bool>& out_kept) {
+	double& out_median) {
 	// The vote window is a neighbourhood of the prediction, not the full
 	// search rect: the pyramid failure mode being rescued is a wrong basin
 	// far from the prediction (occluder/background alignment), while motion
@@ -929,13 +810,15 @@ bool TranslationTrackerBackend::RobustInlierSearch(
 			int const bw = std::min(kOcclusionBlock, roi_w_ - x0);
 			int const bh = std::min(kOcclusionBlock, roi_h_ - y0);
 			GrayView const block(
-				template_pixels_.data() + int64_t(y0) * roi_w_ + x0, roi_w_,
+				registration_.Template().data + (static_cast<std::int64_t>(y0) * roi_w_) + x0, roi_w_,
 				bw, bh);
 			// x0 + bw <= roi_w_ and the window is clamped against the whole
 			// ROI, so the shifted bounds stay inside the image for the block.
+			auto const ranges = BlockRows(registration_.Support(), x0, y0, bw, bh);
+			PixelRows const rows(ranges.data(), static_cast<size_t>(bh));
 			auto const best = FindBestNccScalar(
 				block, image, min_ox + x0, min_oy + y0, max_ox + x0,
-				max_oy + y0, NccTieBreak{true, anchor_x + x0, anchor_y + y0});
+				max_oy + y0, NccTieBreak{.enabled = true, .center_x = anchor_x + x0, .center_y = anchor_y + y0}, rows);
 			auto& vote = votes[size_t(by) * blocks_x + bx];
 			if (!best.found || best.ncc < config_.ncc_min)
 				continue;
@@ -951,8 +834,9 @@ bool TranslationTrackerBackend::RobustInlierSearch(
 								 std::abs(y - best.offset_y)) <= 1)
 						continue;
 					double ncc = 0.0;
-					if (ZeroMeanNccScalar(block, image, x, y, ncc) && ncc > displaced)
+					if (ZeroMeanNccScalar(block, image, x, y, ncc, nullptr, rows) && ncc > displaced) {
 						displaced = ncc;
+					}
 				}
 			vote.confident = best.ncc - displaced >= kVoteSeparation;
 		}
@@ -997,10 +881,9 @@ bool TranslationTrackerBackend::RobustInlierSearch(
 	// robust noise gate (median + k * 1.4826 * MAD — with the occluded
 	// fraction under the cap the median sits on visible pixels, so the gate
 	// tracks the actual noise scale instead of a hardwired threshold) on at
-	// least 1 - max_occlusion_fraction of the template pixels. The kept mask
-	// travels out so the subpixel stage fits the same peak it accepted.
+	// least 1 - max_occlusion_fraction of the template pixels.
 	auto const diffs =
-		PixelAbsDiffs(template_pixels_.data(), roi_w_, roi_h_, image, cx, cy);
+		PixelAbsDiffs(registration_.Template(), image, cx, cy, registration_.Support());
 	RobustInlierParams params;
 	params.max_reject_fraction = config_.max_occlusion_fraction;
 	std::vector<bool> kept;
@@ -1008,39 +891,24 @@ bool TranslationTrackerBackend::RobustInlierSearch(
 		return false;
 	double ncc = 0.0;
 	double median = 0.0;
-	if (!MaskedNccAt(template_pixels_.data(), roi_w_, roi_h_, image, cx, cy,
-					 kept, ncc, median))
+	if (!MaskedNccAt(registration_.Template().data, roi_w_, roi_h_, image, cx, cy,
+					 registration_.Support(), kept, ncc, median)) {
 		return false;
+	}
 	if (ncc < config_.ncc_min)
 		return false;
 	out_offset_x = cx;
 	out_offset_y = cy;
 	out_ncc = ncc;
 	out_median = median;
-	out_kept = std::move(kept);
 	return true;
 }
 
-void TranslationTrackerBackend::RefreshTemplate(GrayView image, int ox, int oy) {
-	if (ox < 0 || oy < 0 || ox + roi_w_ > image.width
-	    || oy + roi_h_ > image.height)
-		return;
-	double const keep = 1.0 - config_.refresh_alpha;
-	for (int y = 0; y < roi_h_; ++y) {
-		auto const* irow = image.data + int64_t(oy + y) * image.stride + ox;
-		auto* trow = template_pixels_.data() + int64_t(y) * roi_w_;
-		for (int x = 0; x < roi_w_; ++x) {
-			double const blended =
-			    keep * trow[x] + config_.refresh_alpha * irow[x];
-			trow[x] = static_cast<std::uint8_t>(blended + 0.5);
-		}
-	}
-}
-
 std::uint64_t TranslationTrackerBackend::TemplateHash() const noexcept {
-	if (!has_template_ || template_pixels_.empty())
+	if (!has_template_) {
 		return 0;
-	return HashBytes(template_pixels_.data(), template_pixels_.size());
+	}
+	return HashBytes(registration_.Template().data, (static_cast<size_t>(roi_w_) * roi_h_));
 }
 
-} // namespace aegisub::motion_track
+} // namespace aegisub::plane_edit

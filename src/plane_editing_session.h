@@ -5,8 +5,6 @@
 #include "motion_track/apply_plan.h"
 #include "motion_track/apply_source.h"
 #include "plane_edit/session.h"
-#include "motion_track/similarity_backend.h"
-#include "motion_track/planar_backend.h"
 #include "motion_track/types.h"
 #include "visual_tool_motion_track_shared.h"
 
@@ -14,11 +12,13 @@
 #include <wx/timer.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace aegisub { class SubtitleCommandSession; }
+namespace aegisub::plane_edit { enum class SeedTexture : std::uint8_t; }
 class AssDialogue;
 namespace agi {
 struct Context;
@@ -38,7 +38,7 @@ class PlaneEditingSession final {
 	aegisub::motion_track::MotionTrackApplySource apply_source_;
 	RawVideoIdentity last_identity{};
 	int seed_time_ms = 0;
-	aegisub::motion_track::RoiRect roi_draft{.x = 40, .y = 30, .w = 24, .h = 16};
+	aegisub::motion_track::SamplingRegion roi_draft{.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
 	aegisub::motion_track::RoiRideAnchor roi_anchor_;
 	int direction = 2;
 	int model = 0;
@@ -88,7 +88,7 @@ class PlaneEditingSession final {
 	struct AnalyzeRequest {
 		agi::signal::Connection initial_timecodes;
 		aegisub::motion_track::SessionDomains domains;
-		aegisub::motion_track::RoiRect roi;
+		aegisub::motion_track::SamplingRegion region;
 		aegisub::motion_track::TrackDirection dir =
 			aegisub::motion_track::TrackDirection::Bidirectional;
 		aegisub::motion_track::TrackModel track_model =
@@ -125,7 +125,8 @@ class PlaneEditingSession final {
 	void Analyze();
 	void Trial(std::optional<aegisub::motion_track::FrameInterval> fixed);
 	void Retrack(aegisub::motion_track::FrameInterval range, double limit);
-	aegisub::motion_track::AnalyzeStopReason RunTracking(aegisub::motion_track::MotionTrackSession& run);
+	aegisub::motion_track::AnalyzeStopReason RunTracking(aegisub::motion_track::MotionTrackSession& run,
+		aegisub::plane_edit::SeedTexture *texture = nullptr);
 	bool CanApplyTrack() const;
 	bool ConfirmBindingChange(wxString const& question, long icon) const;
 	void UnbindActiveLine();
@@ -136,7 +137,7 @@ class PlaneEditingSession final {
 	std::optional<aegisub::motion_track::RoiRect> SuggestedRegion() const;
 	bool fit_layout = false;
 	void CaptureOutlines(std::vector<AssDialogue *> const& targets, bool fit, std::vector<bool> const& dirty = {});
-	void SetOverlayRoi(aegisub::motion_track::RoiRect roi, bool reanchor);
+	void SetOverlayRoi(aegisub::motion_track::SamplingRegion const& region, bool reanchor);
 	[[nodiscard]] aegisub::motion_track::TrackDirection SelectedDirection() const;
 	[[nodiscard]] aegisub::motion_track::TrackModel SelectedModel() const;
 	[[nodiscard]] std::shared_ptr<const aegisub::motion_track::MotionTrackSnapshot> CaptureForOverlay() const;

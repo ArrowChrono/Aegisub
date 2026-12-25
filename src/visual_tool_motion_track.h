@@ -165,7 +165,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 
 	[[nodiscard]] aegisub::visual_motion_track::OverlaySnapshot CaptureOverlay(int frame) const;
 	bool roi_changed_before_drag = false;
-	std::optional<aegisub::motion_track::RoiRect> roi_before_drag;
+	std::optional<aegisub::motion_track::SamplingRegion> roi_before_drag;
 	aegisub::motion_track::RoiRideAnchor anchor_before_drag;
 	void EndRoiDrag();
 	void OnMouseCaptureLost(wxMouseCaptureLostEvent& event) override;

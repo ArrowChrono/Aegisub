@@ -18,6 +18,7 @@
 #include "command/command.h"
 #include "plane_editing_session.h"
 #include "motion_track/raw_batch_motion_frame_reader.h"
+#include "plane_edit/translation_backend.h"
 #include "dialog_manager.h"
 #include "dialog_styling_assistant.h"
 #include "project.h"
@@ -450,11 +451,11 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		constexpr FrameInterval seed{.first = 0, .last = 0};
 		SessionDomains domains{.decode_interval = seed, .direction_domain = seed, .video_frame_count = 20,
 			.storage_width = 640, .storage_height = 480};
-		auto const roi = editor.roi_draft;
+		auto const roi = editor.roi_draft.bounds;
 		editor.session = std::make_unique<MotionTrackSession>(domains, roi, TrackDirection::Forward, TrackModel::Translation);
 		editor.session->SetBackendSeed(0, roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
 		RawBatchMotionFrameReader reader(*provider, provider->GetRawVideoIdentity());
-		TranslationTrackerBackend backend;
+		aegisub::plane_edit::TranslationTrackerBackend backend;
 		if (editor.session->RunAnalyze(reader, backend, lease, {}) != AnalyzeStopReason::Completed)
 			throw std::runtime_error("Could not seed static Apply fault probe");
 		editor.CaptureOutlines(targets, false);

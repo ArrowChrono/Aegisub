@@ -420,11 +420,29 @@ TEST(host_boundary_policy, ass_consumers_use_the_core_scanner_and_text_projectio
 	EXPECT_FALSE(video.contains(src / "ass" / "workspace.h"));
 }
 
+TEST(host_boundary_policy, tracking_sources_do_not_import_plane_edit) {
+	auto const root = ProjectRoot();
+	auto const src = root / "src";
+	std::set<std::string> sources;
+	for (auto const& file : std::filesystem::recursive_directory_iterator(src / "motion_track")) {
+		auto const extension = file.path().extension();
+		if (extension == ".h" || extension == ".cpp") {
+			sources.insert(file.path().lexically_relative(root).generic_string());
+		}
+	}
+	auto const closure = BuildSrcLocalIncludeClosure(root, sources);
+	ASSERT_TRUE(closure.contains(src / "motion_track/session.cpp"));
+	for (auto const& path : closure) {
+		auto const name = path.lexically_relative(src).generic_string();
+		EXPECT_FALSE(name.starts_with("plane_edit/")) << name;
+	}
+}
+
 TEST(host_boundary_policy, video_analysis_does_not_depend_on_tracking_or_subtitle_editing) {
 	auto const root = ProjectRoot();
 	std::set<std::string> const primitives{
 		"src/video_analysis/frame.h", "src/video_analysis/gray_convert.cpp",
-		"src/video_analysis/ncc.cpp", "src/video_analysis/visibility.cpp"};
+		"src/video_analysis/ncc.cpp", "src/video_analysis/structure_tensor.h", "src/video_analysis/visibility.cpp"};
 	auto const images = BuildSrcLocalIncludeClosure(root, primitives);
 	for (auto const& file : primitives)
 		EXPECT_TRUE(images.contains(root / file)) << file;
@@ -443,7 +461,9 @@ TEST(host_boundary_policy, video_analysis_does_not_depend_on_tracking_or_subtitl
 		auto const name = path.lexically_relative(root / "src").generic_string();
 		EXPECT_FALSE(name.starts_with("motion_track/") || name.starts_with("plane_edit/")) << name;
 	}
-	auto const tracking = BuildSrcLocalIncludeClosure(root, {"src/motion_track/session.cpp"});
+	auto const tracking = BuildSrcLocalIncludeClosure(root, {"src/motion_track/session.cpp", "src/plane_edit/registration.cpp", "src/plane_edit/translation_backend.cpp"});
+	ASSERT_TRUE(tracking.contains(root / "src/plane_edit/translation_backend.cpp"));
+	ASSERT_TRUE(tracking.contains(root / "src/plane_edit/registration.cpp"));
 	ASSERT_TRUE(tracking.contains(root / "src/motion_track/session.cpp"));
 	EXPECT_FALSE(tracking.contains(root / "src/async_video_provider.h"));
 	EXPECT_FALSE(tracking.contains(root / "src/align_video_fade.h"));

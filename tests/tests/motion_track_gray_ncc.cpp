@@ -51,6 +51,53 @@ BgraView MakeBgra(int width, int height, int stride, bool flipped) {
 }
 }
 
+TEST(motion_track_gray_convert, pyramid_uses_complete_cells_and_ignores_padding) {
+	std::vector<std::uint8_t> const pixels{
+		0, 1, 8, 9, 255, 255,
+		2, 4, 10, 11, 255, 255,
+		16, 17, 24, 25, 255, 255,
+		18, 19, 26, 27, 255, 255,
+		255, 255, 255, 255, 255, 255};
+	GrayPatch half;
+	ASSERT_TRUE(DownsampleGray({pixels.data(), 6, 5, 5}, half));
+	EXPECT_EQ((std::vector<std::uint8_t>{1, 9, 17, 25}), half.gray);
+	GrayPatch quarter;
+	ASSERT_TRUE(DownsampleGray(half.View(), quarter));
+	EXPECT_EQ((std::vector<std::uint8_t>{13}), quarter.gray);
+	EXPECT_FALSE(DownsampleGray(quarter.View(), half));
+	EXPECT_FALSE(DownsampleGray({pixels.data(), 4, 5, 5}, half));
+}
+
+TEST(motion_track_gray_ncc, row_support_controls_peak_competitors_and_exposure) {
+	// The first window matches only the unselected background. At x=5
+	// the selected pixels follow image = 2 * template + 5.
+	std::uint8_t const source[]{255, 10, 20, 0, 255, 255, 30, 0, 255, 255};
+	std::uint8_t const frame[]{255, 20, 10, 0, 0, 0, 25, 45, 255, 0,
+		255, 0, 0, 255, 0, 0, 65, 255, 0, 0};
+	GrayView const templ{.data = source, .stride = 5, .width = 4, .height = 2};
+	GrayView const image{.data = frame, .stride = 10, .width = 9, .height = 2};
+	PixelRange const rows[]{{.begin = 1, .end = 3}, {.begin = 1, .end = 2}};
+	auto const peak = FindBestNcc(templ, image, 0, 0, 5, 0, {}, rows);
+	ASSERT_TRUE(peak.found);
+	EXPECT_EQ(5, peak.offset_x);
+	double score = 0;
+	double slope = 0;
+	ASSERT_TRUE(ZeroMeanNccScalar(templ, image, 5, 0, score, &slope, rows));
+	EXPECT_NEAR(1, score, 1e-12);
+	EXPECT_DOUBLE_EQ(2, slope);
+	EXPECT_FALSE(HasCompetingNccPeak(templ, image, 0, 0, 0, 0, 5, 0, 1, 1, 0.9, score, rows));
+}
+
+TEST(motion_track_gray_ncc, invalid_or_empty_support_cannot_produce_a_peak) {
+	std::uint8_t const pixels[]{1, 2, 3, 4};
+	GrayView const image{.data = pixels, .stride = 2, .width = 2, .height = 2};
+	for (auto const& rows : std::vector<std::vector<PixelRange>>{
+		{{.end = 2}}, {{}, {}}, {{.begin = -1, .end = 1}, {.end = 2}},
+		{{.end = 2}, {.end = 3}}, {{.begin = 1}, {.end = 2}}}) {
+		EXPECT_FALSE(FindBestNcc(image, image, 0, 0, 0, 0, {}, rows).found);
+	}
+}
+
 TEST(motion_track_gray_convert, applies_bt601_integer_formula_exactly) {
 	BgraView view = MakeBgra(4, 2, 4 * 5, false); // padded stride
 	GrayPatch out;
@@ -149,22 +196,6 @@ TEST(motion_track_ncc, flat_sides_report_not_found) {
 	auto best = FindBestNccScalar(
 		flat_view, textured.View(), 0, 0, 8, 8);
 	EXPECT_FALSE(best.found);
-}
-
-TEST(motion_track_ncc, parabolic_subpixel_symmetry_and_local_maximum_gate) {
-	EXPECT_NEAR(0.0, ParabolicSubpixel(0.5, 1.0, 0.5), 1e-12);
-	// A center that is not a local maximum models no peak: the parabola
-	// through it opens upward and its vertex points away from the higher
-	// neighbour, so the refinement holds the integer peak instead of
-	// steering (these triples used to return that upward parabola's
-	// vertex, clamped to ±0.75).
-	EXPECT_NEAR(0.0, ParabolicSubpixel(0.0, 0.4, 0.6), 1e-12);
-	EXPECT_NEAR(0.0, ParabolicSubpixel(0.6, 0.4, 0.0), 1e-12);
-	// In-range asymmetric peak keeps its raw value.
-	EXPECT_NEAR(-0.38888888888888889,
-	            ParabolicSubpixel(0.9, 1.0, 0.2), 1e-12);
-	// Vanishing curvature yields zero.
-	EXPECT_EQ(0.0, ParabolicSubpixel(1.0, 1.0, 1.0));
 }
 
 TEST(motion_track_synthetic_reader, object_center_follows_analytic_path) {

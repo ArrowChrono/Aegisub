@@ -8,10 +8,9 @@ bool BgraToGray(BgraView const& src, GrayPatch& out) {
 	return BgraToGray(src, {.w = src.width, .h = src.height}, out);
 }
 
-bool BgraToGray(BgraView const& src, RoiRect roi, GrayPatch& out) {
-	if (!src.data || src.width <= 0 || src.height <= 0 || src.stride < int64_t{src.width} * 4)
-		return false;
-
+namespace {
+template<class View, class CopyRow>
+bool Crop(View const& src, RoiRect roi, GrayPatch& out, CopyRow copy_row) {
 	int const width = std::max(roi.w, 0);
 	int const height = std::max(roi.h, 0);
 	if (height && static_cast<size_t>(width) > out.gray.max_size() / height)
@@ -37,11 +36,8 @@ bool BgraToGray(BgraView const& src, RoiRect roi, GrayPatch& out) {
 		return true;
 	}
 	for (int y = top; y < bottom; ++y) {
-		int const physical = LogicalRowToPhysicalRow(roi.y + y, src.height, src.flipped);
-		auto const *row = src.data + int64_t{physical} * src.stride;
 		auto *dest = out.gray.data() + static_cast<size_t>(y) * width;
-		for (int x = left; x < right; ++x)
-			dest[x] = BgraPixelToGray(row + static_cast<size_t>(roi.x + x) * 4);
+		copy_row(roi.x + left, roi.y + y, right - left, dest + left);
 	}
 	if (left == 0 && right == width && top == 0 && bottom == height) return true;
 
@@ -60,6 +56,55 @@ bool BgraToGray(BgraView const& src, RoiRect roi, GrayPatch& out) {
 		else {
 			std::fill_n(row, left, fill);
 			std::fill(row + right, row + width, fill);
+		}
+	}
+	return true;
+}
+}
+
+bool BgraToGray(BgraView const& src, RoiRect roi, GrayPatch& out) {
+	if (src.data == nullptr || src.width <= 0 || src.height <= 0 || src.stride < int64_t{src.width} * 4) {
+		return false;
+	}
+	return Crop(src, roi, out, [&](int x, int y, int count, std::uint8_t *dest) {
+		int const physical = LogicalRowToPhysicalRow(y, src.height, src.flipped);
+		auto const *row = src.data + (int64_t{physical} * src.stride);
+		for (int i = 0; i < count; ++i) {
+			dest[i] = BgraPixelToGray(row + (static_cast<size_t>(x + i) * 4));
+		}
+	});
+}
+
+bool CropGray(GrayView src, RoiRect roi, GrayPatch& out) {
+	if (src.data == nullptr || src.width <= 0 || src.height <= 0 || src.stride < src.width) {
+		return false;
+	}
+	return Crop(src, roi, out, [&](int x, int y, int count, std::uint8_t *dest) {
+		std::copy_n(src.data + (int64_t{y} * src.stride) + x, count, dest);
+	});
+}
+
+bool DownsampleGray(GrayView src, GrayPatch& out) {
+	if (src.data == nullptr || src.width < 2 || src.height < 2 || src.stride < src.width) {
+		return false;
+	}
+	int const width = src.width / 2;
+	int const height = src.height / 2;
+	if (static_cast<size_t>(width) > out.gray.max_size() / height) {
+		return false;
+	}
+	out.gray.resize(static_cast<size_t>(width) * height);
+	out.frame = -1;
+	out.origin_x = out.origin_y = 0;
+	out.width = out.stride = width;
+	out.height = height;
+	for (int y = 0; y < height; ++y) {
+		auto const *top = src.data + (int64_t{2} * y * src.stride);
+		auto const *bottom = top + src.stride;
+		auto *dest = out.gray.data() + (static_cast<size_t>(y) * width);
+		for (int x = 0; x < width; ++x) {
+			int const i = 2 * x;
+			dest[x] = static_cast<std::uint8_t>((top[i] + top[i + 1] + bottom[i] + bottom[i + 1]) / 4);
 		}
 	}
 	return true;

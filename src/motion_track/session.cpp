@@ -1,5 +1,6 @@
 #include "session.h"
 
+#include "../video_analysis/gray_convert.h"
 #include "../video_analysis/visibility.h"
 #include "../geometry/perspective_quad_geometry.h"
 
@@ -12,10 +13,40 @@
 
 namespace aegisub::motion_track {
 
+TrackSample const* FindSample(
+	std::vector<TrackSample> const& samples, int frame) {
+	auto it = std::ranges::lower_bound(samples, frame, {}, &TrackSample::frame);
+	if (it != samples.end() && it->frame == frame) {
+		return &*it;
+	}
+	return nullptr;
+}
+
 namespace {
 constexpr int kConfirmFrames = 1500;
 constexpr int kRejectFrames = 10000;
 constexpr int kMaxConsecutiveFailures = 3;
+constexpr int kMaxSearchRadius = 256;
+
+// The next crop depends on estimates we have not computed yet. Reserve the
+// largest supported crop and template, including two possible reductions.
+std::uint64_t GrayWorkspace(TrackModel model, RoiRect roi, int width, int height) {
+	auto const pyramid = [](std::uint64_t w, std::uint64_t h) {
+		return (w * h) + ((w / 2) * (h / 2)) + ((w / 4) * (h / 4));
+	};
+	auto const extent = [&](int side, int storage) {
+		std::int64_t const span = model == TrackModel::Translation ? side : (2LL * std::max(side, storage)) + 1;
+		return std::min<std::int64_t>(span + (2 * kMaxSearchRadius), std::numeric_limits<int>::max());
+	};
+	auto const previous = model == TrackModel::Translation ? static_cast<std::uint64_t>(roi.w) * roi.h : 0;
+	// Cropping overlaps the full window. Its consumed frame is released
+	// before building lower-resolution levels of the search image.
+	std::uint64_t const w = extent(roi.w, width);
+	std::uint64_t const h = extent(roi.h, height);
+	auto const reduced = pyramid(w, h) - (w * h);
+	auto const released = static_cast<std::uint64_t>(width) * height;
+	return previous + pyramid(roi.w, roi.h) + (w * h) + (reduced - std::min(reduced, released));
+}
 
 TrackTransform Multiply(TrackTransform const& a, TrackTransform const& b) {
 	TrackTransform result;
@@ -97,15 +128,13 @@ RangeCheck CheckDecodeInterval(FrameInterval interval) {
 
 MotionTrackSession::MotionTrackSession(SessionDomains domains, RoiRect roi,
 									   TrackDirection direction,
-									   TrackModel model,
-									   TranslationTrackerConfig backend_config)
-	: domains_(domains), roi_(roi), direction_(direction), model_(model),
-	  backend_config_(std::move(backend_config)) {
+									   TrackModel model)
+	: domains_(domains), roi_(roi), direction_(direction), model_(model) {
 	Publish(false);
 }
 
 std::unique_ptr<MotionTrackSession> MotionTrackSession::ContinueTracking() const {
-	auto next = std::make_unique<MotionTrackSession>(domains_, roi_, direction_, model_, backend_config_);
+	auto next = std::make_unique<MotionTrackSession>(domains_, roi_, direction_, model_);
 	next->samples_ = samples_;
 	next->origin_seed_frame_ = origin_seed_frame_;
 	next->origin_center_x_ = origin_center_x_;
@@ -126,13 +155,12 @@ bool MotionTrackSnapshot::CanRepair(FrameInterval range) const {
 	return true;
 }
 
-std::unique_ptr<MotionTrackSession> MotionTrackSession::IntervalArm(FrameInterval interval, TrackDirection direction, RoiRect roi) const {
+std::unique_ptr<MotionTrackSession> MotionTrackSession::IntervalArm(FrameInterval interval, TrackDirection direction, SamplingRegion const& region) const {
 	if (direction == TrackDirection::Bidirectional || !Capture()->CanRepair(interval)) return {};
 	auto domains = domains_;
 	domains.direction_domain = domains.decode_interval = interval;
-	auto arm = std::make_unique<MotionTrackSession>(domains, roi, direction, model_, backend_config_);
-	arm->SetBackendSeed(direction == TrackDirection::Forward ? interval.first : interval.last,
-		roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
+	auto arm = std::make_unique<MotionTrackSession>(domains, region.bounds, direction, model_);
+	arm->SetBackendSeed(direction == TrackDirection::Forward ? interval.first : interval.last, region);
 	return arm;
 }
 
@@ -215,8 +243,15 @@ RangeCheck MotionTrackSession::CheckRange() const {
 	return CheckDecodeInterval(domains_.decode_interval);
 }
 
-RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, RoiRect roi,
-												 double center_x, double center_y) {
+RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, SamplingRegion const& region) {
+	auto const roi = region.bounds;
+	auto const anchor = SetBackendSeed(frame, roi, roi.x + ((roi.w - 1) * 0.5), roi.y + ((roi.h - 1) * 0.5));
+	seed_region_ = region.quad;
+	return anchor;
+}
+
+RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, RoiRect roi, double center_x, double center_y) {
+	seed_region_.reset();
 	auto const anchor = ReseedRoiAnchor(*Capture(), frame, center_x, center_y);
 	roi_ = roi;
 	backend_seed_frame_ = frame;
@@ -399,8 +434,8 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			return reason;
 		}
 		if (backend.Reset(TrackerSeed{
-				model_, roi_, patch.View(),
-				backend_seed_frame_}) != TrackStatus::Ok) {
+				.model = model_, .roi = roi_, .template_gray = patch.View(),
+				.seed_frame = backend_seed_frame_, .region = seed_region_}) != TrackStatus::Ok) {
 			Invalidate(AnalyzeStopReason::Error, "backend reset failed");
 			return AnalyzeStopReason::Error;
 		}
@@ -461,15 +496,14 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 
 		int cursor_frame = arm.first;
 		int frames_since_commit = 0;
-		while (true) {
-			if (auto reason = interruption(); reason != AnalyzeStopReason::None) {
-				if (reason == AnalyzeStopReason::ProviderChanged)
-					Invalidate(reason, "video provider changed during analysis");
-				else
-					commit();
-				hard_stop = reason;
-				break;
-			}
+		std::vector<DecodedFrame> window;
+		// The synchronous decode callback may poll cancellation on the video
+		// worker. Only the analysis thread publishes or invalidates samples.
+		auto stop_requested = [&] {
+			hard_stop = interruption();
+			return hard_stop != AnalyzeStopReason::None;
+		};
+		while (!stop_requested()) {
 			bool const out_of_range =
 				arm.step > 0 ? cursor_frame > arm.last : cursor_frame < arm.last;
 			if (out_of_range) {
@@ -494,7 +528,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				double const speed = std::max(std::abs(arm.state->v_pred_x),
 											  std::abs(arm.state->v_pred_y));
 				radius = std::clamp(
-					std::max(radius, int(std::ceil(speed)) + 32), radius, 256);
+					std::max(radius, static_cast<int>(std::ceil(speed)) + 32), radius, kMaxSearchRadius);
 			}
 			RoiRect crop{expected_left_x - radius, expected_left_y - radius,
 						 roi_.w + 2 * radius, roi_.h + 2 * radius};
@@ -516,12 +550,36 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				crop = {.x = static_cast<int>(std::floor(sx)) - half_w, .y = static_cast<int>(std::floor(sy)) - half_h, .w = 2 * half_w + 1, .h = 2 * half_h + 1};
 			}
 
+			if (arm.step < 0 && cursor_frame > arm.last && window.empty()) {
+				window = reader.ReadReverseWindow({.first = arm.last, .last = cursor_frame}, stop_requested,
+					GrayWorkspace(model_, roi_, domains_.storage_width, domains_.storage_height));
+				if (hard_stop != AnalyzeStopReason::None) {
+					break;
+				}
+			}
 			GrayPatch patch;
-			auto read = reader.FetchGray(cursor_frame, crop, patch);
+			FrameReadResult read;
+			if (window.empty()) {
+				read = reader.FetchGray(cursor_frame, crop, patch);
+			}
+			else {
+				auto const start = start_timer();
+				auto& slot = window.back();
+				read = std::move(slot.read);
+				if (read.status == FrameReadStatus::Ok) {
+					if (slot.image.frame != cursor_frame || !video_analysis::CropGray(slot.image.View(), crop, patch)) {
+						read = {.status = FrameReadStatus::Error, .message = "invalid decoded tracking frame"};
+					}
+					patch.frame = cursor_frame;
+				}
+				window.pop_back();
+				report("motion.window_crop", start);
+			}
 			if (read.status == FrameReadStatus::ProviderChanged) {
-				Invalidate(AnalyzeStopReason::ProviderChanged,
-						   "video provider changed during analysis");
 				hard_stop = AnalyzeStopReason::ProviderChanged;
+				break;
+			}
+			if (stop_requested()) {
 				break;
 			}
 			if (read.status != FrameReadStatus::Ok) {
@@ -541,8 +599,6 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			request.image_origin_y = crop.y;
 			request.search_center_x = sx;
 			request.search_center_y = sy;
-			request.init_rotation = arm.state->last_rotation;
-			request.init_scale = arm.state->last_scale;
 			request.init_transform = arm.state->last_transform;
 			auto const start = start_timer();
 			auto step = backend.Step(request);
@@ -567,11 +623,6 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				arm.state->last_x = step.candidate_center_x;
 				arm.state->last_y = step.candidate_center_y;
 				arm.state->consecutive_failures = 0;
-				arm.state->last_rotation = std::atan2(
-					step.transform.matrix[3], step.transform.matrix[0]);
-				arm.state->last_scale = std::hypot(
-					step.transform.matrix[0], step.transform.matrix[3]);
-
 				arm.state->last_transform = step.transform;
 				TrackSample sample;
 				sample.frame = cursor_frame;
@@ -627,6 +678,13 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			diagnostic_ = "backend rejected the step";
 			hard_stop = AnalyzeStopReason::Error;
 			break;
+		}
+		if (lease_handle.ChangeRequested() || hard_stop == AnalyzeStopReason::ProviderChanged) {
+			hard_stop = AnalyzeStopReason::ProviderChanged;
+			Invalidate(hard_stop, "video provider changed during analysis");
+		}
+		else if (hard_stop == AnalyzeStopReason::UserCanceled) {
+			commit();
 		}
 	}
 
@@ -728,54 +786,55 @@ std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int 
 	return TrackTransform{.matrix = (*reference * after.value.Matrix() * *inverse).Values()};
 }
 
-RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
-					  RoiRideAnchor const& anchor) {
-	if (!anchor.valid)
-		return roi;
-	auto const *dst = FindSample(snap.samples, frame);
-	if (!dst || dst->status != TrackStatus::Ok)
-		return roi;
-
-	auto const relative = RelativeStorageTransform(*dst, anchor, snap.model);
-	if (!relative) return roi;
-	bool valid = true;
-	double denominator_sign = 0;
-	auto const map = [&](double x, double y) {
-		auto const& m = relative->matrix;
-		double const w = m[6] * x + m[7] * y + m[8];
-		if (!std::isfinite(w) || std::abs(w) < 1e-9 || denominator_sign * w < 0) {
-			valid = false;
-			return std::pair<double, double>{};
-		}
-		denominator_sign = w;
-		return std::pair{(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w};
-	};
-
-	// Half-open corners, matching the grips the overlay draws (roi.x .. x+w).
-	std::pair<double, double> const corners[4] = {
-		map(roi.x, roi.y), map(roi.x + roi.w, roi.y), map(roi.x, roi.y + roi.h),
-		map(roi.x + roi.w, roi.y + roi.h)};
-	if (!valid)
-		return roi;
-	double min_x = corners[0].first, max_x = min_x;
-	double min_y = corners[0].second, max_y = min_y;
-	for (auto const& c : corners) {
-		if (!std::isfinite(c.first) || !std::isfinite(c.second) ||
-			std::abs(c.first) > std::numeric_limits<int>::max() / 4.0 ||
-			std::abs(c.second) > std::numeric_limits<int>::max() / 4.0)
-			return roi;
-		min_x = std::min(min_x, c.first);
-		max_x = std::max(max_x, c.first);
-		min_y = std::min(min_y, c.second);
-		max_y = std::max(max_y, c.second);
+std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners) {
+	if (!perspective::ValidateQuad(corners)) {
+		return {};
 	}
-	// Inclusive enclosure of the mapped corners: rounding both extrema to
-	// nearest can shrink a rotated/scaled quad and drop source pixels.
-	int const x0 = int(std::floor(min_x));
-	int const y0 = int(std::floor(min_y));
-	int const x1 = int(std::ceil(max_x));
-	int const y1 = int(std::ceil(max_y));
-	return RoiRect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+	auto const [left, right] = std::ranges::minmax(corners, {}, &perspective::Vec2::x);
+	auto const [top, bottom] = std::ranges::minmax(corners, {}, &perspective::Vec2::y);
+	int const x = static_cast<int>(std::floor(left.x));
+	int const y = static_cast<int>(std::floor(top.y));
+	return SamplingRegion{.bounds = {.x = x, .y = y, .w = static_cast<int>(std::ceil(right.x)) - x,
+		.h = static_cast<int>(std::ceil(bottom.y)) - y}, .quad = corners};
+}
+
+SamplingRegion MapRegionToFrame(MotionTrackSnapshot const& snap, int frame,
+	SamplingRegion const& region, RoiRideAnchor const& anchor) {
+	auto const *dst = FindSample(snap.samples, frame);
+	if (!anchor.valid || dst == nullptr || dst->status != TrackStatus::Ok) {
+		return region;
+	}
+	auto const relative = RelativeStorageTransform(*dst, anchor, snap.model);
+	if (!relative) {
+		return region;
+	}
+	perspective::Homography const warp(perspective::Matrix3(relative->matrix));
+	auto const roi = region.bounds;
+	auto corners = region.quad.value_or(perspective::MakeQuad({.left = static_cast<double>(roi.x), .top = static_cast<double>(roi.y),
+		.right = static_cast<double>(roi.x) + roi.w, .bottom = static_cast<double>(roi.y) + roi.h}));
+	double sign = 0;
+	for (auto& corner : corners) {
+		double const w = warp.Denominator(corner);
+		auto const mapped = warp.Map(corner);
+		if (!mapped || std::abs(w) < 1e-9 || sign * w < 0 ||
+			std::max(std::abs(mapped->x), std::abs(mapped->y)) > std::numeric_limits<int>::max() / 4.0) {
+			return region;
+		}
+		sign = w;
+		corner = *mapped;
+	}
+	auto mapped = QuadRegion(corners);
+	if (!mapped) {
+		return region;
+	}
+	if (!region.quad) {
+		mapped->quad.reset();
+	}
+	return *mapped;
+}
+
+RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi, RoiRideAnchor const& anchor) {
+	return MapRegionToFrame(snap, frame, {.bounds = roi}, anchor).bounds;
 }
 
 RoiRideAnchor ReseedRoiAnchor(MotionTrackSnapshot const& snap, int frame,
@@ -791,7 +850,7 @@ RoiRideAnchor ReseedRoiAnchor(MotionTrackSnapshot const& snap, int frame,
 }
 
 double MotionTrackSession::EffectiveRadius(int roi_max_side) {
-	return std::min(256.0, std::max(48.0, double(roi_max_side)));
+	return std::clamp(static_cast<double>(roi_max_side), 48.0, static_cast<double>(kMaxSearchRadius));
 }
 
 // Derives one direction's fade interval from the visibility curve,
@@ -920,7 +979,7 @@ FadeInterval MotionTrackSession::ExtractFadeInterval(
 
 int MotionTrackSession::SearchRadiusForRoi() const {
 	if (domains_.search_radius_override > 0)
-		return std::clamp(domains_.search_radius_override, 4, 256);
+		return std::clamp(domains_.search_radius_override, 4, kMaxSearchRadius);
 	int const max_side = std::max(roi_.w, roi_.h);
 	return int(EffectiveRadius(max_side));
 }

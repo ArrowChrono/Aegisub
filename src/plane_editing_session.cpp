@@ -1,4 +1,5 @@
 #include "plane_editing_session.h"
+#include "plane_edit/registration.h"
 #include "frame_main.h"
 
 #include "ass/document_edit.h"
@@ -15,7 +16,7 @@
 #include "include/aegisub/context_ui.h"
 #include "motion_track/debug_bundle.h"
 #include "motion_track/raw_batch_motion_frame_reader.h"
-#include "motion_track/similarity_backend.h"
+#include "plane_edit/translation_backend.h"
 #include "options.h"
 #include "project.h"
 #include "plane_editing_feedback.h"
@@ -46,6 +47,8 @@
 #include <utility>
 
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
+using aegisub::plane_edit::TranslationTrackerConfig;
 
 namespace {
 
@@ -142,7 +145,7 @@ void PlaneEditingSession::ClearSessionState() {
 	edits = {};
 	apply_source_.Clear();
 	roi_anchor_ = {};
-	roi_draft = {.x = 40, .y = 30, .w = 24, .h = 16};
+	roi_draft = {.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
 	stale_layout = false;
 	binding_reset();
 	changed();
@@ -225,7 +228,7 @@ bool PlaneEditingSession::PrepareAnalyzeRequest(AnalyzeRequest& request) {
 		return false;
 	}
 
-	auto roi = roi_draft;
+	auto region = roi_draft;
 	auto const& fps = core.project->Timecodes();
 	int const frame_count = provider->GetFrameCount();
 	if (frame_count <= 0) {
@@ -297,13 +300,14 @@ bool PlaneEditingSession::PrepareAnalyzeRequest(AnalyzeRequest& request) {
 	std::shared_ptr<const MotionTrackSnapshot> snap;
 	if (session)
 		snap = session->Capture();
-	if (snap)
-		roi = MapRoiToFrame(*snap, seed_frame, roi, roi_anchor_);
+	if (snap) {
+		region = MapRegionToFrame(*snap, seed_frame, region, roi_anchor_);
+	}
 	// Posed edits can extend beyond storage. Clamp only the sampled rectangle.
-	auto seed = aegisub::visual_motion_track::ClampSeedRoi(roi, domains.storage_width, domains.storage_height);
+	auto seed = aegisub::visual_motion_track::ClampSeedRoi(region.bounds, domains.storage_width, domains.storage_height);
 	if (!seed) return false;
 	request.domains = domains;
-	request.roi = *seed;
+	request.region = {.bounds = *seed, .quad = region.quad};
 	request.dir = dir;
 	request.track_model = track_model;
 	request.targets = std::move(targets);
@@ -351,11 +355,9 @@ void PlaneEditingSession::Analyze() {
 	}
 
 	if (generation != analysis_generation || request.targets != CollectApplyTargets(context)) return;
-	auto candidate = ContinueOrRebuild(request.domains, request.roi, request.dir, request.track_model, request.targets);
+	auto candidate = ContinueOrRebuild(request.domains, request.region.bounds, request.dir, request.track_model, request.targets);
 	bool const continuing = candidate->Capture()->origin_seed_frame >= 0;
-	auto const roi = request.roi;
-	auto const anchor = candidate->SetBackendSeed(request.seed_frame, roi,
-		roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
+	auto const anchor = candidate->SetBackendSeed(request.seed_frame, request.region);
 	auto const identity = core.project->VideoProvider()->GetRawVideoIdentity();
 	MotionTrackApplySource source;
 	source.Capture(*core.ass, request.targets, core.project->Timecodes(), request.domains.video_frame_count);
@@ -383,7 +385,7 @@ void PlaneEditingSession::Analyze() {
 	session = std::move(candidate);
 	apply_source_ = std::move(source);
 	roi_anchor_ = anchor;
-	SetOverlayRoi(roi, false);
+	SetOverlayRoi(request.region, false);
 	if (!continuing) {
 		edits = {};
 		seed_time_ms = request.seed_time_ms;
@@ -416,19 +418,18 @@ void PlaneEditingSession::Analyze() {
 	static_checkpoint.reset();
 }
 
-AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run) {
+AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run, aegisub::plane_edit::SeedTexture *texture) {
 	auto core = context->GetCore();
 	TranslationTrackerConfig config;
-	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(SelectedModel(), options, template_refresh);
+	auto const track_model = SelectedModel();
+	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(track_model, options, template_refresh);
 	config.template_refresh = settings.template_refresh;
 	// Tracking can hold a fading target even when writing new fade tags is disabled.
 	config.fade_detection = settings.translation;
 	TranslationTrackerBackend translation;
 	translation.SetConfig(config);
-	SimilarityTrackerBackend similarity;
-	PlanarTrackerBackend affine(TrackModel::Affine), homography(TrackModel::Homography);
-	TrackerBackend *backends[]{&translation, &similarity, &affine, &homography};
-	auto *backend = backends[model];
+	aegisub::plane_edit::PlanarTrackerBackend planar(track_model);
+	TrackerBackend& backend = settings.translation ? static_cast<TrackerBackend&>(translation) : planar;
 
 	analyze_running_ = true;
 	DialogProgress progress(context->GetUI().parent, _("Motion Track"), _("Tracking..."), true);
@@ -458,7 +459,7 @@ AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run) {
 					sink->SetProgress(done, total);
 			};
 			RawBatchMotionFrameReader reader(*provider, identity, hooks.observe_duration);
-			run.RunAnalyze(reader, *backend, lease, hooks);
+			run.RunAnalyze(reader, backend, lease, hooks);
 		});
 	}
 	catch (agi::UserCancelException const&) {
@@ -468,6 +469,9 @@ AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run) {
 		wxMessageBox(to_wx(e.GetMessage()), _("Motion Track"),
 					 wxOK | wxICON_ERROR, context->GetUI().parent);
 		return AnalyzeStopReason::None;
+	}
+	if (texture != nullptr) {
+		*texture = settings.translation ? translation.Texture() : planar.Texture();
 	}
 	return run.LastStopReason();
 }
@@ -501,9 +505,8 @@ void PlaneEditingSession::Trial(std::optional<FrameInterval> fixed) {
 		stop_at(keys.rbegin()->first);
 	}
 	request.domains.decode_interval = range;
-	auto const roi = request.roi;
-	MotionTrackSession trial(request.domains, roi, TrackDirection::Bidirectional, request.track_model);
-	trial.SetBackendSeed(request.seed_frame, roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
+	MotionTrackSession trial(request.domains, request.region.bounds, TrackDirection::Bidirectional, request.track_model);
+	trial.SetBackendSeed(request.seed_frame, request.region);
 	auto finish = agi::make_scope_exit([&] {
 		request.initial_timecodes.Disconnect();
 		analyze_running_ = false;
@@ -512,17 +515,26 @@ void PlaneEditingSession::Trial(std::optional<FrameInterval> fixed) {
 		else
 			changed();
 	});
-	auto const reason = RunTracking(trial);
+	using aegisub::plane_edit::SeedTexture;
+	auto texture = SeedTexture::Unknown;
+	auto const reason = RunTracking(trial, &texture);
 	if (pending_session_clear_ || reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	auto result = trial.Capture();
-	if (std::ranges::any_of(result->samples, [](auto const& s) { return s.texture_balance >= 0 && s.texture_balance < 0.03; }))
+	if (texture == SeedTexture::Weak) {
+		diagnostic = from_wx(_("The region has too little contrast. Choose a more detailed area."));
+	}
+	else if (texture == SeedTexture::SingleDirection) {
 		diagnostic = from_wx(_("Choose detail with edges in more than one direction."));
-	else if (std::ranges::any_of(result->samples, [](auto const& s) { return s.inlier_fraction >= 0 && s.inlier_fraction < 0.65; }))
+	}
+	else if (std::ranges::any_of(result->samples, [](auto const& s) { return s.inlier_fraction >= 0 && s.inlier_fraction < 0.65; })) {
 		diagnostic = from_wx(_("Too little of the region stayed visible. Avoid obstructions or choose a smaller area."));
-	else if (reason == AnalyzeStopReason::Completed && !result->failure_count && result->success_count > 1)
+	}
+	else if (reason == AnalyzeStopReason::Completed && result->failure_count == 0 && result->success_count > 1) {
 		diagnostic = from_wx(wxString::Format(_("Trial tracked %d frames. The original track is unchanged."), result->success_count));
-	else
+	}
+	else {
 		diagnostic = from_wx(_("Select a larger textured area on one plane, avoid obstructions or try a simpler model."));
+	}
 }
 
 void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
@@ -571,9 +583,15 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 									  range.first, range.last, rows),
 					 _("Motion Track"), wxYES_NO, context->GetUI().parent) != wxYES ||
 		generation != plan_generation) return;
-	auto seed = [&](int frame) {
-		return aegisub::visual_motion_track::ClampSeedRoi(MapRoiToFrame(*original, frame, roi_draft, roi_anchor_),
+	auto seed = [&](int frame) -> std::optional<SamplingRegion> {
+		auto region = MapRegionToFrame(*original, frame, roi_draft, roi_anchor_);
+		auto bounds = aegisub::visual_motion_track::ClampSeedRoi(region.bounds,
 														  original->storage_width, original->storage_height);
+		if (!bounds) {
+			return {};
+		}
+		region.bounds = *bounds;
+		return region;
 	};
 	auto first = seed(range.first), last = seed(range.last);
 	if (!first || !last) return;
@@ -1163,8 +1181,8 @@ PlaneEditingSession::CaptureForOverlay() const {
 	return session ? session->Capture() : nullptr;
 }
 
-void PlaneEditingSession::SetOverlayRoi(RoiRect roi, bool reanchor) {
-	roi_draft = roi;
+void PlaneEditingSession::SetOverlayRoi(SamplingRegion const& region, bool reanchor) {
+	roi_draft = region;
 	if (reanchor) {
 		ReanchorRoiToPresentedFrame();
 		roi_changed = session != nullptr;

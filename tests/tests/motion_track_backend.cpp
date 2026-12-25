@@ -1,7 +1,7 @@
 #include <main.h>
 
 #include "../../src/motion_track/synthetic_frame_reader.h"
-#include "../../src/motion_track/translation_backend.h"
+#include "../../src/plane_edit/translation_backend.h"
 #include "../../src/motion_track/types.h"
 
 #include <algorithm>
@@ -12,6 +12,8 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
+using aegisub::plane_edit::TranslationTrackerConfig;
 
 GrayPatch MakePatch(int frame, int origin_x, int origin_y, int width, int height,
                     std::uint8_t fill) {
@@ -255,9 +257,8 @@ TEST(motion_track_backend, step_rejects_degenerate_image_views) {
 
 // Regression: the no-guess path of the spatial pyramid used to search only
 // [0, radius] instead of a window centered on the anchor, so matches to the
-// right of / below the expected spot were unreachable. A 3x3 template forces
-// level 1 to fail (its half-res 1x1 template has zero variance), exercising
-// that exact path.
+// right of / below the expected spot were unreachable. A 3x3 template has no usable
+// reduced level, so the full-resolution search must cover the window.
 TEST(motion_track_backend, spatial_fallback_searches_centered_window) {
 	TranslationTrackerConfig config;
 	TranslationTrackerBackend backend(config);
@@ -288,8 +289,7 @@ TEST(motion_track_backend, spatial_fallback_searches_centered_window) {
 	// anchor whose inward radius is 5): reachable only when the fallback
 	// window is centered on the anchor.
 	ASSERT_EQ(TrackStatus::Ok, step.status);
-	// Parabolic subpixel refinement may shift up to +-0.75 px off the
-	// integer peak, so allow that band around the exact offset.
+	// The integer peak must remain within the original subpixel tolerance.
 	EXPECT_NEAR(request.search_center_x + 5, step.candidate_center_x, 0.76);
 	EXPECT_NEAR(request.search_center_y + 3, step.candidate_center_y, 0.76);
 	EXPECT_NEAR(std::round(step.candidate_center_x),

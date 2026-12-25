@@ -31,6 +31,7 @@ void ExpectRoi(RoiRect const& value, int x, int y, int width, int height) {
 void Publish(OverlaySnapshot& frame, InteractionResult const& result) {
 	ASSERT_TRUE(result.edit);
 	frame.roi = result.edit->roi;
+	frame.region = result.edit->region;
 }
 
 TEST(visual_tool_motion_track, locked_warp_requires_positive_w_across_the_entire_canvas) {
@@ -170,6 +171,53 @@ TEST(visual_tool_motion_track_shared, hit_test_prioritizes_all_grips_before_inte
 		EXPECT_EQ(expected, HitTest(point, roi, 5, 5));
 	EXPECT_EQ(RoiGrab::Nw, HitTest({104, 84}, {100, 80, 8, 8}, 5, 5));
 	EXPECT_EQ(RoiGrab::N, HitTest({160, 72}, roi, 10, 10));
+}
+
+TEST(visual_tool_motion_track_shared, modified_corner_drag_selects_a_convex_region) {
+	auto frame = Frame();
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {110, 100}, true).handled);
+	Publish(frame, control.Release(frame, {150, 130}));
+	ASSERT_TRUE(frame.region);
+	ExpectRoi(*frame.roi, 100, 80, 120, 80);
+	EXPECT_EQ(140, frame.region->front().x);
+	EXPECT_EQ(110, frame.region->front().y);
+	EXPECT_EQ(RoiGrab::None, HitRegion(frame, {110, 100}));
+	EXPECT_EQ(RoiGrab::Nw, HitRegion(frame, {150, 130}));
+	ASSERT_TRUE(control.Press(frame, {150, 130}).handled);
+	EXPECT_FALSE(control.Release(frame, {222, 173}).edit);
+}
+
+TEST(visual_tool_motion_track_shared, nearby_quad_handles_select_the_closest_corner_or_edge) {
+	auto frame = Frame();
+	frame.roi = RoiRect{.x = 100, .y = 80, .w = 8, .h = 8};
+	frame.region = perspective::MakeQuad({.left = 100, .top = 80, .right = 108, .bottom = 88});
+	EXPECT_EQ(RoiGrab::Ne, HitRegion(frame, {118, 100}));
+	EXPECT_EQ(RoiGrab::N, HitRegion(frame, {114, 100}));
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {114, 100}).handled);
+	Publish(frame, control.Release(frame, {115, 98}));
+	ASSERT_TRUE(frame.region);
+	EXPECT_EQ(101, frame.region->at(0).x);
+	EXPECT_EQ(109, frame.region->at(1).x);
+	EXPECT_EQ(108, frame.region->at(2).x);
+	EXPECT_EQ(100, frame.region->at(3).x);
+}
+
+TEST(visual_tool_motion_track_shared, moving_a_quad_preserves_the_mask_and_redrawing_clears_it) {
+	auto frame = Frame();
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {110, 100}, true).handled);
+	Publish(frame, control.Release(frame, {150, 130}));
+	ASSERT_TRUE(control.Press(frame, {180, 150}).handled);
+	Publish(frame, control.Release(frame, {200, 160}));
+	ASSERT_TRUE(frame.region);
+	EXPECT_EQ(160, frame.region->front().x);
+	EXPECT_EQ(120, frame.region->front().y);
+	Publish(frame, control.Press(frame, {320, 210}));
+	Publish(frame, control.Release(frame, {400, 300}));
+	EXPECT_FALSE(frame.region);
+	ExpectRoi(*frame.roi, 310, 190, 80, 90);
 }
 
 TEST(visual_tool_motion_track_shared, band_release_applies_terminal_point_without_motion) {

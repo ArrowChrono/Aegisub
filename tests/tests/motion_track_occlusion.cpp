@@ -7,7 +7,7 @@
 
 #include "../../src/video_analysis/ncc.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
-#include "../../src/motion_track/translation_backend.h"
+#include "../../src/plane_edit/translation_backend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +16,8 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::plane_edit::TranslationTrackerBackend;
+using aegisub::plane_edit::TranslationTrackerConfig;
 using namespace aegisub::video_analysis;
 
 RoiRect const kObject{20, 14, 40, 28};
@@ -201,12 +203,8 @@ TEST(motion_track_occlusion, inlier_rescore_rejects_near_total_occlusion) {
 }
 
 TEST(motion_track_occlusion, masked_subpixel_handles_window_at_image_edge) {
-	// A tight crop pins the scan window to the single offset (0,0): the
-	// masked subpixel neighbours then probe (-1, 0) and (0, -1), which lie
-	// outside the image. Those axes must skip the parabola fit (delta 0)
-	// instead of reading out of bounds -- and must not substitute the
-	// peak's own score for a missing side, which would fit a constant
-	// half-pixel bias onto the position (hence the tight tolerance).
+	// A tight crop pins the scan window to (0,0). Refinement must not
+	// invent a half-pixel shift toward a missing neighbour.
 	OcclusionScene scene;
 	TranslationTrackerBackend backend;
 	TranslationTrackerConfig config;
@@ -391,19 +389,6 @@ TEST(motion_track_occlusion, select_inlier_blocks_survives_small_dispersion) {
 	EXPECT_EQ(residuals.size(), kept.size());
 	for (bool k : kept)
 		EXPECT_TRUE(k);
-}
-
-TEST(motion_track_occlusion, parabolic_subpixel_rejects_non_local_maximum) {
-	// A candidate clamped at the search-window edge has its higher
-	// neighbour outside the window; the parabola through the three
-	// samples opens upward and its vertex points away from the true
-	// peak. The gate holds the integer peak instead of steering.
-	EXPECT_DOUBLE_EQ(0.0, ParabolicSubpixel(1.0, 0.8, 0.79));
-	EXPECT_DOUBLE_EQ(0.0, ParabolicSubpixel(0.79, 0.8, 1.0));
-	// A flat surface has no curvature to fit and a genuine local maximum
-	// still does.
-	EXPECT_DOUBLE_EQ(0.0, ParabolicSubpixel(0.5, 0.5, 0.5));
-	EXPECT_DOUBLE_EQ(-0.25, ParabolicSubpixel(0.6, 0.8, 0.2));
 }
 
 TEST(motion_track_occlusion, select_inlier_pixels_enforces_area_cap) {
