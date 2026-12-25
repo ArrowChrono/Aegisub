@@ -266,6 +266,7 @@ std::string DescribeApplyFailure(motion_track::ApplyDiagnostic const& diagnostic
 			case ApplyFailure::Duplicate: return _("The output contains the same source line twice.");
 			case ApplyFailure::None: return _("There are no tracking changes to apply.");
 			case ApplyFailure::Defocus: return _("Cannot apply defocus safely. Check blur tags and timing or disable Follow defocus.");
+			case ApplyFailure::DefocusLayers: return _("Cannot separate fill and outline. Check the style and override tags or turn off “Blur fill and outline separately (create two layers)”.");
 			case ApplyFailure::Perspective: break;
 		}
 		if (auto const *detail = std::get_if<perspective::AssStateError>(&diagnostic.detail)) return LocalizedAssStateError(*detail);

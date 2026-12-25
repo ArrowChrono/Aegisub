@@ -127,6 +127,7 @@ json::Object Options(ApplyPlanOptions const& options) {
 	value["angle_floor_deg"] = Number(options.stabilization.angle_floor_deg);
 	value["apply_fad"] = options.apply_fad;
 	value["apply_defocus"] = options.apply_defocus;
+	value["split_defocus"] = options.split_defocus;
 	value["scale_border"] = options.scale_border;
 	value["scale_shadow"] = options.scale_shadow;
 	value["scale_blur"] = options.scale_blur;
@@ -144,6 +145,7 @@ ApplyPlanOptions Options(json::Object const& value) {
 	options.stabilization.scale_floor = Number(value.at("scale_floor"));
 	options.stabilization.angle_floor_deg = Number(value.at("angle_floor_deg"));
 	options.apply_fad = static_cast<json::Boolean const&>(value.at("apply_fad"));
+	if (value.contains("split_defocus")) options.split_defocus = static_cast<json::Boolean const&>(value.at("split_defocus"));
 	if (value.contains("apply_defocus")) options.apply_defocus = static_cast<json::Boolean const&>(value.at("apply_defocus"));
 	options.scale_border = static_cast<json::Boolean const&>(value.at("scale_border"));
 	options.scale_shadow = static_cast<json::Boolean const&>(value.at("scale_shadow"));
@@ -265,6 +267,7 @@ json::Object Plan(MotionTrackApplyPlan const& plan, std::vector<AssDialogue *> c
 			p["start_ms"] = part.start_ms;
 			p["end_ms"] = part.end_ms;
 			p["text"] = part.text;
+			if (part.fill_text) p["fill_text"] = *part.fill_text;
 			p["covered"] = part.covered;
 			p["x0"] = Number(part.x0);
 			p["y0"] = Number(part.y0);
@@ -312,6 +315,7 @@ MotionTrackApplyPlan Plan(json::Object const& value, std::vector<AssDialogue *> 
 		for (auto const& part : Array(item, "parts")) {
 			auto const& p = static_cast<json::Object const&>(part);
 			line.parts.push_back({.start_ms = Integer(p.at("start_ms")), .end_ms = Integer(p.at("end_ms")), .text = static_cast<json::String const&>(p.at("text")), .covered = static_cast<json::Boolean const&>(p.at("covered")), .x0 = Number(p.at("x0")), .y0 = Number(p.at("y0")), .x1 = Number(p.at("x1")), .y1 = Number(p.at("y1"))});
+			if (p.contains("fill_text")) line.parts.back().fill_text = static_cast<json::String const&>(p.at("fill_text"));
 		}
 		plan.lines.push_back(std::move(line));
 	}

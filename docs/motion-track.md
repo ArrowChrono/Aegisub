@@ -67,7 +67,11 @@ When a change is detected, the preview follows it. Toggle **Follow defocus** in
 **Output settings** to compare with the original blur without tracking again.
 Only **Apply tracking** writes the result. The effect combines with a uniform
 initial `\blur` value. On bordered text, a single ASS layer blurs the outline.
-For a soft fill too, track separate outline and borderless fill layers together.
+For a soft fill too, enable **Blur fill and outline separately (create two layers)**.
+The tracked portion of each affected bordered row gets a matching borderless fill.
+It sits one layer above the outline when safe, or immediately after it on the same
+layer to preserve stacking. Borderless rows stay single. Disable this option for
+box styles, karaoke or conflicting border, shadow or alpha changes.
 If a line has animated or local blur or a style reset,
 turn off **Follow defocus** to keep those tags. Low texture, large focus changes
 and motion smear can prevent reliable measurement. Missing frames use the

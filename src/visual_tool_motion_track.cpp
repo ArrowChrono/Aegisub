@@ -723,6 +723,7 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	auto *fade = check(_("Write fade tags"), options.apply_fad);
 	auto const track = editor->CaptureForOverlay();
 	auto *follow = check(_("Follow defocus"), options.apply_defocus);
+	auto *split = check(_("Blur fill and outline separately (create two layers)"), options.split_defocus);
 	auto const measured = track ? std::ranges::count_if(track->samples, [](auto const& sample) { return sample.defocus >= 0; }) : 0;
 	follow->Enable(measured > 0 && editor->SelectedModel() == TrackModel::Translation);
 	if (measured > 0)
@@ -733,14 +734,17 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 		pending.mode = selected_mode();
 		auto const available = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), pending, editor->template_refresh);
 		fade->Enable(available.translation);
+		split->Enable(follow->IsEnabled() && follow->GetValue());
 		epsilon->Enable(available.apply.mode == ApplyMode::Compact);
 		growth->Enable(available.can_scale_effects);
 	};
 	availability();
+	follow->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { availability(); });
 	output->Bind(wxEVT_COMBOBOX, [&](wxCommandEvent&) { availability(); });
 	if (editor->plan && editor->plan->has_mutations()) {
 		size_t count = 0;
-		for (auto const& line : editor->plan->lines) count += line.parts.size();
+		for (auto const& line : editor->plan->lines)
+			for (auto const& part : line.parts) count += part.fill_text ? 2 : 1;
 		layout->Add(new wxStaticText(&dialog, wxID_ANY, wxString::Format(_("Current output: %d lines"), static_cast<int>(count))), 0, wxLEFT, 10);
 	}
 	layout->Add(dialog.CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 10);
@@ -754,7 +758,8 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	pending.scale_border = growth->GetValue();
 	pending.apply_fad = fade->GetValue();
 	pending.apply_defocus = follow->GetValue();
-	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad || options.apply_defocus != pending.apply_defocus) {
+	pending.split_defocus = split->GetValue();
+	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad || options.apply_defocus != pending.apply_defocus || options.split_defocus != pending.split_defocus) {
 		options = pending;
 		OPT_SET("Tool/Motion Track/Apply Mode")->SetInt(output->GetSelection());
 		OPT_SET("Tool/Motion Track/Compact Error")->SetDouble(options.compact_epsilon);

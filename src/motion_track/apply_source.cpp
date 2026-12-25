@@ -1,4 +1,5 @@
 #include "apply_source.h"
+#include "../video_analysis/auto_blur.h"
 
 #include "../ass_attachment.h"
 #include "../ass_file.h"
@@ -225,23 +226,36 @@ std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::S
 		}
 		touched[index] = true;
 		auto& previous = state.groups[index];
-		auto const anchor = state.candidate.Events.iterator_to(*previous.front());
-		std::vector<AssDialogue *> next;
-		for (auto const& part : line.parts) {
-			auto output = std::make_unique<AssDialogue>(*line.source);
-			output->Start = part.start_ms;
-			output->End = part.end_ms;
-			output->Text = part.text;
-			next.push_back(output.get());
-			state.outputs.push_back(output.get());
-			state.live_lines.emplace(output.get(), output.get());
-			state.candidate.Events.insert(anchor, *output.release());
-		}
+		// Only the live group occupies the source's place in document order.
+		// Exclude its old split rows from overlap checks on reapplication.
+		auto const anchor = std::next(state.candidate.Events.iterator_to(*previous.back()));
 		for (auto *candidate : previous) {
 			state.removed.push_back(prepared->LiveLine(candidate));
 			state.candidate.Events.erase(state.candidate.Events.iterator_to(*candidate));
 			state.live_lines.erase(candidate);
 			delete candidate;
+		}
+		std::vector<AssDialogue *> next;
+		std::optional<int> fill_layer;
+		for (auto const& part : line.parts) {
+			auto insert = [&](std::string const& text, int layer) {
+				auto output = std::make_unique<AssDialogue>(*line.source);
+				output->Start = part.start_ms;
+				output->End = part.end_ms;
+				output->Text = text;
+				output->Layer = layer;
+				next.push_back(output.get());
+				state.outputs.push_back(output.get());
+				state.live_lines.emplace(output.get(), output.get());
+				state.candidate.Events.insert(anchor, *output.release());
+			};
+			insert(part.text, line.source->Layer);
+			if (part.fill_text) {
+				if (!fill_layer)
+					fill_layer = video_analysis::PlanLayers(state.candidate, *next.back(), true,
+						{{line.source->Start, line.source->End}}).fill;
+				insert(*part.fill_text, fill_layer.value());
+			}
 		}
 		previous = std::move(next);
 	}

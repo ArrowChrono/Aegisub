@@ -5448,6 +5448,10 @@ msgstr ""
 msgid "Cannot apply defocus safely. Check blur tags and timing or disable Follow defocus."
 msgstr ""
 
+#: ../src/plane_editing_feedback.cpp
+msgid "Cannot separate fill and outline. Check the style and override tags or turn off “Blur fill and outline separately (create two layers)”."
+msgstr ""
+
 #: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr ""

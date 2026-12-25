@@ -1085,16 +1085,16 @@ LineTiming ResolveLineTiming(AssDialogue const& line, ApplyPlanInput const& inpu
 
 // Apply the same calibrated curve as Auto Blur to the actual ASS events.
 // Event times have already been rounded and geometry may have split the line.
-void ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine& line) {
+bool ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine& line, ass::Snapshot const& source) {
 	using namespace video_analysis;
 	int width = 0, height = 0;
 	file.GetResolution(ScriptResolutionType::LayoutRes, width, height);
-	auto const source = ass::ParseDialogueText(line.source->Text.get());
 	auto const evaluated = ass::Evaluate(source, {.target = ass::Target::Libass, .relative_ms = 0});
 	if (evaluated.runs.empty()) throw std::invalid_argument("missing_blur_base");
 	double const base = evaluated.runs.front().blur.number.value_or(0);
 	Settings const settings{.base = base, .scale = BlurScale(height, input.storage_height)};
 	bool checked = false;
+	bool blurred = false;
 	for (auto& part : line.parts) {
 		if (!part.covered) continue;
 		int const start = CentisecondRounded(part.start_ms), end = CentisecondRounded(part.end_ms);
@@ -1118,13 +1118,33 @@ void ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine&
 			checked = true;
 		}
 		auto curve = BuildCurve(samples, start, end, settings);
-		if (curve.changed)
+		if (curve.changed) {
 			part.text = PreviewCurve(ass::ParseDialogueText(part.text), curve, samples, start, end, false)->Source();
+			blurred = true;
+		}
+	}
+	return blurred;
+}
+
+void SplitDefocus(AssFile const& file, PlannedLine& line, ass::Snapshot const& source) {
+	using namespace video_analysis;
+	auto const *style = const_cast<AssFile&>(file).GetStyle(line.source->Style);
+	if (!style) throw std::invalid_argument("missing_style");
+	auto const reference = ass::Evaluate(source, {.target = ass::Target::Libass, .event = {.border = style->outline_w}, .relative_ms = 0});
+	if (std::ranges::none_of(reference.runs, [](auto const& run) { return run.x.number != 0 || run.y.number != 0; })) return;
+	if (style->borderstyle != 1) throw std::invalid_argument("layer_conflict");
+	// Check surviving commands before rebasing can turn a transform into a constant.
+	(void)Split(source);
+	for (auto& part : line.parts) {
+		if (!part.covered) continue;
+		auto [outline, fill] = Split(ass::ParseDialogueText(part.text));
+		part.text = outline->Source();
+		part.fill_text = fill->Source();
 	}
 }
 
 MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, ApplyPlanInput const& input, LineTiming timing,
-								   size_t index, bool geometry, ass::EventCapture *definitions) {
+								   size_t index, bool geometry, ass::EventCapture *definitions, ass::Snapshot& animation_source) {
 	MotionTrackApplyPlan plan;
 	bool const similarity = input.model == TrackModel::Similarity;
 	double const scale_x =
@@ -1209,12 +1229,13 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 			return plan;
 		}
 		int duration = line_end - line_start;
+		animation_source = source;
 		ass::SourceAnimation animation(source, duration);
 		if (fade_active) {
 			// Claim the original representation before a completed transform
 			// becomes static. Rebind only the surviving source commands.
-			auto stripped = ass::PreviewRemoveFade({.source = source, .duration = duration, .leading_alpha = true}, {}, source);
-			if (stripped->Source() != source->Source()) animation = ass::SourceAnimation(stripped, duration);
+			animation_source = ass::PreviewRemoveFade({.source = source, .duration = duration, .leading_alpha = true}, {}, source);
+			if (animation_source->Source() != source->Source()) animation = ass::SourceAnimation(animation_source, duration);
 		}
 		auto part_source = [&](int start, bool keep_move) {
 			return animation.Rebase(CentisecondRounded(start) - line_start, keep_move);
@@ -2077,8 +2098,9 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 			definitions.emplace(const_cast<AssFile&>(file));
 		}
 		MotionTrackApplyPlan part;
+		ass::Snapshot animation_source;
 		try {
-			part = BuildLinePlan(file, line, input, timing, index, geometry, definitions ? &*definitions : nullptr);
+			part = BuildLinePlan(file, line, input, timing, index, geometry, definitions ? &*definitions : nullptr, animation_source);
 		}
 		catch (std::invalid_argument const& error) {
 			part = invalid(ApplyFailure::SourceGeometry, error.what());
@@ -2100,14 +2122,19 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 		}
 		for (auto& planned : part.lines) {
 			if (input.options.apply_defocus && input.model == TrackModel::Translation) {
+				auto reason = ApplyFailure::Defocus;
 				try {
-					ApplyDefocus(file, input, planned);
+					if (ApplyDefocus(file, input, planned, animation_source) && input.options.split_defocus) {
+						reason = ApplyFailure::DefocusLayers;
+						SplitDefocus(file, planned, animation_source);
+					}
 				}
 				catch (std::invalid_argument const& error) {
-					return invalid(ApplyFailure::Defocus, error.what(), index);
+					return invalid(reason, error.what(), index);
 				}
 			}
-			result.event_count += std::ranges::count_if(planned.parts, &PlannedLinePart::covered);
+			for (auto const& output : planned.parts)
+				if (output.covered) result.event_count += output.fill_text ? 2 : 1;
 			result.lines.push_back(std::move(planned));
 		}
 	}

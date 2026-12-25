@@ -9,6 +9,7 @@
 #include <ass_file.h>
 #include <ass_io_core.h>
 #include <ass_style.h>
+#include <subtitle_history.h>
 
 #include <libaegisub/fs.h>
 
@@ -969,6 +970,117 @@ INSTANTIATE_TEST_SUITE_P(position_rounding, motion_track_exact_grid,
 	testing::Values(GridCase{}, GridCase{.offset = 0.1249},
 		GridCase{.script_width = 1280, .storage_width = 1920},
 		GridCase{.script_width = 1280, .storage_width = 1920, .decimals = 2, .frequency = 0}));
+
+TEST_F(motion_track_apply_source, split_defocus_preview_apply_and_undo_preserve_stacking) {
+	input.model = TrackModel::Translation;
+	input.options.apply_defocus = true;
+	input.options.split_defocus = true;
+	input.samples[1].defocus = 3;
+	SubtitleHistory history;
+	int revision = -1;
+	history.Record(file, {.message = "", .commit_id = &revision, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, {}, 10);
+	auto const original = Entries();
+	auto plan = Plan(ApplyMode::Compact);
+	ASSERT_TRUE(plan.can_publish()) << plan.message;
+	ASSERT_EQ(4u, plan.event_count);
+	std::vector<AssDialogue *> outputs;
+	auto preview = source.PreviewCopy(file, plan, input.timecodes, outputs);
+	ASSERT_TRUE(preview);
+	EXPECT_EQ(original, Entries());
+	ASSERT_EQ(4u, outputs.size());
+	EXPECT_EQ(0, outputs[1]->Layer); // A later overlapping row must stay above both.
+	EXPECT_EQ(1, outputs[3]->Layer);
+	for (size_t i : {0u, 2u}) {
+		auto const& outline = outputs[i]->Text.get();
+		auto const& fill = outputs[i + 1]->Text.get();
+		EXPECT_NE(std::string::npos, outline.find(R"(\1a&HFF&\2a&HFF&)"));
+		EXPECT_NE(std::string::npos, fill.find(R"(\bord0\shad0)"));
+		for (auto tag : {R"(\move()", R"(\t()"}) {
+			auto const start = outline.find(tag);
+			ASSERT_NE(std::string::npos, start) << outline;
+			EXPECT_NE(std::string::npos, fill.find(outline.substr(start, outline.find(')', start) - start + 1))) << fill;
+		}
+		EXPECT_EQ(outputs[i]->Start, outputs[i + 1]->Start);
+		EXPECT_EQ(outputs[i]->End, outputs[i + 1]->End);
+	}
+	std::vector<std::string> expected;
+	for (auto const& row : preview->Events) expected.push_back(row.GetEntryData());
+	EXPECT_EQ(untouched->GetEntryData(), expected.at(2));
+	revision = -1;
+	std::unique_ptr<SubtitleHistory::PreparedRecord> record;
+	ASSERT_TRUE(Apply(plan, input.timecodes, [&](AssFile& candidate) {
+		record = history.PrepareRecord(candidate, {.message = "apply", .commit_id = &revision, .single_line = nullptr,
+			.type = AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_TEXT | AssFile::COMMIT_DIAG_TIME, .changed_lines = {}}, {}, 10);
+	}));
+	history.InstallRecord(std::move(record));
+	EXPECT_EQ(expected, Entries());
+	auto again = Plan(ApplyMode::Compact);
+	auto reapplied = source.PreviewCopy(file, again, input.timecodes, outputs);
+	ASSERT_TRUE(reapplied);
+	ASSERT_EQ(expected.size(), reapplied->Events.size());
+	size_t row = 0;
+	for (auto const& event : reapplied->Events) EXPECT_EQ(expected[row++], event.GetEntryData());
+	ASSERT_TRUE(history.Undo(file, [](SubtitleHistoryBookmark const&) {}));
+	EXPECT_EQ(original, Entries());
+	ASSERT_TRUE(history.Redo(file, [](SubtitleHistoryBookmark const&) {}));
+	EXPECT_EQ(expected, Entries());
+}
+
+TEST_F(motion_track_apply_source, split_defocus_leaves_borderless_and_untracked_parts_single) {
+	input.model = TrackModel::Translation;
+	input.direction_domain.first = 5;
+	input.options.apply_defocus = true;
+	input.samples[8].defocus = 3;
+	selection.back()->Text = R"({\pos(20,30)\bord0}fill)";
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto single = Plan(ApplyMode::Exact);
+	ASSERT_TRUE(single.has_mutations()) << single.message;
+	input.options.split_defocus = true;
+	auto split = Plan(ApplyMode::Exact);
+	ASSERT_TRUE(split.has_mutations()) << split.message;
+	ASSERT_EQ(2u, split.lines.size());
+	EXPECT_FALSE(split.lines.front().parts.front().covered);
+	for (auto const& part : split.lines.front().parts) EXPECT_EQ(part.covered, part.fill_text.has_value());
+	for (auto const& part : split.lines.back().parts) EXPECT_FALSE(part.fill_text);
+	EXPECT_EQ(single.event_count + std::ranges::count_if(split.lines.front().parts, &PlannedLinePart::covered), split.event_count);
+}
+
+TEST_F(motion_track_apply_source, split_defocus_accepts_only_replaced_alpha_animation) {
+	input.model = TrackModel::Translation;
+	input.options.apply_defocus = true;
+	input.options.split_defocus = true;
+	input.samples[1].defocus = 3;
+	selection.back()->Text = R"({\pos(20,30)\bord2\alpha&HFF&\t(0,200,\alpha&H00&)}hello)";
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto conflict = Plan(ApplyMode::Compact);
+	EXPECT_FALSE(conflict.has_mutations());
+	EXPECT_EQ(ApplyFailure::DefocusLayers, conflict.diagnostic.reason);
+	input.options.apply_fad = true;
+	input.fade_interval = FadeInterval{};
+	input.fade_interval->fade_in.detected = true;
+	input.fade_interval->fade_in.full_visibility_frame = 3;
+	auto plan = Plan(ApplyMode::Compact);
+	ASSERT_TRUE(plan.can_publish()) << plan.message;
+	auto const& part = plan.lines.back().parts.front();
+	ASSERT_TRUE(part.fill_text);
+	// Frame 3 starts at 250 ms. A complete fade fits the short ASS form.
+	EXPECT_NE(std::string::npos, part.text.find(R"(\fad(250,0))")) << part.text;
+	EXPECT_NE(std::string::npos, part.fill_text->find(R"(\fad(250,0))")) << *part.fill_text;
+}
+
+TEST_F(motion_track_apply_source, split_defocus_rejects_local_border_without_changing_group) {
+	input.model = TrackModel::Translation;
+	input.options.apply_defocus = true;
+	input.options.split_defocus = true;
+	input.samples[1].defocus = 3;
+	selection.back()->Text = R"({\pos(20,30)\bord2}a{\bord4}b)";
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto const original = Entries();
+	auto plan = Plan(ApplyMode::Exact);
+	EXPECT_FALSE(plan.has_mutations());
+	EXPECT_EQ(ApplyFailure::DefocusLayers, plan.diagnostic.reason);
+	EXPECT_EQ(original, Entries());
+}
 
 TEST_F(motion_track_apply_source, preview_splits_compact_motion_outside_the_vsfilter_grid_budget) {
 	using namespace aegisub::ass;

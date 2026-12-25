@@ -145,6 +145,7 @@ struct ApplyPlanOptions {
 	/// ("Write \fad from fade").
 	bool apply_fad = false;
 	bool apply_defocus = false;
+	bool split_defocus = false;
 
 	/// Scale \bord (and \xbord/\ybord), \shad (and \xshad/\yshad) and \blur
 	/// with the tracked transform's local stretch in similarity Exact
@@ -221,6 +222,7 @@ struct PlannedLinePart {
 	int move_start_ms = 0, move_end_ms = 0;
 	[[nodiscard]] ass::LinePlacement PreviewPlacement(int decimals) const;
 	std::vector<PlannedPose> poses; // initial pose followed by timed targets
+	std::optional<std::string> fill_text; // same timing and placement as the outline
 };
 
 struct PlannedLine {
@@ -271,7 +273,8 @@ enum class ApplyFailure : std::uint8_t {
 	Baseline,
 	Duplicate,
 	Perspective,
-	Defocus
+	Defocus,
+	DefocusLayers
 };
 
 struct ApplyDiagnostic {

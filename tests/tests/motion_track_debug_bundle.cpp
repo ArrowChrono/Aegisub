@@ -31,6 +31,7 @@ void ExpectSamePlan(MotionTrackApplyPlan const& expected, MotionTrackApplyPlan c
 			EXPECT_EQ(before[j].start_ms, after[j].start_ms);
 			EXPECT_EQ(before[j].end_ms, after[j].end_ms);
 			EXPECT_EQ(before[j].text, after[j].text);
+			EXPECT_EQ(before[j].fill_text, after[j].fill_text);
 			EXPECT_EQ(before[j].covered, after[j].covered);
 			EXPECT_DOUBLE_EQ(before[j].x0, after[j].x0);
 			EXPECT_DOUBLE_EQ(before[j].y0, after[j].y0);
@@ -127,6 +128,23 @@ class motion_track_debug_bundle : public testing::Test {
 	}
 };
 } // namespace
+
+TEST_F(motion_track_debug_bundle, replay_keeps_split_defocus_on_covered_parts) {
+	input.model = TrackModel::Translation;
+	input.options.mode = ApplyMode::Exact;
+	input.options.apply_defocus = true;
+	input.options.split_defocus = true;
+	for (auto& sample : input.samples) sample.model = input.model;
+	input.samples[10].defocus = 2;
+	auto plan = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (auto const& part : plan.lines.front().parts)
+		EXPECT_EQ(part.covered, part.fill_text.has_value());
+	auto bundle = Read(Export(plan));
+	EXPECT_TRUE(bundle.input.options.split_defocus);
+	ExpectSamePlan(plan, bundle.exported_plan);
+	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+}
 
 TEST_F(motion_track_debug_bundle, round_trip_replays_compact_and_exact_from_analyze_baseline_after_apply) {
 	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {

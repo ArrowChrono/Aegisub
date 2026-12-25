@@ -467,6 +467,45 @@ TEST(perspective_libass_render, auto_blur_layers) {
 	}
 }
 
+TEST(perspective_libass_render, tracked_defocus_softens_fill_and_outline) {
+	using namespace aegisub::motion_track;
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	AssFile file;
+	file.LoadDefault();
+	file.SetScriptInfo("LayoutResX", "640");
+	file.SetScriptInfo("LayoutResY", "360");
+	auto& line = file.Events.front();
+	line.Text = R"({\an7\pos(200,100)\p1\shad0\bord24\3c&H404040&}m 0 0 l 240 0 240 160 0 160)";
+	line.End = 950;
+	ApplyPlanInput input;
+	input.storage_width = input.script_width = 640;
+	input.storage_height = input.script_height = 360;
+	input.timecodes = agi::vfr::Framerate(10.0);
+	input.video_frame_count = 10;
+	input.direction_domain = input.decode_interval = {.first = 0, .last = 9};
+	input.options.apply_defocus = true;
+	for (int i = 0; i < 10; ++i)
+		input.samples.push_back({.frame = i, .status = TrackStatus::Ok, .defocus = i == 3 ? 4 / 1.13 : 0});
+	MotionTrackApplySource source;
+	source.Capture(file, {&line}, input.timecodes, input.video_frame_count);
+	auto render = [&](std::string const& data) { return Render(session.library, session.renderer, data, 300, nullptr, true).composite; };
+	auto const reference = ass_cases::BlurLayers(R"(\blur4)");
+	auto const expected = render(reference);
+	for (bool split : {false, true}) {
+		input.options.split_defocus = split;
+		auto plan = BuildApplyPlan(file, source.Targets(), input);
+		ASSERT_TRUE(plan.can_publish()) << plan.message;
+		std::vector<AssDialogue *> outputs;
+		auto preview = source.PreviewCopy(file, plan, input.timecodes, outputs);
+		ASSERT_TRUE(preview);
+		auto script = reference.substr(0, reference.find("Dialogue:"));
+		for (auto const& event : preview->Events) script += event.GetEntryData() + "\n";
+		EXPECT_EQ(split, render(script) == expected) << script;
+	}
+}
+
 TEST(perspective_libass_render, fade_quantization) {
 	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
 	RecordProperty("version", libass::runtime::GetApi().ass_library_version());

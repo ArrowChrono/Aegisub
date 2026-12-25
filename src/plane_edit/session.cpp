@@ -19,6 +19,7 @@ TrackingSettings ResolveTrackingSettings(TrackModel model, ApplyPlanOptions pref
 		preferences.smooth_frames = 0;
 		preferences.apply_fad = false;
 		preferences.apply_defocus = false;
+		preferences.split_defocus = false;
 	}
 	if (!stabilize) preferences.stabilization.enable = false;
 	bool const growth = scale && preferences.scale_border;

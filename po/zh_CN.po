@@ -5701,6 +5701,10 @@ msgstr "无法测量失焦。请从清晰帧开始，框选宽高均至少 64 �
 msgid "Cannot apply defocus safely. Check blur tags and timing or disable Follow defocus."
 msgstr "无法安全应用失焦效果。请检查模糊标签和时间，或关闭“跟随失焦”。"
 
+#: ../src/plane_editing_feedback.cpp
+msgid "Cannot separate fill and outline. Check the style and override tags or turn off “Blur fill and outline separately (create two layers)”."
+msgstr "无法拆分主体与描边。请检查样式和覆写标签，或关闭“分别模糊主体与描边（拆成两层）”。"
+
 #: ../src/visual_tool_motion_track.cpp
 msgid "Template refresh"
 msgstr "模板刷新"
