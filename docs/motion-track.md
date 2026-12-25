@@ -16,8 +16,8 @@ just the active line, or press Escape to cancel. Each drag is one undo step.
 Repeated arrow presses share a step until a short pause. Invalid shapes stay editable.
 
 Choose **Fit text** or **Keep font size** and a tag policy on the strip. Changing
-these options recalculates the edited target. **Automatic** simplifies tags within
-tolerance. **In-plane only** preserves the perspective angles and allows position,
+these options recalculates the edited target. **Auto simplify** uses the simplest tags
+that meet the tolerance. **In-plane only** preserves the perspective angles and allows position,
 scale, shear and rotation changes. **Best fit** skips simplification and edge holds.
 Set precision and shape tolerance in **Preferences → Visual Tools**. The requested
 corners stay editable even when the rendered subtitle can only approximate them.
@@ -44,7 +44,7 @@ Before tracking, the toolbar shows the region’s origin and size. Tracking samp
 only the selected region. Editing it leaves subtitles and document undo unchanged.
 Analysis selects **All frames**. A dashed path follows the active subtitle from
 start to finish. The white dot marks the current frame beside the measured box.
-A stationary line has only a dot. Switch to **Sample** to see the tracked
+A stationary line has only a dot. Switch to **Region** to see the tracked
 feature’s path instead.
 When the plan is ready, the video renders a copy of the tracked subtitles. Seek to
 inspect the movement. Releasing a layout drag updates the preview across the track.
@@ -113,16 +113,16 @@ target in the displayed frame. Pause on a tracked frame and choose the scope of 
 
 - **All frames** moves or reshapes the line across the track when you drag the box.
   Drag its white dot for a one-frame correction without switching scope.
-- **Frame** confines box, corner and dot drags to the displayed frame.
+- **This frame** confines box, corner and dot drags to the displayed frame.
   Adjacent frames keep their positions, including previous corrections.
-- **Range** interpolates edits between fixed frames. The white dot also
+- **Repair** interpolates edits between fixed frames. The white dot also
   follows the range while it is selected.
 
 Drag the border or corners to reshape the box. A rejected target remains editable and disables Apply. Escape restores
 the last accepted layout.
 **More actions → Use this frame as the line reference** places
 the original layout at the current pose for that line. Hold H to hide guides.
-**Sample** shows the original subtitles while retaining the layout. Choose **Text box** to return. **Reset layout** clears the active line’s reference layout edit. A line without a
+**Region** shows the original subtitles while retaining the layout. Choose **Text box** to return. **Reset layout** clears the active line’s reference layout edit. A line without a
 measurable outline can only show a position preview.
 
 **Stabilize view** aligns paused video, subtitles and editing handles to the
@@ -134,7 +134,7 @@ canvas, including black bars, use the ordinary view. Stabilization never
 changes the sampled video, exported frames or ASS output.
 
 To correct just part of the motion, drag across the tracking timeline or choose
-**Range** and set two fixed frames. On an interior frame, drag the white
+**Repair** and set two fixed frames. On an interior frame, drag the white
 dot to move the line or an orange diamond to adjust a corner. Offsets interpolate
 in the reference plane by frame timestamp and leave both endpoints fixed.
 Loaded keyframes act as scene boundaries for range edits and retracking.

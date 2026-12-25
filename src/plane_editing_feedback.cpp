@@ -467,7 +467,7 @@ std::string UnreachableTargetDiagnostic(
 	bool const quotable = metrics && metrics->best_error > metrics->budget;
 	switch (reason) {
 		case perspective::NoFeasibleReason::RepresentationPolicy:
-			return _("In-plane only cannot match this shape. Choose Automatic.");
+			return _("In-plane only cannot match this shape. Choose Auto simplify.");
 		case perspective::NoFeasibleReason::EdgeAnchor:
 			return _("No candidate can hold the anchored edge where it was drawn "
 					 "while reaching this target. Alt+click the anchored edge again "

@@ -4205,8 +4205,7 @@ msgstr ""
 msgid "Display standard"
 msgstr ""
 
-#: ../src/dialog_font_face.cpp:47 ../src/dialog_font_portability_audit.cpp:62
-#: ../src/dialog_motion_track.cpp:181
+#: ../src/dialog_font_face.cpp:71 ../src/dialog_font_portability_audit.cpp:62
 msgid "Exact"
 msgstr ""
 
@@ -5382,27 +5381,27 @@ msgstr ""
 msgid "Tracking"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:138
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Direction"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:140 ../src/dialog_motion_track.cpp:144
-msgid "Both directions"
+#: ../src/visual_tool_motion_track.cpp:235
+msgid "Two-way"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:142
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Forward"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:143
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Backward"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:149
+#: ../src/visual_tool_motion_track.cpp:234
 msgid "Model"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:151 ../src/dialog_motion_track.cpp:153
+#: ../src/visual_tool_motion_track.cpp:234
 msgid "Position only"
 msgstr ""
 
@@ -5463,15 +5462,11 @@ msgstr ""
 msgid "Apply mode"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:178 ../src/dialog_motion_track.cpp:180
-msgid "Compact"
-msgstr ""
-
 #: ../src/dialog_motion_track.cpp:186
 msgid "Compact error (1/100 video px)"
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:199
+#: ../src/visual_tool_motion_track.cpp:732
 msgid "Position decimals"
 msgstr ""
 
@@ -12428,7 +12423,11 @@ msgstr ""
 msgid "Fit text"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:185
+#: ../src/visual_tool_motion_track.cpp:247 ../src/visual_tool_motion_track.cpp:519
+msgid "Repair"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:657
 msgid "Repair range"
 msgstr ""
 
@@ -12542,18 +12541,6 @@ msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "All frames"
-msgstr ""
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Frame"
-msgstr ""
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Range"
-msgstr ""
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Sample"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
@@ -12700,4 +12687,499 @@ msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Select a line in the tracked group to apply the result."
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:292 ../src/command/vis_tool.cpp:293
+msgid "Unbind tracked line"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:294
+msgid "Remove the active line from the tracked group"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:299 ../src/command/vis_tool.cpp:300
+msgid "Toggle repair range"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:301
+msgid "Choose a repair range or return to the whole track"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:306 ../src/command/vis_tool.cpp:307
+#: ../src/visual_tool_motion_track.cpp:608
+msgid "Focus tracking timeline"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:308
+msgid "Move keyboard focus to tracking coverage"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:314 ../src/command/vis_tool.cpp:315
+#: ../src/visual_tool_motion_track.cpp:284
+msgid "Apply tracking"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:316
+msgid "Write the tracked group to subtitles"
+msgstr ""
+
+#: ../src/dialog_style_manager.cpp:516 ../src/dialog_style_manager.cpp:1170
+#: ../src/dialog_style_manager.cpp:1654 ../src/dialog_style_manager.cpp:1794
+msgid "After"
+msgstr ""
+
+#: ../src/dialog_style_manager.cpp:1558 ../src/dialog_style_manager.cpp:1654
+#: ../src/dialog_style_manager.cpp:1794
+msgid "Font and size"
+msgstr ""
+
+#: ../src/dialog_style_manager.cpp:1654
+msgid "Position"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:19
+msgid "The video frame is unavailable."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:20
+msgid "The video frame could not be decoded."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:22
+msgid "The video frame could not be read."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:23
+msgid "The tracker could not initialize the selected region."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:24
+msgid "The tracker rejected the motion estimate."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:25 ../src/plane_editing_session.cpp:488
+msgid "Tracking could not start. Check the video and selected region."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:28
+msgid "The match was too weak."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:29
+msgid "The alignment error was too large."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:30
+msgid "The region moved outside the video."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:31
+msgid "The motion between frames was too large."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:32
+msgid "Several regions matched equally well."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:33
+msgid "Too many consecutive matches failed."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:43
+#, c-format
+msgid "Forward tracking stopped at frame %d. %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:45
+#, c-format
+msgid "Backward tracking stopped at frame %d. %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:46
+#, c-format
+msgid "Tracking stopped at frame %d. %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:108
+msgid "Static perspective does not support \\move"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:110
+msgid "Static perspective does not support animated geometry"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:114
+msgid "Static perspective does not support named style resets"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:116
+msgid "Unknown static perspective restriction"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:249
+msgid "Check the video, resolution and tracking settings."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:250
+msgid "These settings are incompatible with the tracking model or output mode."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:251
+msgid "Check the repair interval, fixed frames and corner offsets."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:252
+msgid "Split the repair interval at held frames."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:253
+msgid "Compact output requires increasing frame times."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:254
+msgid "The original ASS geometry cannot be edited safely."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:255
+msgid "The subtitle position cannot be resolved."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:256
+msgid "The track does not cover the required frames."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:257
+msgid "The edited position, rotation or scale is out of range."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:258
+msgid "ASS rounding changed the frames covered by the output."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:259
+msgid "The output exceeds the pixel error budget. Increase position precision or adjust the Compact tolerance."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:260
+msgid "The tracked outline cannot be projected onto this frame."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:261
+msgid "The clip or rotation origin cannot be transformed safely."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:262
+msgid "Make animated clips static before applying the track."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:263
+msgid "The written geometry could not be read back."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:264
+msgid "The subtitles or timecodes changed. Track again."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:265
+msgid "The output no longer matches the tracked lines. Rebuild the preview."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:266
+msgid "The output contains the same source line twice."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:267
+msgid "There are no tracking changes to apply."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:282
+#, c-format
+msgid "Error %.4f px, limit %.4f px."
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:285
+#, c-format
+msgid "%s %s at bytes [%d, %d). %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:289
+#, c-format
+msgid "Frame %d. %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:291
+#, c-format
+msgid "Target line %d. %s"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:380
+msgid "This line cannot be edited in static perspective"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:446
+#, c-format
+msgid "Fit error %.3f px, rounding %.3f px"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:457
+#, c-format
+msgid "%s. Size %.2f%% of target, corner deviation %.2f px"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:460
+#, c-format
+msgid "%s. Corner deviation %.2f px"
+msgstr ""
+
+#: ../src/plane_editing_feedback.cpp:470
+msgid "In-plane only cannot match this shape. Choose Auto simplify."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:300
+msgid "Pause on a displayed frame inside the selected subtitles."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:385 ../src/plane_editing_session.cpp:568
+msgid "The original track was kept."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:498 ../src/plane_editing_session.cpp:1038
+msgid "Split the interval at the scene boundary first."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:531
+msgid "A bound line has no measurable outline."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:536
+#, c-format
+msgid "Track frames %d–%d again for bound lines %s? Both endpoints stay fixed."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:574
+msgid "The two tracks disagree or coverage is incomplete. The original track was kept."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:592
+#, c-format
+msgid "Maximum corner disagreement is %.2f px. Replace the interior frames?"
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:662
+#, c-format
+msgid "Remove line %d from the tracked group? Its layout and repairs will be discarded. The subtitle text will stay unchanged."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:663
+msgid "This is the last line. Tracking will end."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:697
+#, c-format
+msgid ""
+"This will create %zu events.\n"
+"Continue?"
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:700
+#, c-format
+msgid ""
+"%zu of the applied lines carry \\org or \\clip tags. A rotation origin or clip rectangle does not follow the tracked position. Text may wobble around a stale \\org or disappear outside a stale \\clip. Check these lines after applying.\n"
+"\n"
+"Apply anyway?"
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:716
+msgid "Motion tracking was applied, but a notification or display update failed. The subtitle changes and undo history were committed. Do not retry Apply to recover from this error; review the subtitles or use Undo."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:798 ../src/plane_editing_session.cpp:802
+msgid "Could not save tracking data. Check the destination and try again."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:873
+msgid "Unbind the line before applying a static outline."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:907
+msgid "Perspective was applied, but a notification or save failed. The subtitle changes are committed. Use Undo to revert them."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:951
+msgid "Select the original clean lines before updating the layout."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:1039
+msgid "Edit between the two fixed frames."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:1040
+msgid "Choose a continuous visible interval without tracking loss."
+msgstr ""
+
+#: ../src/plane_tracking_timeline.cpp:56
+msgid "Tracking coverage"
+msgstr ""
+
+#: ../src/plane_tracking_timeline.cpp:57
+msgid "Green: tracked. Amber: held. Red: missing. Gray: outside tracking. Drag between fixed frames to repair the current line or choose Retrack range. Use arrows for the start and Shift+arrows for the end."
+msgstr ""
+
+#: ../src/plane_tracking_timeline.cpp:142
+msgid "Tracked"
+msgstr ""
+
+#: ../src/plane_tracking_timeline.cpp:143
+msgid "Held"
+msgstr ""
+
+#: ../src/plane_tracking_timeline.cpp:144
+msgid "Missing"
+msgstr ""
+
+#: ../src/preferences.cpp:636
+msgid "Automatic"
+msgstr ""
+
+#: ../src/preferences.cpp:745 ../src/visual_tool_motion_track.cpp:243
+msgid "Auto simplify"
+msgstr ""
+
+#: ../src/preferences.cpp:745 ../src/visual_tool_motion_track.cpp:243
+msgid "In-plane only"
+msgstr ""
+
+#: ../src/preferences.cpp:745 ../src/visual_tool_motion_track.cpp:243
+msgid "Best fit"
+msgstr ""
+
+#: ../src/visual_tool_bar.cpp:51 ../src/visual_tool_bar.cpp:66
+msgid "More actions"
+msgstr ""
+
+#: ../src/visual_tool_bar.cpp:70
+msgid "More"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:209
+msgid "Static perspective"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:218
+msgid "Region"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:219
+msgid "Text box"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:230
+msgid "This frame"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:234
+msgid "Similarity"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:234
+msgid "Affine"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:242
+msgid "Text fitting"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:244
+msgid "In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:253
+msgid "Unbind..."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:519
+msgid "End repair"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:550
+msgid "Tracked line - draft only"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:589
+#, c-format
+msgid "Tracked lines %s - %s"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:591
+#, c-format
+msgid "Repair %d-%d: %s"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:629
+msgid "Choose two tracked frames with at least one frame between them."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:667
+msgid "First fixed frame"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:668
+msgid "Last fixed frame"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:669
+msgid "Maximum disagreement (px)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:725
+msgid "Output"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:727
+msgid "Compact output"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:728
+msgid "Exact output"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:731
+msgid "Allowed deviation (px)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:733
+msgid "Scale border, shadow and blur"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:734
+msgid "Write fade tags"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:755
+#, c-format
+msgid "Current output: %d lines"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:977
+#, c-format
+msgid "The region must be at least %d pixels wide and high."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:978
+#, c-format
+msgid "The region cannot exceed %d pixels on either side."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:979
+msgid "Keep the region inside the video frame."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1679
+#, c-format
+msgid "%s N/A"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1683
+#, c-format
+msgid "#%d F%d delta (px) %s"
 msgstr ""

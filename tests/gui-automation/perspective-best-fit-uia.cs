@@ -273,7 +273,7 @@ sealed class Scenario
     bool Modified() => isolation.ReadText(main, app!).TrimStart().StartsWith("*", StringComparison.Ordinal);
     void CheckPolicy(int expected, int requested)
     {
-        string[] names = ["Automatic", "In-plane only", "Best fit"];
+        string[] names = ["Auto simplify", "In-plane only", "Best fit"];
         var choice = new nint(Elements(main).Single(e => e.Current.ControlType == ControlType.ComboBox &&
             !e.Current.IsOffscreen && e.Current.Name == names[expected]).Current.NativeWindowHandle);
         isolation.VerifyWindow(choice, app!);

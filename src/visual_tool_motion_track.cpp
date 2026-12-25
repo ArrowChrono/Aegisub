@@ -215,7 +215,7 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	auto *box = dynamic_cast<VideoBox *>(parent->GetParent());
 	if (!box) return;
 	bar = new VisualToolBar(box);
-	sample = bar->Toggle(_("Sample"), [this] { SelectMode(Mode::Sample); });
+	sample = bar->Toggle(_("Region"), [this] { SelectMode(Mode::Sample); });
 	layout_mode = bar->Toggle(_("Text box"), [this] { SelectMode(Mode::Layout); });
 	auto scope = [this](bool single) {
 		CancelGesture();
@@ -227,12 +227,12 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 		parent->Render();
 	};
 	whole = bar->Toggle(_("All frames"), [scope] { scope(false); });
-	current_frame = bar->Toggle(_("Frame"), [scope] { scope(true); });
+	current_frame = bar->Toggle(_("This frame"), [scope] { scope(true); });
 	whole->SetToolTip(_("Drag the box to move the whole line. Drag the white dot to adjust only this frame."));
 	current_frame->SetToolTip(_("Adjust the box on this frame without moving neighboring frames."));
 	bar->GetSizer()->AddSpacer(bar->FromDIP(6));
 	model = bar->Choice(_("Model"), {_("Position only"), _("Similarity"), _("Affine"), _("Perspective")}, editor->model);
-	direction = bar->Choice(_("Direction"), {_("Forward"), _("Backward"), _("Both")}, editor->direction);
+	direction = bar->Choice(_("Direction"), {_("Forward"), _("Backward"), _("Two-way")}, editor->direction);
 	for (auto *choice : {model, direction}) {
 		choice->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { UpdateSettings(); });
 	}
@@ -240,11 +240,11 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	redraw = bar->Button(_("Redraw"), [this] { ResetOutline(false); });
 	reset_outline = bar->Button(_("Reset outline"), [this] { ResetOutline(true); });
 	fit = bar->Choice(_("Text fitting"), {_("Fit text"), _("Keep font size")}, fit_text_to_target ? 0 : 1);
-	policy = bar->Choice(_("Tag policy"), {_("Automatic"), _("In-plane only"), _("Best fit")}, best_fit ? 2 : fax_frz_only ? 1 : 0);
+	policy = bar->Choice(_("Tag policy"), {_("Auto simplify"), _("In-plane only"), _("Best fit")}, best_fit ? 2 : fax_frz_only ? 1 : 0);
 	policy->SetToolTip(_("In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."));
 	policy->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { OPT_SET(kTagPolicy)->SetInt(policy->GetSelection()); });
 	fit->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { OPT_SET(kPerspectiveFitTextOption)->SetBool(fit->GetSelection() == 0); });
-	repair = bar->Button(_("Repair range"), [this] { Run(PlaneAction::Repair); });
+	repair = bar->Button(_("Repair"), [this] { Run(PlaneAction::Repair); });
 	undo = bar->Button(_("Undo repair"), [this] { Run(PlaneAction::Undo); });
 	lock = bar->Button(_("Stabilize view"), [this] { Run(PlaneAction::Lock); });
 	previous = bar->Button(_("Previous issue"), [this] { Run(PlaneAction::Previous); });
@@ -516,7 +516,7 @@ void VisualToolMotionTrack::RefreshBar() {
 	if (dragging && !GestureMatches(c->GetCore().videoController->GetPresentedFrameN())) CancelGesture();
 	repair->Show(layout && snapshot && available);
 	repair->Enable(CanRun(PlaneAction::Repair));
-	repair->SetLabel(layout && interval ? _("End repair") : _("Range"));
+	repair->SetLabel(layout && interval ? _("End repair") : _("Repair"));
 	undo->Show(CanRun(PlaneAction::Undo));
 	lock->Show(layout && snapshot && available);
 	lock->Enable(CanRun(PlaneAction::Lock));
@@ -724,8 +724,8 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	};
 	label(_("Output"));
 	auto *output = new wxComboBox(&dialog, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
-	output->Append(_("Compact"));
-	output->Append(_("Exact"));
+	output->Append(_("Compact output"));
+	output->Append(_("Exact output"));
 	output->SetSelection(options.mode == ApplyMode::Exact ? 1 : 0);
 	fields->Add(output, 0, wxEXPAND);
 	auto *epsilon = decimal(_("Allowed deviation (px)"), options.compact_epsilon, 0.01, 10, 2, 0.01);

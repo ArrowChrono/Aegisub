@@ -4369,8 +4369,7 @@ msgstr "时间码"
 msgid "Display standard"
 msgstr "显示标准"
 
-#: ../src/dialog_font_face.cpp:47 ../src/dialog_font_portability_audit.cpp:62
-#: ../src/dialog_motion_track.cpp:181
+#: ../src/dialog_font_face.cpp:71 ../src/dialog_font_portability_audit.cpp:62
 msgid "Exact"
 msgstr "精确"
 
@@ -5633,27 +5632,27 @@ msgstr " | 第 %d / %d 个匹配"
 msgid "Tracking"
 msgstr "跟踪"
 
-#: ../src/dialog_motion_track.cpp:138
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Direction"
 msgstr "方向"
 
-#: ../src/dialog_motion_track.cpp:140 ../src/dialog_motion_track.cpp:144
-msgid "Both directions"
+#: ../src/visual_tool_motion_track.cpp:235
+msgid "Two-way"
 msgstr "双向"
 
-#: ../src/dialog_motion_track.cpp:142
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Forward"
 msgstr "前进"
 
-#: ../src/dialog_motion_track.cpp:143
+#: ../src/visual_tool_motion_track.cpp:235
 msgid "Backward"
 msgstr "后退"
 
-#: ../src/dialog_motion_track.cpp:149
+#: ../src/visual_tool_motion_track.cpp:234
 msgid "Model"
 msgstr "模型"
 
-#: ../src/dialog_motion_track.cpp:151 ../src/dialog_motion_track.cpp:153
+#: ../src/visual_tool_motion_track.cpp:234
 msgid "Position only"
 msgstr "仅位移"
 
@@ -5716,15 +5715,11 @@ msgstr "应用"
 msgid "Apply mode"
 msgstr "应用模式"
 
-#: ../src/dialog_motion_track.cpp:178 ../src/dialog_motion_track.cpp:180
-msgid "Compact"
-msgstr "紧凑"
-
 #: ../src/dialog_motion_track.cpp:186
 msgid "Compact error (1/100 video px)"
 msgstr "紧凑误差（1/100 视频像素）"
 
-#: ../src/dialog_motion_track.cpp:199
+#: ../src/visual_tool_motion_track.cpp:732
 msgid "Position decimals"
 msgstr "小数点后位数"
 
@@ -11720,6 +11715,7 @@ msgstr "移动样式"
 msgid "Changing the order changes which styles are used"
 msgstr "调整顺序会改变字幕实际使用的样式"
 
+#: ../src/dialog_style_manager.cpp:1654
 msgid "Position"
 msgstr "当前位置"
 
@@ -13182,7 +13178,11 @@ msgstr "重置字框"
 msgid "Fit text"
 msgstr "适配字框"
 
-#: ../src/visual_tool_motion_track.cpp:185
+#: ../src/visual_tool_motion_track.cpp:247 ../src/visual_tool_motion_track.cpp:519
+msgid "Repair"
+msgstr "修正区间"
+
+#: ../src/visual_tool_motion_track.cpp:657
 msgid "Repair range"
 msgstr "修正区间"
 
@@ -13267,18 +13267,6 @@ msgid "All frames"
 msgstr "整段"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Frame"
-msgstr "当前帧"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Range"
-msgstr "选区"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Sample"
-msgstr "取样区"
-
-#: ../src/visual_tool_motion_track.cpp
 msgid "Drag the box to move the whole line. Drag the white dot to adjust only this frame."
 msgstr "拖动字框移动整段字幕，拖动白点只调整当前帧。"
 
@@ -13324,16 +13312,16 @@ msgid "Ctrl+click to snap, Alt+click an edge to toggle hold"
 msgstr "Ctrl+单击吸附，Alt+单击边固定或取消"
 
 #: ../src/plane_editing_feedback.cpp
-msgid "In-plane only cannot match this shape. Choose Automatic."
+msgid "In-plane only cannot match this shape. Choose Auto simplify."
 msgstr "固定透视无法匹配此形状，请选择自动精简。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."
 msgstr "固定透视保留已有的透视角度，允许调整位置、缩放、剪切和旋转。"
 
-#: ../src/visual_tool_motion_track.cpp:1576
+#: ../src/preferences.cpp:636
 msgid "Automatic"
-msgstr "自动精简"
+msgstr "自动"
 
 #: ../src/visual_tool_motion_track.cpp:1577
 msgid "In-plane only"
@@ -13402,12 +13390,12 @@ msgstr "连续匹配失败次数过多。"
 #: ../src/plane_editing_feedback.cpp
 #, c-format
 msgid "Forward tracking stopped at frame %d. %s"
-msgstr "正向跟踪在第 %d 帧停止。%s"
+msgstr "前进跟踪在第 %d 帧停止。%s"
 
 #: ../src/plane_editing_feedback.cpp
 #, c-format
 msgid "Backward tracking stopped at frame %d. %s"
-msgstr "反向跟踪在第 %d 帧停止。%s"
+msgstr "后退跟踪在第 %d 帧停止。%s"
 
 #: ../src/plane_editing_feedback.cpp
 #, c-format
@@ -13432,11 +13420,11 @@ msgstr "这些设置与当前跟踪模型或输出模式不兼容。"
 
 #: ../src/plane_editing_feedback.cpp
 msgid "Check the repair interval, fixed frames and corner offsets."
-msgstr "请检查修段区间、固定帧和角点偏移。"
+msgstr "请检查修正区间、固定帧和角点偏移。"
 
 #: ../src/plane_editing_feedback.cpp
 msgid "Split the repair interval at held frames."
-msgstr "请在保持帧处分割修段区间。"
+msgstr "请在保持帧处分割修正区间。"
 
 #: ../src/plane_editing_feedback.cpp
 msgid "Compact output requires increasing frame times."
@@ -13579,11 +13567,11 @@ msgstr "从跟踪组移除当前行"
 
 #: ../src/command/vis_tool.cpp
 msgid "Toggle repair range"
-msgstr "切换修复区间"
+msgstr "切换修正区间"
 
 #: ../src/command/vis_tool.cpp
 msgid "Choose a repair range or return to the whole track"
-msgstr "选择修复区间或返回整条轨迹"
+msgstr "选择修正区间或返回整条轨迹"
 
 #: ../src/command/vis_tool.cpp
 msgid "Focus tracking timeline"
@@ -13654,10 +13642,6 @@ msgstr "修正 %d-%d 帧 · %s"
 #, c-format
 msgid "Current output: %d lines"
 msgstr "当前预计输出 %d 行"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Both"
-msgstr "双向"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Affine"
@@ -13775,3 +13759,74 @@ msgstr "重新跟踪第 %d 至 %d 帧吗？涉及绑定行 %s，两个端点保�
 #: ../src/plane_editing_session.cpp
 msgid "Unbind the line before applying a static outline."
 msgstr "请先解绑当前行，再应用静态透视。"
+
+#: ../src/plane_editing_feedback.cpp:446
+#, c-format
+msgid "Fit error %.3f px, rounding %.3f px"
+msgstr "拟合误差 %.3f 像素，舍入误差 %.3f 像素"
+
+#: ../src/plane_editing_feedback.cpp:457
+#, c-format
+msgid "%s. Size %.2f%% of target, corner deviation %.2f px"
+msgstr "%s。尺寸为目标的 %.2f%%，角点偏差 %.2f 像素"
+
+#: ../src/plane_editing_feedback.cpp:460
+#, c-format
+msgid "%s. Corner deviation %.2f px"
+msgstr "%s。角点偏差 %.2f 像素"
+
+#: ../src/plane_editing_session.cpp:300
+msgid "Pause on a displayed frame inside the selected subtitles."
+msgstr "请在所选字幕的显示时段内暂停视频。"
+
+#: ../src/plane_editing_session.cpp:592
+#, c-format
+msgid "Maximum corner disagreement is %.2f px. Replace the interior frames?"
+msgstr "两次跟踪的最大角点偏差为 %.2f 像素。要替换两个固定帧之间的跟踪结果吗？"
+
+#: ../src/plane_editing_session.cpp:697
+#, c-format
+msgid ""
+"This will create %zu events.\n"
+"Continue?"
+msgstr "将生成 %zu 行字幕。\n要继续吗？"
+
+#: ../src/plane_editing_session.cpp:700
+#, c-format
+msgid ""
+"%zu of the applied lines carry \\org or \\clip tags. A rotation origin or clip rectangle does not follow the tracked position. Text may wobble around a stale \\org or disappear outside a stale \\clip. Check these lines after applying.\n"
+"\n"
+"Apply anyway?"
+msgstr "有 %zu 行字幕包含 \\org 或 \\clip 标签。旋转原点和裁剪矩形不会跟随位移，文字可能绕原来的 \\org 晃动，或移到原来的 \\clip 外而消失。请在应用后检查这些行。\n\n仍要应用吗？"
+
+#: ../src/plane_editing_session.cpp:716
+msgid "Motion tracking was applied, but a notification or display update failed. The subtitle changes and undo history were committed. Do not retry Apply to recover from this error; review the subtitles or use Undo."
+msgstr "跟踪已应用，但发送通知或更新显示失败。字幕更改已生效，并已记录到撤销历史。请检查字幕或使用撤销，切勿重复应用。"
+
+#: ../src/plane_editing_session.cpp:907
+msgid "Perspective was applied, but a notification or save failed. The subtitle changes are committed. Use Undo to revert them."
+msgstr "透视已应用，但发送通知或保存失败。字幕更改已生效，可使用撤销还原。"
+
+#: ../src/plane_editing_session.cpp:1039
+msgid "Edit between the two fixed frames."
+msgstr "请在两个固定帧之间编辑。"
+
+#: ../src/preferences.cpp:745 ../src/visual_tool_motion_track.cpp:243
+msgid "Auto simplify"
+msgstr "自动精简"
+
+#: ../src/visual_tool_motion_track.cpp:218
+msgid "Region"
+msgstr "取样区"
+
+#: ../src/visual_tool_motion_track.cpp:230
+msgid "This frame"
+msgstr "当前帧"
+
+#: ../src/visual_tool_motion_track.cpp:727
+msgid "Compact output"
+msgstr "紧凑输出"
+
+#: ../src/visual_tool_motion_track.cpp:728
+msgid "Exact output"
+msgstr "精确输出"

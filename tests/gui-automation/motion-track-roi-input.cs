@@ -246,7 +246,7 @@ try
                     WaitButton("Start tracking");
                     PlaneMode(main, "Motion Track", false);
                     var visible = Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title).ToArray();
-                    if (visible.Contains("Sample") == last || (!last && Native.Send(PlaneControl(mainHwnd, "Sample"), 0x00F0, 0, 0) != 1) ||
+                    if (visible.Contains("Region") == last || (!last && Native.Send(PlaneControl(mainHwnd, "Region"), 0x00F0, 0, 0) != 1) ||
                         visible.Any(title => title is "Redraw" or "Apply tracking") || visible.Contains("Tracking coverage") == last)
                         throw new InvalidOperationException("Unbind must return to sampling and retain coverage only for a remaining group");
                     if (!last)
@@ -327,7 +327,7 @@ try
         var range = WaitDialog(app, "Repair range");
         var cancel = UiaDriver.FindEnabledInvokableButton(range, "Cancel") ?? throw new InvalidOperationException("Missing range cancellation");
         ObservedWindowsCommand.PostButtonClick(new nint(cancel.Current.NativeWindowHandle), app.Id);
-        WaitButton("Range");
+        WaitButton("Repair");
         var timeline = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h) && Native.Title(h) == "Tracking coverage");
         if (!Native.GetClientRect(timeline, out var bounds) || bounds.Right < 100)
             throw new InvalidOperationException("Tracking coverage has no usable width");
@@ -342,7 +342,7 @@ try
         Native.Send(timeline, 0x0100, 0x1b, 1);
         RequireCapture(timeline, false);
         LoseFocusDuringDrag(timeline, left, right);
-        WaitButton("Range");
+        WaitButton("Repair");
         Drag(timeline, right, [], left, false);
         WaitButton("End repair");
         var token = Guid.NewGuid().ToString("N");
@@ -359,7 +359,7 @@ try
         Drag(canvas, new(320, 345), [], new(330, 345), false);
         Click("Undo repair");
         Click("End repair");
-        WaitButton("Range");
+        WaitButton("Repair");
         if (UiaDriver.FindEnabledInvokableButton(main, "Undo repair") != null || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
             throw new InvalidOperationException("Undo repair must clear the only repair without editing subtitles");
         Click("Stabilize view");
@@ -398,7 +398,7 @@ try
         if (UiaDriver.FindEnabledInvokableButton(main, "Update layout") != null)
             throw new InvalidOperationException("A text edit must refresh the layout automatically");
         SelectPlaneObject(mainHwnd, "Sample region");
-        Choose("Both", 0x24);
+        Choose("Two-way", 0x24);
         WaitButton("Restore last track");
         SelectPlaneObject(mainHwnd, "Text box");
         if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
@@ -557,9 +557,9 @@ static void PlaneMode(AutomationElement main, string label, bool select = true)
 
 static void SelectPlaneObject(nint main, string label)
 {
-    var control = PlaneControl(main, label == "Sample region" ? "Sample" : label);
+    var control = PlaneControl(main, label == "Sample region" ? "Region" : label);
     Native.Send(control, 0x00F5, 0, 0);
-    control = PlaneControl(main, label == "Text box" ? "All frames" : "Sample");
+    control = PlaneControl(main, label == "Text box" ? "All frames" : "Region");
     if (Native.Send(control, 0x00F0, 0, 0) != 1) throw new InvalidOperationException(label + " was not selected");
 }
 
@@ -616,7 +616,7 @@ static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAt
                     throw new InvalidOperationException("Static layout was not ready before tracking");
             }
             PlaneMode(main, "Motion Track");
-            if (Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Sample" or "Sample region" or "Apply perspective" or "Apply tracking" or "Redraw"))
+            if (Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Region" or "Sample region" or "Apply perspective" or "Apply tracking" or "Redraw"))
                 throw new InvalidOperationException("Sampling exposed unrelated controls");
             added = true;
         }
