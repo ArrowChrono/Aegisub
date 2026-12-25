@@ -590,7 +590,10 @@ std::vector<Operation> Bind(SyntaxTree const& tree, Target target) {
 					auto region = raw.substr(open + 1, close - open - 1);
 					op.argument = Range(tree, region);
 					op.consumed.length = tag.argument.start + close + 1 - tag.span.start;
-					for (auto part : SplitLibassArgs(region)) op.parameters.push_back(Range(tree, part));
+					// Authored slots only hint at capacity. Empty slots and first-close recovery
+					// can leave the target with far fewer arguments than the source.
+					op.parameters.reserve(std::min<size_t>(tag.slots.size(), 8));
+					VisitLibassArgs(region, [&](std::string_view part) { op.parameters.push_back(Range(tree, part)); });
 					if (name == "lua") {
 						// Even an empty call can match a global named lua before built-in dispatch.
 						op.binding = Binding::Unsupported;

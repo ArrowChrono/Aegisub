@@ -161,6 +161,12 @@ void ScanRawTags(std::string_view body, Visitor&& visit) {
 // Reject a following letter when matching a short name, e.g. a before alpha.
 [[nodiscard]] bool NameIs(std::string_view name, std::string_view token);
 // Borrow nonempty arguments. A backslash consumes the rest as one modifier list.
+void VisitLibassArgs(std::string_view region, auto const& visit) {
+	while (!region.empty()) {
+		auto const part = TakeArgument(region);
+		if (!part.empty()) visit(part);
+	}
+}
 [[nodiscard]] std::vector<std::string_view> SplitLibassArgs(std::string_view region);
 // Borrow the modifier list if it fits in the effective transform slots.
 [[nodiscard]] std::string_view TransformBody(std::string_view region);

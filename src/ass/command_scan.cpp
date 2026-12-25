@@ -116,12 +116,7 @@ std::string_view TakeSourceTag(std::string_view& remaining, int& drawing_level) 
 
 std::vector<std::string_view> SplitLibassArgs(std::string_view region) {
 	std::vector<std::string_view> parts;
-	while (!region.empty()) {
-		auto part = TakeArgument(region);
-		if (!part.empty()) {
-			parts.push_back(part);
-		}
-	}
+	VisitLibassArgs(region, [&](std::string_view part) { parts.push_back(part); });
 	return parts;
 }
 

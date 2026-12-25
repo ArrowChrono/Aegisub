@@ -143,6 +143,89 @@ without its preview took 3% and 5% more time respectively. Both paths still
 validate every coordinate. The cross-build improvement on Linux includes
 the faster validation shared by both paths.
 
+### Transient parsing and parameter binding
+
+Use `0b0a9f4f5` as the baseline. For each of 14 rounds, run the baseline,
+the tree change alone and the combined build, rotating the starting build
+and reversing the order on alternate rounds. Check operation checksums
+for every round. Collect allocation counts in separate runs.
+
+Use the same long path as above. Compare the mixed selections separately
+in 14 alternating baseline and combined pairs. For the tree-only
+measurement, count blocks and tags after parsing. Keep a separate full parse
+that also observes the leaf count. For binding alone, reuse a complete tree
+and bind for libass. The rectangle, motion and nested fixtures are
+`{\iclip(1,2,3,4)}X`, `{\move(10,20,30,40,10,100)\org(0,10)\frz30}A` and
+`{\an5\pos(20,30)\t(0,100,\frz80\fscx90)\bord2\clip(2,m 0 0 l 3 4)}X`.
+The sampling controls include complete snapshot construction, initial
+binding and 1, 10 or 100 evaluations spaced 10 ms apart.
+
+Times in µs are medians for baseline → tree change → both changes. Mixed
+selections compare only baseline → both. Each change column gives the
+percentage change between endpoint medians, the median of the 14 paired
+percentage changes and the number of slower pairs. Negative means faster.
+
+| Operation | Windows µs | Windows change | Linux µs | Linux change |
+| --- | ---: | ---: | ---: | ---: |
+| Long transient tree | 62.453 → 9.677 → 9.149 | -85.4% / -85.3% / 0 | 11.199 → 4.222 → 4.293 | -61.7% / -61.8% / 1 |
+| Long vector admission | 57.605 → 24.953 → 24.142 | -58.1% / -63.4% / 0 | 17.521 → 10.892 → 10.246 | -41.5% / -39.7% / 0 |
+| Rectangle admission | 1.932 → 1.515 → 1.139 | -41.0% / -40.6% / 0 | 0.384 → 0.261 → 0.238 | -38.0% / -32.7% / 3 |
+| Short vector admission | 1.858 → 1.276 → 1.082 | -41.8% / -43.1% / 0 | 0.355 → 0.253 → 0.241 | -32.1% / -33.2% / 0 |
+| Nested admission | 5.670 → 4.460 → 3.882 | -31.5% / -33.8% / 0 | 1.637 → 1.261 → 1.152 | -29.6% / -23.9% / 1 |
+| Affine preparation | 84.137 → 72.686 → 71.063 | -15.5% / -7.4% / 3 | 30.328 → 24.071 → 23.191 | -23.5% / -23.4% / 1 |
+| Rectangle binding | 0.710 → 0.736 → 0.362 | -49.0% / -46.9% / 0 | 0.081 → 0.078 → 0.051 | -36.7% / -39.6% / 3 |
+| Motion binding | 1.384 → 1.460 → 0.670 | -51.6% / -52.9% / 0 | 0.201 → 0.178 → 0.125 | -37.5% / -35.6% / 1 |
+| Short vector binding | 0.460 → 0.430 → 0.261 | -43.2% / -42.0% / 0 | 0.088 → 0.077 → 0.056 | -36.9% / -34.8% / 1 |
+| Long vector binding | 1.040 → 1.077 → 0.765 | -26.4% / -26.2% / 3 | 0.865 → 1.011 → 0.636 | -26.5% / -20.5% / 1 |
+| Nested binding | 1.843 → 1.888 → 1.155 | -37.3% / -38.3% / 0 | 0.541 → 0.323 → 0.231 | -57.3% / -38.5% / 1 |
+| One long check | 52.018 → 25.499 | -51.0% / -47.6% / 0 | 15.184 → 7.309 | -51.9% / -52.2% / 0 |
+| 20 mixed checks | 210.375 → 155.848 | -25.9% / -27.5% / 0 | 76.452 → 38.950 | -49.1% / -49.8% / 0 |
+| 100 mixed checks | 982.202 → 757.768 | -22.9% / -22.6% / 1 | 377.080 → 189.069 | -49.9% / -48.2% / 0 |
+| Complete tree | 36.718 → 60.076 → 57.747 | 57.3% / 50.6% / 12 | 11.293 → 10.899 → 11.093 | -1.8% / 0.8% / 7 |
+| 1 evaluation | 95.659 → 96.474 → 97.888 | 2.3% / 0.8% / 7 | 27.826 → 26.291 → 24.446 | -12.1% / 3.6% / 9 |
+| 10 evaluations | 121.594 → 110.114 → 115.928 | -4.7% / -5.2% / 4 | 29.364 → 30.234 → 28.430 | -3.2% / -6.1% / 3 |
+| 100 evaluations | 203.643 → 233.781 → 227.426 | 11.7% / 13.2% / 11 | 51.543 → 53.411 → 54.058 | 4.9% / 0.1% / 7 |
+
+The transient tree skips leaf collection. The default tree still collects
+leaves. The largest consistent binding gain on Windows came from motion
+tags. On Linux, the nested case had the largest change between medians,
+but some of that difference already appeared before the binder change.
+
+The Windows control results depend on the workload. Even the baseline
+parsed the same long row in 62.453 µs earlier in the run and 36.718 µs
+later, observing different counts. In the combined build the earlier
+operations also skip most leaf allocations. The cause of the later
+slowdown remains unresolved.
+
+To isolate these controls, rebuild the parser, scanner, binder and evaluator
+with MSVC /O2 /Ob1 for each revision. Run one control per process for 14
+alternating pairs, with 1,800 complete parses or 400 snapshot and evaluation
+cycles per process. Complete parsing went from 31.149 to 34.160 µs (+9.7%,
+paired +8.8%, 11 slower). At 100 evaluations the change was 195.630 to
+197.192 µs (+0.8%, paired +0.5%, 8 slower). A second 14-round comparison
+including a variant that moved the mode check out of the argument loop
+showed +1.1% and −6.1% for the combined build against baseline. The variant
+added 0.2% and 4.5% against the combined build, so it was discarded.
+These controls do not establish a speedup for complete snapshots.
+
+Allocation columns give calls to operator new, cumulative requested bytes
+and peak additional live bytes during the operation.
+
+| Operation | Windows allocations / bytes / peak before → after | Linux allocations / bytes / peak before → after |
+| --- | --- | --- |
+| Long transient tree | 29 / 177161 / 98958 → 9 / 4088 / 3816 | 21 / 102566 / 76670 → 9 / 4286 / 4014 |
+| Long vector admission | 36 / 177625 / 98958 → 12 / 4472 / 3816 | 28 / 103030 / 76670 → 12 / 4670 / 4014 |
+| Affine preparation | 91 / 312472 / 101814 → 63 / 139239 / 59629 | 69 / 224018 / 79516 → 49 / 125578 / 75132 |
+| Rectangle binding | 9 / 432 / 288 → 2 / 176 / 176 | 7 / 336 / 272 → 2 / 176 / 176 |
+| Motion binding | 15 / 944 / 592 → 3 / 464 / 464 | 13 / 912 / 656 → 3 / 464 / 464 |
+| Nested binding | 15 / 1168 / 944 → 4 / 896 / 896 | 15 / 1200 / 976 → 4 / 896 / 896 |
+
+The default tree retains all 1,633 leaves for the long row and has the same
+allocation counts as before. Omitting the partition alone reduced long vector
+admission to 16 allocations on each platform. Emitting bound spans directly
+removed four more. The authored slot count is a bounded capacity hint only.
+The target reader still consumes the entire argument region it recognizes.
+
 ## Correlating the preview pipeline
 
 `video_preview_pipeline` records numeric metadata, never subtitle text:

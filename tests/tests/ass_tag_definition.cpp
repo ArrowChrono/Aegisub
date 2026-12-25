@@ -183,6 +183,24 @@ TEST(ass_tag_definition, unmatched_open_brace_keeps_literal_tail_and_prior_slots
 	}
 }
 
+TEST(ass_tag_definition, bound_parameters_skip_empty_slots_and_keep_target_modifier_boundaries) {
+	auto const tree = ParseDialogueText(R"({\move( , 10 , ,20,30, 40, )\t(0,100,\clip(1,2,3,4)\blur3)}A)");
+	for (auto target : {Target::Libass, Target::VSFilter, Target::VSFilterMod}) {
+		SCOPED_TRACE(static_cast<int>(target));
+		auto const ops = Bind(*tree, target);
+		ASSERT_GE(ops.size(), 2u);
+		auto const& move = ops[0];
+		EXPECT_EQ(Binding::Compatible, move.binding);
+		ASSERT_EQ(4u, move.parameters.size());
+		EXPECT_EQ("10", tree->Slice(move.parameters.front()));
+		EXPECT_EQ("40", tree->Slice(move.parameters.back()));
+		auto const& transform = ops[1];
+		ASSERT_EQ(3u, transform.parameters.size());
+		EXPECT_EQ(target == Target::VSFilterMod ? R"(\clip(1,2,3,4)\blur3)" : R"(\clip(1,2,3,4)",
+				  tree->Slice(transform.parameters.back()));
+	}
+}
+
 TEST(ass_tag_definition, common_overloads_have_model_and_frame_controls) {
 	std::set<std::string_view> required{
 		"t/1", "t/2", "t/3", "t/4", "move/4", "move/6", "fad/2", "fad/7", "fade/2", "fade/7",
