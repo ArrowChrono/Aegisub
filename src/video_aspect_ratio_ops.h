@@ -1,6 +1,6 @@
 #pragma once
 
-#include <string>
+#include <string_view>
 
 namespace aegisub::video_aspect_ratio_ops {
 
@@ -17,6 +17,6 @@ struct ParseResult {
 	explicit operator bool() const { return status == ParseStatus::Valid; }
 };
 
-ParseResult ParseCustomAspectRatio(std::string const& value);
+ParseResult ParseCustomAspectRatio(std::string_view value);
 
 }

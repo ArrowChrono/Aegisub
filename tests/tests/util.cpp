@@ -17,6 +17,9 @@
 #include <libaegisub/util.h>
 #include <libaegisub/string_utils.h>
 
+#include <cmath>
+#include <string_view>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -26,7 +29,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
-#include <string_view>
 #endif
 
 #include <main.h>
@@ -44,6 +46,32 @@ TEST(lagi_util, try_parse_double) {
 
 	EXPECT_FALSE(util::try_parse("2aaa", &d));
 	EXPECT_EQ(1.0, d);
+}
+
+TEST(lagi_util, try_parse_bounded_numbers) {
+	std::string_view input = "x+12.5e-1y";
+	double d = 0;
+	ASSERT_TRUE(util::try_parse(input.substr(1, 8), &d));
+	EXPECT_EQ(1.25, d);
+	int i = 0;
+	ASSERT_TRUE(util::try_parse(input.substr(1, 3), &i));
+	EXPECT_EQ(12, i);
+	EXPECT_FALSE(util::try_parse(std::string_view{}, &i));
+	EXPECT_EQ(12, i);
+	EXPECT_FALSE(util::try_parse(std::string_view{}, &d));
+	EXPECT_FALSE(util::try_parse(std::string_view("1\0x", 3), &d));
+	for (auto text : {"+", "+-1", "++1", " 2", "2 ", "1e", "1e999", "1e-999"}) {
+		EXPECT_FALSE(util::try_parse(text, &d)) << text;
+	}
+	EXPECT_EQ(1.25, d);
+	ASSERT_TRUE(util::try_parse("-0", &d));
+	EXPECT_TRUE(std::signbit(d));
+	ASSERT_TRUE(util::try_parse("-.0", &d));
+	EXPECT_TRUE(std::signbit(d));
+	ASSERT_TRUE(util::try_parse("+Infinity", &d));
+	EXPECT_TRUE(std::isinf(d));
+	ASSERT_TRUE(util::try_parse("NaN", &d));
+	EXPECT_TRUE(std::isnan(d));
 }
 
 TEST(lagi_util, try_parse_int) {

@@ -34,8 +34,9 @@
 
 #include "spline.h"
 
-#include <libaegisub/split.h>
 #include <libaegisub/util.h>
+
+#include <ranges>
 
 Spline::Spline(CoordinateSystem coordinates) : coordinates(coordinates) {}
 
@@ -96,7 +97,7 @@ std::string Spline::EncodeToAss() const {
 	return result;
 }
 
-void Spline::DecodeFromAss(std::string const& str) {
+void Spline::DecodeFromAss(std::string_view str) {
 	// Clear current
 	clear();
 	std::vector<float> stack;
@@ -106,9 +107,9 @@ void Spline::DecodeFromAss(std::string const& str) {
 	Vector2D pt{0, 0};
 
 	// Tokenize the string
-	for (auto token : agi::Split(str, ' ')) {
+	for (auto token : std::views::split(str, ' ')) {
 		double n;
-		if (agi::util::try_parse(agi::str(token), &n)) {
+		if (agi::util::try_parse(std::string_view(token.begin(), token.end()), &n)) {
 			stack.push_back(n);
 
 			// Move

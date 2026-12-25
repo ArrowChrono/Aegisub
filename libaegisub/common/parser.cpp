@@ -16,8 +16,7 @@
 
 #include "parser.h"
 #include "libaegisub/color.h"
-#include <boost/spirit/include/qi_numeric.hpp>
-#include <boost/spirit/include/qi_parse.hpp>
+#include <libaegisub/util.h>
 #include <charconv>
 #include <cstddef>
 #include <string_view>
@@ -32,9 +31,11 @@ bool Consume(View& input, char c) {
 void Blanks(View& input) {
 	while (!input.empty() && (input.front() == ' ' || input.front() == '\t')) input.remove_prefix(1);
 }
-bool Integer(View& input, int& value) {
+template<typename T>
+bool Number(View& input, T& value) {
 	auto text = input;
 	if (Consume(text, '+') && text.starts_with('-')) return false;
+	if (text.empty()) return false;
 	auto result = std::from_chars(text.data(), text.data() + text.size(), value);
 	if (result.ec != std::errc{}) return false;
 	input.remove_prefix(result.ptr - input.data());
@@ -89,7 +90,7 @@ bool agi::parser::parse(Color& dst, std::string const& str) {
 	// trailing check exposes the channels already read by the legacy API.
 	int decimal = 0;
 	unsigned color = 0;
-	if (Integer(text, decimal))
+	if (Number(text, decimal))
 		color = static_cast<unsigned>(decimal);
 	else {
 		Consume(text, '&');
@@ -103,19 +104,21 @@ bool agi::parser::parse(Color& dst, std::string const& str) {
 }
 
 namespace agi::util {
-bool try_parse(std::string const& str, double *out) {
-	// from_chars differs in underflow handling and binary64 rounding.
-	auto begin = str.data();
-	auto end = begin + str.size();
+bool try_parse(View text, double *out) {
+	// ASS drawing coordinates are usually integers. Preserve the sign of -0.
+	int integer = 0;
+	if (try_parse(text, &integer)) {
+		*out = integer == 0 && text.starts_with('-') ? -0.0 : static_cast<double>(integer);
+		return true;
+	}
 	double value = 0;
-	if (!boost::spirit::qi::parse(begin, end, boost::spirit::qi::double_, value) || begin != end) return false;
+	if (!Number(text, value) || !text.empty()) return false;
 	*out = value;
 	return true;
 }
-bool try_parse(std::string const& str, int *out) {
-	View text = str;
+bool try_parse(View text, int *out) {
 	int value = 0;
-	if (!Integer(text, value) || !text.empty()) return false;
+	if (!Number(text, value) || !text.empty()) return false;
 	*out = value;
 	return true;
 }

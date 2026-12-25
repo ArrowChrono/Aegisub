@@ -45,6 +45,7 @@
 #include <libaegisub/ycbcr_conv.h>
 
 #include <memory>
+#include <string_view>
 #include <vector>
 
 /// the maximum allowed header length, in bytes
@@ -251,9 +252,10 @@ void YUV4MPEGVideoProvider::ParseFileHeader(const std::vector<std::string>& tags
 	Y4M_InterlacingMode t_imode	= Y4M_ILACE_NOTSET;
 	Y4M_PixelFormat t_pixfmt	= Y4M_PIXFMT_NONE;
 
+	using agi::util::strings::iequals;
 	for (unsigned i = 1; i < tags.size(); i++) {
 		char type = tags[i][0];
-		std::string tag = tags[i].substr(1);
+		auto const tag = std::string_view(tags[i]).substr(1);
 
 		const char *err = nullptr;
 		if (type == 'W') {
@@ -276,25 +278,23 @@ void YUV4MPEGVideoProvider::ParseFileHeader(const std::vector<std::string>& tags
 		else if (type == 'C') {
 			// technically this should probably be case sensitive,
 			// but being liberal in what you accept doesn't hurt
-			agi::util::strings::to_lower_inplace(tag);
 			if (tag == "420")			t_pixfmt = Y4M_PIXFMT_420JPEG; // is this really correct?
-			else if (tag == "420jpeg")	t_pixfmt = Y4M_PIXFMT_420JPEG;
-			else if (tag == "420mpeg2")	t_pixfmt = Y4M_PIXFMT_420MPEG2;
-			else if (tag == "420paldv")	t_pixfmt = Y4M_PIXFMT_420PALDV;
+			else if (iequals(tag, "420jpeg"))	t_pixfmt = Y4M_PIXFMT_420JPEG;
+			else if (iequals(tag, "420mpeg2"))	t_pixfmt = Y4M_PIXFMT_420MPEG2;
+			else if (iequals(tag, "420paldv"))	t_pixfmt = Y4M_PIXFMT_420PALDV;
 			else if (tag == "411")		t_pixfmt = Y4M_PIXFMT_411;
 			else if (tag == "422")		t_pixfmt = Y4M_PIXFMT_422;
 			else if (tag == "444")		t_pixfmt = Y4M_PIXFMT_444;
-			else if (tag == "444alpha")	t_pixfmt = Y4M_PIXFMT_444ALPHA;
-			else if (tag == "mono")		t_pixfmt = Y4M_PIXFMT_MONO;
+			else if (iequals(tag, "444alpha"))	t_pixfmt = Y4M_PIXFMT_444ALPHA;
+			else if (iequals(tag, "mono"))		t_pixfmt = Y4M_PIXFMT_MONO;
 			else
 				err = "invalid or unknown colorspace";
 		}
 		else if (type == 'I') {
-			agi::util::strings::to_lower_inplace(tag);
-			if (tag == "p")			t_imode = Y4M_ILACE_PROGRESSIVE;
-			else if (tag == "t")	t_imode = Y4M_ILACE_TFF;
-			else if (tag == "b")	t_imode = Y4M_ILACE_BFF;
-			else if (tag == "m")	t_imode = Y4M_ILACE_MIXED;
+			if (iequals(tag, "p"))			t_imode = Y4M_ILACE_PROGRESSIVE;
+			else if (iequals(tag, "t"))	t_imode = Y4M_ILACE_TFF;
+			else if (iequals(tag, "b"))	t_imode = Y4M_ILACE_BFF;
+			else if (iequals(tag, "m"))	t_imode = Y4M_ILACE_MIXED;
 			else if (tag == "?")	t_imode = Y4M_ILACE_UNKNOWN;
 			else
 				err = "invalid or unknown interlacing mode";

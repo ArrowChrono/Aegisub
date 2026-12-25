@@ -8,7 +8,6 @@
     "boost-interprocess",
     "boost-multiprecision",
     "boost-regex",
-    "boost-spirit",
     "cli11",
     {
       "name": "fontconfig",

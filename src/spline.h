@@ -37,6 +37,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spline_detail {
@@ -121,7 +122,7 @@ Vector2D ToScript(Vector2D vec) const;
 std::string EncodeToAss() const;
 
 	/// Decode an ASS vector drawing
-void DecodeFromAss(std::string const& str);
+void DecodeFromAss(std::string_view str);
 
 	/// Set the scale
 	/// @param new_scale Power-of-two to scale coordinates by

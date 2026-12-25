@@ -41,13 +41,13 @@
 #include <libaegisub/format.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/make_unique.h>
-#include <libaegisub/split.h>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/util.h>
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <string_view>
 
 DummyVideoProvider::DummyVideoProvider(double fps, int frames, int width, int height, agi::Color colour, bool pattern)
 : framecount(frames)
@@ -104,10 +104,14 @@ std::unique_ptr<VideoProvider> CreateDummyVideoProvider(agi::fs::path const& fil
 	if (!agi::util::strings::starts_with(filename_utf8, "?dummy"))
 		return {};
 
-	std::vector<std::string> toks;
-	auto const fields = filename_utf8.substr(7);
-	agi::Split(toks, fields, ':');
-	if (toks.size() != 8)
+	std::array<std::string_view, 8> toks;
+	auto const fields = std::string_view(filename_utf8).substr(7);
+	size_t count = 0;
+	agi::util::strings::for_each_split_any(fields, ":", false, [&](std::string_view field) {
+		if (count < toks.size()) toks[count] = field;
+		++count;
+	});
+	if (count != toks.size())
 		throw VideoOpenError("Too few fields in dummy video parameter list");
 
 	size_t i = 0;

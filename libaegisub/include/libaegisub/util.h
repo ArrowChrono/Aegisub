@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct tm;
@@ -26,8 +27,8 @@ namespace agi { namespace util {
 		return std::max(a, std::min(b, c));
 	}
 
-	bool try_parse(std::string const& str, double *out);
-	bool try_parse(std::string const& str, int *out);
+	bool try_parse(std::string_view str, double *out);
+	bool try_parse(std::string_view str, int *out);
 
 	/// strftime, but on std::string rather than a fixed buffer
 	/// @param fmt strftime format string

@@ -4,7 +4,6 @@
 #include "video_overlay_helpers.h"
 #include "visual_feature.h"
 
-#include <libaegisub/split.h>
 #include <libaegisub/util.h>
 
 #include <algorithm>
@@ -91,8 +90,8 @@ bool IsEditableDrawing(std::string_view drawing, int scale) {
 	char command = 0;
 	std::size_t count = 0;
 	std::size_t group_size = 0;
-	std::string const text(drawing);
-	for (auto const token : agi::Split(text, ' ')) {
+	for (auto part : std::views::split(drawing, ' ')) {
+		std::string_view const token(part.begin(), part.end());
 		if (token.empty())
 			continue;
 		if (token.size() == 1 && (token[0] == 'm' || token[0] == 'l' || token[0] == 'b')) {
@@ -104,7 +103,7 @@ bool IsEditableDrawing(std::string_view drawing, int scale) {
 		}
 		else {
 			double number = 0;
-			if (!command || !agi::util::try_parse(agi::str(token), &number) ||
+			if (!command || !agi::util::try_parse(token, &number) ||
 				!std::isfinite(number) || std::trunc(number) < std::numeric_limits<int>::min() ||
 				std::trunc(number) > std::numeric_limits<int>::max() ||
 				!IsIntegerEncodable(Vector2D(static_cast<float>(number), 0.F)))
