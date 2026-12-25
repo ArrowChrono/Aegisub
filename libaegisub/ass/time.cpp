@@ -94,10 +94,10 @@ Time SmpteFormatter::FromSMPTE(std::string const& str) const {
 	if (toks.size() != 4) return 0;
 
 	int h, m, s, f;
-	util::try_parse(toks[0], &h);
-	util::try_parse(toks[1], &m);
-	util::try_parse(toks[2], &s);
-	util::try_parse(toks[3], &f);
+	if (!util::try_parse(toks[0], &h) || !util::try_parse(toks[1], &m) ||
+	    !util::try_parse(toks[2], &s) || !util::try_parse(toks[3], &f)) {
+		return 0;
+	}
 	return fps.TimeAtSmpte(h, m, s, f);
 }
 }

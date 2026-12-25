@@ -82,7 +82,15 @@ TEST(lagi_time, smpte_parse_valid) {
 }
 
 TEST(lagi_time, smpte_parse_invalid) {
-	EXPECT_EQ(0, (int)agi::SmpteFormatter(25).FromSMPTE("1:23:45.11"));
+	agi::SmpteFormatter formatter(25);
+	for (char const *input : {
+		"1:23:45.11",
+		":23:45:11", "1::45:11", "1:23::11", "1:23:45:",
+		"x:23:45:11", "1:2x:45:11", "1:23:x:11", "1:23:45:1x",
+		"2147483648:23:45:11", "1:2147483648:45:11", "1:23:2147483648:11", "1:23:45:2147483648"
+	}) {
+		EXPECT_EQ(0, formatter.FromSMPTE(input).GetMillisecond()) << input;
+	}
 }
 
 TEST(lagi_time, to_smpte) {
