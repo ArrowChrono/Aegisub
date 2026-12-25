@@ -6,17 +6,21 @@ if(WITH_TRANSLATION)
     file(READ po/LINGUAS LINGUAS)
     string (STRIP "${LINGUAS}" LINGUAS)
     string (REPLACE " " ";" LINGUAS "${LINGUAS}")
+    # Only maintainers running po/make_pot.sh should update the source catalogs.
     foreach (_lang ${LINGUAS})
+        set(_mergedPo "${CMAKE_CURRENT_BINARY_DIR}/${_lang}.merged.po")
         set(_gmoFile ${CMAKE_CURRENT_BINARY_DIR}/${_lang}.gmo)
         add_custom_command(
             OUTPUT ${_gmoFile}
-            COMMAND ${GETTEXT_MSGMERGE_EXECUTABLE} --quiet --update --backup=none --no-fuzzy-matching --sort-by-file ${_lang}.po aegisub.pot
-            COMMAND ${GETTEXT_MSGFMT_EXECUTABLE} -o ${_gmoFile} ${_lang}.po
-            # msgfmt can round the catalog timestamp to whole seconds, leaving it
-            # older than the PO just updated by msgmerge.
+            BYPRODUCTS "${_mergedPo}"
+            COMMAND ${GETTEXT_MSGMERGE_EXECUTABLE} --quiet --no-fuzzy-matching --sort-by-file
+                    -o "${_mergedPo}" "${_lang}.po" aegisub.pot
+            COMMAND ${GETTEXT_MSGFMT_EXECUTABLE} -o "${_gmoFile}" "${_mergedPo}"
+            # msgfmt can round the timestamp to whole seconds, predating a recent input edit.
             COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${_gmoFile}"
             DEPENDS "${PROJECT_SOURCE_DIR}/po/${_lang}.po" "${PROJECT_SOURCE_DIR}/po/aegisub.pot"
-            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/po
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/po"
+            VERBATIM
         )
         install(FILES ${_gmoFile} DESTINATION share/locale/${_lang}/LC_MESSAGES RENAME aegisub.mo)
         set(_gmoFiles ${_gmoFiles} ${_gmoFile})

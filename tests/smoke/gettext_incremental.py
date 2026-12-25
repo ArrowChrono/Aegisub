@@ -24,7 +24,13 @@ class IncrementalCatalogTest(unittest.TestCase):
         return result.stdout
 
     def build(self):
-        return self.cmake("--build", self.binary_dir, "--target", "translations")
+        def source_snapshot():
+            return {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.po.iterdir()}
+
+        before = source_snapshot()
+        output = self.cmake("--build", self.binary_dir, "--target", "translations")
+        self.assertEqual(source_snapshot(), before)
+        return output
 
     def catalog(self, lang):
         with (self.binary_dir / f"{lang}.gmo").open("rb") as file:
@@ -33,7 +39,7 @@ class IncrementalCatalogTest(unittest.TestCase):
     def test_po_and_template_edits(self):
         with tempfile.TemporaryDirectory(prefix="gettext catalogs ") as temp:
             source = Path(temp) / "src"
-            po = source / "po"
+            self.po = po = source / "po"
             po.mkdir(parents=True)
             self.binary_dir = Path(temp) / "build"
             (source / "CMakeLists.txt").write_text(
