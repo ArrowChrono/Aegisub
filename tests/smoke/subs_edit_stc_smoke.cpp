@@ -47,6 +47,7 @@
 #endif
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -134,6 +135,8 @@ class Runtime final {
 };
 
 class Fixture final {
+	std::ostringstream paint_log;
+	bool trace_paint = false;
 	std::unique_ptr<wxFrame> frame;
 
 	public:
@@ -162,6 +165,9 @@ class Fixture final {
 		});
 		control->Bind(wxEVT_STC_PAINTED, [this](wxStyledTextEvent& event) {
 			++paints;
+			if (trace_paint) {
+				RecordPaintState("PAINTED");
+			}
 			PaintedSnapshot snapshot;
 			snapshot.text = Text(*control);
 			for (int byte = 0; byte < control->GetTextLength(); ++byte) {
@@ -176,6 +182,38 @@ class Fixture final {
 		// Initial window setup is the only explicit invalidation in this fixture.
 		control->Refresh(false);
 		DrainPaintWithoutRefresh();
+	}
+
+	~Fixture() {
+		if (trace_paint && (std::uncaught_exceptions() != 0 || wxGetEnv(wxS("AEGISUB_STC_SMOKE_TRACE"), nullptr))) {
+			std::cerr << paint_log.str();
+		}
+	}
+
+	void TracePaintEvents() {
+		trace_paint = true;
+		control->Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent& event) {
+			paint_log << "updated=" << event.GetUpdated() << ' ';
+			RecordPaintState("UPDATEUI");
+			event.Skip();
+		});
+	}
+
+	// WrapCount can force layout. Record only the values already queried by the test.
+	void RecordPaintState(char const *phase, int wraps = -1) {
+		paint_log << phase << " paints=" << paints << " bytes=" << control->GetTextLength()
+			<< " first=" << control->GetFirstVisibleLine() << " caret=" << control->GetCurrentPos()
+			<< " frozen=" << control->IsFrozen();
+		if (wraps >= 0) {
+			paint_log << " wraps=" << wraps;
+		}
+#ifdef __WXMSW__
+		auto *hwnd = static_cast<HWND>(control->GetHWND());
+		paint_log << " dirty=" << ::GetUpdateRect(hwnd, nullptr, FALSE)
+			<< " visible=" << ::IsWindowVisible(hwnd)
+			<< " SysSetRedraw=" << (::GetPropW(hwnd, L"SysSetRedraw") != nullptr);
+#endif
+		paint_log << '\n';
 	}
 
 	void DrainPaintWithoutRefresh() const {
@@ -2528,28 +2566,31 @@ void UnfrozenNaturalPaint() {
 #ifdef __WXMSW__
 void CoalescedPaintRequests() {
 	Fixture fixture;
+	fixture.TracePaintEvents();
 	auto& control = *fixture.control;
 	auto const directory = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "stc-paint-%%%%%%%%");
 	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
 	control.TraceCommittedChange(); // Tracing is off. The next exposure has no request.
 	perf_trace::InitializeAt(directory, "stc-smoke", "log");
-	auto paint = [&] {
+	auto paint = [&](char const *phase) {
 		control.Refresh(false);
+		fixture.RecordPaintState(phase);
 		fixture.DrainPaintWithoutRefresh();
+		fixture.RecordPaintState("drained");
 	};
-	paint();
+	paint("exposure-before");
 	control.SetTextTo("first");
-	paint();
+	paint("set-text");
 	control.TraceCommittedChange();
 	control.AppendText(wxS(" edit"));
 	control.TraceCommittedChange();
-	paint();
+	paint("merged-change");
 	control.TraceCommittedChange();
-	paint();
-	paint();
+	paint("single-change");
+	paint("exposure-after");
 	perf_trace::Shutdown();
 	control.TraceCommittedChange();
-	paint();
+	paint("trace-off");
 
 	using Fields = std::map<std::string, std::string>;
 	std::vector<Fields> requests;
@@ -2575,6 +2616,10 @@ void CoalescedPaintRequests() {
 		}
 		else requests.push_back(std::move(fields));
 	}
+	if (!exposure_before || !exposure_after || requests.size() != 3) {
+		std::cerr << "stc requests=" << requests.size() << " exposure_before=" << exposure_before
+			<< " exposure_after=" << exposure_after << " trace=" << directory << '\n';
+	}
 	Require(exposure_before && exposure_after && requests.size() == 3, "expected three requested paints between unrequested exposures");
 	for (size_t i = 0; i < requests.size(); ++i) {
 		auto const& fields = requests[i];
@@ -2596,10 +2641,16 @@ void CoalescedPaintRequests() {
 
 void WrapAndScrollbarThresholds() {
 	Fixture fixture;
+	fixture.TracePaintEvents();
 	auto& control = *fixture.control;
 	control.SetTextTo("short");
 	fixture.DrainPaintWithoutRefresh();
-	Require(control.WrapCount(0) == 1, "short text unexpectedly wraps");
+	auto wraps = [&](char const *phase) {
+		int const count = control.WrapCount(0);
+		fixture.RecordPaintState(phase, count);
+		return count;
+	};
+	Require(wraps("short") == 1, "short text unexpectedly wraps");
 	std::string long_text;
 	for (int word = 0; word < 600; ++word)
 		long_text += "wrapped word ";
@@ -2609,15 +2660,18 @@ void WrapAndScrollbarThresholds() {
 	fixture.DrainPaintWithoutRefresh();
 	RequireNaturalPaints(fixture, before, {{.text = long_text, .style = agi::ass::SyntaxStyle::NORMAL}});
 	Require(Text(control) == long_text, "wrapping changed synchronized text");
-	Require(control.WrapCount(0) > control.LinesOnScreen(),
+	Require(wraps("long") > control.LinesOnScreen(),
 			"long text did not cross the visible wrapped-line threshold");
 	control.ScrollToEnd();
 	fixture.DrainPaintWithoutRefresh();
+	fixture.RecordPaintState("scrolled");
 	Require(control.GetFirstVisibleLine() > 0, "wrapped text did not become scrollable");
 	control.SetTextTo("short again");
+	fixture.RecordPaintState("shrink");
 	fixture.DrainPaintWithoutRefresh();
+	fixture.RecordPaintState("drained");
 	Require(Text(control) == "short again", "shrinking scrollable text left stale content");
-	Require(control.WrapCount(0) == 1, "shrinking text did not recompute wrapping");
+	Require(wraps("shrunk") == 1, "shrinking text did not recompute wrapping");
 	Require(control.GetFirstVisibleLine() == 0, "shrinking text left the viewport scrolled past the text");
 	Require(!control.IsFrozen(), "wrap/scrollbar transitions left redraw frozen");
 	Require(fixture.text_modifications == 0, "wrap/scrollbar transitions emitted editing events");
