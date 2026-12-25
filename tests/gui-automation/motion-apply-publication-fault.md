@@ -27,9 +27,19 @@ Grid capture instead of AudioDisplay capture.
 
 The two additional recovery cases are `motion-apply-file-rebind` and
 `motion-apply-style-rebind`. They exercise a second document and changes to
-grid appearance respectively. The default run includes all eight cases.
+grid appearance respectively. The default run includes these eight tracking cases
+and two static perspective cases.
 
-All eight cases call the same private installation/publication function used by the
+The static cases seed a two-row tracking group on one dummy video frame and
+apply perspective to its first row. `static-apply-early` throws during commit
+details. `static-apply-late` throws after a layout refresh has been scheduled.
+Both check that the host reports the committed change, hides the other tracked
+outline, stops automatic refresh and tells the UI that the layout needs an
+update. One Undo must restore the original rows and revision.
+
+## Tracking cases
+
+All eight tracking cases call the same private installation/publication function used by the
 real Motion Track dialog. The test seam supplies deterministic planner input,
 not a duplicate apply algorithm. It establishes the real grid, edit box, Drag,
 managed modeless Styling Assistant and AudioKaraoke. A deferred edit-text timer
@@ -51,7 +61,7 @@ sequence/token receipt proves text arrived while document rows and revision
 remain unchanged. Focus eligibility and ready flags are diagnostic only, not a
 substitute for that behavior check.
 
-An optional case name argument runs one of the eight cases in isolation for
+An optional case name argument runs any one case in isolation for
 diagnosis without changing the process deadline or assertions.
 
 Except for the second-file case, the driver posts the native Undo command and checks that

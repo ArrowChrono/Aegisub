@@ -26,6 +26,7 @@
 #include "status_sink.h"
 
 #include <libaegisub/path.h>
+#include <libaegisub/log.h>
 
 #include <wx/intl.h>
 
@@ -288,6 +289,28 @@ void init() {
 	}
 #endif
 
+	if (std::ranges::find(migrations, "plane-editor") == migrations.end()) {
+		auto bindings = inst->GetHotkeyMap();
+		bool changed = false;
+		auto migrate = [&](std::string const& from, std::string const& to) {
+			if (!bindings.contains(from)) return;
+			auto const [first, last] = bindings.equal_range(from);
+			for (auto it = first; it != last; ++it) {
+				auto const& key = it->second;
+				for (auto const& [command, other] : bindings) {
+					if (command != from && command != to && other.Context() == key.Context() && other.Str() == key.Str())
+						LOG_W("hotkey/migration") << "Plane editor shortcut conflict: " << key.Str() << " in " << key.Context() << " with " << command;
+				}
+			}
+			aegisub::hotkey_migration::RenameCommand(bindings, from, to);
+			changed = true;
+		};
+		migrate("video/tool/measure/segment", "video/tool/measure");
+		migrate("video/tool/measure/perspective", "video/tool/motion_track");
+		migrate("video/tool/measure/perspective/apply", "video/tool/motion_track/apply");
+		if (changed) inst->SetHotkeyMap(std::move(bindings));
+		migrations.emplace_back("plane-editor");
+	}
 	OPT_SET("App/Hotkey Migrations")->SetListString(std::move(migrations));
 }
 

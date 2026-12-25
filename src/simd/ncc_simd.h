@@ -5,7 +5,7 @@
 // scalar reference bit-for-bit at every candidate offset. Follows the
 // bgra_transform_simd.h single-target (HWY_NAMESPACE) style.
 
-#include "../motion_track/ncc.h"
+#include "../video_analysis/ncc.h"
 
 #ifdef AEGISUB_WITH_HIGHWAY
 
@@ -13,7 +13,7 @@
 
 #include <cmath>
 
-namespace aegisub::motion_track::simd {
+namespace aegisub::video_analysis::simd {
 namespace hn = hwy::HWY_NAMESPACE;
 
 struct WindowSums {
@@ -145,6 +145,6 @@ inline BestNccResult FindBestNccSimd(GrayView templ, GrayView image,
 	return best;
 }
 
-} // namespace aegisub::motion_track::simd
+} // namespace aegisub::video_analysis::simd
 
 #endif // AEGISUB_WITH_HIGHWAY

@@ -64,7 +64,7 @@ struct CompactFixture {
 				emitted.Start = start;
 				emitted.End = end;
 				emitted.Text = part.text;
-				return perspective::EvaluateEffectiveAssState({.file = &file, .line = &emitted, .play_resolution = {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}, .capture_time_ms = time});
+				return perspective::PerspectiveEvent(file, emitted, {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}).At(time);
 			}
 		}
 		ADD_FAILURE() << "No emitted part covers frame " << frame;

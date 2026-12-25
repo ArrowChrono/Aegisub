@@ -1,28 +1,11 @@
 #pragma once
 
-// Production implementations exist only inside a RunRawVideoBatch callback;
-// core tests use SyntheticFrameReader. Fetching must be per-frame —
-// prefetching a fixed ROI is forbidden because last_center moves after every
-// accepted frame.
-
 #include "types.h"
-
-#include <string>
 
 namespace aegisub::motion_track {
 
-enum class FrameReadStatus : std::uint8_t {
-	Ok,
-	ProviderChanged,
-	FrameUnavailable,
-	DecodeError,
-	Error,
-};
-
-struct FrameReadResult {
-	FrameReadStatus status = FrameReadStatus::Error;
-	std::string message;
-};
+using video_analysis::FrameReadResult;
+using video_analysis::FrameReadStatus;
 
 class MotionFrameReader {
 public:

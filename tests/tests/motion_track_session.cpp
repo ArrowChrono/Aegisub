@@ -128,6 +128,68 @@ class ScriptedSimilarityBackend final : public TrackerBackend {
 };
 }
 
+TEST(motion_track_session, interval_candidates_detect_corner_drift_and_publish_only_the_open_interval) {
+	auto scene = MakeScene(kVx, 0.0);
+	SyntheticFrameReader reader(scene);
+	TranslationTrackerBackend backend;
+	MotionTrackSession session(Domains(0, 39), kObject, TrackDirection::Forward, TrackModel::Translation);
+	session.SetBackendSeed(0, kObject, CenterX(0), CenterY());
+	auto lease = FreshLease();
+	auto handle = lease->Acquire();
+	ASSERT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(reader, backend, handle, {}));
+	auto original = session.Capture();
+	FrameInterval const interval{.first = 10, .last = 24};
+	auto forward = session.IntervalArm(interval, TrackDirection::Forward, {.x = 90, .y = 30, .w = 24, .h = 16});
+	auto backward = session.IntervalArm(interval, TrackDirection::Backward, {.x = 160, .y = 30, .w = 24, .h = 16});
+	ASSERT_TRUE(forward && backward);
+	for (auto *arm : {forward.get(), backward.get()}) {
+		handle = lease->Acquire();
+		ASSERT_EQ(AnalyzeStopReason::Completed, arm->RunAnalyze(reader, backend, handle, {}));
+	}
+	std::vector<perspective::Vec2> corners{{.x = 0, .y = 0}, {.x = 300, .y = 50}};
+	auto candidate = CompareInterval(*original, *forward->Capture(), *backward->Capture(), interval, corners, 1.0);
+	ASSERT_EQ(13u, candidate.samples.size());
+	EXPECT_EQ(original, session.Capture());
+	auto failed = *backward->Capture();
+	failed.stop_reason = AnalyzeStopReason::UserCanceled;
+	EXPECT_TRUE(CompareInterval(*original, *forward->Capture(), failed, interval, corners, 1.0).samples.empty());
+	failed.stop_reason = AnalyzeStopReason::DecodeError;
+	EXPECT_TRUE(CompareInterval(*original, *forward->Capture(), failed, interval, corners, 1.0).samples.empty());
+	failed.stop_reason = AnalyzeStopReason::Completed;
+	failed.samples[5].center_x += 2;
+	auto rejected = CompareInterval(*original, *forward->Capture(), failed, interval, corners, 1.0);
+	EXPECT_TRUE(rejected.samples.empty());
+	EXPECT_EQ(15, rejected.worst_frame);
+	EXPECT_TRUE(session.AcceptInterval(candidate));
+	EXPECT_FALSE(session.AcceptInterval(candidate));
+	auto updated = session.Capture();
+	for (int i = 0; i < 40; ++i) {
+		if (i > 10 && i < 24) continue;
+		EXPECT_EQ(original->samples[i].transform.matrix, updated->samples[i].transform.matrix);
+		EXPECT_EQ(original->samples[i].center_x, updated->samples[i].center_x);
+	}
+}
+
+TEST(motion_track_session, opposing_arms_reject_rotation_even_with_stationary_centers) {
+	MotionTrackSnapshot track;
+	track.model = TrackModel::Similarity;
+	track.origin_seed_frame = 24;
+	track.direction_domain = {.first = 0, .last = 96};
+	track.stop_reason = AnalyzeStopReason::Completed;
+	for (int i = 0; i < 97; ++i)
+		track.samples.push_back({.frame = i, .model = track.model, .status = TrackStatus::Ok});
+	auto forward = track, backward = track;
+	forward.origin_seed_frame = 40;
+	backward.origin_seed_frame = 64;
+	double const theta = 0.5 * kDeg;
+	backward.samples[52].transform.matrix = {std::cos(theta), -std::sin(theta), 0,
+		std::sin(theta), std::cos(theta), 0, 0, 0, 1};
+	auto result = CompareInterval(track, forward, backward, {.first = 40, .last = 64}, {{.x = 300, .y = 0}}, 1);
+	EXPECT_TRUE(result.samples.empty());
+	EXPECT_EQ(52, result.worst_frame);
+	EXPECT_NEAR(2.618, result.disagreement, 0.001);
+}
+
 TEST(motion_track_session, forward_run_completes_with_analytic_centers) {
 	auto scene = MakeScene(kVx, 0.0);
 	SyntheticFrameReader reader(scene);
@@ -277,6 +339,24 @@ TEST(motion_track_session, provider_retirement_invalidates_the_run) {
 	EXPECT_TRUE(snap->samples.empty());
 }
 
+TEST(motion_track_session, one_way_coverage_starts_at_seed_and_keeps_previous_arm_on_continue) {
+	for (auto direction : {TrackDirection::Forward, TrackDirection::Backward}) {
+		MotionTrackSession session(Domains(3, 32), kObject, direction, TrackModel::Translation);
+		session.SetBackendSeed(15, {.x = 115, .y = 30, .w = 24, .h = 16}, CenterX(15), CenterY());
+		auto scene = MakeScene(kVx, 0);
+		SyntheticFrameReader reader(scene);
+		TranslationTrackerBackend backend;
+		auto lease = FreshLease();
+		auto handle = lease->Acquire();
+		ASSERT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(reader, backend, handle, {}));
+		int const next = direction == TrackDirection::Forward ? 20 : 10;
+		session.SetBackendSeed(next, {.x = 40 + 5 * next, .y = 30, .w = 24, .h = 16}, CenterX(next), CenterY());
+		auto const snapshot = session.Capture();
+		EXPECT_EQ(direction == TrackDirection::Forward ? 15 : 3, snapshot->direction_domain.first);
+		EXPECT_EQ(direction == TrackDirection::Backward ? 15 : 32, snapshot->direction_domain.last);
+	}
+}
+
 TEST(motion_track_session, bidirectional_tracks_both_arms) {
 	auto scene = MakeScene(kVx, 0.0);
 	SyntheticFrameReader reader(scene);
@@ -342,47 +422,28 @@ TEST(motion_track_session, decode_error_keeps_committed_prefix) {
 	EXPECT_EQ(nullptr, FindSample(snap->samples, 30));
 }
 
-TEST(motion_track_session, run_batch_path_drives_seed_and_steps) {
-	auto scene = MakeScene(kVx, 0.0);
-	SyntheticFrameReader reader(scene);
-	TranslationTrackerBackend backend;
+TEST(motion_track_session, reader_receives_the_seed_and_each_step_in_order) {
+	struct RecordingReader final : MotionFrameReader {
+		SyntheticFrameReader source{MakeScene(kVx, 0.0)};
+		std::vector<int> frames;
 
-	// Production parity: the plain reader is a stub; every fetch (seed
-	// included) must flow through hooks.run_batch.
-	struct NullReader final : MotionFrameReader {
-		FrameReadResult FetchGray(int, RoiRect, GrayPatch&) override {
-			return {FrameReadStatus::Error, "fetching requires run_batch"};
+		FrameReadResult FetchGray(int frame, RoiRect roi, GrayPatch& out) override {
+			frames.push_back(frame);
+			return source.FetchGray(frame, roi, out);
 		}
-	} null_reader;
-
+	} reader;
+	TranslationTrackerBackend backend;
 	MotionTrackSession session(Domains(0, 20), kObject,
 							   TrackDirection::Forward,
 							   TrackModel::Translation);
 	session.SetBackendSeed(0, kObject, CenterX(0), CenterY());
-
 	auto lease = FreshLease();
 	auto handle = lease->Acquire();
-
-	AnalyzeRunHooks hooks;
-	int batch_calls = 0;
-	hooks.run_batch = [&](std::function<FrameReadResult(
-							  MotionFrameReader&)> const& fn) {
-		++batch_calls;
-		switch (fn(reader).status) {
-			case FrameReadStatus::Ok:
-				return RawVideoBatchStatus::Completed;
-			case FrameReadStatus::ProviderChanged:
-				return RawVideoBatchStatus::ProviderChanged;
-			case FrameReadStatus::FrameUnavailable:
-				return RawVideoBatchStatus::FrameUnavailable;
-			default:
-				return RawVideoBatchStatus::DecodeError;
-		}
-	};
-
-	auto stop = session.RunAnalyze(null_reader, backend, handle, hooks);
+	auto stop = session.RunAnalyze(reader, backend, handle, {});
 	EXPECT_EQ(AnalyzeStopReason::Completed, stop);
-	EXPECT_GE(batch_calls, 21); // seed + frames 1..20
+	ASSERT_EQ(21u, reader.frames.size());
+	for (int frame = 0; frame <= 20; ++frame)
+		EXPECT_EQ(frame, reader.frames[frame]);
 
 	auto snap = session.Capture();
 	auto const *seed = FindSample(snap->samples, 0);
@@ -469,6 +530,33 @@ TrackSample OkSample(int frame, double cx, double cy) {
 	return s;
 }
 } // namespace
+
+TEST(motion_track_session, relative_projection_reuses_the_reference_pose_before_pixel_rounding) {
+	auto sample = OkSample(52, 110.25, 70.5);
+	sample.transform.matrix = {0, -1, 10.25, 1, 0, -29.5, 0, 0, 1};
+	RoiRideAnchor anchor{.valid = true, .frame = 24, .center_x = 100, .center_y = 100, .m00 = 2, .m11 = 2};
+	auto const projected = RelativeStorageTransform(sample, anchor, TrackModel::Similarity);
+	ASSERT_TRUE(projected);
+	auto const& m = projected->matrix;
+	EXPECT_DOUBLE_EQ(100.25, m[0] * 140 + m[1] * 120 + m[2]);
+	EXPECT_DOUBLE_EQ(90.5, m[3] * 140 + m[4] * 120 + m[5]);
+	anchor.m00 = 0;
+	EXPECT_FALSE(RelativeStorageTransform(sample, anchor, TrackModel::Similarity));
+}
+
+TEST(motion_track_session, later_line_keeps_its_drawn_position_at_its_own_reference_frame) {
+	auto snap = SnapshotWithSamples(TrackModel::Translation, {OkSample(24, 100, 80), OkSample(52, 135, 70)});
+	snap.origin_center_x = 100;
+	snap.origin_center_y = 80;
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	auto target = source;
+	for (auto& p : target) p.x += 12;
+	auto layout = BindOutline(snap, 52, source, target);
+	ASSERT_TRUE(layout);
+	EXPECT_NEAR(-23, layout->matrix[2], 1e-8);
+	EXPECT_NEAR(10, layout->matrix[5], 1e-8);
+	EXPECT_FALSE(BindOutline(snap, 40, source, target));
+}
 
 TEST(motion_track_session, ride_anchor_requires_ok_sample_at_frame) {
 	auto snap = SnapshotWithSamples(TrackModel::Translation,
@@ -888,14 +976,18 @@ TEST(motion_track_session, continued_seed_anchor_matches_published_projective_sh
 	ASSERT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(reader, backend, handle, {}));
 
 	RoiRect const reseeded_roi{.x = 92, .y = 72, .w = 24, .h = 16};
-	auto const anchor = session.SetBackendSeed(2, reseeded_roi, 104, 80);
+	auto const accepted = session.Capture();
+	auto candidate = session.ContinueTracking();
+	auto const anchor = candidate->SetBackendSeed(2, reseeded_roi, 104, 80);
+	EXPECT_EQ(accepted, session.Capture());
 	EXPECT_NEAR(0.02, anchor.m01, 1e-12);
 	EXPECT_NEAR(0.04, anchor.m10, 1e-12);
 	EXPECT_NEAR(0.0002, anchor.p, 1e-12);
 	EXPECT_NEAR(-0.0004, anchor.q, 1e-12);
 	handle = lease->Acquire();
-	ASSERT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(reader, backend, handle, {}));
-	auto const snapshot = session.Capture();
+	ASSERT_EQ(AnalyzeStopReason::Completed, candidate->RunAnalyze(reader, backend, handle, {}));
+	EXPECT_EQ(accepted, session.Capture());
+	auto const snapshot = candidate->Capture();
 	auto const published = RideAnchorAtFrame(*snapshot, 2);
 	EXPECT_EQ(0, snapshot->origin_seed_frame);
 	EXPECT_DOUBLE_EQ(anchor.center_x, published.center_x);

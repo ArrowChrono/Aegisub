@@ -1,5 +1,5 @@
 #include "video_frame_diff.h"
-#include "raw_frame_view.h"
+#include "video_analysis/frame.h"
 #include "video_frame.h"
 #include <algorithm>
 #include <stdexcept>
@@ -15,7 +15,7 @@ FrameDiff DiffVideoFrames(VideoFrame const& background, VideoFrame const& compos
 	FrameDiff::Bounds bounds{.left = result.width, .top = result.height, .right = 0, .bottom = 0};
 	for (int y = 0; y < result.height; ++y) {
 		auto row = [&](VideoFrame const& frame) {
-			auto offset = aegisub::LogicalRowToPhysicalRow(y, result.height, frame.flipped) * frame.pitch;
+			auto offset = aegisub::video_analysis::LogicalRowToPhysicalRow(y, result.height, frame.flipped) * frame.pitch;
 			return frame.data.data() + offset;
 		};
 		auto const *before = row(background);

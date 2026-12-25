@@ -359,6 +359,8 @@ public:
 
 	/// @brief Render the currently visible frame
 	void Render();
+	bool CanLockPlaneView() const;
+	int ComposingFrame() const { return has_displayed_packet ? displayed_packet.frame_number : -1; }
 	/// @brief Render immediately on the UI thread; used for high-frequency tool feedback
 	void RenderNow();
 	void BeginToolPresentation(std::uint64_t interaction_id);
@@ -461,10 +463,8 @@ public:
 	bool NormalizeScaleTool(VisualScaleAxis axis);
 	bool CanResetShearTool(VisualShearAxis axis) const;
 	bool ResetShearTool(VisualShearAxis axis);
-	/// Whether the Measure tool's Perspective submode can Apply right now.
-	bool CanApplyMeasurePerspective() const;
-	/// Apply the Measure tool's Perspective target to the active line.
-	void ApplyMeasurePerspective();
+	bool CanApplyPlane() const;
+	void ApplyPlane();
 	/// Whether the Measure tool has a selected guide it can remove.
 	bool CanRemoveMeasureGuide() const;
 	/// Remove the Measure tool's selected measurement guide.

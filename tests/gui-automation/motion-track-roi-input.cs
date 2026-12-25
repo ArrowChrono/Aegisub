@@ -14,9 +14,9 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--inspect" or "--toolbar-only")))
+if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--inspect" or "--toolbar-only" or "--track" or "--layout-first")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect|--toolbar-only]");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect|--toolbar-only|--track|--layout-first]");
     return 2;
 }
 
@@ -25,6 +25,7 @@ var video = Path.GetFullPath(args[1]);
 var artifacts = Path.GetFullPath(args[2]);
 var provider = args.Length >= 4 ? args[3] : "libass";
 var inspect = args.Length == 5 && args[4] == "--inspect";
+var layoutFirst = args.Length == 5 && args[4] == "--layout-first";
 var toolbarOnly = args.Length == 5 && args[4] == "--toolbar-only";
 if (Directory.Exists(artifacts) && Directory.EnumerateFileSystemEntries(artifacts).Any())
     throw new ArgumentException("Artifacts directory must be empty");
@@ -60,13 +61,15 @@ try
         Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\pos(320,360)}ROI must not edit this line
         Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\pos(320,400)}Unselected sentinel
         """, new UTF8Encoding(false));
+    if (args.Length == 5 && args[4] is "--track" or "--layout-first")
+        File.WriteAllText(fixture, File.ReadAllText(fixture).Replace("0:00:10.00", "0:00:01.00", StringComparison.Ordinal));
     var original = File.ReadAllBytes(fixture);
     var profile = Path.Combine(artifacts, "profile");
     Directory.CreateDirectory(Path.Combine(profile, "user"));
     File.WriteAllText(Path.Combine(profile, "user", "config.json"), JsonSerializer.Serialize(new
     {
         App = new Dictionary<string, object> { ["Auto"] = new Dictionary<string, object> { ["Check For Updates"] = false, ["Load Linked Files"] = 0 } },
-        Subtitle = new Dictionary<string, object> { ["Provider"] = provider },
+        Subtitle = new Dictionary<string, object> { ["Provider"] = provider, ["Use STC"] = !(args.Length == 5 && args[4] is "--track" or "--layout-first") },
         Video = new Dictionary<string, object> { ["Open Audio"] = false, ["Scale with DPI"] = false, ["Default Zoom"] = 7,
             ["Renderer"] = new { Backend = "opengl" } },
     }));
@@ -75,7 +78,8 @@ try
     var start = new ProcessStartInfo(executable) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Minimized };
     foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture, "--open", video })
         start.ArgumentList.Add(arg);
-    start.Environment.Remove("AEGISUB_PERF_TRACE");
+    if (args.Length == 5 && args[4] is "--track" or "--layout-first") start.Environment["AEGISUB_PERF_TRACE"] = "video,plane-editing";
+    else start.Environment.Remove("AEGISUB_PERF_TRACE");
     app = Process.Start(start) ?? throw new InvalidOperationException("Could not start Aegisub");
     AutomationProtocol.WaitForReadyArtifact(Path.Combine(host, "ready.json"), app, TimeSpan.FromSeconds(30));
     var main = UiaDriver.WaitForMainWindow(app, TimeSpan.FromSeconds(30));
@@ -86,7 +90,8 @@ try
     Thread.Sleep(1200);
     if (toolbarOnly)
     {
-        CloseDialog(OpenDialog(main, app, toolbar, invoke: true), app);
+        ActivateTracking(main, app, toolbar, invoke: true);
+        CloseSettings(OpenSettings(main, app), app);
         UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
         File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbarOnly, toolbar, passed = true }));
         return 0;
@@ -95,17 +100,132 @@ try
     if (canvas == 0 || !Native.GetClientRect(canvas, out var rect) || rect.Right != 640 || rect.Bottom != 480)
         throw new InvalidOperationException("This exact-coordinate fixture requires a 640x480 video at 100% zoom");
     var failures = new List<string>();
+    ActivateTracking(main, app, toolbar, layoutCanvas: layoutFirst ? canvas : 0);
+    if (args.Length == 5 && args[4] is "--track" or "--layout-first")
+    {
+        AutomationElement WaitButton(string label)
+        {
+            var deadline = Stopwatch.GetTimestamp() + 15 * Stopwatch.Frequency;
+            while (Stopwatch.GetTimestamp() < deadline)
+            {
+                var control = UiaDriver.FindEnabledInvokableButton(main, label);
+                if (control != null && !control.Current.IsOffscreen) return control;
+                if (app.WaitForExit(50)) throw new InvalidOperationException("Host exited during tracking");
+            }
+            ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tracking-timeout.png"));
+            throw new TimeoutException("Missing tracking action " + label);
+        }
+        void Click(string label) => ObservedWindowsCommand.PostButtonClick(new nint(WaitButton(label).Current.NativeWindowHandle), app.Id);
+        void Choose(string current, int key)
+        {
+            var combo = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
+                && Native.ClassName(h) == "ComboBox" && Native.ReadText(h) == current);
+            Native.Send(combo, 0x0100, key, 1);
+            Native.Send(combo, 0x0101, key, 1);
+        }
+        Drag(canvas, new(200, 60), [new(250, 110)], new(320, 180), true);
+        Click("Start tracking");
+        if (layoutFirst) {
+            WaitButton("...");
+            Drag(canvas, new(350, 345), [], new(350, 345), false);
+            WaitButton("Select region");
+            WaitButton("Reset layout");
+            Choose("Follow track", 0x23); // End
+            WaitButton("Advanced...");
+            WaitButton("Apply");
+            Drag(canvas, new(350, 345), [], new(370, 345), false);
+            WaitButton("Apply");
+            if (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                throw new InvalidOperationException("Switching to a static draft changed the document");
+            Choose("Static only (whole line)", 0x24); // Home
+            WaitButton("Reset layout");
+            Drag(canvas, new(250, 110), [], new(260, 110), false);
+            WaitButton("Adjust text");
+            var textBox = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
+                && Native.ClassName(h).Contains("Edit", StringComparison.OrdinalIgnoreCase)
+                && Native.ReadText(h).Contains("ROI must not edit this line", StringComparison.Ordinal));
+            var before = Native.ReadText(textBox);
+            var undoId = ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo");
+            Click("Apply");
+            WaitButton("Apply");
+            var written = Native.ReadText(textBox);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(350(?:\.0+)?,360(?:\.0+)?\)"))
+                throw new InvalidOperationException("Tracked position lost the static translation: " + written);
+            ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, undoId);
+            WaitButton("Update layout");
+            if (Native.ReadText(textBox) != before) throw new InvalidOperationException("One Undo must restore the original text");
+            UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
+            File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, before, written, passed = true }));
+            return 0;
+        }
+        Click("Adjust text");
+        WaitButton("Select region");
+        Click("Repair range");
+        var range = WaitDialog(app, "Repair range");
+        var cancel = UiaDriver.FindEnabledInvokableButton(range, "Cancel") ?? throw new InvalidOperationException("Missing range cancellation");
+        ObservedWindowsCommand.PostButtonClick(new nint(cancel.Current.NativeWindowHandle), app.Id);
+        WaitButton("Repair range");
+        Click("Lock view");
+        WaitButton("Unlock view");
+        Drag(canvas, new(320, 360), [], new(320, 280), false);
+        if (!Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h).Contains("convex", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Inverting the bottom edge must explain why the edit was rejected");
+        WaitButton("Unlock view");
+        if (UiaDriver.FindEnabledInvokableButton(main, "Apply") != null)
+            throw new InvalidOperationException("Invalid outline must disable Apply");
+        Drag(canvas, new(320, 280), [], new(320, 370), false);
+        WaitButton("Apply");
+        Drag(canvas, new(320, 345), [new(325, 340)], new(332, 335), false);
+        WaitButton("Reset layout");
+        WaitButton("Apply");
+        ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tracked-outline.png"));
+        Click("Reset layout");
+        Click("Select region");
+        WaitButton("Adjust text");
+        if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+            throw new InvalidOperationException("Preview changed the subtitle document");
+        var editor = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
+            && Native.ClassName(h).Contains("Edit", StringComparison.OrdinalIgnoreCase)
+            && Native.ReadText(h).Contains("ROI must not edit this line", StringComparison.Ordinal));
+        var initial = Native.ReadText(editor);
+        var undo = ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo");
+        Native.Send(editor, 0x00B1, initial.Length, initial.Length);
+        foreach (char ch in "XYZ") Native.Send(editor, 0x0102, ch, 1);
+        var translated = Native.ReadText(editor);
+        if (translated != initial + "XYZ")
+            throw new InvalidOperationException($"Expected the translation to end with XYZ, got '{translated}'");
+        WaitButton("Apply");
+        if (UiaDriver.FindEnabledInvokableButton(main, "Update layout") != null)
+            throw new InvalidOperationException("A text edit must refresh the layout automatically");
+        WaitButton("Adjust text");
+        Choose("Position", 0x23);
+        WaitButton("Restore last track");
+        if (UiaDriver.FindEnabledInvokableButton(main, "Apply") != null)
+            throw new InvalidOperationException("A different model must disable Apply");
+        Click("Restore last track");
+        WaitButton("Apply");
+        ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, undo);
+        WaitButton("Update layout");
+        if (Native.ReadText(editor) != initial) throw new InvalidOperationException("Undo did not restore the translation");
+        UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
+        File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, passed = true }));
+        return 0;
+    }
+    Roi previous = new(40, 30, 24, 16);
     foreach (var kind in new[] { "band", "move", "resize-crossing", "resize-no-motion", "resize-return" })
     {
         Roi? reference = null;
         foreach (var terminalMotion in kind == "resize-no-motion" ? new[] { false } : new[] { true, false })
         {
             var label = kind + (terminalMotion ? "-reference" : "-release-gap");
-            var dialog = OpenDialog(main, app, toolbar);
+            var dialog = OpenSettings(main, app);
             var initial = ReadRoi(dialog, artifacts);
-            if (inspect) { CloseDialog(dialog, app); UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10)); return 2; }
+            CloseSettings(dialog, app);
+            if (inspect) { UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10)); return 2; }
+            if (initial != previous)
+                throw new InvalidOperationException($"{label}: settings lost ROI {previous}: {initial}");
             if (initial != new Roi(40, 30, 24, 16))
-                throw new InvalidOperationException($"{label}: dialog did not reset its ROI: {initial}");
+                Drag(canvas, new(40, 30), [], new(64, 46), false);
             if (kind != "band")
                 Drag(canvas, new(100, 80), [new(140, 110), new(165, 125)], new(220, 160), true);
             var expected = kind switch
@@ -120,34 +240,38 @@ try
             else if (kind == "resize-crossing") Drag(canvas, new(220, 160), [new(230, 170), new(180, 120)], new(80, 50), terminalMotion);
             else if (kind == "resize-no-motion") Drag(canvas, new(218, 158), [], new(218, 158), false);
             else Drag(canvas, new(220, 160), [new(250, 190), new(260, 200)], new(220, 160), terminalMotion);
+            dialog = OpenSettings(main, app);
             var actual = ReadRoi(dialog, artifacts);
+            previous = actual;
             ScreenCapture.SaveWindowPng(dialog, Path.Combine(artifacts, label + "-dialog.png"));
             ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, label + "-main.png"));
             if (terminalMotion) reference = actual;
             var passed = actual == expected && (terminalMotion || kind == "resize-no-motion" || actual == reference);
             outcomes.Add(new { scenario = label, initial, expected, actual, reference, capture_released = Native.Capture(canvas) == 0, passed });
             if (!passed) failures.Add($"{label}: expected {expected}, actual {actual}");
-            CloseDialog(dialog, app);
+            CloseSettings(dialog, app);
         }
     }
 
-    var cancelDialog = OpenDialog(main, app, toolbar);
+    Drag(canvas, new(40, 30), [], new(64, 46), false);
     Drag(canvas, new(100, 80), [new(140, 110)], new(220, 160), true);
     Native.Mouse(canvas, 0x0200, new(160, 120), 0);
     Native.Mouse(canvas, 0x0201, new(160, 120), 1);
     RequireCapture(canvas, true);
     Native.Mouse(canvas, 0x0200, new(175, 135), 1);
-    var beforeCancel = ReadRoi(cancelDialog, artifacts);
+    var beforeDrag = new Roi(100, 80, 120, 80);
+    RequireCapture(canvas, true);
     Native.Send(canvas, 0x001F, 0, 0);
     RequireCapture(canvas, false);
     Native.Mouse(canvas, 0x0202, new(400, 300), 0);
     Native.Mouse(canvas, 0x0200, new(430, 330), 0);
+    var cancelDialog = OpenSettings(main, app);
     var afterCancel = ReadRoi(cancelDialog, artifacts);
-    var cancelPassed = beforeCancel == new Roi(115, 95, 120, 80) && afterCancel == beforeCancel;
-    outcomes.Add(new { scenario = "capture-cancel-no-fabricated-endpoint", beforeCancel, afterCancel, passed = cancelPassed });
-    if (!cancelPassed) failures.Add("Capture cancellation changed ROI");
+    var cancelPassed = afterCancel == beforeDrag;
+    outcomes.Add(new { scenario = "capture-cancel-no-fabricated-endpoint", beforeDrag, afterCancel, passed = cancelPassed });
+    if (!cancelPassed) failures.Add("Capture cancellation did not restore the pre-gesture ROI");
     ScreenCapture.SaveWindowPng(cancelDialog, Path.Combine(artifacts, "cancel-dialog.png"));
-    CloseDialog(cancelDialog, app);
+    CloseSettings(cancelDialog, app);
 
     app.Refresh();
     if (app.MainWindowTitle.TrimStart().StartsWith("*", StringComparison.Ordinal) || !original.SequenceEqual(File.ReadAllBytes(fixture)))
@@ -170,6 +294,9 @@ try
 }
 catch (Exception error)
 {
+    if (app is { HasExited: false })
+        foreach (var window in Native.TopWindows(app.Id).Where(Native.IsWindowVisible))
+            Console.Error.WriteLine($"Open window: {Native.ClassName(window)} {Native.Title(window)}");
     File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbarOnly, toolbar, outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
     Console.Error.WriteLine(error);
     return 1;
@@ -184,14 +311,14 @@ finally
     app?.Dispose();
 }
 
-static AutomationElement OpenDialog(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, bool invoke = false)
+static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, bool invoke = false, nint layoutCanvas = 0)
 {
     nint VisibleDialog() => Native.TopWindows(app.Id).FirstOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == "Motion Track");
     if (VisibleDialog() != 0)
         throw new InvalidOperationException("Motion Track was already visible before toolbar Invoke");
 
     var command = main.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
-        .FirstOrDefault(e => e.Current.Name.Contains("Open the motion tracking dialog", StringComparison.OrdinalIgnoreCase)
+        .FirstOrDefault(e => e.Current.Name.Contains("Track motion on the video", StringComparison.OrdinalIgnoreCase)
             && e.TryGetCurrentPattern(InvokePattern.Pattern, out _))
         ?? throw new InvalidOperationException("Motion Track toolbar command is unavailable");
     var parent = TreeWalker.ControlViewWalker.GetParent(command);
@@ -223,29 +350,56 @@ static AutomationElement OpenDialog(AutomationElement main, Process app, List<To
     }
     attempt.InputReturned = true;
     var deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
+    bool added = false;
     while (Stopwatch.GetTimestamp() < deadline)
     {
-        var handle = VisibleDialog();
-        if (handle != 0)
-        {
-            attempt.DialogHandle = handle.ToInt64();
-            Native.SetWindowPos(handle, 0, 950, 50, 0, 0, 0x0015);
-            return AutomationElement.FromHandle(handle);
+        if (!added && UiaDriver.FindEnabledInvokableButton(main, "Add tracking") is { } add) {
+            if (layoutCanvas != 0) {
+                Drag(layoutCanvas, new(320, 345), [], new(350, 345), false);
+                if (UiaDriver.FindEnabledInvokableButton(main, "Apply") == null)
+                    throw new InvalidOperationException("Static layout was not ready before tracking");
+            }
+            ObservedWindowsCommand.PostButtonClick(new nint(add.Current.NativeWindowHandle), app.Id);
+            added = true;
+        }
+        if (VisibleDialog() != 0) throw new InvalidOperationException("Tracking activated the retired dialog");
+        var buttonOnBar = UiaDriver.FindEnabledInvokableButton(main, "Start tracking");
+        if (buttonOnBar is not null) {
+            attempt.TrackingButtonHandle = buttonOnBar.Current.NativeWindowHandle;
+            return;
         }
         if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while opening Motion Track");
     }
-    throw new TimeoutException($"Motion Track toolbar {attempt.Method} returned but the dialog did not open; windows=" + string.Join("; ", Native.TopWindows(app.Id).Select(Native.Title)));
+    throw new TimeoutException($"Motion Track toolbar {attempt.Method} returned but the tracking bar did not open");
 }
 
-static void CloseDialog(AutomationElement dialog, Process app)
+static AutomationElement OpenSettings(AutomationElement main, Process app)
 {
-    var button = UiaDriver.FindEnabledInvokableButton(dialog, "Close") ?? throw new InvalidOperationException("Close button unavailable");
+    var button = UiaDriver.FindEnabledInvokableButton(main, "Settings...") ?? throw new InvalidOperationException("Settings unavailable");
+    ObservedWindowsCommand.PostButtonClick(new nint(button.Current.NativeWindowHandle), app.Id);
+    return WaitDialog(app, "Tracking settings");
+}
+
+static AutomationElement WaitDialog(Process app, string title)
+{
+    var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+    while (Stopwatch.GetTimestamp() < deadline) {
+        var handle = Native.TopWindows(app.Id).FirstOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == title);
+        if (handle != 0) return AutomationElement.FromHandle(handle);
+        if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while opening settings");
+    }
+    throw new TimeoutException(title + " did not open. Visible windows: " + string.Join(", ", Native.TopWindows(app.Id).Where(Native.IsWindowVisible).Select(Native.Title)));
+}
+
+static void CloseSettings(AutomationElement dialog, Process app)
+{
+    var button = UiaDriver.FindEnabledInvokableButton(dialog, "OK") ?? throw new InvalidOperationException("Settings OK unavailable");
     var handle = new nint(dialog.Current.NativeWindowHandle);
-    UiaDriver.Invoke(button);
+    ObservedWindowsCommand.PostButtonClick(new nint(button.Current.NativeWindowHandle), app.Id);
     var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
     while (Native.IsWindowVisible(handle))
     {
-        if (Stopwatch.GetTimestamp() >= deadline) throw new TimeoutException("Motion Track remained visible after Close");
+        if (Stopwatch.GetTimestamp() >= deadline) throw new TimeoutException("Tracking settings remained visible after OK");
         if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while closing Motion Track");
     }
 }
@@ -258,7 +412,7 @@ static Roi ReadRoi(AutomationElement dialog, string artifacts)
         name = e.Current.Name,
         control_type = e.Current.ControlType.ProgrammaticName,
         class_name = e.Current.ClassName,
-        rect = new { left = e.Current.BoundingRectangle.Left, top = e.Current.BoundingRectangle.Top, width = e.Current.BoundingRectangle.Width, height = e.Current.BoundingRectangle.Height },
+        rect = e.Current.BoundingRectangle.IsEmpty ? null : new { left = e.Current.BoundingRectangle.Left, top = e.Current.BoundingRectangle.Top, width = e.Current.BoundingRectangle.Width, height = e.Current.BoundingRectangle.Height },
         patterns = e.GetSupportedPatterns().Select(p => p.ProgrammaticName).ToArray(),
         value = e.TryGetCurrentPattern(RangeValuePattern.Pattern, out var range) ? ((RangeValuePattern)range).Current.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : UiaDriver.ReadElementState(e).Value,
     }), new JsonSerializerOptions { WriteIndented = true }));
@@ -296,7 +450,7 @@ sealed record ToolbarAttempt(string Name, string AutomationId, int ProcessId, bo
 {
     public bool? CenterHitsToolbar { get; set; }
     public bool InputReturned { get; set; }
-    public long? DialogHandle { get; set; }
+    public long? TrackingButtonHandle { get; set; }
 }
 
 readonly record struct Point(int X, int Y);
@@ -326,6 +480,15 @@ static class Native
         var windows = new List<nint>();
         EnumWindows((window, _) => { GetWindowThreadProcessId(window, out var owner); if (owner == pid) windows.Add(window); return true; }, 0);
         return windows;
+    }
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    static extern nint GetText(nint window, uint message, nint capacity, StringBuilder text, uint flags, uint timeout, out nint result);
+    public static string ReadText(nint window)
+    {
+        var text = new StringBuilder(512);
+        if (GetText(window, 0x000D, text.Capacity, text, 3, 3000, out _) == 0)
+            throw new TimeoutException("Could not read native edit control");
+        return text.ToString();
     }
     public static string Title(nint window)
     {

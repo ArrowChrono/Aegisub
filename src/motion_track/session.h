@@ -5,19 +5,19 @@
 // published immutable snapshot.
 
 #include "apply_plan.h"
-#include "../async_video_provider.h"
 #include "frame_reader.h"
-#include "synthetic_frame_reader.h"
 #include "translation_backend.h"
 #include "types.h"
-#include "video_provider_lease.h"
+#include "../video/provider_lease.h"
 
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aegisub::motion_track {
+using aegisub::VideoProviderLeaseState;
 
 /// Immutable snapshot published after every committed batch / reset /
 /// invalidation. Deep-copies everything; safe to hold across publishes.
@@ -33,7 +33,7 @@ struct MotionTrackSnapshot {
 	TrackModel model = TrackModel::Translation;
 	std::vector<TrackSample> samples; // ascending by frame; use FindSample
 	/// Fade intervals derived from the samples' visibility curve (both arms;
-	/// reuses align_video_fade's plateau/curve fitting -- see session.cpp).
+	/// reuses the shared visibility fit -- see session.cpp).
 	/// Default-constructed (all-undetected) until a run completes and after
 	/// Invalidate / re-seeding.
 	FadeInterval fade_interval;
@@ -65,7 +65,7 @@ struct SessionDomains {
 	int search_radius_override = 0;
 };
 
-/// The ride transform at one frame. The dialog ROI is expressed in the
+/// The ride transform at one frame. The sampling ROI is expressed in the
 /// coordinate space of the frame it was last edited at; the anchor is that
 /// frame's tracked center (absolute storage) and centered warp, and makes the
 /// ROI's space concrete. Invalid when the frame has no Ok sample -- the ROI
@@ -80,6 +80,15 @@ struct RoiRideAnchor {
 	/// Projective denominator of the center-relative warp.
 	double p = 0.0, q = 0.0;
 };
+
+/// From the anchor frame to absolute storage pixels, before ROI or ASS rounding.
+[[nodiscard]] std::optional<TrackTransform> RelativeStorageTransform(
+	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model);
+
+/// Map the source outline into reference storage coordinates so its projection
+/// on the line's binding frame matches the user's unrounded target.
+[[nodiscard]] std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int frame,
+	perspective::Quad const& source, perspective::Quad const& target);
 
 RoiRideAnchor RideAnchorAtFrame(MotionTrackSnapshot const& snap, int frame);
 
@@ -99,23 +108,10 @@ RoiRideAnchor ReseedRoiAnchor(MotionTrackSnapshot const& snap, int frame,
 RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
 					  RoiRideAnchor const& anchor);
 
-/// Runs one frame fetch inside a provider-lifetime-checked batch. Receives a
-/// closure that performs the actual FetchGray against a caller-supplied
-/// MotionFrameReader; production implementations bind it to a
-/// RawBatchMotionFrameReader over RawFrameAccess, tests bind it to any
-/// reader directly.
-using RawBatchExecutor =
-	std::function<RawVideoBatchStatus(
-		std::function<FrameReadResult(MotionFrameReader&)> const&)>;
-
 struct AnalyzeRunHooks {
 	std::function<bool()> user_cancelled;              // polled between frames
 	std::function<void(int done, int total)> progress; // optional
-	/// Production path: runs one worker batch per frame. When unset (core
-	/// tests), `reader` is used directly on the calling thread. The seed
-	/// fetch goes through the same path — a null `reader` with run_batch set
-	/// must still work end to end.
-	RawBatchExecutor run_batch;
+	std::function<void(char const *phase, double milliseconds)> observe_duration;
 };
 
 /// Result of the pre-flight range checks.
@@ -130,8 +126,23 @@ enum class RangeCheck {
 /// or touching an existing one.
 RangeCheck CheckDecodeInterval(FrameInterval interval);
 
+struct IntervalCandidate {
+	std::uint64_t revision = 0;
+	FrameInterval interval;
+	int worst_frame = -1;
+	double disagreement = 0;
+	std::vector<TrackSample> samples;
+};
+
+IntervalCandidate CompareInterval(MotionTrackSnapshot const& accepted, MotionTrackSnapshot const& forward,
+	MotionTrackSnapshot const& backward, FrameInterval interval, std::vector<perspective::Vec2> const& corners, double limit);
+
 class MotionTrackSession {
 	public:
+	/// Fork accepted samples before reseeding. Only a successful run replaces the original.
+	std::unique_ptr<MotionTrackSession> ContinueTracking() const;
+	std::unique_ptr<MotionTrackSession> IntervalArm(FrameInterval interval, TrackDirection direction, RoiRect roi) const;
+	bool AcceptInterval(IntervalCandidate const& candidate);
 	MotionTrackSession(SessionDomains domains, RoiRect roi,
 					   TrackDirection direction, TrackModel model,
 					   TranslationTrackerConfig backend_config = {});
@@ -229,7 +240,7 @@ class MotionTrackSession {
 	void Publish(bool running);
 	/// Derives the fade-in/-out intervals from the committed visibility
 	/// curve around the backend seed (the fully-visible anchor). Reuses
-	/// align_video_fade's plateau/curve fitting with the parameter
+	/// the shared visibility fit with the parameter
 	/// conventions dialog_align's key-point scan uses (plateau and
 	/// confirmation sample counts, low-signal early stop, capped fit
 	/// window); see the constants in session.cpp.

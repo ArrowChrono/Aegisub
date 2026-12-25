@@ -62,7 +62,7 @@ bool CheckLine(AssFile& file, AssDialogue const& original, AssFile& loaded, std:
 	auto const& ctx = snapshot.context;
 	if (ctx.layout_width > 0 && ctx.layout_height > 0) projection.layout_resolution = Resolution{.width = static_cast<double>(ctx.layout_width), .height = static_cast<double>(ctx.layout_height)};
 	auto aspect = ResolvePerspectiveLayoutAspect(projection);
-	auto state = EvaluateEffectiveAssState({.file = &file, .line = &original, .play_resolution = projection.play_resolution, .capture_time_ms = start});
+	auto state = PerspectiveEvent(file, original, projection.play_resolution).At(start);
 	if (!aspect || !state || !state.CanApply()) return false;
 	auto bounds = EvaluateAssBaseBounds({.line = &original, .state = &state.value, .layout_aspect = *aspect});
 	if (!bounds || bounds.value.kind != BoundsKind::Drawing) return false;

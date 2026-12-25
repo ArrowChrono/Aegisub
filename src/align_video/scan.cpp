@@ -1,9 +1,9 @@
 #include "scan.h"
 #include "ramp.h"
 #include "../async_video_provider.h"
-#include "../align_video_fade.h"
+#include "../video_analysis/visibility.h"
 #include "../key_point_color.h"
-#include "../motion_track/gray_convert.h"
+#include "../video_analysis/frame.h"
 #include <libaegisub/vfr.h>
 #include <algorithm>
 #include <cmath>
@@ -36,10 +36,10 @@ struct KeyPointPixels {
 	int roi_height;
 	std::vector<unsigned char> data;
 
-	KeyPointPixels(motion_track::RawBgraView const& source, int x, int y)
+	KeyPointPixels(video_analysis::RawBgraView const& source, int x, int y)
 		: width(static_cast<int>(source.width)), height(static_cast<int>(source.height)), anchor_y(y), left(std::max(0, x - horizontal_radius)), top(std::max(0, y - vertical_radius)), roi_width(std::min(width - 1, x + horizontal_radius) - left + 1), roi_height(std::min(height - 1, y + vertical_radius) - top + 1), data((static_cast<size_t>(roi_width) * roi_height + width + height) * 4) {
 		auto source_row = [&](int row) {
-			int const physical = aegisub::motion_track::LogicalRowToPhysicalRow(row, height, source.flipped);
+			int const physical = aegisub::video_analysis::LogicalRowToPhysicalRow(row, height, source.flipped);
 			return source.data + static_cast<size_t>(physical) * source.pitch;
 		};
 		for (int row = 0; row < roi_height; ++row)
@@ -423,8 +423,8 @@ KeyPointRangeScanResult Scan(AsyncVideoProvider& provider, KeyPointRangeScanRequ
 					for (int pos = first; pos <= n; pos++) {
 						if (cancelled()) return RawVideoBatchStatus::ProviderChanged;
 						if (pixel_cache.contains(pos) || failed.contains(pos)) continue;
-						motion_track::RawBgraView view;
-						if (access.FetchBgra(pos, view).status != motion_track::FrameReadStatus::Ok) {
+						video_analysis::RawBgraView view;
+						if (access.FetchBgra(pos, view).status != video_analysis::FrameReadStatus::Ok) {
 							failed.insert(pos);
 							continue;
 						}
@@ -638,7 +638,7 @@ KeyPointRangeScanResult Scan(AsyncVideoProvider& provider, KeyPointRangeScanRequ
 		if (request.stage) request.stage(2);
 		constexpr int plateau_samples = 4;
 		std::array<double, plateau_samples> full_platform_scores{};
-		aegisub::align_video_fade::PlateauReference full_platform_reference;
+		video_analysis::PlateauReference full_platform_reference;
 		if (request.detect_fade && fade_budget > 0 && fade_template.size() >= 4) {
 			struct PlateauCandidate {
 				bool found = false;
@@ -739,7 +739,7 @@ KeyPointRangeScanResult Scan(AsyncVideoProvider& provider, KeyPointRangeScanRequ
 					full_platform_scores[i] = sample.level;
 				}
 				if (platform_visible)
-					full_platform_reference = aegisub::align_video_fade::BuildPlateauReference(full_platform_scores);
+					full_platform_reference = video_analysis::BuildPlateauReference(full_platform_scores);
 				// A cut changes the antialiased edge's background, so its alpha
 				// estimate can shift slightly even on a fully opaque stroke.
 				// Still require a temporally flat run when confirming each end.
@@ -795,7 +795,7 @@ KeyPointRangeScanResult Scan(AsyncVideoProvider& provider, KeyPointRangeScanRequ
 					inside_scores.push_back(score);
 					if (inside_scores.size() >= plateau_confirmation) {
 						auto const recent = std::span<double const>(inside_scores).last(plateau_confirmation);
-						full_signal_run = aegisub::align_video_fade::FindConfirmedPlateauStart(
+						full_signal_run = video_analysis::FindConfirmedPlateauStart(
 											  recent,
 											  full_platform_reference,
 											  plateau_confirmation) == 0;

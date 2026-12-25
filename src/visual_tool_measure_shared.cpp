@@ -45,8 +45,6 @@ std::string LocalizedAssStateError(perspective::AssStateError error) {
 	using perspective::AssStateError;
 	switch (error) {
 		case AssStateError::None: return {};
-		case AssStateError::InvalidInput:
-			return _("Perspective ASS state input is incomplete");
 		case AssStateError::InvalidPlayResolution:
 			return _("Perspective PlayRes is invalid");
 		case AssStateError::MissingEventStyle:
@@ -356,6 +354,17 @@ std::string DescribePerspectiveFailure(
 			return LocalizedPlanError(diagnostic.error);
 	}
 }
+double DrawnDeviation(perspective::PerspectiveMutationPlan const& plan,
+	perspective::Quad const& drawn_target, perspective::PerspectiveApplyContext const& context) {
+	double drawn_deviation = 0.0;
+	auto const& result = plan.ResultQuad();
+	for (std::size_t index = 0; index < result.size(); ++index)
+		drawn_deviation = std::max(drawn_deviation, std::hypot(
+														(result[index].x - drawn_target[index].x) * context.output_mapping.scale_x,
+														(result[index].y - drawn_target[index].y) * context.output_mapping.scale_y));
+	return drawn_deviation;
+}
+
 std::string DescribePerspectiveApplySuccess(
 	perspective::PerspectiveMutationPlan const& plan, perspective::Quad const& drawn_target,
 	perspective::PerspectiveApplyContext const& context) {
@@ -364,12 +373,8 @@ std::string DescribePerspectiveApplySuccess(
 							 "the tags can represent.")
 							   .c_str(),
 						   plan.MaxError());
-	double drawn_deviation = 0.0;
+	auto const drawn_deviation = DrawnDeviation(plan, drawn_target, context);
 	auto const& result = plan.ResultQuad();
-	for (std::size_t index = 0; index < result.size(); ++index)
-		drawn_deviation = std::max(drawn_deviation, std::hypot(
-														(result[index].x - drawn_target[index].x) * context.output_mapping.scale_x,
-														(result[index].y - drawn_target[index].y) * context.output_mapping.scale_y));
 	if (drawn_deviation > PerspectiveMaxError) {
 		auto const drawn_area = std::abs(perspective::SignedArea(drawn_target));
 		auto const result_area = std::abs(perspective::SignedArea(result));
@@ -395,9 +400,7 @@ std::string UnreachableTargetDiagnostic(
 	bool const quotable = metrics && metrics->best_error > metrics->budget;
 	switch (reason) {
 		case perspective::NoFeasibleReason::RepresentationPolicy:
-			return _("The line already uses Perspective tags outside the Fax + Frz "
-					 "Only subset, and they cannot be kept while reaching this "
-					 "target. Turn the Fax + Frz Only option off to reach it.");
+			return _("Shear and rotation alone cannot reach this target. Choose Automatic reduction under Tag policy.");
 		case perspective::NoFeasibleReason::EdgeAnchor:
 			return _("No candidate can hold the anchored edge where it was drawn "
 					 "while reaching this target. Alt+click the anchored edge again "
@@ -501,6 +504,10 @@ static void DrawPerspectivePreview(VideoOverlayDrawContext& context, VisualGuide
 		double const length = std::hypot(delta.X(), delta.Y());
 		if (!(length > 0.0))
 			return;
+		if (overlay.verified) {
+			context.DrawLine(from + delta * (*range)[0], from + delta * (*range)[1]);
+			return;
+		}
 		double const begin = std::floor((*range)[0] * length / (dash * 2.0)) * dash * 2.0;
 		double const limit = (*range)[1] * length;
 		for (double at = begin; at < limit; at += dash * 2.0) {

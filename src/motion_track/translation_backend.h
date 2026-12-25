@@ -9,7 +9,6 @@
 // that outlives a single Step call and must survive Bidirectional's two
 // independent cursors sharing one backend instance.
 
-#include "ncc.h"
 #include "types.h"
 
 #include <cstdint>
@@ -87,7 +86,7 @@ struct TranslationTrackerConfig {
 	/// low reports the target lost (NccLow) rather than teleporting to it.
 	/// There is deliberately no fixed maximum fade duration. Phase B
 	/// (converting the recorded visibility curve into \fad timing via
-	/// align_video_fade, session + apply plan) reuses the same curve: every
+	/// video_analysis, session + apply plan) reuses the same curve: every
 	/// accepted Ok step reports the contrast slope measured at its accepted
 	/// match position, so -1.0 survives only where measurement is impossible
 	/// or this flag is off. On by default.

@@ -20,7 +20,7 @@
 #include <libaegisub/vfr.h>
 
 #include "audio_analysis_session.h"
-#include "motion_track/video_provider_lease.h"
+#include "video/provider_lease.h"
 
 #include <filesystem>
 #include <memory>
@@ -42,8 +42,8 @@ struct ProjectProperties;
 class Project {
 	AudioSourceSession audio_source;
 	std::unique_ptr<AsyncVideoProvider> video_provider;
-	std::shared_ptr<aegisub::motion_track::VideoProviderLeaseState> video_lease
-	    = aegisub::motion_track::VideoProviderLeaseState::Create();
+	std::shared_ptr<aegisub::VideoProviderLeaseState> video_lease
+	    = aegisub::VideoProviderLeaseState::Create();
 	agi::vfr::Framerate timecodes;
 	agi::keyframe::List keyframes;
 
@@ -129,7 +129,7 @@ public:
 	/// Raw-video lifecycle: acquire before running an analysis batch task;
 	/// retirement denies new leases and flags outstanding ones. The Project
 	/// swaps/destroys the provider only after draining outstanding leases.
-	aegisub::motion_track::VideoProviderLeaseState::Handle
+	aegisub::VideoProviderLeaseState::Handle
 	AcquireVideoProviderLease() {
 		return video_lease->Acquire();
 	}

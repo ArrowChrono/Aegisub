@@ -1,6 +1,6 @@
 #include "similarity_backend.h"
 
-#include "ncc.h"
+#include "../video_analysis/ncc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -583,10 +583,10 @@ TrackStepResult SimilarityTrackerBackend::Step(TrackStepRequest const& request) 
 			block_residual.push_back(sums[b] / counts[b]);
 			block_first_sample.push_back(b);
 		}
-		RobustInlierParams params;
+		video_analysis::RobustInlierParams params;
 		params.max_reject_fraction = config_.max_occlusion_fraction;
 		std::vector<bool> kept_blocks;
-		if (SelectInlierBlocks(block_residual, params, kept_blocks)) {
+		if (video_analysis::SelectInlierBlocks(block_residual, params, kept_blocks)) {
 			std::vector<bool> kept_by_block(block_count, false);
 			for (size_t k = 0; k < block_first_sample.size(); ++k)
 				if (kept_blocks[k])

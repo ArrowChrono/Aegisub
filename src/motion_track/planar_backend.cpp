@@ -113,6 +113,21 @@ TrackStatus PlanarTrackerBackend::Reset(TrackerSeed const& seed) {
 	for (int y = 0; y < height_; ++y)
 		std::copy_n(seed.template_gray.data + static_cast<std::int64_t>(y) * seed.template_gray.stride,
 					width_, template_pixels_.data() + static_cast<size_t>(y) * width_);
+	// Eigenvalue ratio of the template structure tensor. A single edge
+	// leaves motion along the edge unconstrained, even at high contrast.
+	double xx = 0, yy = 0, xy = 0;
+	for (int y = 1; y + 1 < height_; ++y) {
+		for (int x = 1; x + 1 < width_; ++x) {
+			auto const i = static_cast<size_t>(y) * width_ + x;
+			double const dx = template_pixels_[i + 1] - template_pixels_[i - 1];
+			double const dy = template_pixels_[i + width_] - template_pixels_[i - width_];
+			xx += dx * dx;
+			yy += dy * dy;
+			xy += dx * dy;
+		}
+	}
+	double const difference = std::hypot(xx - yy, 2 * xy);
+	texture_balance_ = xx + yy > 0 ? std::max(0., xx + yy - difference) / (xx + yy + difference) : 0;
 	return TrackStatus::Ok;
 }
 
@@ -124,6 +139,8 @@ TrackStepResult PlanarTrackerBackend::Step(TrackStepRequest const& request) {
 		result.status = TrackStatus::InvalidInput;
 		return result;
 	}
+	result.texture_balance = texture_balance_;
+	result.inlier_fraction = 0;
 	auto fail = [&](TrackFailureReason reason) {
 		result.status = TrackStatus::Failed;
 		result.failure = reason;
@@ -283,6 +300,7 @@ TrackStepResult PlanarTrackerBackend::Step(TrackStepRequest const& request) {
 		sum_vv += v * v;
 		sum_tv += t * v;
 	}
+	result.inlier_fraction = static_cast<double>(kept) / static_cast<double>(points.size());
 	if (static_cast<double>(kept) < (1 - config_.max_occlusion_fraction) * static_cast<double>(points.size()))
 		return fail(TrackFailureReason::NccLow);
 	double const denominator = std::sqrt(std::max(0.0,

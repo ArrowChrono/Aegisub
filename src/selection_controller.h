@@ -132,6 +132,7 @@ public:
 
 	/// Get the selection sorted by row number
 	std::vector<AssDialogue *> GetSortedSelection() const;
+	[[nodiscard]] std::vector<int> GetSortedSelectionIds() const;
 
 	/// Clear back/forward selection navigation history
 	void ClearSelectionHistory();

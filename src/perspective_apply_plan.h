@@ -1,13 +1,12 @@
 #pragma once
 
+#include "ass/edit_source.h"
 #include "perspective_ass_bounds.h"
 #include "perspective_ass_state.h"
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 class AssDialogue;
 class AssFile;
@@ -25,55 +24,10 @@ struct PerspectiveApplyContext {
 	OutputCoordinateMapping output_mapping;
 };
 
-struct PerspectiveDialogueFingerprint {
-	int id = 0;
-	int row = -1;
-	bool comment = false;
-	int layer = 0;
-	std::array<int, 3> margins {};
-	std::int64_t start_ms = 0;
-	std::int64_t end_ms = 0;
-	std::string style;
-	std::string actor;
-	std::string effect;
-	std::vector<std::uint32_t> extradata_ids;
-	std::string text;
-};
-
-struct PerspectiveStyleFingerprint {
-	std::string entry_data;
-	std::string name;
-	std::string font;
-	double font_size = 0.0;
-	bool bold = false;
-	bool italic = false;
-	bool underline = false;
-	bool strikeout = false;
-	double scale_x = 0.0;
-	double scale_y = 0.0;
-	double spacing = 0.0;
-	double angle = 0.0;
-	int border_style = 0;
-	double outline_width = 0.0;
-	double shadow_width = 0.0;
-	int alignment = 0;
-	std::array<int, 3> margins {};
-	int encoding = 0;
-};
-
 struct PerspectiveSourceFingerprint {
-	// Identity tokens are compared only and are never converted back to or
-	// dereferenced as pointers. This catches object replacement without making
-	// a mutation plan retain a live AssFile/AssDialogue pointer.
-	std::uintptr_t file_identity = 0;
-	std::uintptr_t line_identity = 0;
 	PerspectiveApplyContext context;
-	PerspectiveDialogueFingerprint line;
-	// Script Info remains conservative because multiple entries affect the
-	// renderer context. Only the event's resolved Style contributes geometry;
-	// unrelated styles must not invalidate an in-progress edit.
-	std::vector<std::string> script_info_entries;
-	std::optional<PerspectiveStyleFingerprint> event_style;
+	aegisub::ass::EditLine line;
+	aegisub::ass::EditScript script;
 };
 
 struct PerspectiveSourceSnapshot {
@@ -106,7 +60,8 @@ struct PerspectiveSourceSnapshot {
 
 // Preview and Apply share source semantics and exact rewrite costs. The
 // caller supplies the target, output mapping and selected solve policies.
-void PreparePerspectiveSolverInput(
+// The returned writer can emit the winning candidate without parsing again.
+PerspectiveTagRewriter PreparePerspectiveSolverInput(
 	PerspectiveSourceSnapshot const& source, SolverInput& input);
 
 enum class PerspectivePlanError {
@@ -141,6 +96,7 @@ struct PerspectivePlanDiagnostic {
 	PerspectivePlanError error = PerspectivePlanError::None;
 	GeometryError geometry_error = GeometryError::None;
 	AssStateError state_error = AssStateError::None;
+	std::optional<aegisub::ass::GeometryIssue> geometry_issue;
 	AssApplyBlocker apply_blocker = AssApplyBlocker::None;
 	AssBoundsError bounds_error = AssBoundsError::None;
 	ForwardError forward_error = ForwardError::None;
@@ -267,9 +223,8 @@ struct PerspectiveExecutionResult : PerspectivePlanDiagnostic {
 	double shape_tolerance = 0.1,
 	bool best_fit = false);
 
-// Revalidates immediately before assigning Text. Commit ownership stays with
-// the host so it can supply the exact returned line as its changed-lines span.
-[[nodiscard]] PerspectiveExecutionResult ExecutePerspectiveMutationPlan(
+// Resolve immediately before the host publishes the validated replacement.
+[[nodiscard]] PerspectiveExecutionResult ResolvePerspectiveMutationPlan(
 	AssFile& file,
 	PerspectiveApplyContext const& current_context,
 	PerspectiveMutationPlan const& plan);

@@ -3,13 +3,17 @@
 // Frozen sample layout for the translation tracking slice: later slices may
 // only add fields, never repurpose them.
 
-#include "../raw_frame_view.h"
+#include "../video_analysis/frame.h"
 
 #include <array>
 #include <cstdint>
 #include <vector>
 
 namespace aegisub::motion_track {
+
+using video_analysis::GrayPatch;
+using video_analysis::GrayView;
+using video_analysis::RoiRect;
 
 struct FrameInterval {
 	int first = -1;
@@ -65,27 +69,6 @@ enum class TrackDirection : std::uint8_t {
 	Bidirectional = 2,
 };
 
-// Non-owning view. Valid only for the duration of the single Reset/Step/
-// FetchGray call that received it. Backends must copy pixels they keep.
-struct GrayView {
-	std::uint8_t const* data = nullptr;
-	int stride = 0;
-	int width = 0;
-	int height = 0;
-};
-
-struct GrayPatch {
-	int frame = -1;
-	int origin_x = 0; // requested top-left corner in storage pixels; may be
-	int origin_y = 0; // negative and is never rewritten by clamping
-	int width = 0;
-	int height = 0;
-	int stride = 0;
-	std::vector<std::uint8_t> gray; // owning, stride >= width rows
-
-	GrayView View() const { return GrayView{gray.data(), stride, width, height}; }
-};
-
 struct TrackTransform {
 	std::array<double, 9> matrix{
 		1.0, 0.0, 0.0,
@@ -116,8 +99,11 @@ struct TrackSample {
 	/// at the reported position fell outside the fetched crop). Seed samples
 	/// report 1.0 -- the template is its own fully-visible reference.
 	/// Display/export metric for the fade slice (naming follows the
-	/// align_video_fade visibility semantics); never an acceptance input.
+	/// video_analysis visibility semantics); never an acceptance input.
 	double fade_visibility = -1.0;
+	// Planar diagnostics only. Negative values indicate an unmeasured step.
+	double texture_balance = -1;
+	double inlier_fraction = -1;
 };
 
 struct TrackStepRequest {
@@ -159,19 +145,10 @@ struct TrackStepResult {
 	/// -1.0 survives only where measurement is impossible or fade detection
 	/// is off.
 	double fade_visibility = -1.0;
+	// Planar diagnostics only. Negative values indicate an unmeasured step.
+	double texture_balance = -1;
+	double inlier_fraction = -1;
 };
-
-// Axis-aligned ROI in storage pixels, half-open [x, x+w) x [y, y+h).
-struct RoiRect {
-	int x = 0, y = 0, w = 0, h = 0;
-};
-
-// Non-owning view of one raw BGRA video frame; storage is owned by the
-// provider and stays valid until the next fetch or the end of the batch
-// callback. Defined in src/raw_frame_view.h -- re-exported here because the
-// motion_track API and async_video_provider both spell it
-// motion_track::RawBgraView.
-using aegisub::RawBgraView;
 
 // samples are stored in ascending frame order; linear scan by design
 // (n <= 10000). Returns nullptr when not present.

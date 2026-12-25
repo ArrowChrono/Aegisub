@@ -1,6 +1,6 @@
 #include "compact_geometry.h"
 
-#include "apply_plan.h"
+#include "geometry_apply.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
 #include "../perspective_ass_bounds.h"
@@ -23,13 +23,10 @@ std::optional<perspective::ForwardInput> PrepareCompactGeometry(
 		!std::isfinite(max_scale_x) || max_scale_x <= 0 || max_scale_x > MaxTransformParameter)
 		return std::nullopt;
 
-	double x = 0.0, y = 0.0;
-	ResolveDialogueOrigin(file, line, input.seed_time_ms, input.script_width, input.script_height, x, y);
-	AssDialogue frozen(line);
-	frozen.Text = ReplacePositionTag(line.Text.get(), "\\pos" + FormatAssPoint({.x = x, .y = y}, 6));
+	auto const frozen = StageSeedPosition(file, line, input);
 	int const capture_time = std::clamp(input.seed_time_ms,
 										line.Start.GetMillisecond(), line.End.GetMillisecond() - 1);
-	auto const evaluated = EvaluateEffectiveAssState({.file = &file, .line = &frozen, .play_resolution = {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}, .capture_time_ms = capture_time});
+	auto const evaluated = PerspectiveEvent(file, frozen, {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}).At(capture_time);
 	// A named reset can still yield one homogeneous static geometry. We only
 	// measure the source here; Perspective's rewrite restriction does not apply.
 	if (!evaluated || evaluated.recovered_layout ||

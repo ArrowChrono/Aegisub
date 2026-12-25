@@ -24,29 +24,28 @@ std::vector<std::string> TokenizeEditorArguments(std::string_view command, TagDe
 		}
 		text = text.substr(0, close + 1);
 	}
+	if (text.starts_with('(')) return EditorArgumentList(text);
 	std::vector<std::string> parameters;
-	parameters.reserve(6);
 
 	if (text.empty()) {
 		return parameters;
 	}
 
-	if (text[0] != '(') {
-		// Trimming a literal family named "0" would turn it into a reset.
-		if (def.name == "fn" && CommandPadding(text) != 0 && FontFamilyArgument(text) == "0") {
-			parameters.emplace_back(text);
-			return parameters;
-		}
-		// Leading whitespace is part of a strict reset name.
-		if (def.name == "r") {
-			parameters.emplace_back(*ResetArgument(command));
-		}
-		else {
-			parameters.emplace_back(agi::util::strings::trim_copy(text));
-		}
-		return parameters;
-	}
+	// Trimming a literal family named "0" would turn it into a reset.
+	if (def.name == "fn" && CommandPadding(text) != 0 && FontFamilyArgument(text) == "0")
+		parameters.emplace_back(text);
+	// Leading whitespace is part of a strict reset name.
+	else if (def.name == "r")
+		parameters.emplace_back(*ResetArgument(command));
+	else
+		parameters.emplace_back(agi::util::strings::trim_copy(text));
+	return parameters;
+}
+}
 
+std::vector<std::string> EditorArgumentList(std::string_view text) {
+	std::vector<std::string> parameters;
+	parameters.reserve(6);
 	// Legacy blocks accept a modifier tail in any parenthesized command.
 	CommandScan scan(CommandScan::Syntax::Modifiers);
 	size_t start = 1;
@@ -67,7 +66,6 @@ std::vector<std::string> TokenizeEditorArguments(std::string_view command, TagDe
 	}
 	parameters.emplace_back(agi::util::strings::trim_copy(agi::util::strings::subview(text, start)));
 	return parameters;
-}
 }
 
 std::vector<std::string> EditorArguments(std::string_view command, TagDefinition const& def, std::string_view *suffix) {

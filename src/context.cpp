@@ -24,6 +24,7 @@
 #include "initial_line_state.h"
 #include "options.h"
 #include "project.h"
+#include "plane_editing_session.h"
 #include "search_replace_engine.h"
 #include "selection_controller.h"
 #include "status_sink.h"
@@ -56,7 +57,8 @@ ContextUiSession::ContextUiSession(ContextUiState& state)
 , frame(state.frame)
 , videoDisplay(state.videoDisplay)
 , secondarySubtitleSession(state.secondarySubtitleSession)
-, visualGuideController(state.visualGuideController) {
+, visualGuideController(state.visualGuideController)
+, planeEditor(state.planeEditor) {
 }
 
 ConstContextUiSession::ConstContextUiSession(ContextUiState const& state)
@@ -71,7 +73,8 @@ ConstContextUiSession::ConstContextUiSession(ContextUiState const& state)
 , frame(state.frame)
 , videoDisplay(state.videoDisplay)
 , secondarySubtitleSession(state.secondarySubtitleSession)
-, visualGuideController(state.visualGuideController) {
+, visualGuideController(state.visualGuideController)
+, planeEditor(state.planeEditor) {
 }
 
 Context::Context()

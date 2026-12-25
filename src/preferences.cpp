@@ -742,17 +742,9 @@ void BuildVisualToolsPage(OptionPage *p) {
 	auto *fit_text = binder->AddBool(_("Fit Text"), "Tool/Visual/Perspective/Fit Text");
 	fit_text->SetHelpString(_(
 		"Scale text to fit the target quadrilateral"));
-	auto *best_fit = binder->AddBool(
-		_("Best Fit (No Reduction)"),
-		"Tool/Visual/Perspective/Best Fit");
-	best_fit->SetHelpString(_(
-		"Choose the best geometric fit without reducing tags. Only Fit Text and Decimal Places apply; "
-		"Fax + Frz Only, Shape Tolerance, and held edges are ignored without changing their saved values."));
-	auto *fax_frz_only = binder->AddBool(
-		_("Fax + Frz Only"),
-		"Tool/Visual/Perspective/Fax Frz Only");
-	fax_frz_only->SetHelpString(_(
-		"Allow position and scale changes, but restrict Perspective to fax and frz"));
+	wxString const policies[] = {_("Automatic reduction"), _("Shear and rotation only"), _("Best fit (no reduction)")};
+	auto *tag_policy = binder->AddChoice(_("Tag policy"), wxArrayString(3, policies),
+		"Tool/Visual/Perspective/Tag Policy");
 	auto *perspective_decimals = binder->AddInt(
 		_("Decimal places"),
 		"Tool/Visual/Perspective/Decimal Places",
@@ -767,14 +759,13 @@ void BuildVisualToolsPage(OptionPage *p) {
 	perspective_shape_tolerance->SetHelpString(_(
 		"Allow simpler tags when the shape differs by at most this many output pixels. "
 		"Fit Text still controls scaling; anchored edges and decimal precision keep their own limits."));
-	auto update_perspective_enable = [grid, best_fit, fax_frz_only, perspective_shape_tolerance]() {
-		bool const enabled = !best_fit->GetValue().GetBool();
-		grid->EnableProperty(fax_frz_only, enabled);
+	auto update_perspective_enable = [grid, tag_policy, perspective_shape_tolerance]() {
+		bool const enabled = tag_policy->GetValue().GetLong() != 2;
 		grid->EnableProperty(perspective_shape_tolerance, enabled);
 	};
 	update_perspective_enable();
-	grid->Bind(wxEVT_PG_CHANGED, [best_fit, update_perspective_enable](wxPropertyGridEvent& evt) {
-		if (evt.GetProperty() == best_fit)
+	grid->Bind(wxEVT_PG_CHANGED, [tag_policy, update_perspective_enable](wxPropertyGridEvent& evt) {
+		if (evt.GetProperty() == tag_policy)
 			update_perspective_enable();
 		evt.Skip();
 	});

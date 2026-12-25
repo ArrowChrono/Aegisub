@@ -162,9 +162,10 @@ inline void SetupBottomLeftOrtho(int canvas_width, int canvas_height) {
 	glLoadIdentity();
 }
 
-inline void DrawTexturedQuad(GLuint texture, int canvas_width, int canvas_height) {
+inline void DrawTexturedQuad(GLuint texture, int canvas_width, int canvas_height, GLdouble const *transform = nullptr) {
 	ResetCompatibilityState();
 	SetupBottomLeftOrtho(canvas_width, canvas_height);
+	if (transform) glLoadMatrixd(transform);
 
 	GLfloat const tex_coords[] = {
 		0.0f, 0.0f,

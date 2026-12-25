@@ -215,6 +215,7 @@
         { "command" : "video/pan_reset" },
         {},
         { "command" : "tool/ass/sources" },
+        { "command" : "video/tool/motion_track" },
         { "command" : "video/jump" },
         { "command" : "video/jump/start" },
         { "command" : "video/jump/end" }

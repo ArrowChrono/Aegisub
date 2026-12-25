@@ -4,6 +4,7 @@
 #include "../ass_file.h"
 #include "../ass_info.h"
 #include "../ass_style.h"
+#include "../ass_time_projection.h"
 #include "../subtitle_grid_folding.h"
 
 #include <algorithm>
@@ -21,6 +22,62 @@ void MotionTrackApplySource::Capture(AssFile const& file,
 		originals_.push_back(std::make_unique<AssDialogue>(*line));
 		current_lines_.push_back({line});
 	}
+}
+
+std::vector<AssDialogue *> MotionTrackApplySource::OriginalLines() const {
+	std::vector<AssDialogue *> lines;
+	if (!applied_)
+		for (auto const& group : current_lines_) lines.push_back(group.front());
+	return lines;
+}
+
+bool MotionTrackApplySource::RefreshLayout(AssFile const& file,
+	std::vector<AssDialogue *> const& targets, agi::vfr::Framerate const& timecodes,
+	std::optional<FrameInterval> coverage) {
+	if (applied_ || targets.empty() || targets.size() != snapshot_->lines.size()
+		|| snapshot_->script.file_identity != reinterpret_cast<std::uintptr_t>(&file)
+		|| !MotionTrackTimecodesMatch(*snapshot_, timecodes))
+		return false;
+	std::size_t index = 0;
+	for (auto const& line : file.Events) {
+		if (&line != targets[index]) continue;
+		auto const& original = snapshot_->lines[index];
+		if (line.Comment || !original.SameIdentity(line) || line.Row != original.row
+			|| line.Layer != original.layer || line.Actor.get() != original.actor
+			|| line.Effect.get() != original.effect || line.ExtradataIds.get() != original.extradata_ids)
+			return false;
+		bool const start_changed = line.Start.GetMillisecond() != original.start_ms;
+		bool const end_changed = line.End.GetMillisecond() != original.end_ms;
+		if (start_changed || end_changed) {
+			auto const [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding);
+			int const first = timecodes.FrameAtTime(start, agi::vfr::Time::START);
+			int const last = timecodes.FrameAtTime(end, agi::vfr::Time::END);
+			if (end <= start || first < 0 || last < first || last >= snapshot_->video_frame_count) return false;
+			// One-way tracking preserves the untouched prefix or suffix outside the tracked arm.
+			if (coverage && (last < coverage->first || first > coverage->last
+				|| (start_changed && first < coverage->first) || (end_changed && last > coverage->last))) {
+				return false;
+			}
+		}
+		if (++index == targets.size()) break;
+	}
+	if (index != targets.size()) return false;
+
+	// Keep the previous originals alive until all new identities are allocated.
+	// An outstanding plan borrows those identities and must fail Prepare.
+	MotionTrackApplySource next;
+	next.Capture(file, targets, timecodes, snapshot_->video_frame_count);
+	if (next.snapshot_->script.script_info_entries != snapshot_->script.script_info_entries) return false;
+	for (auto const& [ref, style] : next.snapshot_->script.styles)
+		if (!style && !ref.name.empty() && (ref.lookup == ass::EditStyleKey::Lookup::Source || ref.lookup == ass::EditStyleKey::Lookup::Reset)) return false;
+	*this = std::move(next);
+	return true;
+}
+
+std::optional<size_t> MotionTrackApplySource::BoundIndex(AssDialogue const *line) const {
+	for (size_t index = 0; index < current_lines_.size(); ++index)
+		if (std::ranges::find(current_lines_[index], line) != current_lines_[index].end()) return index;
+	return std::nullopt;
 }
 
 void MotionTrackApplySource::Clear() {
@@ -155,9 +212,9 @@ void MotionTrackApplySource::PreparedApply::Finalize(agi::vfr::Framerate const& 
 			line = LiveLine(line);
 		}
 	auto snapshot = std::make_unique<MotionTrackSourceSnapshot>(CaptureMotionTrackSource(state->candidate, current, timecodes, state->source->snapshot_->video_frame_count));
-	snapshot->file_identity = reinterpret_cast<std::uintptr_t>(state->live);
-	for (auto& fingerprint : snapshot->lines)
-		fingerprint.identity = reinterpret_cast<std::uintptr_t>(LiveLine(reinterpret_cast<AssDialogue *>(fingerprint.identity)));
+	snapshot->script.file_identity = reinterpret_cast<std::uintptr_t>(state->live);
+	for (size_t i = 0; i < current.size(); ++i)
+		snapshot->lines[i].identity = reinterpret_cast<std::uintptr_t>(LiveLine(current[i]));
 	std::vector<AssDialogue *> order;
 	for (auto& line : state->candidate.Events)
 		order.push_back(LiveLine(&line));

@@ -1,6 +1,6 @@
 // Fade detection, phase A: tracking robustness during global fades, and
 // phase B: the full visibility curve, session-level fade interval
-// extraction (reusing align_video_fade's plateau/curve fitting) and \fad
+// extraction (reusing the shared visibility fit) and \fad
 // composition in the apply planner. The scenes and assertions are ours; the
 // visibility semantics (least-squares contrast slope against the seed
 // template) deliberately mirror the align_video_fade / FadeVisibilityScore
@@ -10,7 +10,7 @@
 
 #include "../../src/ass_time_projection.h"
 #include "../../src/motion_track/apply_plan.h"
-#include "../../src/motion_track/ncc.h"
+#include "../../src/video_analysis/ncc.h"
 #include "../../src/motion_track/session.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
 #include "../../src/motion_track/translation_backend.h"
@@ -31,6 +31,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using namespace aegisub::video_analysis;
 
 RoiRect const kObject{24, 16, 40, 28};
 constexpr int kFrames = 64;

@@ -1,13 +1,13 @@
 #include "ncc.h"
 
 #ifdef AEGISUB_WITH_HIGHWAY
-#include "../simd/motion_track_ncc_simd.h"
+#include "../simd/ncc_simd.h"
 #endif
 
 #include <algorithm>
 #include <cmath>
 
-namespace aegisub::motion_track {
+namespace aegisub::video_analysis {
 
 namespace {
 
@@ -330,4 +330,4 @@ bool HasCompetingNccPeak(GrayView templ, GrayView image,
 	return false;
 }
 
-} // namespace aegisub::motion_track
+} // namespace aegisub::video_analysis

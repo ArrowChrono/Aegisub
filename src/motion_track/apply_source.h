@@ -24,7 +24,13 @@ class MotionTrackApplySource {
 	public:
 	void Capture(AssFile const& file, std::vector<AssDialogue *> const& targets,
 				 agi::vfr::Framerate const& timecodes, int video_frame_count);
+	[[nodiscard]] bool RefreshLayout(AssFile const& file, std::vector<AssDialogue *> const& targets,
+		agi::vfr::Framerate const& timecodes, std::optional<FrameInterval> coverage = {});
+	/// Identity tokens only until RefreshLayout verifies them against the live document.
+	[[nodiscard]] std::vector<AssDialogue *> OriginalLines() const;
+	[[nodiscard]] bool Applied() const { return applied_; }
 	void Clear();
+	[[nodiscard]] std::optional<size_t> BoundIndex(AssDialogue const *line) const;
 	[[nodiscard]] MotionTrackSourceSnapshot const& Snapshot() const { return *snapshot_; }
 	[[nodiscard]] std::vector<AssDialogue *> Targets() const;
 	[[nodiscard]] bool ContinueTargetsMatch(std::vector<AssDialogue *> const& targets) const;

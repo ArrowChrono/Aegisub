@@ -1,13 +1,17 @@
 #pragma once
 
+#include "ass/geometry_source.h"
 #include "ass_file.h"
+#include "ass_style.h"
 #include "perspective_tag_solver.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aegisub::ass {
 struct EventSnapshot;
@@ -20,21 +24,8 @@ namespace perspective {
 [[nodiscard]] std::optional<EvaluatedTransformState> ReadLanguageTransform(
 	aegisub::ass::EventSnapshot const& event, int video_ms);
 
-// This evaluator is repository-local ASS host logic. It deliberately does not
-// copy the Legacy Perspective implementation or its source notice.
-
-struct AssStateInput {
-	AssFile const* file = nullptr;
-	AssDialogue const* line = nullptr;
-	Resolution play_resolution;
-	// Absolute script time in milliseconds. The resulting transform carries
-	// the event-relative value expected by renderer-side ASS evaluation.
-	std::int64_t capture_time_ms = 0;
-};
-
 enum class AssStateError {
 	None,
-	InvalidInput,
 	InvalidPlayResolution,
 	MissingEventStyle,
 	MissingResetStyle,
@@ -86,6 +77,7 @@ struct AssStateResult {
 	AssStateError error = AssStateError::None;
 	AssApplyBlocker apply_blocker = AssApplyBlocker::None;
 	EffectiveAssState value;
+	std::optional<aegisub::ass::GeometryIssue> geometry_issue;
 	// Compact may measure a named reset, but never a recovered layout hidden by that diagnostic.
 	bool recovered_layout = false;
 
@@ -98,7 +90,27 @@ struct AssStateResult {
 
 [[nodiscard]] char const* DescribeAssStateError(AssStateError error);
 [[nodiscard]] char const* DescribeAssApplyBlocker(AssApplyBlocker blocker);
-[[nodiscard]] AssStateResult EvaluateEffectiveAssState(AssStateInput const& input);
+[[nodiscard]] aegisub::ass::PoseSource BindPerspectivePose(std::string_view text);
+// An event owns its captured style values and source commands. Each sample
+// starts at the event baseline, even when frames are visited out of order.
+class PerspectiveEvent {
+	std::int64_t start, end;
+	Resolution play_resolution;
+	aegisub::ass::Margins margins;
+	int wrap_style;
+	std::optional<AssStyle> event_style;
+	std::map<std::string, AssStyle> resets;
+	aegisub::ass::LinePlacement placement;
+	AssApplyBlocker blocker;
+	std::optional<aegisub::ass::GeometryIssue> issue;
+	bool disputed;
+	// A visible run is distinct from an override with no geometry commands.
+	std::vector<std::optional<aegisub::ass::GeometryPreview>> blocks;
+
+	public:
+	PerspectiveEvent(AssFile const& file, AssDialogue const& line, Resolution resolution);
+	[[nodiscard]] AssStateResult At(std::int64_t video_ms) const;
+};
 
 // A rewrite is built from one parsed source string and returns a complete new
 // string. Unrelated override tags and their original spelling remain byte-for-

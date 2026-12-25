@@ -1,13 +1,119 @@
 # Motion tracking
 
-Motion Track follows one rectangular image patch through the selected subtitle
-time range. Choose a clearly visible reference frame, draw the ROI, select a
-model and direction, then Analyze. The overlay shows the tracked quadrilateral;
-adjusting the ROI and analyzing again continues from the new reference.
-Changing the tracking model or direction keeps the old trajectory available, but
-Apply and Plan preview require Analyze with the new settings. Switching back to
-the original settings restores access to the existing trajectory. A fresh analysis
-uses a fresh ROI pose; continuing an existing session retains its accumulated pose.
+Choose **Plane editing (Perspective and Motion Track)** to adjust a single subtitle. The current outline
+is selected on entry. Use **Redraw** to replace it or **Reset outline** to restore
+it. Tab and Shift+Tab cycle handles. The arrow keys move the selection, Alt uses
+the large step, and Shift moves by 0.1 video pixels. Hold Z to magnify or H to
+hide guides. **Advanced** controls the tag policy, precision and held edge.
+Apply uses the verified outline from the generated tags.
+
+Choose **Add tracking** to sample motion without moving the subtitle. Pause within
+the selected lines, draw a rectangle over textured detail and select **Start tracking**.
+The first track uses the edited corners as its layout. Click the text or sampling
+rectangle to switch objects. Use **Adjust text** or **Select region** when they overlap.
+The video canvas accepts Enter to apply the verified result. If an outline cannot
+be written, drag its corners back or press Escape to discard the rejected edit.
+Changing the layout reuses the track. Cancelling a new analysis keeps the accepted track.
+Use **Suggest region from text** in Settings to start from the visible outline
+when its bounding box fits inside the frame and the sampling size limits.
+Choose textured detail on the same plane and adjust the rectangle as needed.
+Changing the model or direction disables Apply. Choose **Restore last track**
+to restore both settings without analyzing again. Adjusting the sampling
+rectangle leaves the previous results available.
+
+Before applying a track, choose **Follow track → Static only (whole line)**
+to use the current tracked outline as a static draft for the active line.
+Choose a visible frame with a valid pose. Static write restrictions still
+apply to moving or animated subtitles. Switch back to **Follow track** to
+recover the tracked layout without writing either draft. Only one line can
+have a static draft at a time. Return that line to **Follow track** before
+applying the group. Once the group has been published, its output rows stay
+bound to the original track.
+
+Open **Settings** for precise coordinates at the displayed frame, output mode,
+precision, smoothing and debug export. The track belongs to the project window
+and survives closing settings and switching tools. Edits to the original text or style
+refresh the layout automatically. If binding fails, select the original lines
+and choose **Update layout**. Select a bound line to apply the group.
+Changed endpoints must stay inside the tracked range. On a one-way track,
+the untouched prefix or suffix can remain outside that range.
+Before editing, select **... → Fit new text to the previous outline** to
+retain the previous box when both versions can be measured. Leave it unchecked
+to use the new text metrics. Review the resulting outline before applying.
+Replacing the video or changing the timecode mapping clears the track.
+
+Use **Try tracking** in Settings for a short test of the selected region. It
+samples up to 12 frames on either side of the displayed frame, stopping at
+fixed frames and scene boundaries without replacing the accepted track. The trial checks the selected model and suggests changes
+when edges have little directional variety or too few samples remain visible.
+It never changes the model automatically. Loaded keyframes serve as conservative
+scene boundaries for trials and repairs. Check the keyframe list first if it
+includes encoding keyframes within a shot.
+
+After tracking, **...** opens Settings and the actions that did not fit in the
+strip. **Previous issue** and **Next issue** seek to holds and coverage gaps.
+An interior loss can hold the preceding pose only when tracking succeeds again.
+Uncovered endpoints prevent Apply.
+
+**Adjust text** edits the active bound line. The blue outline shows the editable
+target in the displayed frame. Dragging it changes the reference layout across
+the track. A rejected target remains editable and disables Apply. Escape restores
+the last accepted layout.
+**... → Use this frame as the line reference** places
+the original layout at the current pose for that line. Hold H to hide guides.
+**Select region** returns to sampling without moving
+the text. **Reset layout** clears the active line’s reference layout edit. A line without a
+measurable outline can only show a position preview.
+
+**Lock view** is available for paused OpenGL video when the composited scene
+cache includes subtitles. It maps the preview to the original seed and maps
+the pointer back to the video. Playback, native D3D11, separate subtitle passes
+and frames without an invertible pose use the ordinary view. The image and
+handles also return to ordinary view if the projection crosses the camera
+plane anywhere on the canvas, including the black bars. Locking the view
+does not change the sampled pixels or the ASS output.
+
+Choose **Repair range** and set two fixed frames. Drag an orange handle on an
+interior frame. Offsets interpolate in the reference plane by frame timestamp.
+Hold C to compare against the uncorrected track. On frames where comparison
+is unavailable the regular guides remain visible. The range must stay visible
+without holds. **Undo repair** discards the last
+repair independently of document Undo. Each line supports one fixed range with
+multiple interior keys. Choose **Whole track** to leave repair mode.
+
+For a shared plane choose **... → Retrack range** after setting the range.
+Both endpoints seed independent analyses. The tool compares their predictions
+at the bound corners and rejects excessive disagreement (default 1.00 px).
+It offers the entire direction with smaller closure error, preferring forward
+on ties. Confirming replaces only the interior samples after checking the
+subtitle plan. Cancellation or failed validation keeps the previous samples.
+
+## Measuring tracking work
+
+Run the [native tracking scenario](../tests/gui-automation/visual-tool-input-contracts.md) with `--track` and inspect the `video_ui_duration` events in the profile's `trace.ndjson`. `motion.decode_crop` measures the raw frame read and crop inside the provider batch. `motion.registration` times each tracker step, and `motion.batch_publish` includes merging the batch and publishing its snapshot. `motion.plan_and_projection` covers plan construction and outline readback. Use `video_display.render` for display costs. The phases run on different threads and can overlap.
+
+In the 24-frame stationary texture scenario, the initial analysis produced 24 reads and 23 tracker steps. After the first plan, dragging the text, resetting the layout and updating the translation produced three more plans and no further tracker steps. This short run does not establish long-sequence scaling.
+
+## Synthetic comparison
+
+The development comparison used the analytic homography and texture in
+`tests/tests/motion_track_planar.cpp`, a 64×48 template, 12 frames and three
+repetitions per run. Three alternating baseline/candidate pairs ran on Windows
+with MSVC x64 /O2. Each trial used the seed pose as the initial estimate.
+Times below are the median of the three per-step means, including amortized
+reset and corner scoring. P95 is the largest of four corner errors per
+successful frame, in storage pixels. A false success exceeded 1 px.
+
+| Experiment | Successful steps / 36 | False successes | P95 (px) | Time (ms) |
+| --- | --- | --- | --- | --- |
+| Prepare samples and statistics in Reset | 36 → 36 | 0 → 0 | 0.020 → 0.020 | 3.46 → 4.65 |
+| Coarse translation search with a 12 px initial offset | 18 → 36 | 0 → 0 | 0.017 → 0.020 | 11.34 → 3.27 |
+| Exclude the known rightmost 9 columns under occlusion | 36 → 36 | 33 → 0 | 7.940 → 0.123 | 7.54 → 6.98 |
+
+The coarse pass sampled every fourth pixel at two-pixel displacement intervals
+before full-resolution refinement. The exclusion experiment knew where the
+occluder was. These are repeated synthetic inputs. The shipping tracker keeps
+its existing strategy pending independent annotated footage and timing data.
 
 ## Models
 
@@ -35,7 +141,8 @@ They do not recognize object identities, estimate 3D depth, or follow independen
 objects within one ROI. Partial occlusion is handled with robust residual weights;
 severe occlusion, an invalid projection, or an excessive jump fails the frame.
 Three consecutive failed frames stop that direction. Forward and backward passes
-have independent motion priors.
+have independent motion priors. A one-way run checks coverage from its seed
+toward the selected endpoint. Continuing it keeps previously tracked frames.
 
 Translation additionally supports template refresh, duplicate-frame handling and
 fade detection/recovery. These options do not apply to the other backends.
@@ -45,7 +152,7 @@ fade detection/recovery. These options do not apply to the other backends.
 Exact writes a static pose for each frame and merges adjacent identical output.
 Compact fits motion in actual video time, including variable-frame-rate timecodes.
 Its error setting is measured in video pixels, independent of PlayRes. The default
-is **1 video pixel** (`100` in the dialog's 1/100-pixel control). Existing saved
+is **1.00 video pixel** under **Allowed deviation (px)**. Existing saved
 Compact error values are retained; upgrading does not reset them to the new
 default. Position and pose interpolation are checked separately for
 Translation/Similarity. Full geometry interpolation is checked by evaluating the
@@ -57,7 +164,7 @@ and requests more position decimals or a larger Compact error.
 Position decimals also controls full geometry position tags and Compact move
 endpoints. Other pose channels keep the precision needed by the geometry solver.
 Exact merges positions only when they serialize identically at the selected
-precision. Changing any apply option clears the old Plan preview immediately.
+precision. Confirming a change to output settings rebuilds the preview.
 
 Position fitting first tries a least-squares single `\move`. If that candidate
 exceeds the maximum per-frame error, a bounded feasibility search tries other
@@ -92,8 +199,8 @@ Compact, Exact and the other output options reuse the same Analyze data, includi
 after Apply. Switching an output option lets you preview or apply again without
 retracking. Each Apply builds from the subtitle lines captured at Analyze and
 replaces the previous output, so motion and event splitting do not accumulate.
-Manual changes to the tracked subtitle lines, their styles, script settings or
-timecodes require Analyze again. This includes styles referenced by a reset in
+Manual changes to original lines, their styles or script settings invalidate
+the output until you update the layout. This includes styles referenced by a reset in
 only one standard renderer, and nested resets read by the geometry preview.
 For example, changing Alt invalidates a preview of `\rMissing((Alt))`
 even though both standard renderers use the name `(Alt`. The snapshot
@@ -106,7 +213,8 @@ An explicit Analyze after Apply starts from the currently selected subtitle line
 After Analyze, **Export debug data...** saves a single versioned JSON file without
 changing the subtitles. Export before or after Apply: it retains the original
 Analyze-time selected lines, not the generated replacement events, and includes
-the current apply settings and newly computed plan. Changing the model/direction
+the current apply settings and cached plan. Version 2 also records per-line
+layout matrices, repair offsets, held ranges and planar quality measurements. Changing the model/direction
 or editing the source requires a matching valid analysis, just as for Apply.
 
 The file contains the selected subtitle text, referenced styles and font names,

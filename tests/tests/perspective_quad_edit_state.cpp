@@ -1,6 +1,6 @@
 #include <main.h>
 
-#include "../../src/perspective_quad_edit_state.h"
+#include "../../src/geometry/perspective_quad_edit_state.h"
 
 #include <algorithm>
 #include <array>
@@ -102,7 +102,7 @@ TEST(perspective_quad_edit_state, refresh_updates_current_without_losing_editabl
 	EXPECT_FALSE(state.IsModified());
 }
 
-TEST(perspective_quad_edit_state, hit_test_keeps_semantic_corner_order_before_center) {
+TEST(perspective_quad_edit_state, hit_test_prefers_nearest_handle_then_semantic_order) {
 	auto const quad = TestQuad();
 	EXPECT_EQ(PerspectiveQuadHandle::TopLeft,
 		HitTestPerspectiveQuad(quad, {0.0, 0.0}, 0.0));
@@ -115,14 +115,63 @@ TEST(perspective_quad_edit_state, hit_test_keeps_semantic_corner_order_before_ce
 	EXPECT_EQ(PerspectiveQuadHandle::Center,
 		HitTestPerspectiveQuad(quad, {5.0, 5.0}, 1.0));
 
-	// With an intentionally broad tolerance all five handles overlap. Fixed
-	// semantic corner order wins rather than screen-relative reordering.
-	EXPECT_EQ(PerspectiveQuadHandle::TopLeft,
+	EXPECT_EQ(PerspectiveQuadHandle::Center,
 		HitTestPerspectiveQuad(quad, {5.0, 5.0}, 8.0));
+	EXPECT_EQ(PerspectiveQuadHandle::TopLeft,
+		HitTestPerspectiveQuad(quad, {2.5, 0.0}, 8.0));
+	EXPECT_EQ(PerspectiveQuadHandle::EdgeTop,
+		HitTestPerspectiveQuad(quad, {5.0, 2.5}, 8.0));
+	EXPECT_EQ(PerspectiveQuadHandle::EdgeBottom,
+		HitTestPerspectiveQuad(quad, {2.0, 10.2}, 0.5));
+	EXPECT_EQ(PerspectiveQuadHandle::Center,
+		HitTestPerspectiveQuad(quad, {3.0, 4.0}, 0.5));
 	EXPECT_EQ(PerspectiveQuadHandle::None,
 		HitTestPerspectiveQuad(quad, {30.0, 30.0}, 1.0));
 	EXPECT_EQ(PerspectiveQuadHandle::None,
 		HitTestPerspectiveQuad(quad, {5.0, 5.0}, -1.0));
+}
+
+TEST(perspective_quad_edit_state, cycling_visits_grips_in_perimeter_order_without_moving_target) {
+	PerspectiveQuadEditState state;
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Bind(TestQuad(), true, true));
+	state.CycleHandle(false);
+	ASSERT_TRUE(state.SelectedPoint());
+	ExpectVec({.x = 0, .y = 0}, *state.SelectedPoint());
+	state.CycleHandle(false);
+	ExpectVec({.x = 5, .y = 0}, state.SelectedPoint().value());
+	state.CycleHandle(true);
+	state.CycleHandle(true);
+	ExpectVec({.x = 5, .y = 5}, state.SelectedPoint().value());
+	state.CycleHandle(true);
+	ExpectVec({.x = 0, .y = 5}, state.SelectedPoint().value());
+	EXPECT_FALSE(state.IsModified());
+}
+
+TEST(perspective_quad_edit_state, selection_survives_release_and_canceled_drag_for_fine_nudges) {
+	PerspectiveQuadEditState state;
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Bind(TestQuad(), true, true));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.BeginGesture({10, 0}, 8));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.FinishGesture());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.BeginGesture({0, 10}, 8));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.CancelGesture());
+	EXPECT_EQ(PerspectiveQuadHandle::TopRight, state.SelectedHandle());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Nudge({0.1 / 3, 0}));
+	auto expected = TestQuad();
+	expected[1].x += 0.1 / 3;
+	ExpectQuad(expected, *state.Target());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.BeginGesture({5, 10}, 8));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.FinishGesture());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Nudge({0, 0.1 / 2.25}));
+	expected[2].y += 0.1 / 2.25;
+	expected[3].y += 0.1 / 2.25;
+	ExpectQuad(expected, *state.Target());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.UseCurrent());
+	EXPECT_EQ(PerspectiveQuadHandle::None, state.SelectedHandle());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Nudge({1, 2}));
+	expected = TestQuad();
+	for (auto& p : expected)
+		p = p + Vec2{.x = 1, .y = 2};
+	ExpectQuad(expected, *state.Target());
 }
 
 TEST(perspective_quad_edit_state, opposite_corner_drags_always_create_semantic_order) {

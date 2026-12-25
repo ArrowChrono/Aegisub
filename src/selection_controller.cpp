@@ -158,6 +158,13 @@ std::vector<AssDialogue *> SelectionController::GetSortedSelection() const {
 	return ret;
 }
 
+std::vector<int> SelectionController::GetSortedSelectionIds() const {
+	std::vector<int> ids;
+	ids.reserve(selection.size());
+	for (auto const *row : GetSortedSelection()) ids.push_back(row->Id);
+	return ids;
+}
+
 void SelectionController::ClearSelectionHistory() {
 	selection_history.Clear();
 }

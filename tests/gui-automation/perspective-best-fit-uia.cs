@@ -33,13 +33,10 @@ sealed class Scenario
     readonly PrivateDesktop isolation;
     readonly List<object> checks = [];
     Process? app;
-    nint main, canvas, subToolbar;
+    nint main, canvas;
     int launch;
     readonly bool inspect;
     string source = Source;
-    const string Best = "Choose the best geometric fit without reducing tags";
-    const string Fit = "Scale text to fit the target";
-    const string Fax = "Allow position and scale changes, but restrict Perspective";
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     static readonly Regex Geometry = new(@"\\(?:an\d|pos\([^)]*\)|org\([^)]*\)|(?:frx|fry|frz|fax|fay|fscx|fscy)[-+\d.]+)");
     const string Source = """
@@ -81,30 +78,31 @@ sealed class Scenario
             File.WriteAllText(Path.Combine(artifacts, "input.ass"), source, new UTF8Encoding(false));
             Profile(); Start();
             if (inspect) { Dump(main, "tool-probe-uia"); ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tool-probe.png")); Close(); File.WriteAllText(Path.Combine(artifacts, "probe.json"), JsonSerializer.Serialize(new { passed = true, scope = "tool-selection-only", checks }, Json)); return 0; }
-            Require(!ToolbarState(Best).Checked, "Best Fit defaults off when absent from configuration");
+            Require(Bar("Redraw").Current.IsEnabled && !Bar("Apply").Current.IsEnabled, "Entry reuses the original outline without creating an edit");
+            Drag(5, 5, 35, 35, false);
+            Require(!Bar("Apply").Current.IsEnabled, "Empty-space drag preserves current outline");
             var reduced = Apply("reduced"); Undo();
-            ClickToolbar(Best);
-            Require(ToolbarState(Best).Checked && !ToolbarState(Fax).Enabled, "Toolbar enables Best Fit and disables Fax + Frz Only");
+            CheckPolicy(1, 2);
             PreferencesRoundTrip();
             var best = Apply("best-fit");
             Require(best != reduced, "Best Fit changes generated ASS compared with constrained reduction");
             foreach (var tag in new[] { "pos", "fscx", "fscy", "fax", "fay", "frx", "fry", "frz" })
                 Require(Regex.Matches(best, @"\\" + tag + @"(?:\(|[-+\d])").Count == 1, "Unreduced output includes exactly one " + tag + " tag, including zero values");
             Require(Geometry.Matches(best).Any(m => Regex.IsMatch(m.Value, @"\.\d{4}(?!\d)")), "Best Fit uses the requested four-digit geometry precision without shortening");
-            Require(Tag(best, "frx") != 0 || Tag(best, "fry") != 0, "Best Fit can use perspective axes despite saved Fax + Frz Only");
-            Undo(); ClickToolbar(Fit);
-            Require(!ToolbarState(Fit).Checked, "Fit Text toggles off");
+            Require(Tag(best, "frx") != 0 || Tag(best, "fry") != 0, "Best Fit can use perspective axes after switching from restricted tags");
+            Undo(); PressBar("Fit text");
+            Require(Bar("Keep font size").Current.IsEnabled, "Fit Text toggles off");
             var preserve = Apply("preserve-scale");
             Require(Tag(preserve, "fscx") == 125 && Tag(preserve, "fscy") == 85, "Fit Text off preserves both source scales");
-            Undo(); ClickToolbar(Fit); Save("reset"); Close();
+            Undo(); PressBar("Keep font size"); Save("reset"); Close();
             var config = ReadConfig();
-            Require(config["Tool"]!["Visual"]!["Perspective"]!["Best Fit"]!.GetValue<bool>(), "Best Fit persists true on clean shutdown");
             var perspective = config["Tool"]!["Visual"]!["Perspective"]!;
-            Require(perspective["Fax Frz Only"]!.GetValue<bool>() && perspective["Shape Tolerance"]!.GetValue<double>() == 100, "Ignored saved preferences are not overwritten");
-            perspective["Fax Frz Only"] = false; perspective["Shape Tolerance"] = 0.001; WriteConfig(config);
-            Start(); Require(ToolbarState(Best).Checked, "Best Fit restores checked after restart");
+            Require(perspective["Tag Policy"]!.GetValue<int>() == 2, "Best Fit persists on clean shutdown");
+            Require(perspective["Shape Tolerance"]!.GetValue<double>() == 100, "Disabled tolerance is preserved");
+            perspective["Shape Tolerance"] = 0.001; WriteConfig(config);
+            Start(); CheckPolicy(2, 2);
             var independent = Apply("ignored-options");
-            Require(best == independent, "Best Fit output ignores Fax + Frz Only and Shape Tolerance");
+            Require(best == independent, "Best Fit output ignores Shape Tolerance");
             Close();
             config = ReadConfig(); config["Tool"]!["Visual"]!["Perspective"]!["Decimal Places"] = 2; WriteConfig(config);
             Start(); var rounded = Apply("two-decimals");
@@ -132,7 +130,8 @@ sealed class Scenario
             if (app is { HasExited: false })
                 File.WriteAllText(Path.Combine(artifacts, "top-windows.json"), JsonSerializer.Serialize(isolation.Windows(app).Select(h => new { handle = $"{h:X}", title = isolation.ReadText(h, app), class_name = PrivateDesktop.ClassName(h), visible = Native.IsWindowVisible(h), enabled = Native.IsWindowEnabled(h), children = Native.Children(h).Select(c => isolation.ReadText(c, app)).ToArray() }), Json));
             if (main != 0 && app is { HasExited: false })
-                try { ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "failure.png")); Dump(main, "failure-uia"); } catch { }
+                try { ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "failure.png")); Dump(main, "failure-uia"); }
+                catch (Exception diagnosticError) { Console.Error.WriteLine(diagnosticError); }
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = false, checks, error = error.Message }, Json));
             Console.Error.WriteLine(error); return 1;
         }
@@ -146,12 +145,12 @@ sealed class Scenario
             { "App": { "Auto": { "Check For Updates": false, "Load Linked Files": 0 } },
               "Subtitle": { "Provider": "libass" },
               "Video": { "Open Audio": false, "Scale with DPI": false, "Default Zoom": 7, "Renderer": { "Backend": "opengl" } },
-              "Tool": { "Visual": { "Autohide": false, "Perspective": { "Fit Text": true, "Fax Frz Only": true, "Shape Tolerance": 100, "Decimal Places": 4 } } } }
+              "Tool": { "Visual": { "Autohide": false, "Perspective": { "Fit Text": true, "Tag Policy": 1, "Shape Tolerance": 100, "Decimal Places": 4 } } } }
             """)!);
         var menu = JsonNode.Parse(File.ReadAllText(Path.Combine("src", "libresrc", "default_menu.json")))!;
         menu["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "best-fit-test", ["text"] = "Best Fit Test" });
         var commands = new JsonArray();
-        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("video/tool/measure/perspective", "Perspective"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
+        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("video/tool/motion_track", "Plane"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
             commands.Add(new JsonObject { ["command"] = command, ["text"] = label });
         menu["best-fit-test"] = commands;
         File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menu.ToJsonString());
@@ -173,11 +172,10 @@ sealed class Scenario
         Native.GetClientRect(canvas, out var observed); Console.WriteLine($"canvas={canvas:X} dimensions={observed.Right}x{observed.Bottom} main_enabled={Native.IsWindowEnabled(main)}");
         Wait(() => Native.GetClientRect(canvas, out var size) && size.Right == 640 && size.Bottom == 480 && Native.IsWindowEnabled(main), "640x480 video canvas at 100% zoom");
         Thread.Sleep(1000);
-        SelectTool("Measure with temporary guides");
-        Wait(() => { subToolbar = Elements(main).Where(e => e.Current.ControlType == ControlType.ToolBar).Select(e => new nint(e.Current.NativeWindowHandle)).FirstOrDefault(h => Native.Buttons(h, app!.Id).Count(b => (b.Style & 1) == 0) == 3); return subToolbar != 0; }, "Measure subtoolbar");
-        SelectTool("Draw a target quadrilateral");
-        Wait(() => Native.Buttons(subToolbar, app!.Id).Count(b => (b.Style & 1) == 0) == 8, "Perspective toolbar");
-        File.WriteAllText(Path.Combine(artifacts, "native-toolbar-" + launch + ".json"), JsonSerializer.Serialize(Native.Buttons(subToolbar, app!.Id), Json));
+        SelectTool("Edit perspective and track motion");
+        Wait(() => Elements(main).Any(e => e.Current.Name == "Redraw" && !e.Current.IsOffscreen), "Plane toolbar");
+        Require(Native.GetClientRect(canvas, out var after) && after.Right == 640 && after.Bottom == 480,
+            "Perspective bar preserves the 640x480 canvas");
     }
     void Close()
     {
@@ -193,7 +191,6 @@ sealed class Scenario
             if (app is { HasExited: true }) throw new InvalidOperationException("Host exited while waiting for " + name);
             isolation.VerifyCurrent(); if (predicate()) return; Thread.Sleep(50);
         }
-        if (subToolbar != 0) File.WriteAllText(Path.Combine(artifacts, "failed-toolbar.json"), JsonSerializer.Serialize(Native.Buttons(subToolbar, app!.Id), Json));
         throw new TimeoutException("Timed out waiting for " + name);
     }
     void Require(bool value, string description)
@@ -218,21 +215,29 @@ sealed class Scenario
                 if (parent.Current.ControlType == ControlType.ToolBar && parent.Current.NativeWindowHandle != 0)
                     return (target, new nint(parent.Current.NativeWindowHandle), id);
         }
-        var buttons = Native.Buttons(subToolbar, app!.Id).Where(b => (b.Style & 1) == 0).ToArray();
-        var matching = buttons.Select((button, index) => (button, index)).Where(item => item.button.Text.Contains(tooltip, StringComparison.Ordinal)).ToArray();
-        var index = matching.Length == 1 ? matching[0].index : tooltip switch
-        {
-            "Draw a target quadrilateral" when buttons.Length == 3 => 1,
-            "Apply Perspective tags" when buttons.Length == 8 => 6,
-            _ => throw new InvalidOperationException("Observed native tooltip was missing or ambiguous: " + tooltip)
-        };        var children = Elements(subToolbar).Where(e => e.Current.ControlType == ControlType.Button).ToArray();
-        if (children.Length != buttons.Length || index >= buttons.Length) throw new InvalidOperationException("Native and UIA subtoolbar button counts differ");
-        return (children[index], subToolbar, buttons[index].Id);
-    }    (bool Checked, bool Enabled) ToolbarState(string tooltip)
+        throw new InvalidOperationException("Missing toolbar command " + tooltip);
+    }
+    AutomationElement Bar(string name) => Elements(main).Single(e => e.Current.ControlType == ControlType.Button && e.Current.Name == name && !e.Current.IsOffscreen);
+    void PressBar(string name)
     {
-        var target = Toolbar(tooltip); var state = Native.Send(target.Toolbar, 0x0412, target.Id, 0).ToInt64();
-        if (state < 0) throw new InvalidOperationException("Toolbar command disappeared");
-        return ((state & 1) != 0, (state & 4) != 0);
+        var button = Bar(name);
+        Require(button.Current.IsEnabled, name + " is enabled");
+        var hwnd = new nint(button.Current.NativeWindowHandle);
+        isolation.VerifyWindow(hwnd, app!);
+        Native.PostMessage(hwnd, 0x00F5, 0, 0);
+    }
+    void CheckPolicy(int expected, int requested)
+    {
+        PressBar("Advanced...");
+        nint dialog = 0;
+        Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => Native.IsWindowVisible(h) && PrivateDesktop.Text(h) == "Perspective settings"); return dialog != 0; }, "Advanced settings");
+        var choice = new nint(Elements(dialog).Single(e => e.Current.ControlType == ControlType.ComboBox).Current.NativeWindowHandle);
+        isolation.VerifyWindow(choice, app!);
+        Require(Native.Send(choice, 0x0147, 0, 0) == expected, "Selected policy is " + expected);
+        Require(Native.Send(choice, 0x014E, requested, 0) == requested, "Choose policy " + requested);
+        var ok = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), "OK") ?? throw new InvalidOperationException("Settings OK absent");
+        Native.PostMessage(new nint(ok.Current.NativeWindowHandle), 0x00F5, 0, 0);
+        Wait(() => Native.IsWindowEnabled(main), "Settings closed");
     }
     void SelectTool(string tooltip) => ClickToolbar(tooltip);
     void ClickToolbar(string tooltip)
@@ -250,23 +255,29 @@ sealed class Scenario
     {
         isolation.VerifyWindow(hwnd, app!); Native.Mouse(hwnd, 0x0200, x, y, 0); Native.Mouse(hwnd, 0x0201, x, y, 1); Native.Mouse(hwnd, 0x0202, x, y, 0);
     }
-    void Drag(int x1, int y1, int x2, int y2)
+    void Drag(int x1, int y1, int x2, int y2, bool applicable = true)
     {
         isolation.VerifyWindow(canvas, app!);
         Native.Mouse(canvas, 0x0200, x1, y1, 0); Native.Mouse(canvas, 0x0201, x1, y1, 1);
         Native.Mouse(canvas, 0x0200, (x1 + x2) / 2, (y1 + y2) / 2, 1); Native.Mouse(canvas, 0x0200, x2, y2, 1); Native.Mouse(canvas, 0x0202, x2, y2, 0);
-        var observed = Native.Buttons(subToolbar, app!.Id);
-        var apply = observed.Where(b => (b.Style & 1) == 0).ElementAt(6);
-        File.AppendAllText(Path.Combine(artifacts, "gestures.ndjson"), JsonSerializer.Serialize(new { launch, x1, y1, x2, y2, target_valid = apply.Text == "Apply Perspective tags", buttons = observed }) + Environment.NewLine);
-        Require(apply.Text == "Apply Perspective tags" && (apply.State & 4) != 0, $"Gesture ({x1},{y1}) to ({x2},{y2}) leaves a valid applicable target");
+        var enabled = Bar("Apply").Current.IsEnabled;
+        File.AppendAllText(Path.Combine(artifacts, "gestures.ndjson"), JsonSerializer.Serialize(new { launch, x1, y1, x2, y2, enabled }) + Environment.NewLine);
+        Require(enabled == applicable, $"Gesture ({x1},{y1}) to ({x2},{y2}) expects Apply enabled={applicable}");
     }
     string Apply(string label)
     {
-        if (ToolbarState("Discard the target quadrilateral").Enabled) ClickToolbar("Discard the target quadrilateral");
+        if (Bar("Redraw").Current.IsEnabled) PressBar("Redraw");
+        Wait(() => !Bar("Redraw").Current.IsEnabled, "Ready to draw");
         Drag(150, 140, 500, 320); Drag(150, 140, 140, 150); Drag(500, 140, 510, 180); Drag(500, 320, 465, 325); Drag(150, 320, 180, 285);
-        Wait(() => ToolbarState("Apply Perspective tags").Enabled, label + " Apply enabled");
+        Wait(() => Bar("Apply").Current.IsEnabled, label + " Apply enabled");
+        if (label == "reduced") {
+            SelectTool("Measure with temporary guides");
+            Require(!Elements(main).Any(e => e.Current.Name == "Redraw" && !e.Current.IsOffscreen), "Measure has no perspective controls");
+            SelectTool("Edit perspective and track motion");
+            Wait(() => Bar("Apply").Current.IsEnabled, "Edited outline survives switching tools");
+        }
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, label + "-target.png"));
-        ClickToolbar("Apply Perspective tags");
+        PressBar("Apply");
         Wait(() => isolation.ReadText(main, app!).TrimStart().StartsWith("*", StringComparison.Ordinal), label + " modified subtitles");
         var text = Save(label);
         if (label is "best-fit" or "vertical-zero-decimals") ExportFrame(label);
@@ -287,7 +298,7 @@ sealed class Scenario
     void ExportFrame(string label)
     {
         Command("Save Frame"); nint dialog = 0;
-        Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => isolation.ReadText(h, app!) == "Save PNG snapshot"); return dialog != 0 && Native.IsWindowVisible(dialog); }, "Save PNG snapshot dialog");
+        Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => Native.IsWindowVisible(h) && PrivateDesktop.ClassName(h) == "#32770" && isolation.ReadText(h, app!) == "Save PNG snapshot"); return dialog != 0 && Native.IsWindowVisible(dialog); }, "Save PNG snapshot dialog");
         var edit = Native.Children(dialog).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Native.IsWindowVisible(h) && isolation.ReadText(h, app!).EndsWith(".png", StringComparison.OrdinalIgnoreCase));
         var destination = Path.Combine(artifacts, label + "-frame.png");
         isolation.VerifyWindow(edit, app!); Native.Text(edit, destination);
@@ -351,16 +362,17 @@ sealed class Scenario
         Dump(dialog, "preferences-uia"); ScreenCapture.SaveWindowPng(dialog, Path.Combine(artifacts, "preferences-on.png"));
         var grid = new nint(Elements(dialog).Single(e => e.Current.Name == "wxPropertyGrid" && e.Current.NativeWindowHandle != 0).Current.NativeWindowHandle);
         var before = CheckedRows(grid, "preferences-grid-on");
-        Require(before.Length == 3, "Preferences displays Fit Text, Best Fit and stored Fax + Frz Only checked");
-        Native.GetClientRect(grid, out var gridRect); Click(grid, gridRect.Right / 2 + 15, before[1]);
+        Require(before.Length == 1, "Only Fit Text remains a checkbox in Perspective preferences");
+        Native.GetClientRect(grid, out var gridRect);
+        Click(grid, gridRect.Right / 2 + 15, before[0]);
         var editor = Native.Children(grid).Single(h => Native.IsWindowVisible(h) && isolation.ReadText(h, app!) == "control");
         isolation.VerifyWindow(editor, app!); Native.Send(editor, 0x0100, 0x20, 0x00390001); Native.Send(editor, 0x0101, 0x20, unchecked((nint)0xC0390001));
-        Thread.Sleep(100);
-        ScreenCapture.SaveWindowPng(dialog, Path.Combine(artifacts, "preferences-off.png"));
-        Require(CheckedRows(grid, "preferences-grid-off").Length == 2, "Preferences Best Fit checkbox changes off while other saved checks remain");        var ok = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), "OK") ?? throw new InvalidOperationException("Preferences OK absent"); var okHandle = new nint(ok.Current.NativeWindowHandle); isolation.VerifyWindow(okHandle, app!); Native.PostMessage(okHandle, 0x00F5, 0, 0);
+        Wait(() => CheckedRows(grid, "preferences-grid-off").Length == 0, "Fit Text toggled off in Preferences");
+        var ok = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), "OK") ?? throw new InvalidOperationException("Preferences OK absent"); var okHandle = new nint(ok.Current.NativeWindowHandle); isolation.VerifyWindow(okHandle, app!); Native.PostMessage(okHandle, 0x00F5, 0, 0);
         Wait(() => Native.IsWindowEnabled(main), "Preferences closed");
-        Require(!ToolbarState(Best).Checked && ToolbarState(Fax).Enabled, "Preferences changes synchronize back to toolbar");
-        ClickToolbar(Best);
+        Require(Bar("Keep font size").Current.IsEnabled, "Preferences changes synchronize back to context bar");
+        PressBar("Keep font size");
+        CheckPolicy(2, 2);
     }
 }
 

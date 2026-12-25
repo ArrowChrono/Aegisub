@@ -1,7 +1,7 @@
 #pragma once
 
 #include "perspective_apply_plan.h"
-#include "perspective_quad_edit_state.h"
+#include "geometry/perspective_quad_edit_state.h"
 #include "visual_guide_overlay.h"
 
 #include <libaegisub/color.h>
@@ -42,6 +42,8 @@ struct PerspectivePreview {
 [[nodiscard]] std::string LocalizedQuadEditError(perspective::PerspectiveQuadEditError error);
 [[nodiscard]] std::string LocalizedPlanError(perspective::PerspectivePlanError error);
 [[nodiscard]] std::string DescribePerspectiveFailure(perspective::PerspectivePlanDiagnostic const& diagnostic);
+[[nodiscard]] double DrawnDeviation(perspective::PerspectiveMutationPlan const& plan,
+	perspective::Quad const& drawn_target, perspective::PerspectiveApplyContext const& context);
 [[nodiscard]] std::string DescribePerspectiveApplySuccess(
 	perspective::PerspectiveMutationPlan const& plan, perspective::Quad const& drawn_target,
 	perspective::PerspectiveApplyContext const& context);
@@ -55,6 +57,7 @@ struct PerspectiveOverlay {
 	std::optional<perspective::Quad> current;
 	std::optional<perspective::Quad> target;
 	std::optional<perspective::Quad> reachable;
+	bool verified = false;
 	bool creating = false;
 	bool editable = false;
 	bool off_frame = false;

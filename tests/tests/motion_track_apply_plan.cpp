@@ -4,6 +4,7 @@
 #include "../../src/motion_track/types.h"
 #include "../../src/perspective_ass_state.h"
 #include "../../src/ass/command_scan.h"
+#include "../../src/ass/geometry_edit.h"
 #include "../../src/ass/tag_definition.h"
 
 #include <ass_dialogue.h>
@@ -582,10 +583,7 @@ void ExpectRenderedSimilarity(Fixture const& fx, MotionTrackApplyPlan const& pla
 	emitted.Start = static_cast<int>(agi::Time(part->start_ms));
 	emitted.End = static_cast<int>(agi::Time(part->end_ms));
 	emitted.Text = part->text;
-	auto const state = perspective::EvaluateEffectiveAssState({.file = &fx.file,
-															   .line = &emitted,
-															   .play_resolution = {.width = 1920.0, .height = 1080.0},
-															   .capture_time_ms = time});
+	auto const state = perspective::PerspectiveEvent(fx.file, emitted, {.width = 1920.0, .height = 1080.0}).At(time);
 	ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error) << ' ' << part->text;
 	EXPECT_NEAR(x, state.value.transform.position.x, 0.01) << part->text;
 	EXPECT_NEAR(y, state.value.transform.position.y, 0.01) << part->text;
@@ -671,8 +669,7 @@ TEST(motion_track_apply_plan, similarity_compact_emits_move_and_transform) {
 	emitted.End = 1950;
 	emitted.Text = text;
 	for (int time : {0, 950, 1900}) {
-		auto const state = perspective::EvaluateEffectiveAssState({
-			&fx.file, &emitted, {1920.0, 1080.0}, time});
+		auto const state = perspective::PerspectiveEvent(fx.file, emitted, {.width = 1920.0, .height = 1080.0}).At(time);
 		ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error);
 		EXPECT_NEAR(15.0 - 0.005 * time, state.value.transform.rotation_z, 1.0e-6);
 		EXPECT_NEAR(120.0 + 0.012 * time, state.value.transform.scale_x,
@@ -750,8 +747,7 @@ TEST(motion_track_apply_plan, similarity_compact_adjusts_pose_at_segment_start) 
 		emitted.Start = part.start_ms;
 		emitted.End = part.end_ms;
 		emitted.Text = part.text;
-		auto const state = perspective::EvaluateEffectiveAssState({
-			&fx.file, &emitted, {1920.0, 1080.0}, part.start_ms});
+		auto const state = perspective::PerspectiveEvent(fx.file, emitted, {.width = 1920.0, .height = 1080.0}).At(part.start_ms);
 		ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error);
 		EXPECT_NEAR(-0.1 * part.start_ms,
 					state.value.transform.rotation_z, 1.0e-6);
@@ -1032,10 +1028,7 @@ TEST(motion_track_apply_plan, similarity_exact_emits_full_transform_tags) {
 	emitted.Start = plan.lines[0].parts.front().start_ms;
 	emitted.End = plan.lines[0].parts.front().end_ms;
 	emitted.Text = plan.lines[0].parts.front().text;
-	auto const state = perspective::EvaluateEffectiveAssState({.file = &fx.file,
-															   .line = &emitted,
-															   .play_resolution = {.width = 1920.0, .height = 1080.0},
-															   .capture_time_ms = emitted.Start});
+	auto const state = perspective::PerspectiveEvent(fx.file, emitted, {.width = 1920.0, .height = 1080.0}).At(emitted.Start);
 	ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error);
 	EXPECT_DOUBLE_EQ(-90.0, state.value.transform.rotation_z);
 	EXPECT_DOUBLE_EQ(105.0, state.value.transform.scale_x);
@@ -1195,6 +1188,50 @@ TEST(motion_track_apply_plan, source_tracks_resets_visible_only_to_vsfilter) {
 	EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
 }
 
+TEST(motion_track_apply_plan, source_tracks_displaced_vsfilter_alias_dependencies) {
+	Fixture fx;
+	auto *first = new AssStyle;
+	first->name = "Alt";
+	first->angle = 10;
+	first->UpdateData();
+	fx.file.Styles.push_back(*first);
+	auto *second = new AssStyle(*first);
+	second->angle = 30;
+	second->UpdateData();
+	fx.file.Styles.push_back(*second);
+	auto *event = fx.AddLine(0, 1000, "event");
+	event->Style = "Alt2";
+	auto *reset = fx.AddLine(0, 1000, R"(A{\rAlt2}B)");
+	for (auto *line : {event, reset}) {
+		SCOPED_TRACE(line->Text.get());
+		auto const snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+		ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+		// VSFilter assigns Alt2 to the displaced first definition. It drops
+		// the alias once the two rendered definitions become identical.
+		for (int angle : {20, 30}) {
+			first->angle = angle;
+			first->UpdateData();
+			EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps)) << angle;
+		}
+		first->angle = 10;
+		first->UpdateData();
+		EXPECT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	}
+}
+
+TEST(motion_track_apply_plan, source_rejects_ambiguous_live_identity) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, "original");
+	auto const snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
+	auto *other = fx.AddLine(0, 1000, "unrelated");
+	ASSERT_TRUE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	other->Id = line->Id;
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(fx.file, snapshot, fx.fps));
+	std::string message;
+	EXPECT_TRUE(ResolveMotionTrackSourceLines(fx.file, snapshot, message).empty());
+	EXPECT_FALSE(message.empty());
+}
+
 TEST(motion_track_apply_plan, source_checks_the_effective_parenthesized_reset_style) {
 	Fixture fx;
 	auto *alt = new AssStyle;
@@ -1202,7 +1239,7 @@ TEST(motion_track_apply_plan, source_checks_the_effective_parenthesized_reset_st
 	alt->UpdateData();
 	fx.file.Styles.push_back(*alt);
 	for (auto const *text : {R"(A{\rMissing(Alt)}B)", R"(A{\r(,Alt)}B)", R"(A{\r( , Alt )}B)", R"(A{\t(\r((Alt)))}B)",
-		R"({\rMissing((Alt))}A)", R"({\r(,(Alt))}A)"}) {
+		R"({\rMissing((Alt))}A)", R"({\r(,(Alt))}A)", R"({\t(\fs(\rAlt))}A)"}) {
 		SCOPED_TRACE(text);
 		auto *line = fx.AddLine(0, 1000, text);
 		auto snapshot = CaptureMotionTrackSource(fx.file, {line}, fx.fps, 30);
@@ -1444,10 +1481,10 @@ TEST(motion_track_apply_plan, dialogue_copy_keeps_extradata_ids) {
 	EXPECT_NE(source.Id, copy.Id);
 }
 
-TEST(motion_track_apply_plan, replace_position_preserves_dialect_commands_and_leads_competing_slots) {
+TEST(motion_track_apply_plan, replace_position_rejects_dialect_commands_competing_for_placement) {
 	for (auto const *other : {R"(\movevc(100,80,140,80))", R"(\moves3(100,80,140,80,100,900))"}) {
 		std::string const source = std::string("{") + other + R"(\pos(1,2)}AB)";
-		EXPECT_EQ(std::string(R"({\pos(220,120))") + other + "}AB", ReplacePositionTag(source, R"(\pos(220,120))"));
+		EXPECT_THROW((void)aegisub::ass::RewritePlacement(source, R"(\pos(220,120))"), std::invalid_argument);
 	}
 }
 
@@ -1485,18 +1522,18 @@ TEST(motion_track_apply_plan, unsafe_placement_and_time_sources_reject_the_whole
 
 TEST(motion_track_apply_plan, replace_position_tag_keeps_other_tags) {
 	EXPECT_EQ(R"({\b1\pos(3.00,4.00)}go{\i1})",
-			  ReplacePositionTag(R"({\b1\pos(1,2)}go{\i1})", R"(\pos(3.00,4.00))"));
+			  aegisub::ass::RewritePlacement(R"({\b1\pos(1,2)}go{\i1})", R"(\pos(3.00,4.00))"));
 	EXPECT_EQ(R"({\b1\move(0.00,0.00,9.00,9.00)}go)",
-			  ReplacePositionTag(R"({\b1\move(1,1,2,2)}go)", R"(\move(0.00,0.00,9.00,9.00))"));
+			  aegisub::ass::RewritePlacement(R"({\b1\move(1,1,2,2)}go)", R"(\move(0.00,0.00,9.00,9.00))"));
 	EXPECT_EQ(R"({\pos(1.00,2.00)}plain)",
-			  ReplacePositionTag("plain", R"(\pos(1.00,2.00))"));
+			  aegisub::ass::RewritePlacement("plain", R"(\pos(1.00,2.00))"));
 	// Both tags present: both stripped, one replacement inserted.
 	EXPECT_EQ(R"({\pos(5.00,5.00)}x)",
-			  ReplacePositionTag(R"({\pos(1,1)\move(2,2,3,3)}x)", R"(\pos(5.00,5.00))"));
+			  aegisub::ass::RewritePlacement(R"({\pos(1,1)\move(2,2,3,3)}x)", R"(\pos(5.00,5.00))"));
 	// Nested \t must keep its closing paren; a scanner that eats the first
 	// ')' would emit unbalanced ASS.
 	std::string const nested =
-		ReplacePositionTag(R"({\t(0,100,\frz)}x)", R"(\pos(1.00,2.00))");
+		aegisub::ass::RewritePlacement(R"({\t(0,100,\frz)}x)", R"(\pos(1.00,2.00))");
 	EXPECT_NE(std::string::npos, nested.find(R"(\t(0,100,)"));
 	EXPECT_EQ(std::count(nested.begin(), nested.end(), '('),
 			  std::count(nested.begin(), nested.end(), ')'));
@@ -1508,42 +1545,65 @@ TEST(motion_track_apply_plan, replace_position_tag_preserves_untouched_tag_bytes
 	// two: re-serializing the block through the parser truncated the extra
 	// parameters even though motion track never touches the fade.
 	EXPECT_EQ(R"({\fad(255,0,255,0,100,900,1000)\pos(3.00,4.00)}x)",
-			  ReplacePositionTag(
+			  aegisub::ass::RewritePlacement(
 				  R"({\fad(255,0,255,0,100,900,1000)\pos(1,2)}x)",
 				  R"(\pos(3.00,4.00))"));
 	// The style name after \r keeps its leading space byte-for-byte.
 	EXPECT_EQ(R"({\r Alt\pos(3.00,4.00)}x)",
-			  ReplacePositionTag(R"({\r Alt\pos(1,2)}x)",
+			  aegisub::ass::RewritePlacement(R"({\r Alt\pos(1,2)}x)",
 								 R"(\pos(3.00,4.00))"));
 	// Untouched later blocks also keep their original spelling.
 	EXPECT_EQ(R"({\pos(3.00,4.00)}x{\fn Some Font\b0})",
-			  ReplacePositionTag(R"({\pos(1,2)}x{\fn Some Font\b0})",
+			  aegisub::ass::RewritePlacement(R"({\pos(1,2)}x{\fn Some Font\b0})",
 								 R"(\pos(3.00,4.00))"));
 }
 
-TEST(motion_track_apply_plan, replace_position_tag_leads_surviving_hidden_position) {
-	// libass skips spaces after '\', so "\ pos(10,20)" is a real position tag
-	// even though the proto-table drop pass classifies it as junk. pos/move
-	// resolve first-wins per event, so the replacement must precede the kept
-	// bytes whenever such a spelling survives the drop pass.
-	EXPECT_EQ(R"({\pos(30.00,40.00)\ pos(10,20)}x)", ReplacePositionTag(R"({\ pos(10,20)}x)", R"(\pos(30.00,40.00))"));
-	EXPECT_EQ(R"({\move(9.00,8.00,7.00,6.00)\ move(1,1,2,2)}x)", ReplacePositionTag(R"({\ move(1,1,2,2)}x)", R"(\move(9.00,8.00,7.00,6.00))"));
+TEST(motion_track_apply_plan, empty_reset_list_blocks_run_edits_but_not_position_only) {
+	using namespace aegisub::ass;
+	for (auto const *text : {R"({\r()tail\pos(10,20)}A)", R"({\r() \pos(10,20)}A)", R"({\r(\pos(10,20)}A)", R"({\r(,)\pos(10,20)}A)"}) {
+		SCOPED_TRACE(text);
+		EXPECT_THROW((void)RewritePlacement(text, R"(\pos(15,20))", R"(\frz5)", field::RotateZ), std::invalid_argument);
+		EXPECT_NO_THROW((void)RewritePlacement(text, R"(\pos(15,20))"));
+	}
+	for (auto const *text : {R"({\r}A)", R"({\r ()}A)", R"({\rAlt}A)"}) {
+		SCOPED_TRACE(text);
+		EXPECT_NO_THROW((void)RewritePlacement(text, R"(\pos(15,20))", R"(\frz5)", field::RotateZ));
+	}
 }
 
-TEST(motion_track_apply_plan, replace_position_tag_leads_t_nested_position) {
-	// A \t argument is parsed as tags again and its nested \pos takes effect
-	// immediately (event-wide first-wins), so the replacement must land
-	// before the preserved \t block while the \t itself stays intact.
-	EXPECT_EQ(R"({\pos(30.00,40.00)\t(0,100,\pos(10,20))}x)", ReplacePositionTag(R"({\t(0,100,\pos(10,20))}x)", R"(\pos(30.00,40.00))"));
+TEST(motion_track_apply_plan, placement_requires_a_shared_source_range_and_one_complete_replacement) {
+	using namespace aegisub::ass;
+	auto const tree = ParseDialogueText(R"(A<!--{\pos(10,20)}-->B)");
+	auto const source = BindPose(tree, field::Position);
+	ASSERT_TRUE(source.issue);
+	EXPECT_EQ(Target::VSFilter, source.issue->target);
+	EXPECT_EQ(field::Position, source.issue->fields);
+	EXPECT_EQ(R"(\pos(10,20))", tree->Slice(source.issue->span));
+	EXPECT_THROW((void)RewritePlacement(tree->Source(), R"(\pos(30,40))"), std::invalid_argument);
+	for (auto const *tag : {R"(\pos(30,40)\pos(10,20))", R"(\pos(30,40)\blur3)", R"(\move(0,0,1,2,0,40junk))",
+			R"(\pos(30,,40))", R"(\t(\pos(30,40)))", R"(\pos(1e2,40))"}) {
+		SCOPED_TRACE(tag);
+		EXPECT_THROW((void)RewritePlacement("A", tag), std::invalid_argument);
+	}
 }
 
-TEST(motion_track_apply_plan, replace_position_tag_drops_pos_after_leading_paren) {
-	// Regression: the span split must start at index 1 like
-	// AssDialogueBlockOverride::ParseTags, so the leading "(" cannot open a
-	// paren region that shields the old \pos from the drop pass. With the
-	// bug the stale pos survived the rewrite and libass's first-wins
-	// resolution made the applied position a silent no-op.
-	EXPECT_EQ(R"({(\p1\pos(30.00,40.00)}x)", ReplacePositionTag(R"({(\pos(10,20))\p1}x)", R"(\pos(30.00,40.00))"));
+TEST(motion_track_apply_plan, generated_pose_uses_complete_animation_slots_and_numeric_tokens) {
+	using namespace aegisub::ass;
+	for (auto const *run : {R"(\t(0,100,1e2,\frz30))", R"(\t(0,,100,\frz30))", R"(\t(0,100,garbage\frz30))",
+			R"(\t(0,100,\blur2))", R"(\bord1e2)"}) {
+		SCOPED_TRACE(run);
+		EXPECT_THROW((void)RewritePlacement("A", R"(\pos(10,20))", run, field::RotateZ | field::Border), std::invalid_argument);
+	}
+	auto const run = R"(\frz10\t(0,100,1.5,\frz30)\t(100,200,\frz40))";
+	EXPECT_EQ(std::string(R"({\pos(10,20))") + run + "}A", RewritePlacement("A", R"(\pos(10,20))", run, field::RotateZ));
+}
+
+TEST(motion_track_apply_plan, position_rewrite_refuses_unbound_and_nested_sites) {
+	for (auto const *text : {R"({\ pos(10,20)}x)", R"({\ move(1,1,2,2)}x)",
+			R"({\t(0,100,\pos(10,20))}x)", R"({(\pos(10,20))\p1}x)"}) {
+		SCOPED_TRACE(text);
+		EXPECT_THROW((void)aegisub::ass::RewritePlacement(text, R"(\pos(30.00,40.00))"), std::invalid_argument);
+	}
 }
 
 TEST(motion_track_apply_plan, resolve_dialogue_origin_sees_hidden_pos_spellings) {
@@ -1801,39 +1861,41 @@ TEST(motion_track_apply_plan, alignment_seen_flag_blocks_later_an) {
 	EXPECT_DOUBLE_EQ(0.0, y);
 }
 
-TEST(motion_track_apply_plan, similarity_apply_leads_pos_over_surviving_stale_position) {
+TEST(motion_track_apply_plan, rejected_placement_points_into_the_original_event_before_retiming) {
 	Fixture fx;
-	auto *line = fx.AddLine(0, 2000, R"({\ pos(10,20)}logo)");
+	auto *line = fx.AddLine(0, 1000, R"({\fad(100,100)\pos(5,10)\pos(30junk,40)}logo)");
 	auto input = BaseInput();
-	input.model = TrackModel::Similarity;
-	input.options.mode = ApplyMode::Exact;
-	input.origin_center_x = 0;
-	input.origin_center_y = 0;
-	std::vector<TrackSample> samples;
-	for (int f = 0; f <= 19; ++f) {
-		TrackSample s;
-		s.frame = f;
-		FillPose(s, 10.0, 0.0, 0.0, 1.0);
-		samples.push_back(s);
-	}
-	input.samples = samples;
+	input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+	ASSERT_TRUE(plan.geometry_issue);
+	EXPECT_EQ(aegisub::ass::Target::Libass, plan.geometry_issue->target);
+	EXPECT_EQ(aegisub::ass::field::Position, plan.geometry_issue->fields);
+	auto const span = plan.geometry_issue->span;
+	EXPECT_EQ(R"(\pos(30junk,40))", line->Text.get().substr(span.start, span.length));
+	EXPECT_FALSE(plan.geometry_issue->reason.empty());
+}
 
-	auto plan = BuildApplyPlan(fx.file, {line}, input);
-	ASSERT_EQ(ApplyPlanStatus::Ok, plan.status);
-	ASSERT_FALSE(plan.lines.empty());
-	ASSERT_FALSE(plan.lines[0].parts.empty());
-	std::string const& text = plan.lines[0].parts.front().text;
-	// The raw scan feeds the origin (10,20), so the identity pose moves the
-	// anchor to (20,20). The new \pos must precede the stale "\ pos" the
-	// drop pass cannot see (libass pos first-wins), and the identity pose
-	// emits no transform tags.
-	size_t const fresh = text.find(R"(\pos(20.00,20.00))");
-	size_t const stale = text.find(R"(\ pos(10,20))");
-	ASSERT_NE(std::string::npos, fresh) << text;
-	ASSERT_NE(std::string::npos, stale) << text;
-	EXPECT_LT(fresh, stale);
-	EXPECT_EQ(std::string::npos, text.find("\\frz")) << text;
-	EXPECT_EQ(std::string::npos, text.find("\\fscx")) << text;
+TEST(motion_track_apply_plan, recovered_placement_refuses_the_selection_even_when_shadowed) {
+	for (auto model : {TrackModel::Translation, TrackModel::Similarity}) {
+		for (auto const *text : {R"({\ pos(10,20)}logo)", R"({\pos(10,20)\ pos(30,40)}logo)",
+				R"({\pos(10,20)tail}logo)", R"({\pos(10,20)\pos(30junk,40)}logo)"}) {
+			SCOPED_TRACE(text);
+			Fixture fx;
+			auto *first = fx.AddLine(0, 1000, "valid");
+			auto *second = fx.AddLine(0, 1000, text);
+			auto input = BaseInput();
+			input.model = model;
+			input.options.mode = ApplyMode::Exact;
+			input.samples = LinearSamples(0, 29, 0, 0, 2, 0);
+			auto const plan = BuildApplyPlan(fx.file, {first, second}, input);
+			EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+			EXPECT_TRUE(plan.lines.empty());
+			EXPECT_EQ(0U, plan.event_count);
+			EXPECT_EQ("valid", first->Text.get());
+			EXPECT_EQ(text, second->Text.get());
+		}
+	}
 }
 
 TEST(motion_track_apply_plan, similarity_inline_fr_absorbed_and_transforms_stay_last) {
@@ -2115,7 +2177,7 @@ TEST(motion_track_apply_plan, compact_epsilon_measured_in_storage_pixels) {
 			event.Start = static_cast<int>(agi::Time(part->start_ms));
 			event.End = static_cast<int>(agi::Time(part->end_ms));
 			event.Text = part->text;
-			auto const state = perspective::EvaluateEffectiveAssState({.file = &fx.file, .line = &event, .play_resolution = {.width = static_cast<double>(script_w), .height = static_cast<double>(script_h)}, .capture_time_ms = time});
+			auto const state = perspective::PerspectiveEvent(fx.file, event, {.width = static_cast<double>(script_w), .height = static_cast<double>(script_h)}).At(time);
 			ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error);
 			// The subtitle anchor starts at (100,100) in script space; the
 			// tracked centre is a storage-space displacement from that anchor.
@@ -2478,6 +2540,8 @@ TEST(motion_track_apply_plan, unsupported_source_animation_rejects_all_selected_
 	for (auto const text : {R"({\t(0,1000,\frz90)}spin)", R"({\t(0,1000,\fscx150)}scale)",
 							R"({\t(0,1000,\t(\alpha&H00&))}nested)", R"({\kf50}karaoke)",
 							R"({\tfoo(0,500,\c&H0000FF&)}unknown)", R"({\t1(0,500,\c&H0000FF&)}invalid)",
+							R"(A<!--{\fad(100,100)}-->B)", R"(A<!--{\t(0,500,\c&H0000FF&)}-->B)",
+							R"({\t(0,,500,\c&H0000FF&)}missing)", R"({\t(0,500,1e2,\alpha&H00&)}bad)",
 							R"({\ move(0,0,100,0)}padded)", R"({\t(0,500,\c&H0000FF&)tail}invalid)",
 							R"({\t(0,500,\c&H0000FF&)()}empty)", R"({\t(0,500,\c&H0000FF&)(foo)}extra)",
 							R"({\t(0,500,\c&H0000FF&)(\frz90)}extra)", R"({\t(0,500,\c&H0000FF&)(}open)",
@@ -2515,6 +2579,20 @@ TEST(motion_track_apply_plan, similarity_mixed_rotation_or_scale_rejects_atomica
 		EXPECT_EQ(0u, plan.event_count);
 		EXPECT_EQ(text, second->Text.get());
 	}
+}
+
+TEST(motion_track_apply_plan, similarity_reports_the_visible_run_that_changes_an_authorized_axis) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\fnArial\fscx100}A{\fnTahoma\c&H001122&\fscx150}B)");
+	auto input = BaseInput();
+	input.model = TrackModel::Similarity;
+	input.samples = LinearSamples(0, 29, 0, 0, 0, 0);
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+	ASSERT_TRUE(plan.geometry_issue);
+	EXPECT_EQ(aegisub::ass::field::ScaleX, plan.geometry_issue->fields);
+	auto const span = plan.geometry_issue->span;
+	EXPECT_EQ(R"(\fscx150)", line->Text.get().substr(span.start, span.length));
 }
 
 TEST(motion_track_apply_plan, similarity_preserves_font_color_and_reset_scope_with_equal_geometry) {

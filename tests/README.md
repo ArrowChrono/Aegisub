@@ -129,6 +129,45 @@ for GUI capabilities, repeatable commands, session-font authorization and known
 unproved acceptance partitions. wxStyledTextCtrl is not a native Scintilla HWND;
 the unsupported SCI-message proposal is not a passing GUI test.
 
+## Plane editing baseline
+
+Use a Windows x64 `RelWithDebInfo` build with tests and LsmasNative enabled. Stage the usual `runtimes/lsmasnative.dll` and `runtimes/ass.dll` beside the executables. The optional driver uses Python 3, NumPy, OpenCV and FFmpeg with libx264 and FFV1. It does not download inputs. Prepare the real clip once from the repository root in PowerShell and reuse those bytes across revisions.
+
+```powershell
+$dir = 'build-dir/plane-baseline'
+New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+Invoke-WebRequest 'https://raw.githubusercontent.com/opencv/opencv/4.10.0/samples/data/vtest.avi' -OutFile "$dir/vtest.avi" -TimeoutSec 45
+if ((Get-FileHash "$dir/vtest.avi").Hash -ne '45CDDC9490BE69345CBDAB64CA583BE65987E864CA408038E648DB99E10516CF') { throw 'Unexpected OpenCV clip' }
+ffmpeg -nostdin -v error -i "$dir/vtest.avi" -map_metadata -1 -an -frames:v 300 -c:v libx264 -threads 2 -pix_fmt yuv420p -g 120 -keyint_min 120 -sc_threshold 0 -crf 16 "$dir/long-gop.mp4"
+if ($LASTEXITCODE) { throw 'Could not encode the long GOP clip' }
+```
+
+Run the following with a fresh directory name for each revision. Keep the same machine, configuration, runtime binaries, Arial font file, input clip, generator versions and trial order. Avoid parallel builds and other heavy workloads during measurement.
+
+```powershell
+$cmake = ((Select-String -Path build-dir/CMakeCache.txt -Pattern '^CMAKE_COMMAND:INTERNAL=').Line -split '=', 2)[1]
+& $cmake --build build-dir --config RelWithDebInfo --target plane-benchmark gtest-run --parallel
+if ($LASTEXITCODE -eq 0) { python -B tests/plane_benchmark.py plane-p0 }
+```
+
+The driver writes `environment.json`, per-trial CSV, ASS copies, failure logs, synthetic videos, ground truth arrays and `summary.jsonl` under `build-dir/<name>`. Pair results by case, size, model or mode and trial number. Each timing excludes one warm-up and includes three trials. The summary uses the median and linearly interpolated 95th percentile. With three trials the percentile describes the observed range only.
+
+- Static measurements use 100 targets per trial, 640 by 360, Arial 28 and four decimal places. `mutation_ms` includes the solve. Do not add the standalone `solve_ms` to it.
+- Planning uses 25 fps, the same font and a smooth homography at 100 and 300 frames. Count every GDI extent request in planning and projection separately. The drawing run writes the same trajectory for each output mode at 24, 120 and 300 frames. It reloads the bytes and compares every corner to the raw matrix on both language models. `accepted=0` records a candidate rejected by the detached preview. Keep these failures for comparison. The Exact limit is 0.05 storage pixels and Compact uses 1 pixel. For actual libass masks run `--gtest_filter=NonTranslation/motion_track*libass_render.*` from the test runtime directory. Check the visible control and both directed distances in `artifacts/motion-render-precision/*/metrics.tsv` separately from model error.
+- Tracking starts in the middle of each 24, 120 or 300 frame range and runs both ways with each backend. The 768 by 576 real clip at 10 fps uses two 64 by 48 templates. Their top left corners are (398, 199) on the blue sign and (120, 8) on a window. Retain the sign even on early stops and use the window for full-range decode timings. This clip has no labeled geometry. Synthetic clips use 320 by 180 at 25 fps, seed 20261223 and a centered template. Cases isolate 12-pixel steps, varying contrast and offset, a 16-pixel occluder and projective tilt. All frames except the supplied seed count as visible, including partial occlusion. Success requires an Ok result and all four corner distances at most 1 pixel. Reported successes outside this limit are false successes. Failures and unvisited frames remain in the denominator. Corner P95 pools all four distances on all reported successes, including false ones. `worst_corner_p95` uses the maximum distance per reported frame as in the [tracking study](../docs/motion-track.md#synthetic-comparison). An empty pool has no percentile.
+- `decode_crop_ms` times batch callback work, `registration_ms` sums `motion.registration`, and `plan_and_projection_ms` includes snapshot conversion, Compact planning at four position decimals and projection when a candidate exists. `total_ms` spans analysis through planning and includes dispatch. Compare stops, read counts, plan status and outlines before interpreting speed. A rejected plan has no projection cost. Peak working set covers the whole case process including warm-up and decoder state.
+
+### Writeback controls
+
+| Contract | Representative tests | Current owner |
+| --- | --- | --- |
+| Authorized changes preserve mixed runs and valid resets | `motion_track_apply_plan.similarity_preserves_font_color_and_reset_scope_with_equal_geometry`, `motion_track_compact_pixel.mixed_font_and_named_reset_preserve_every_run_without_optimization` | ASS evaluation supplies effective runs. The planner selects writable channels and preserves reset scope. |
+| Recovery permits preview only | `perspective_ass_state.recovered_scalar_values_are_readable_but_not_writable`, `recovered_reset_names_keep_the_preview_and_write_boundary`, `motion_track_apply_plan.unsafe_placement_and_time_sources_reject_the_whole_selection` | The language core supplies argument spans and binding. Perspective capture and rewriting still check recovered scalars and named resets. Exact placement requires `ExactPlacementArguments`. |
+| Unreliable geometry or coverage blocks publication | `motion_track_geometry_apply.invalid_projective_frame_rejects_the_whole_plan_without_mutation`, `motion_track_apply_source.bounded_losses_are_reported_per_line_and_missing_end_blocks_apply` | Planning distinguishes missing endpoints from bounded holds and rejects the entire selection on an unsafe edit. |
+| Dependencies and repeated application | `motion_track_apply_plan.source_checks_the_effective_parenthesized_reset_style`, `motion_track_apply_source.changed_style_or_timecodes_rejects_reapply`, `compact_exact_round_trip_reuses_baseline_and_preserves_other_lines` | `VisitGeometryResets` still collects recovered spellings. The apply source owns live row checks and the original baseline. |
+
+The scalar cases read `\frz12junk` as 12 degrees and `\fscx80(,150,2)` as 150 percent. Both diagnose recovered geometry and reject replacement. `\rMissing((Alt))` reads the Alt style, blocks static writeback as a named reset, and changing Alt invalidates the tracked source. Keep these checks separate when replacing consumer logic.
+
 ## Perspective language comparison
 
 Include `motion_track_apply_source.preview_rejects_compact_motion_outside_the_vsfilter_grid_budget` and `motion_track_geometry_preview.*` for the detached preview's target rejection, Compact fallback, frame interval and time quantization controls. The parameterized serialized precision suite checks the original trajectory for VSFilter grid rejection, then checks both copies on an in-budget trajectory with the independent reader. It also verifies live row identity and history isolation. The renderer smoke reloads `exact-motion.ass` and `compact-motion.ass` at eight frame starts on black and white. At 300 ms both CSRI builds must distinguish the Compact anchor at Y = 121.875 from 122. A one-pixel horizontal shift must remain visible at every sample.

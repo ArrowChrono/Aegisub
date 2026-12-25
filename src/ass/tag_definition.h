@@ -84,9 +84,9 @@ constexpr Fields NumericFontFields = field::Size | field::Encoding | field::Weig
 	constexpr Fields metrics = field::Border | field::Scale | field::Blur | field::Edge;
 	return writes == field::Shadow || (writes != 0 && (writes & metrics) == writes);
 }
+constexpr Fields PoseAxes = field::RotateX | field::RotateY | field::RotateZ | field::Scale | field::ShearX | field::ShearY;
 [[nodiscard]] constexpr bool IsPoseAxis(Fields writes) {
-	constexpr Fields axes = field::RotateX | field::RotateY | field::RotateZ | field::Scale | field::ShearX | field::ShearY;
-	return writes != 0 && (writes & axes) == writes;
+	return writes != 0 && (writes & PoseAxes) == writes;
 }
 // Behavior inside a transform. Argument-specific resets can override interpolation.
 enum class TransformMode : std::uint8_t { Unsupported, Interpolate, Immediate, Weight, Nested };

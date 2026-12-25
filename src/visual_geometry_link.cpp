@@ -1,12 +1,12 @@
 #include "visual_geometry_link.h"
 
 #include "ass/binder.h"
+#include "ass/geometry_edit.h"
 #include "ass/geometry_source.h"
 #include "ass/semantics.h"
 #include "ass_dialogue.h"
 #include "ass_style.h"
-#include "motion_track/geometry_tags.h"
-#include "perspective_quad_geometry.h"
+#include "geometry/path_transform.h"
 #include "translation_service.h"
 #include "visual_ass_edit.h"
 
@@ -99,7 +99,7 @@ struct Snapshot::Impl {
 	AssDialogue source;
 	State state;
 	Vector2D script_size;
-	motion_track::PreparedAffineGeometry geometry;
+	ass::PreparedAffineGeometry geometry;
 	std::string validation_error;
 	bool translation_allowed = false;
 	bool moving = false;
@@ -184,9 +184,9 @@ PlanResult Plan(std::span<Request const> requests, Vector2D layout_size, bool re
 			}
 			if (kind == EditKind::Endpoint)
 				return reject(_("Editing a single move endpoint or its time cannot preserve attached geometry over the complete trajectory. Use Drag double-click to translate the complete trajectory, or disable geometry linking."));
-			aegisub::motion_track::TrackTransform transform;
+			perspective::Matrix3 transform;
 			if (kind == EditKind::Translation)
-				transform.matrix = {1, 0, translation.X(), 0, 1, translation.Y(), 0, 0, 1};
+				transform = perspective::Matrix3({1, 0, translation.X(), 0, 1, translation.Y(), 0, 0, 1});
 			else {
 				State next = snapshot.state;
 				for (auto const& edit : edits) {
@@ -228,11 +228,12 @@ PlanResult Plan(std::span<Request const> requests, Vector2D layout_size, bool re
 				auto inverse = before.Inverse();
 				if (!inverse || !after.Inverse())
 					return reject(_("Zero scale or singular shear cannot be linked. Use nonzero scales and a nonsingular pose."));
-				transform.matrix = (after * *inverse).Values();
-				transform.matrix[6] = transform.matrix[7] = 0;
-				transform.matrix[8] = 1;
+				transform = after * *inverse;
 			}
-			auto linked = snapshot.geometry.Transform(transform, kind == EditKind::Translation);
+			auto const affine = perspective::ToAffine(transform);
+			if (!affine)
+				return reject(_("Geometry linking requires a finite affine transform."));
+			auto linked = snapshot.geometry.Transform(*affine, kind == EditKind::Translation);
 			if (!linked.success)
 				return reject(_(linked.error));
 			candidate.Text = linked.text;

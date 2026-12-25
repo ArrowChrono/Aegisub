@@ -34,6 +34,7 @@ class PlanarTrackerBackend final : public TrackerBackend {
 	PlanarTrackerConfig config_;
 	int width_ = 0;
 	int height_ = 0;
+	double texture_balance_ = 0;
 	std::vector<std::uint8_t> template_pixels_;
 };
 

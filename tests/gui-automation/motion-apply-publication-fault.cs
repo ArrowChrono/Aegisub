@@ -21,7 +21,7 @@ if (Directory.Exists(artifacts) && Directory.EnumerateFileSystemEntries(artifact
 Directory.CreateDirectory(artifacts);
 var results = new List<object>();
 var failed = false;
-var cases = new[] { "motion-apply-early", "motion-apply-selection", "motion-apply-early-karaoke", "motion-apply-selection-karaoke", "motion-apply-early-grid", "motion-apply-selection-grid", "motion-apply-file-rebind", "motion-apply-style-rebind" };
+var cases = new[] { "motion-apply-early", "motion-apply-selection", "motion-apply-early-karaoke", "motion-apply-selection-karaoke", "motion-apply-early-grid", "motion-apply-selection-grid", "motion-apply-file-rebind", "motion-apply-style-rebind", "static-apply-early", "static-apply-late" };
 if (args.Length == 3 && !cases.Contains(args[2], StringComparer.Ordinal)) throw new ArgumentException("Unknown case name");
 foreach (var kind in cases.Where(kind => args.Length != 3 || kind == args[2]))
 {
@@ -106,6 +106,23 @@ foreach (var kind in cases.Where(kind => args.Length != 3 || kind == args[2]))
             return reply.Clone();
         }
         var root = Request(faultKind);
+        if (kind.StartsWith("static-apply-", StringComparison.Ordinal))
+        {
+            var evidence = root.GetProperty("static_apply");
+            var before = root.GetProperty("before");
+            var after = root.GetProperty("after");
+            var restoredOnce = after.GetProperty("undo_empty").GetBoolean() && !after.GetProperty("modified").GetBoolean()
+                && before.GetProperty("rows").GetRawText() == after.GetProperty("rows").GetRawText()
+                && before.GetProperty("document_revision").GetInt64() == after.GetProperty("document_revision").GetInt64();
+            UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(10));
+            var ok = app.ExitCode == 0 && restoredOnce && root.GetProperty("assertions").GetArrayLength() == 0
+                && evidence.GetProperty("injected").GetBoolean() && evidence.GetProperty("committed").GetBoolean()
+                && !string.IsNullOrEmpty(evidence.GetProperty("diagnostic").GetString()) && evidence.GetProperty("notified").GetBoolean()
+                && !evidence.GetProperty("other_outline_visible").GetBoolean() && !evidence.GetProperty("refresh_pending").GetBoolean();
+            failed |= !ok;
+            results.Add(new { name = kind, passed = ok, clean = restoredOnce, exitCode = app.ExitCode, evidence });
+            continue;
+        }
         var probe = root.GetProperty("motion_apply");
         var setup = probe.GetProperty("pending_text_before").GetBoolean()
             && probe.GetProperty("styling_borrow_before").GetBoolean()

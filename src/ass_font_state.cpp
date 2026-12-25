@@ -14,16 +14,6 @@
 namespace aegisub::ass {
 namespace {
 
-std::string RawValue(AssOverrideTag const& tag) {
-	if (tag.Params.empty() || tag.Params.front().omitted || tag.Params.front().empty)
-		return {};
-	return tag.Params.front().Get<std::string>();
-}
-
-bool HasParameter(AssOverrideTag const& tag) {
-	return !tag.Params.empty() && !tag.Params.front().omitted;
-}
-
 bool ParseInteger(std::string_view text, int& value) {
 	return AssCompat::ParseInteger(text, value);
 }
@@ -99,12 +89,6 @@ void AssFontStateEvaluator::ResetToEventStyle() {
 	SetCurrentStyle(event_style);
 }
 
-std::string ResolveFontFamily(AssOverrideTag const& tag, std::string const& event_family) {
-	auto const raw = RawValue(tag);
-	auto const family = FontFamilyArgument(raw);
-	return family.empty() ? event_family : std::string(family);
-}
-
 bool IsFontAffectingTag(AssOverrideTag const& tag) {
 	return tag.Name == "\\fn" || tag.Name == "\\b" || tag.Name == "\\i" ||
 	       tag.Name == "\\fe" || tag.Name == "\\fs" || tag.ResetStyleName().has_value();
@@ -160,22 +144,26 @@ bool AssFontStateEvaluator::ApplyTag(
 	if (!IsFontAffectingTag(tag)) {
 		return false;
 	}
-	ApplyLeaf(tag, 1.0, std::numeric_limits<double>::max());
+	std::optional<std::string> argument;
+	if (!tag.Params.empty() && !tag.Params.front().omitted)
+		argument = tag.Params.front().Get<std::string>();
+	ApplyLeaf(std::string_view(tag.Name).substr(1), std::move(argument), 1.0, std::numeric_limits<double>::max());
 	return true;
 }
 
-void AssFontStateEvaluator::ApplyLeaf(AssOverrideTag const& tag, double progress, double max_size_argument) {
-	if (tag.Name == "\\fn") {
-		request.has_explicit_family = HasParameter(tag);
-		request.family = ResolveFontFamily(tag, event_style.family);
+void AssFontStateEvaluator::ApplyLeaf(std::string_view name, std::optional<std::string> argument, double progress, double max_size_argument) {
+	if (name == "fn") {
+		request.has_explicit_family = argument.has_value();
+		auto const family = argument ? FontFamilyArgument(*argument) : std::string_view{};
+		request.family = family.empty() ? event_style.family : std::string(family);
 		return;
 	}
 
-	if (tag.Name == "\\b") {
-		request.has_explicit_bold = HasParameter(tag);
-		request.raw_bold_tag = RawValue(tag);
+	if (name == "b") {
+		request.has_explicit_bold = argument.has_value();
+		request.raw_bold_tag = std::move(argument).value_or(std::string{});
 		int value = 0;
-		if (!request.has_explicit_bold || tag.Params.front().empty ||
+		if (!request.has_explicit_bold ||
 		    !ParseInteger(FontNumberArgument(request.raw_bold_tag), value)) {
 			request.effective_weight = event_style.weight;
 			return;
@@ -184,11 +172,11 @@ void AssFontStateEvaluator::ApplyLeaf(AssOverrideTag const& tag, double progress
 		return;
 	}
 
-	if (tag.Name == "\\i") {
-		request.has_explicit_italic = HasParameter(tag);
-		request.raw_italic_tag = RawValue(tag);
+	if (name == "i") {
+		request.has_explicit_italic = argument.has_value();
+		request.raw_italic_tag = std::move(argument).value_or(std::string{});
 		int value = 0;
-		if (!request.has_explicit_italic || tag.Params.front().empty ||
+		if (!request.has_explicit_italic ||
 		    !ParseInteger(FontNumberArgument(request.raw_italic_tag), value)) {
 			request.italic = event_style.italic;
 			return;
@@ -197,11 +185,11 @@ void AssFontStateEvaluator::ApplyLeaf(AssOverrideTag const& tag, double progress
 		return;
 	}
 
-	if (tag.Name == "\\fe") {
-		request.has_explicit_charset = HasParameter(tag);
-		request.raw_charset_tag = RawValue(tag);
+	if (name == "fe") {
+		request.has_explicit_charset = argument.has_value();
+		request.raw_charset_tag = std::move(argument).value_or(std::string{});
 		int value = 0;
-		if (!request.has_explicit_charset || tag.Params.front().empty ||
+		if (!request.has_explicit_charset ||
 		    !ParseInteger(FontNumberArgument(request.raw_charset_tag), value)) {
 			request.charset = event_style.charset;
 			return;
@@ -210,16 +198,16 @@ void AssFontStateEvaluator::ApplyLeaf(AssOverrideTag const& tag, double progress
 		return;
 	}
 
-	if (tag.Name == "\\fs") {
-		request.has_explicit_height = HasParameter(tag);
-		request.raw_height_tag = RawValue(tag);
-		auto const argument = FontNumberArgument(request.raw_height_tag);
+	if (name == "fs") {
+		request.has_explicit_height = argument.has_value();
+		request.raw_height_tag = std::move(argument).value_or(std::string{});
+		auto const size = FontNumberArgument(request.raw_height_tag);
 		double value = 0.0;
-		if (!AssCompat::ParseFloat(argument, value) || !std::isfinite(value) || std::abs(value) > max_size_argument) {
+		if (!AssCompat::ParseFloat(size, value) || !std::isfinite(value) || std::abs(value) > max_size_argument) {
 			request.height = event_style.height;
 			return;
 		}
-		if (IsRelativeFontSize(argument)) {
+		if (IsRelativeFontSize(size)) {
 			value = RelativeFontSize(request.height, value, progress);
 		}
 		else if (progress != 1.0) {

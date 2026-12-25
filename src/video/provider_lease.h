@@ -21,7 +21,7 @@
 #include <memory>
 #include <mutex>
 
-namespace aegisub::motion_track {
+namespace aegisub {
 
 class VideoProviderLeaseState
 : public std::enable_shared_from_this<VideoProviderLeaseState> {
@@ -137,4 +137,4 @@ private:
 	int active_leases = 0;
 };
 
-} // namespace aegisub::motion_track
+} // namespace aegisub

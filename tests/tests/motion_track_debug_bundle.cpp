@@ -246,6 +246,10 @@ TEST_F(motion_track_debug_bundle, vfr_failed_gaps_and_fade_options_replay_withou
 	EXPECT_TRUE(bundle.input.options.scale_border);
 	EXPECT_TRUE(bundle.input.options.scale_shadow);
 	EXPECT_TRUE(bundle.input.options.scale_blur);
+	ASSERT_EQ(1u, bundle.exported_plan.held.size());
+	ASSERT_EQ(1u, bundle.exported_plan.held.front().ranges.size());
+	EXPECT_EQ(12, bundle.exported_plan.held.front().ranges.front().first);
+	EXPECT_EQ(12, bundle.exported_plan.held.front().ranges.front().last);
 	EXPECT_EQ(TrackStatus::Failed, bundle.input.samples[12].status);
 	EXPECT_EQ(TrackFailureReason::NccLow, bundle.input.samples[12].failure);
 	EXPECT_TRUE(std::isnan(bundle.input.samples[12].confidence));
@@ -254,6 +258,85 @@ TEST_F(motion_track_debug_bundle, vfr_failed_gaps_and_fade_options_replay_withou
 		for (auto mode : {agi::vfr::EXACT, agi::vfr::START, agi::vfr::END})
 			EXPECT_EQ(input.timecodes.TimeAtFrame(frame, mode), bundle.input.timecodes.TimeAtFrame(frame, mode));
 	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+}
+
+TEST_F(motion_track_debug_bundle, replay_uses_the_refreshed_translation_and_output_precision) {
+	auto& line = file.Events.front();
+	line.Text = R"({\pos(720,120)}new translation)";
+	line.End = 2000;
+	file.Styles.front().fontsize = 28;
+	ASSERT_TRUE(source.RefreshLayout(file, source.OriginalLines(), input.timecodes, input.direction_domain));
+	input.options.position_decimals = 2;
+	auto plan = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	auto bundle = Read(Export(plan));
+	ASSERT_EQ(1u, bundle.targets.size());
+	EXPECT_EQ(line.Text.get(), bundle.targets.front()->Text.get());
+	EXPECT_EQ(2000, bundle.targets.front()->End.GetMillisecond());
+	EXPECT_EQ(28, bundle.file->Styles.front().fontsize);
+	EXPECT_EQ(2, bundle.input.options.position_decimals);
+	ExpectSamePlan(plan, bundle.exported_plan);
+	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+}
+
+TEST_F(motion_track_debug_bundle, layout_delta_moves_serialized_outline_and_survives_replay) {
+	input.options.stabilization.enable = false;
+	input.model = TrackModel::Translation;
+	for (auto& sample : input.samples) {
+		sample.model = input.model;
+		sample.transform = {};
+	}
+	auto original = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(original.has_mutations()) << original.message;
+	input.layouts[0].matrix[2] = 15;
+	auto edited = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(edited.has_mutations()) << edited.message;
+	auto before = ProjectPlan(file, original, input);
+	auto after = ProjectPlan(file, edited, input);
+	ASSERT_EQ(59u, before.size());
+	ASSERT_EQ(before.size(), after.size());
+	for (size_t i = 0; i < before.size(); ++i) {
+		EXPECT_EQ(i + 1, after[i].frame);
+		for (size_t j = 0; j < 4; ++j) {
+			EXPECT_NEAR(15, after[i].quad[j].x - before[i].quad[j].x, 0.1);
+			EXPECT_NEAR(0, after[i].quad[j].y - before[i].quad[j].y, 0.1);
+		}
+	}
+	auto bundle = Read(Export(edited));
+	ExpectSamePlan(edited, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+	input.options.smooth_frames = 1;
+	EXPECT_FALSE(BuildApplyPlan(file, source.Targets(), input).has_mutations());
+}
+
+TEST_F(motion_track_debug_bundle, repair_is_local_interpolates_in_time_and_rejects_held_frames) {
+	input.options.stabilization.enable = false;
+	input.options.mode = ApplyMode::Exact;
+	input.model = TrackModel::Translation;
+	for (auto& sample : input.samples) {
+		sample.model = input.model;
+		sample.transform = {};
+	}
+	auto const before = ProjectPlan(file, BuildApplyPlan(file, source.Targets(), input), input);
+	ASSERT_EQ(59u, before.size());
+	auto& repair = input.repairs[0];
+	repair[10] = {};
+	repair[20][0] = {.x = 3, .y = -2};
+	repair[30] = {};
+	auto plan = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	auto const after = ProjectPlan(file, plan, input);
+	ASSERT_EQ(before.size(), after.size());
+	for (size_t i = 0; i < before.size(); ++i) {
+		double const fraction = std::max(0., 1. - std::abs(static_cast<double>(i + 1) - 20.) / 10.);
+		for (size_t j = 0; j < 4; ++j) {
+			EXPECT_NEAR(j ? 0 : 3 * fraction, after[i].quad[j].x - before[i].quad[j].x, 0.06);
+			EXPECT_NEAR(j ? 0 : -2 * fraction, after[i].quad[j].y - before[i].quad[j].y, 0.06);
+		}
+	}
+	auto bundle = Read(Export(plan));
+	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+	input.samples[17].status = TrackStatus::Failed;
+	EXPECT_FALSE(BuildApplyPlan(file, source.Targets(), input).has_mutations());
 }
 
 TEST_F(motion_track_debug_bundle, incomplete_coverage_diagnostics_replay_with_owned_source_references) {

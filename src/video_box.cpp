@@ -34,6 +34,7 @@
 #include "async_video_provider.h"
 #include "compat.h"
 #include "format.h"
+#include "frame_main.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "include/aegisub/toolbar.h"
@@ -174,6 +175,27 @@ VideoBox::VideoBox(
 		OPT_SUB("Video/Detached/Enabled", &VideoBox::OnDetachedVideoChanged, this),
 		OPT_SUB("Video/Secondary Subtitles/Enabled", &VideoBox::OnSecondarySubtitleStripEnabledChanged, this),
 	});
+}
+
+void VideoBox::ShowPlaneBar(wxWindow *bar, bool show) {
+	if (closing || IsBeingDeleted() || !GetSizer()) return;
+	auto *sizer = GetSizer();
+	int const height = videoDisplay->GetClientSize().GetHeight();
+	int const before = sizer->CalcMin().GetHeight();
+	if (show) {
+		sizer->Insert(1, bar, 0, wxEXPAND);
+		bar->Show();
+	}
+	else {
+		bar->Hide();
+		sizer->Detach(bar);
+	}
+	// In the main window the splitter owns the height available to the video.
+	// Growing the top-level window would only give more space to the grid.
+	if (!isDetached && context->GetUI().frame)
+		context->GetUI().frame->UpdateEditGridSplitterForContentChange();
+	else
+		RelayoutAfterSecondarySubtitleStripChange(height, sizer->CalcMin().GetHeight() - before);
 }
 
 void VideoBox::SyncToContextState() {

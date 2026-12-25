@@ -16,10 +16,12 @@
 #include "auto4_base.h"
 #include "base_grid.h"
 #include "command/command.h"
-#include "dialog_motion_track.h"
+#include "plane_editing_session.h"
+#include "motion_track/raw_batch_motion_frame_reader.h"
 #include "dialog_manager.h"
 #include "dialog_styling_assistant.h"
 #include "project.h"
+#include <wx/combobox.h>
 #include "placeholder_ctrl.h"
 #include "options.h"
 #include "subs_edit_box.h"
@@ -400,6 +402,66 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static json::Object StaticApplyFault(agi::Context& context, bool late) {
+		using namespace aegisub::motion_track;
+		auto core = context.GetCore();
+		auto& file = *core.ass;
+		auto *provider = core.project->VideoProvider();
+		auto lease = core.project->AcquireVideoProviderLease();
+		if (file.Events.size() != 2 || !provider || !lease)
+			throw std::runtime_error("Static Apply fault probe requires two rows and video");
+		PlaneEditingSession editor(&context);
+		std::vector<AssDialogue *> targets{&file.Events.front(), &file.Events.back()};
+		editor.apply_source_.Capture(file, targets, core.project->Timecodes(), 20);
+		constexpr FrameInterval seed{.first = 0, .last = 0};
+		SessionDomains domains{.decode_interval = seed, .direction_domain = seed, .video_frame_count = 20,
+			.storage_width = 640, .storage_height = 480};
+		auto const roi = editor.roi_draft;
+		editor.session = std::make_unique<MotionTrackSession>(domains, roi, TrackDirection::Forward, TrackModel::Translation);
+		editor.session->SetBackendSeed(0, roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
+		RawBatchMotionFrameReader reader(*provider, provider->GetRawVideoIdentity());
+		TranslationTrackerBackend backend;
+		if (editor.session->RunAnalyze(reader, backend, lease, {}) != AnalyzeStopReason::Completed)
+			throw std::runtime_error("Could not seed static Apply fault probe");
+		editor.CaptureOutlines(targets, false);
+		if (!editor.TargetAt(1, 0)) throw std::runtime_error("Missing second tracked outline");
+		editor.static_index = 0;
+		perspective::PerspectiveApplyContext capture{.frame_number = 0, .capture_time_ms = 0,
+			.play_resolution = {.width = 640, .height = 480}};
+		auto source = editor.CaptureStatic(*targets.front(), capture);
+		if (!source || !source.source->current_quad) throw std::runtime_error("Missing static outline");
+		auto target = *source.source->current_quad;
+		for (auto& point : target) point.x += 10;
+		auto plan = perspective::BuildPerspectiveMutationPlan(file, capture, *source.source, target, 0.1, &Automation4::CalculateTextExtents);
+		if (!plan) throw std::runtime_error(perspective::DescribePerspectivePlanError(plan.error));
+
+		bool injected = false, notified = false;
+		auto fail = [&] {
+			injected = true;
+			throw std::runtime_error("injected static publication fault");
+		};
+		agi::signal::Connection details = file.AddCommitDetailsListener([&] {
+			if (!late) fail();
+		});
+		agi::signal::Connection changed = editor.changed.Connect([&] {
+			if (late && !injected && editor.layout_timer.IsRunning()) fail();
+			if (injected && editor.stale_layout && !editor.layout_timer.IsRunning()) notified = true;
+		});
+		aegisub::SubtitleCommandSession commands(&file);
+		auto message = editor.ApplyStatic(capture, *plan.plan, commands);
+		details.Disconnect();
+		changed.Disconnect();
+		json::Object result;
+		result["injected"] = injected;
+		result["diagnostic"] = message;
+		result["committed"] = targets.front()->Text.get() == plan.plan->ReplacementText() && !core.subsController->IsUndoStackEmpty();
+		result["notified"] = notified;
+		result["other_outline_visible"] = editor.TargetAt(1, 0).has_value();
+		result["refresh_pending"] = editor.layout_timer.IsRunning();
+		core.subsController->Undo();
+		return result;
+	}
+
 	static json::Object MotionApplyFault(agi::Context& context, VideoDisplay& display, bool selection_fault, bool karaoke_timing, bool grid_capture) {
 		using namespace aegisub::motion_track;
 		auto core = context.GetCore();
@@ -409,7 +471,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		auto *styling = ui.dialog->ShowOnce<DialogStyling>(&context);
 		if (!styling)
 			throw std::runtime_error("Motion Apply fault probe could not create Styling Assistant");
-		DialogMotionTrack dialog(&context);
+		PlaneEditingSession editor(&context);
 		cmd::call("video/tool/drag", &context);
 		ApplyPlanInput input;
 		input.timecodes = core.project->Timecodes();
@@ -431,14 +493,14 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		auto targets = core.selectionController->GetSortedSelection();
 		if (targets.empty())
 			throw std::runtime_error("Motion Apply fault probe requires selected lines");
-		dialog.apply_source_.Capture(*core.ass, targets, input.timecodes, input.video_frame_count);
+		editor.apply_source_.Capture(*core.ass, targets, input.timecodes, input.video_frame_count);
 		std::string message;
 		auto apply = [&](ApplyMode mode) {
 			input.options.mode = mode;
-			auto plan = BuildApplyPlan(*core.ass, dialog.apply_source_.Targets(), input);
+			auto plan = BuildApplyPlan(*core.ass, editor.apply_source_.Targets(), input);
 			if (!plan.has_mutations())
 				throw std::runtime_error("Motion Apply fault probe plan failed: " + plan.message);
-			if (!dialog.InstallApplyPlan(plan, message))
+			if (!editor.InstallApplyPlan(plan, message))
 				throw std::runtime_error("Motion Apply fault probe setup failed: " + message);
 		};
 		json::Object result;
@@ -1267,6 +1329,9 @@ class GuiTestWxBoundary final : public wxEventFilter {
 							throw std::runtime_error("native fixture restore requires idle state and a saved frame position");
 						frame.Move(*saved_position);
 						saved_position.reset();
+					}
+					else if (kind == "static-apply-early" || kind == "static-apply-late") {
+						reply["static_apply"] = StaticApplyFault(context, kind == "static-apply-late");
 					}
 					else if (kind == "motion-apply-load-rebind") {
 						context.GetCore().project->LoadSubtitles(artifacts / "rebind.ass", "UTF-8", false);

@@ -3,7 +3,9 @@
 #include "../../src/visual_tool_motion_track_shared.h"
 #include "../../src/motion_track/apply_plan.h"
 
+#include <cmath>
 #include <limits>
+#include <numbers>
 #include <utility>
 
 namespace {
@@ -30,6 +32,52 @@ void Publish(OverlaySnapshot& frame, InteractionResult const& result) {
 	frame.roi = result.edit->roi;
 }
 
+TEST(visual_tool_motion_track, locked_warp_requires_positive_w_across_the_entire_canvas) {
+	perspective::Matrix3 const storage_to_canvas({1.0 / 3, 0, 320, 0, -1.0 / 3, 360, 0, 0, 1});
+	perspective::Matrix3 const warp({1, 0, 0, 0, 1, 0, -0.0004, 0, 1});
+	EXPECT_TRUE(CanvasWarp(warp, storage_to_canvas, 960, 360));
+	EXPECT_FALSE(CanvasWarp(warp, storage_to_canvas, 1280, 360));
+	perspective::Matrix3 const negative({-1, 0, 0, 0, -1, 0, 0, 0, -1});
+	EXPECT_FALSE(CanvasWarp(negative, storage_to_canvas, 1280, 360));
+}
+
+TEST(visual_tool_motion_track, mapped_seed_is_bounded_before_sampling) {
+	auto seed = ClampSeedRoi({.x = -50, .y = 491, .w = 900, .h = 0}, 640, 480);
+	ASSERT_TRUE(seed);
+	ExpectRoi(*seed, 0, 472, 512, 8);
+	seed = ClampSeedRoi({.x = 89, .y = -10, .w = 30, .h = 72}, 64, 48);
+	ASSERT_TRUE(seed);
+	ExpectRoi(*seed, 34, 0, 30, 48);
+	EXPECT_FALSE(ClampSeedRoi({}, 7, 48));
+}
+
+TEST(visual_tool_motion_track, locked_view_maps_rotation_and_pointer_inversely_at_fixed_center) {
+	MotionTrackSnapshot track;
+	track.model = TrackModel::Similarity;
+	track.storage_width = 1920;
+	track.storage_height = 1080;
+	track.origin_seed_frame = 24;
+	for (int frame = 0; frame < 97; ++frame) {
+		TrackSample sample{.frame = frame, .status = TrackStatus::Ok, .center_x = 960, .center_y = 540};
+		if (frame == 52) {
+			double angle = std::numbers::pi / 360;
+			sample.transform.matrix = {std::cos(angle), -std::sin(angle), 0, std::sin(angle), std::cos(angle), 0, 0, 0, 1};
+		}
+		track.samples.push_back(sample);
+	}
+	auto pose = LockedView(track, 52);
+	ASSERT_TRUE(pose);
+	auto corner = PoseToStorage(*pose, {1260, 540});
+	ASSERT_TRUE(corner);
+	EXPECT_NEAR(2.618, corner->Y() - 540, 0.001);
+	auto locked = PoseToAnchor(*pose, *corner);
+	ASSERT_TRUE(locked);
+	EXPECT_NEAR(1260, locked->X(), 0.001);
+	EXPECT_NEAR(540, locked->Y(), 0.001);
+	track.samples[52].status = TrackStatus::Failed;
+	EXPECT_FALSE(LockedView(track, 52));
+}
+
 OverlaySnapshot RidingFrame(double center_x) {
 	auto frame = Frame();
 	auto track = std::make_shared<MotionTrackSnapshot>();
@@ -39,6 +87,28 @@ OverlaySnapshot RidingFrame(double center_x) {
 	frame.anchor = {.valid = true, .frame = 5, .center_x = 100, .center_y = 100};
 	return frame;
 }
+}
+
+TEST(visual_tool_motion_track_shared, stationary_center_can_hide_corner_drift) {
+	RoiRideAnchor anchor{.valid = true, .frame = 24, .center_x = 960, .center_y = 540};
+	for (int frame = 0; frame < 97; ++frame) {
+		SCOPED_TRACE(frame);
+		TrackSample ride{.frame = frame, .model = TrackModel::Similarity, .status = TrackStatus::Ok,
+			.center_x = 960, .center_y = 540};
+		double const angle = frame == 52 ? std::numbers::pi / 360 : 0;
+		double const c = std::cos(angle), s = std::sin(angle);
+		ride.transform.matrix = {c, -s, 0, s, c, 0, 0, 0, 1};
+		auto const pose = PoseFromAnchorRide(ride, anchor, ride.model);
+		ASSERT_TRUE(pose.valid);
+		auto const center = PoseToStorage(pose, {960, 540});
+		auto const corner = PoseToStorage(pose, {1260, 540});
+		ASSERT_TRUE(center);
+		ASSERT_TRUE(corner);
+		EXPECT_FLOAT_EQ(960, center->X());
+		EXPECT_FLOAT_EQ(540, center->Y());
+		EXPECT_NEAR(frame == 52 ? 2.618 : 0,
+			std::hypot(corner->X() - 1260, corner->Y() - 540), .001);
+	}
 }
 
 TEST(visual_tool_motion_track_shared, projective_pose_maps_known_point_and_round_trips) {
@@ -223,7 +293,12 @@ TEST(visual_tool_motion_track_shared, source_replacement_or_invalid_mapping_ends
 	frame.viewport.storage_width = 0;
 	auto const invalid = control.Release(frame, {190, 160});
 	EXPECT_FALSE(invalid.edit);
+	EXPECT_TRUE(invalid.cancelled);
 	EXPECT_FALSE(control.Active());
+	frame = Frame();
+	ASSERT_TRUE(control.Press(frame, {170, 140}).handled);
+	frame.identity.generation++;
+	EXPECT_TRUE(control.Release(frame, {170, 140}).cancelled);
 }
 
 TEST(visual_tool_motion_track_shared, plan_preview_keeps_covered_knots_and_last_covered_endpoint) {

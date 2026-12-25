@@ -6,8 +6,10 @@
 #include "../../src/ass_style.h"
 #include "../../src/perspective_ass_state.h"
 
+#include <initializer_list>
 #include <string>
 #include <tuple>
+#include <utility>
 
 namespace {
 using namespace perspective;
@@ -48,7 +50,7 @@ AssDialogue MakeLine(std::string const& text, std::string const& style = "Defaul
 }
 
 AssStateResult Evaluate(AssFile const& file, AssDialogue const& line, std::int64_t time = 2000) {
-	return EvaluateEffectiveAssState({&file, &line, {1920.0, 1080.0}, time});
+	return PerspectiveEvent(file, line, {.width = 1920.0, .height = 1080.0}).At(time);
 }
 
 SolverCandidate Candidate(EvaluatedTransformState state) {
@@ -143,6 +145,30 @@ TEST(perspective_ass_state, recovered_axis_suffix_is_preview_only) {
 		auto target = pose.value.transform;
 		target.position.x += 10;
 		EXPECT_TRUE(RewritePerspectiveTags(text, pose.value.transform, pose.value.event_style_transform, Candidate(target)));
+	}
+}
+
+TEST(perspective_ass_state, recovered_scalar_values_are_readable_but_not_writable) {
+	AssFile file;
+	AddStyle(file, "Default");
+	struct Case {
+		char const *text;
+		double rotation, scale;
+	};
+	for (auto const& item : {Case{.text = R"({\frz12junk}A)", .rotation = 12, .scale = 100},
+			Case{.text = R"({\fscx80(,150,2)}A)", .rotation = 0, .scale = 150}}) {
+		SCOPED_TRACE(item.text);
+		auto const pose = Evaluate(file, MakeLine(item.text));
+		ASSERT_TRUE(pose);
+		EXPECT_DOUBLE_EQ(item.rotation, pose.value.transform.rotation_z);
+		EXPECT_DOUBLE_EQ(item.scale, pose.value.transform.scale_x);
+		EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, pose.apply_blocker);
+		EXPECT_FALSE(pose.CanApply());
+		auto target = pose.value.transform;
+		target.position.x += 10;
+		auto const rewrite = RewritePerspectiveTags(item.text, pose.value.transform, pose.value.event_style_transform, Candidate(target));
+		EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+		EXPECT_TRUE(rewrite.text.empty());
 	}
 }
 
@@ -414,6 +440,60 @@ INSTANTIATE_TEST_SUITE_P(perspective_ass_state, perspective_font_switch,
 	testing::Values(R"({\b0(1)\i0(1)\u0(1)\s0(1)}A)", R"({\b(,1)\i(,1)\u(,1)\s(,1)}A)",
 		R"({\b0(,1)note\i0(,1)note\u0(,1)note\s0(,1)note}A)"));
 
+TEST(perspective_ass_state, recovered_modifier_tail_stays_inside_the_transform) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto text : {R"({\t(0,2000,\r(\frz45))}A)", R"({\t(0,2000,\fsc(\frz45))}A)", R"({\t(0,2000,\fs(\frz45))}A)",
+		 R"({\t(0,2000,\q(,\frz45))}A)"}) {
+		SCOPED_TRACE(text);
+		auto const preview = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(preview);
+		EXPECT_DOUBLE_EQ(22.5, preview.value.transform.rotation_z);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, preview.apply_blocker);
+	}
+	auto const padded = Evaluate(file, MakeLine(R"({\t(0,2000,\r(\ frz45))}A)"));
+	ASSERT_TRUE(padded);
+	EXPECT_DOUBLE_EQ(0, padded.value.transform.rotation_z);
+	EXPECT_FALSE(padded.CanApply());
+	auto const outside = Evaluate(file, MakeLine(R"({\fs(\frz45)}A)"));
+	ASSERT_TRUE(outside);
+	EXPECT_DOUBLE_EQ(0, outside.value.transform.rotation_z);
+	EXPECT_FALSE(outside.CanApply());
+}
+
+TEST(perspective_ass_state, recovered_tail_uses_editor_slots_once_and_keeps_strict_names) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto const missing = Evaluate(file, MakeLine(R"({\t(0,2000,\r(\r(\frz45)))}A)"));
+	EXPECT_EQ(AssStateError::MissingResetStyle, missing.error);
+	for (auto const& [tail, expected] : {std::pair{R"(\fs(\frz45))", 0.}, {R"(\frz10(50))", 5.},
+		 {R"(\frz(,45))", 0.}, {R"(\frz45\t(0,2000,\ frx30))", 22.5}}) {
+		SCOPED_TRACE(tail);
+		auto const preview = Evaluate(file, MakeLine(std::string(R"({\t(0,2000,\r()") + tail + "))}A"));
+		ASSERT_TRUE(preview);
+		EXPECT_DOUBLE_EQ(0, preview.value.transform.rotation_x);
+		EXPECT_DOUBLE_EQ(expected, preview.value.transform.rotation_z);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedGeometryAnimation, preview.apply_blocker);
+	}
+}
+
+TEST(perspective_ass_state, recovered_tail_does_not_consume_transform_depth) {
+	AssFile file;
+	AddStyle(file, "Default");
+	auto nested = [&](size_t depth, char const *body) {
+		std::string text = "{";
+		for (size_t i = 0; i < depth; ++i) text += "\\t(0,2000,";
+		text.append(body).append(depth, ')').append("}A");
+		return Evaluate(file, MakeLine(text));
+	};
+	auto const last = nested(31, R"(\r(\t(\frz45)))");
+	ASSERT_TRUE(last);
+	EXPECT_DOUBLE_EQ(11.25, last.value.transform.rotation_z);
+	EXPECT_FALSE(last.CanApply());
+	EXPECT_TRUE(nested(32, R"(\r(\t(\alpha&H80&)))"));
+	EXPECT_EQ(AssStateError::InvalidGeometryParameter, nested(32, R"(\r(\t(\frz45)))").error);
+}
+
 TEST(perspective_ass_state, nested_font_arguments_are_not_reparsed) {
 	AssFile file;
 	AddStyle(file, "Default")->bold = false;
@@ -494,6 +574,29 @@ TEST(perspective_ass_state, samples_independent_axes_after_style_and_alias_reset
 	EXPECT_DOUBLE_EQ(-3, pose.shadow_x);
 	EXPECT_DOUBLE_EQ(2, pose.shadow_y);
 	EXPECT_DOUBLE_EQ(3, result.value.text_style.spacing);
+}
+
+TEST(perspective_ass_state, prepared_event_owns_inputs_and_samples_each_time_independently) {
+	auto capture = [] {
+		AssFile file;
+		AddStyle(file, "Default");
+		AddStyle(file, "Alt", 125, 90, 10);
+		auto line = MakeLine(R"({\rAlt\move(10,20,110,220,0,2000)\t(0,2000,\frz50)}A)");
+		return PerspectiveEvent(file, line, {.width = 1920, .height = 1080});
+	};
+	auto const event = capture();
+	for (auto time : {3000, 1000, 2000, 1000}) {
+		SCOPED_TRACE(time);
+		auto const sample = event.At(time);
+		ASSERT_TRUE(sample);
+		auto const& state = sample.value.transform;
+		EXPECT_EQ(time - 1000, state.event_time_ms);
+		EXPECT_DOUBLE_EQ(10 + (time - 1000) / 20., state.position.x);
+		EXPECT_DOUBLE_EQ(10 + (time - 1000) / 50., state.rotation_z);
+		EXPECT_DOUBLE_EQ(125, state.scale_x);
+		EXPECT_EQ(AssApplyBlocker::UnsupportedMove, sample.apply_blocker);
+	}
+	EXPECT_EQ(AssStateError::InvalidCaptureTime, event.At(5000).error);
 }
 
 TEST(perspective_ass_state, carries_capture_time_and_rejects_out_of_event_evaluation) {
@@ -587,6 +690,20 @@ TEST(perspective_ass_state, malformed_charset_cannot_authorize_a_rewrite) {
 	EXPECT_TRUE(Evaluate(file, MakeLine(R"({\fe128}A)")).CanApply());
 }
 
+TEST(perspective_ass_state, exact_syntax_does_not_authorize_an_unresolved_font_switch) {
+	using namespace aegisub::ass;
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\fe-1}A)", R"({\b901}A)", R"({\u2}A)", R"({\i1.2}A)"}) {
+		ExpectPreviewOnlyLayout(file, text);
+	}
+	auto const encoding = Evaluate(file, MakeLine(R"({\fe-1}A)"));
+	ASSERT_TRUE(encoding.geometry_issue);
+	EXPECT_EQ(Target::VSFilter, encoding.geometry_issue->target);
+	EXPECT_EQ(field::Encoding, encoding.geometry_issue->fields);
+	EXPECT_TRUE(Evaluate(file, MakeLine(R"({\fe128\b900\i1\u0}A)")).CanApply());
+}
+
 TEST(perspective_ass_state, disputed_brace_blocks_are_preview_only) {
 	AssFile file;
 	AddStyle(file, "Default");
@@ -621,6 +738,78 @@ TEST(perspective_ass_state, drawing_mode_is_part_of_mixed_run_detection) {
 	EXPECT_EQ(AssStateError::MixedGeometryRuns, Evaluate(file, mixed_wrap).error);
 	auto empty_wrap_reset = MakeLine("{\\q0}a{\\q}b");
 	EXPECT_EQ(AssStateError::MixedGeometryRuns, Evaluate(file, empty_wrap_reset).error);
+}
+
+TEST(perspective_ass_state, rewrite_keeps_authored_boundaries_and_refusal_order) {
+	EvaluatedTransformState source;
+	source.position = {.x = 100, .y = 200};
+	auto target = source;
+	target.position.x += 10;
+	auto const candidate = Candidate(target);
+	for (auto const& [text, expected] : std::initializer_list<std::pair<char const *, char const *>>{
+			 {R"({\pos(100,200)\frz0\fr0\c&H112233&}A)", R"({\pos(110,200)\c&H112233&}A)"},
+			 {R"({\t(0,100,\alpha&H80&)\pos(100,200)}A)", R"({\pos(110,200)\t(0,100,\alpha&H80&)}A)"}}) {
+		SCOPED_TRACE(text);
+		auto const result = RewritePerspectiveTags(text, source, source, candidate);
+		ASSERT_TRUE(result) << DescribeRewriteError(result.error);
+		EXPECT_EQ(expected, result.text);
+	}
+	for (auto const& [text, error] : std::initializer_list<std::pair<char const *, RewriteError>>{
+			 {R"({\pos(100,,200)\move(0,0,1,1)}A)", RewriteError::InvalidGeometryParameter},
+			 {R"({\pos(100,200)tail\frz0}A)", RewriteError::InvalidGeometryParameter},
+			 {R"({\frz12junk}A)", RewriteError::InvalidGeometryParameter},
+			 {R"({\r()}A)", RewriteError::InvalidGeometryParameter},
+			 {R"({\rAlt\t(\frz25)}A)", RewriteError::UnsupportedGeometryAnimation},
+			 {R"({\t(\t(\frz25))}A)", RewriteError::UnsupportedGeometryAnimation},
+			 {R"({\rAlt\t(0,1,2,3,\move(1,2,3,4))}A)", RewriteError::UnsupportedMove}}) {
+		SCOPED_TRACE(text);
+		auto const result = RewritePerspectiveTags(text, source, source, candidate);
+		EXPECT_EQ(error, result.error);
+		EXPECT_TRUE(result.text.empty());
+	}
+}
+
+TEST(perspective_ass_state, invalid_geometry_takes_priority_over_move_and_reset) {
+	AssFile file;
+	AddStyle(file, "Default");
+	AddStyle(file, "Alt");
+	EvaluatedTransformState source;
+	source.position = {.x = 10, .y = 20};
+	auto target = source;
+	target.position.x += 5;
+	for (auto const& [text, command] : std::initializer_list<std::pair<char const *, char const *>>{
+			 {R"({\r()tail\pos(10,20)}A)", "r"}, {R"({\r() \pos(10,20)}A)", "r"},
+			 {R"({\r(\pos(10,20)}A)", "r"}, {R"({\r(,)\pos(10,20)}A)", "r"},
+			 {R"({\ move(0,0,100,0)\frz12junk}A)", "frz"}, {R"({\ move(0,0,100,0)\pos(10,,20)}A)", "pos"},
+			 {R"({\move(0,,100,0)\frz12junk}A)", "frz"}, {R"({\frz12junk\ move(0,0,100,0)}A)", "frz"},
+			 {R"({\moves3(0,0,100,0,200,0)\rAlt}A)", "moves3"}, {R"({\moves4(0,0,100,0,200,0,300,0)\t(0,100,\frz20)}A)", "moves4"},
+			 {R"({\mover(0,0,100,0,0,0,0,0)\rAlt}A)", "mover"}, {R"({\movevc(0,0,100,0)\rAlt}A)", "movevc"}}) {
+		SCOPED_TRACE(text);
+		auto const rewrite = RewritePerspectiveTags(text, source, source, Candidate(target));
+		EXPECT_EQ(RewriteError::InvalidGeometryParameter, rewrite.error);
+		EXPECT_TRUE(rewrite.text.empty());
+		auto const pose = Evaluate(file, MakeLine(text));
+		EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, pose.apply_blocker);
+		ASSERT_TRUE(pose.geometry_issue);
+		EXPECT_EQ(std::string_view(command), pose.geometry_issue->command);
+		EXPECT_EQ(std::string_view(text).find(command) - 1, pose.geometry_issue->span.start);
+	}
+	EXPECT_TRUE(RewritePerspectiveTags(R"({\frz30\r ()}A)", source, source, Candidate(target)));
+}
+
+TEST(perspective_ass_state, rewrite_checks_the_serialized_candidate_on_both_targets) {
+	EvaluatedTransformState source;
+	source.position = {.x = 10, .y = 20};
+	auto target = source;
+	target.position.x = 15;
+	auto candidate = Candidate(target);
+	for (auto const *position : {"(15,20junk)", "(15,20)\\alpha&H00&", "(15,20)\\pos(30,40)"}) {
+		SCOPED_TRACE(position);
+		candidate.serialized.position = position;
+		auto const result = RewritePerspectiveTags(R"({\pos(10,20)}A)", source, source, candidate);
+		EXPECT_EQ(RewriteError::InvalidTarget, result.error);
+		EXPECT_TRUE(result.text.empty());
+	}
 }
 
 TEST(perspective_ass_state, rewrite_preserves_unrelated_tags_and_reapplies_after_resets) {
@@ -908,6 +1097,13 @@ TEST(perspective_ass_state, recovered_reset_names_keep_the_preview_and_write_bou
 		ASSERT_TRUE(result);
 		EXPECT_DOUBLE_EQ(item.angle, result.value.transform.rotation_z);
 		EXPECT_EQ(item.blocker, result.apply_blocker);
+		if (item.blocker == AssApplyBlocker::UnsupportedNamedReset) {
+			auto target = result.value.transform;
+			target.position.x += 10;
+			auto const rewrite = RewritePerspectiveTags(item.text, result.value.transform, result.value.event_style_transform, Candidate(target));
+			EXPECT_EQ(RewriteError::UnsupportedNamedReset, rewrite.error);
+			EXPECT_TRUE(rewrite.text.empty());
+		}
 	}
 }
 
@@ -920,7 +1116,7 @@ TEST(perspective_ass_state, spaced_override_spellings_capture_like_libass) {
 
 	auto spaced_frz = Evaluate(file, MakeLine(R"({\ frz30})"));
 	ASSERT_TRUE(spaced_frz) << DescribeAssStateError(spaced_frz.error);
-	EXPECT_EQ(AssApplyBlocker::None, spaced_frz.apply_blocker);
+	EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, spaced_frz.apply_blocker);
 	EXPECT_DOUBLE_EQ(30.0, spaced_frz.value.transform.rotation_z);
 
 	auto spaced_move = Evaluate(file, MakeLine(R"({\ move(0,0,100,0)})"));
@@ -937,28 +1133,30 @@ TEST(perspective_ass_state, spaced_override_spellings_capture_like_libass) {
 			  spaced_animation.apply_blocker);
 }
 
-TEST(perspective_ass_state, rewrite_rejects_spaced_move_and_removes_spaced_frz) {
+TEST(perspective_ass_state, rewrite_requires_exact_geometry_and_preserves_unrelated_spelling) {
+	AssFile file;
+	AddStyle(file, "Default");
+	for (auto const *text : {R"({\ frz30\c&H112233&}A)", R"({\ fscx110}A)", R"({\ pos(20,30)}A)",
+			R"({\pos(10,20)\ org(30,40)}A)", R"({\pos(10,20)\ pos(90,90)}A)", R"({\an 7}A)"}) {
+		SCOPED_TRACE(text);
+		auto const state = Evaluate(file, MakeLine(text));
+		ASSERT_TRUE(state);
+		EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, state.apply_blocker);
+		auto target = state.value.transform;
+		target.position.x += 10;
+		auto const rejected = RewritePerspectiveTags(text, state.value.transform, state.value.event_style_transform, Candidate(target));
+		EXPECT_EQ(RewriteError::InvalidGeometryParameter, rejected.error);
+		EXPECT_TRUE(rejected.text.empty());
+	}
 	EvaluatedTransformState source;
-	source.event_time_ms = 2000;
-	source.position = {960.0, 540.0};
-	source.rotation_z = 30.0; // captured from "\ frz30"
+	source.position = {.x = 10, .y = 20};
 	auto target = source;
-	target.rotation_z = 20.0;
-	auto const candidate = Candidate(target);
-
-	// The rewrite side classifies the spaced \move too: it must reject the
-	// line instead of rewriting tags libass renders differently.
-	auto move_rewrite = RewritePerspectiveTags(
-		R"({\ move(0,0,100,0)\pos(5,5)})", source, source, candidate);
-	EXPECT_EQ(RewriteError::UnsupportedMove, move_rewrite.error);
-
-	// And the spaced \frz is removed with the rest of the family before
-	// the composed tag is emitted, not left behind to win last-wins.
-	auto const result = RewritePerspectiveTags(
-		R"({\ frz30\c&H112233&}A)", source, source, candidate);
-	ASSERT_TRUE(result) << DescribeRewriteError(result.error);
-	EXPECT_TRUE(result.changed);
-	EXPECT_EQ(R"({\frz20\c&H112233&}A)", result.text);
+	target.position.x += 10;
+	auto const move = RewritePerspectiveTags(R"({\ move(0,0,100,0)\pos(5,5)})", source, source, Candidate(target));
+	EXPECT_EQ(RewriteError::UnsupportedMove, move.error);
+	auto const color = RewritePerspectiveTags(R"({\pos(10,20)\ c&H112233&}A)", source, source, Candidate(target));
+	ASSERT_TRUE(color);
+	EXPECT_EQ(R"({\pos(20,20)\ c&H112233&}A)", color.text);
 }
 
 // A space after the backslash inside a \t argument region is a nested tag to

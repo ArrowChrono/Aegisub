@@ -25,16 +25,14 @@
 // Similarity rotation/scale runs reject the complete plan.
 
 #include "types.h"
-#include "../ass_style.h"
+#include "../ass/edit_source.h"
+#include "../ass/geometry_source.h"
 #include "../perspective_ass_bounds.h"
 
 #include <libaegisub/vfr.h>
 
-#include <array>
-#include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -45,7 +43,7 @@ namespace aegisub::motion_track {
 
 /// Fitted fade interval for one direction of the tracked range, derived by
 /// the session from the published visibility curve (see session.cpp, which
-/// reuses align_video_fade's plateau/curve fitting with dialog_align's
+/// reuses the shared visibility fit with dialog_align's
 /// parameter conventions). All fields are absolute decode frame indices.
 struct FadeIntervalEdge {
 	bool detected = false;
@@ -148,7 +146,14 @@ struct ApplyPlanOptions {
 	bool scale_blur = false;
 };
 
+using RepairKeys = std::map<int, perspective::Quad>;
+using LineRepairs = std::map<size_t, RepairKeys>;
+perspective::Quad RepairOffset(RepairKeys const& keys, int frame, agi::vfr::Framerate const& timecodes);
+
 struct ApplyPlanInput {
+	LineRepairs repairs;
+	// Absolute storage coordinates in the original seed plane, keyed by target ordinal.
+	std::map<size_t, TrackTransform> layouts;
 	std::vector<TrackSample> samples; // ascending by frame (published copy)
 	TrackModel model = TrackModel::Translation;
 	double origin_center_x = 0.0; // absolute storage px of the origin seed
@@ -197,6 +202,12 @@ struct PlannedLine {
 	std::vector<PlannedLinePart> parts; // replaces source entirely when applied
 };
 
+struct ProjectedOutline {
+	size_t line;
+	int frame;
+	perspective::Quad quad; // storage pixels
+};
+
 struct UncoveredRange {
 	int first = -1; // inclusive frame indices within the line's apply domain
 	int last = -1;
@@ -210,8 +221,10 @@ struct LineUncovered {
 struct MotionTrackApplyPlan {
 	ApplyPlanStatus status = ApplyPlanStatus::InvalidInput;
 	std::string message;
+	std::optional<ass::GeometryIssue> geometry_issue;
 	std::vector<PlannedLine> lines;
 	std::vector<LineUncovered> uncovered;
+	std::vector<LineUncovered> held;
 	size_t event_count = 0; // new events the covered parts introduce
 
 	// Reserved diagnostics for lines requiring manual review. Supported
@@ -235,6 +248,9 @@ MotionTrackApplyPlan BuildApplyPlan(
 	std::vector<AssDialogue *> const& targets,
 	ApplyPlanInput const& input);
 
+std::vector<ProjectedOutline> ProjectPlan(AssFile const& file, MotionTrackApplyPlan const& plan,
+	ApplyPlanInput const& input);
+
 // Resolves where the line sits at seed_time_ms in script pixels: explicit
 // \pos wins, then \move interpolated at the seed instant with libass's
 // window semantics (a 6-arg \move with any positive bound is an explicit
@@ -251,38 +267,9 @@ bool ResolveDialogueOrigin(AssFile const& file, AssDialogue const& line,
 // copied into script_width/height.
 void FillApplyInputScriptResolution(ApplyPlanInput& input, AssFile const& file);
 
-// A named reset can depend on both the similarity and geometry lookup rules.
-struct MotionTrackStyleReference {
-	std::string name;
-	bool strict_reset = false;
-	auto operator<=>(MotionTrackStyleReference const&) const = default;
-	[[nodiscard]] AssStyle const *Resolve(AssFile const& file) const;
-};
-
-std::set<MotionTrackStyleReference> MotionTrackStyleReferences(std::vector<AssDialogue *> const& lines);
-
-// Identity tokens are compared only and never turned back into pointers.
-struct MotionTrackLineFingerprint {
-	std::uintptr_t identity = 0;
-	int id = 0;
-	int row = -1;
-	bool comment = false;
-	int layer = 0;
-	std::array<int, 3> margins{};
-	int start_ms = 0;
-	int end_ms = 0;
-	std::string style;
-	std::string actor;
-	std::string effect;
-	std::vector<std::uint32_t> extradata_ids;
-	std::string text;
-};
-
 struct MotionTrackSourceSnapshot {
-	std::uintptr_t file_identity = 0;
-	std::vector<MotionTrackLineFingerprint> lines;
-	std::map<MotionTrackStyleReference, std::optional<AssStyle>> styles;
-	std::vector<std::string> script_info_entries;
+	ass::EditScript script;
+	std::vector<ass::EditLine> lines;
 	agi::vfr::Framerate timecodes;
 	int video_frame_count = 0;
 };
@@ -317,13 +304,5 @@ bool MotionTrackContinueTargetsMatch(
 bool MotionTrackTimecodesMatch(
 	MotionTrackSourceSnapshot const& expected,
 	agi::vfr::Framerate const& timecodes);
-
-// Strips existing \pos/\move tags from every override block and inserts the
-// new tag into the first block (creating one when absent). Nested \t
-// transforms are left intact. libass resolves pos/move first-wins per event,
-// so when the kept bytes still hold a position spelling the drop pass cannot
-// see ("\ pos(...)" or one nested in \t), the new tag is placed in front of
-// the kept bytes instead of after them.
-std::string ReplacePositionTag(std::string const& text, std::string const& tag);
 
 } // namespace aegisub::motion_track

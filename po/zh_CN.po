@@ -3402,10 +3402,6 @@ msgstr "缩小"
 msgid "Zoom video out"
 msgstr "缩小视频"
 
-#: ../src/command/video.cpp:901
-msgid "&Motion Track..."
-msgstr "运动跟踪(&M)…"
-
 #: ../src/command/video.cpp:902 ../src/dialog_motion_track.cpp:108
 #: ../src/dialog_motion_track.cpp:461 ../src/dialog_motion_track.cpp:472
 #: ../src/dialog_motion_track.cpp:477 ../src/dialog_motion_track.cpp:484
@@ -3420,10 +3416,6 @@ msgstr "运动跟踪(&M)…"
 #: ../src/dialog_motion_track.cpp:861 ../src/dialog_motion_track.cpp:864
 msgid "Motion Track"
 msgstr "运动跟踪"
-
-#: ../src/command/video.cpp:903
-msgid "Open the motion tracking dialog"
-msgstr "打开运动跟踪对话框"
 
 #: ../src/command/vis_tool.cpp:60 ../src/command/vis_tool.cpp:61
 msgid "Geometry Linking"
@@ -3453,11 +3445,6 @@ msgstr "拖放字幕"
 #: ../src/command/vis_tool.cpp:94 ../src/command/vis_tool.cpp:95
 msgid "Measure"
 msgstr "测量"
-
-#: ../src/command/vis_tool.cpp:96
-msgid ""
-"Measure with temporary guides or draw a Perspective target for subtitles"
-msgstr "用临时参考线测量，或为字幕绘制透视目标"
 
 #: ../src/command/vis_tool.cpp:102 ../src/command/vis_tool.cpp:103
 msgid "Rotate Z"
@@ -3602,30 +3589,6 @@ msgstr "向下微调（大）"
 #: ../src/command/vis_tool.cpp:268
 msgid "Nudge the current visual tool value down by a large step"
 msgstr "将当前可视化工具的值向下大幅微调"
-
-#: ../src/command/vis_tool.cpp:292 ../src/command/vis_tool.cpp:293
-msgid "Measure: Segment"
-msgstr "测量：线段"
-
-#: ../src/command/vis_tool.cpp:294
-msgid "Measure distances with temporary guides"
-msgstr "用临时参考线测量距离"
-
-#: ../src/command/vis_tool.cpp:300 ../src/command/vis_tool.cpp:301
-msgid "Measure: Perspective Quad"
-msgstr "测量：透视四边形"
-
-#: ../src/command/vis_tool.cpp:302 ../src/visual_tool_measure.cpp:1900
-msgid "Draw a target quadrilateral for the active subtitle"
-msgstr "为当前字幕绘制目标四边形"
-
-#: ../src/command/vis_tool.cpp:308 ../src/command/vis_tool.cpp:309
-msgid "Measure: Apply Perspective Quad"
-msgstr "测量：应用透视四边形"
-
-#: ../src/command/vis_tool.cpp:310
-msgid "Apply the drawn target quadrilateral to the active subtitle line"
-msgstr "将绘制的目标四边形应用到当前字幕行"
 
 #: ../src/command/vis_tool.cpp:325 ../src/command/vis_tool.cpp:326
 msgid "Measure: Delete Guide"
@@ -13177,3 +13140,252 @@ msgstr "正在检测淡出…"
 #: ../src/dialog_align.cpp
 msgid "Select at least one result to apply."
 msgstr "请至少选择一项要应用的结果。"
+
+#: ../src/command/video.cpp:936
+msgid "Plane editing (Perspective and Motion Track)"
+msgstr "平面贴字（透视与运动跟踪）"
+
+#: ../src/command/video.cpp:938
+msgid "Edit perspective and track motion on the video"
+msgstr "在视频上调整透视和跟踪运动"
+
+#: ../src/command/vis_tool.cpp:96
+msgid "Measure with temporary guides"
+msgstr "使用临时参考线测量"
+
+#: ../src/command/vis_tool.cpp:274
+msgid "Apply plane edits"
+msgstr "应用平面贴字"
+
+#: ../src/command/vis_tool.cpp:276
+msgid "Apply the verified perspective or motion to subtitles"
+msgstr "将已验证的透视或运动应用到字幕"
+
+#: ../src/visual_tool_motion_track.cpp:180
+msgid "Add tracking"
+msgstr "添加跟踪"
+
+#: ../src/visual_tool_motion_track.cpp:181
+msgid "Redraw"
+msgstr "重画"
+
+#: ../src/visual_tool_motion_track.cpp:182
+msgid "Reset outline"
+msgstr "重置字框"
+
+#: ../src/visual_tool_motion_track.cpp:184
+msgid "Fit text"
+msgstr "适配字框"
+
+#: ../src/visual_tool_motion_track.cpp:185
+msgid "Repair range"
+msgstr "修正区间"
+
+#: ../src/visual_tool_motion_track.cpp:186
+msgid "Undo repair"
+msgstr "撤销修正"
+
+#: ../src/visual_tool_motion_track.cpp:187
+msgid "Lock view"
+msgstr "锁定视角"
+
+#: ../src/visual_tool_motion_track.cpp:188
+msgid "Previous issue"
+msgstr "上一个问题"
+
+#: ../src/visual_tool_motion_track.cpp:189
+msgid "Next issue"
+msgstr "下一个问题"
+
+#: ../src/visual_tool_motion_track.cpp:190
+msgid "Reset layout"
+msgstr "重置排版"
+
+#: ../src/visual_tool_motion_track.cpp:191
+msgid "Start tracking"
+msgstr "开始跟踪"
+
+#: ../src/visual_tool_motion_track.cpp:192
+msgid "Update layout"
+msgstr "更新排版"
+
+#: ../src/visual_tool_motion_track.cpp:197
+msgid "Advanced..."
+msgstr "高级…"
+
+#: ../src/visual_tool_motion_track.cpp:300
+msgid "Whole track"
+msgstr "整段轨迹"
+
+#: ../src/visual_tool_motion_track.cpp:304
+msgid "Unlock view"
+msgstr "解锁视角"
+
+#: ../src/visual_tool_motion_track.cpp:306
+msgid "Adjust text"
+msgstr "调整字框"
+
+#: ../src/visual_tool_motion_track.cpp:306
+msgid "Select region"
+msgstr "选择取样区"
+
+#: ../src/visual_tool_motion_track.cpp:321
+msgid "Keep font size"
+msgstr "保持字号"
+
+#: ../src/visual_tool_motion_track.cpp:331
+#, c-format
+msgid "Size %.1f%% of target, deviation %.2f px"
+msgstr "大小为目标的 %.1f%%，偏差 %.2f 像素"
+
+#: ../src/visual_tool_motion_track.cpp:332
+#, c-format
+msgid "Ready to apply (deviation %.2f px)"
+msgstr "可应用（偏差 %.2f 像素）"
+
+#: ../src/visual_tool_motion_track.cpp:334
+msgid "Drag to draw an outline"
+msgstr "拖动以绘制字框"
+
+#: ../src/visual_tool_motion_track.cpp:335
+msgid "Tab selects a handle. Shift + arrows nudges by 0.1 px. Hold Z to magnify or H to hide guides."
+msgstr "Tab 选择手柄，Shift 加方向键微调 0.1 像素，按住 Z 放大或 H 隐藏辅助线。"
+
+#: ../src/visual_tool_motion_track.cpp:352
+#, c-format
+msgid "Line %d held on frames %d–%d"
+msgstr "第 %d 行在第 %d 至 %d 帧保持上一位置"
+
+#: ../src/visual_tool_motion_track.cpp:352
+#, c-format
+msgid "Line %d missing frames %d–%d"
+msgstr "第 %d 行缺少第 %d 至 %d 帧"
+
+#: ../src/visual_tool_motion_track.cpp:357
+msgid "Select a textured area that moves with the text."
+msgstr "选择与字幕一起运动且纹理清晰的区域。"
+
+#: ../src/visual_tool_motion_track.cpp:358
+msgid "Subtitles changed. Update the layout to keep the track."
+msgstr "字幕已更改，请更新排版以复用轨迹。"
+
+#: ../src/visual_tool_motion_track.cpp:360
+msgid "Restore the previous model and direction or track again."
+msgstr "恢复原来的模型和方向，或重新跟踪。"
+
+#: ../src/visual_tool_motion_track.cpp:361
+msgid "Position preview only (font not measured)"
+msgstr "只能预览位置（无法测量字体）"
+
+#: ../src/visual_tool_motion_track.cpp:362
+msgid "Ready to apply"
+msgstr "可应用"
+
+#: ../src/visual_tool_motion_track.cpp:363
+msgid "Choose a larger textured region and try again."
+msgstr "请选择更大的纹理区域后重试。"
+
+#: ../src/visual_tool_motion_track.cpp:382
+msgid "Try tracking"
+msgstr "试跟"
+
+#: ../src/visual_tool_motion_track.cpp:383
+msgid "Retrack range..."
+msgstr "重新跟踪此段…"
+
+#: ../src/visual_tool_motion_track.cpp:392
+msgid "Use this frame as the line reference"
+msgstr "将此帧设为本行参考帧"
+
+#: ../src/visual_tool_motion_track.cpp:393
+msgid "Fit new text to the previous outline"
+msgstr "将新文字适配到原字框"
+
+#: ../src/visual_tool_motion_track.cpp:470
+msgid "Tracking settings"
+msgstr "跟踪设置"
+
+#: ../src/visual_tool_motion_track.cpp:1568
+msgid "Perspective settings"
+msgstr "透视设置"
+
+#: ../src/visual_tool_motion_track.cpp:1576
+msgid "Automatic reduction"
+msgstr "自动精简"
+
+#: ../src/visual_tool_motion_track.cpp:1577
+msgid "Shear and rotation only"
+msgstr "仅剪切和旋转"
+
+#: ../src/visual_tool_motion_track.cpp:1578
+msgid "Best fit (no reduction)"
+msgstr "最佳拟合（不精简）"
+
+#: ../src/visual_tool_motion_track.cpp:1580
+msgid "Tag policy"
+msgstr "标签策略"
+
+#: ../src/visual_tool_motion_track.cpp:1590
+msgid "Shape tolerance (px)"
+msgstr "形状容差（像素）"
+
+#: ../src/visual_tool_motion_track.cpp:1591
+msgid "Clear held edge"
+msgstr "取消锁边"
+
+#: ../src/plane_editing_session.cpp:311
+msgid "Correct the outline or press Escape before tracking again."
+msgstr "请修正字框或按 Esc，再重新跟踪。"
+
+#: ../src/plane_editing_session.cpp:362
+msgid "Tracking failed. Choose another textured area and try again."
+msgstr "跟踪失败，请改选纹理区域后重试。"
+
+#: ../src/plane_editing_session.cpp:402
+msgid "Correct the subtitle corners before applying."
+msgstr "请先修正字幕四角再应用。"
+
+#: ../src/plane_editing_session.cpp:1011
+#, c-format
+msgid "Correct frame %d or press Escape first."
+msgstr "请先修正第 %d 帧或按 Esc。"
+
+#: ../src/plane_editing_session.cpp:1091
+msgid "Correct the remaining outlines before applying."
+msgstr "请先修正其余字框再应用。"
+
+#: ../src/plane_editing_session.cpp:1020
+msgid "Keep the outline convex and its corners in order within the visible plane."
+msgstr "请保持字框凸出，四角按顺序排列在可见平面内。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Line motion"
+msgstr "字幕运动"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow track"
+msgstr "跟随轨迹"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Static only (whole line)"
+msgstr "仅静态贴字（整行）"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Restore last track"
+msgstr "恢复上次跟踪"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Select a tracked frame with a visible subtitle outline."
+msgstr "请选择有跟踪结果且字幕框可见的帧。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Region changed. Preview still uses the last track."
+msgstr "取样区已更改，预览仍使用上次轨迹。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Return to the static line and choose Follow track before applying the group."
+msgstr "请回到静态贴字行并选择“跟随轨迹”，再应用整组。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Select a line in the tracked group to apply the result."
+msgstr "请选择跟踪组内的字幕行再应用结果。"

@@ -42,8 +42,7 @@ EvaluatedLine Evaluate(
 	std::int64_t time = 2000,
 	Resolution play_resolution = {1920.0, 1080.0}) {
 	EvaluatedLine result {MakeLine(text), {}};
-	result.state = EvaluateEffectiveAssState(
-		{&file, &result.line, play_resolution, time});
+	result.state = PerspectiveEvent(file, result.line, play_resolution).At(time);
 	return result;
 }
 
@@ -474,8 +473,7 @@ TEST(perspective_ass_bounds, rejects_layouts_which_require_automatic_wrapping) {
 
 	EvaluatedLine event_margins {MakeLine("ABCD"), {}};
 	event_margins.line.Margin = {30, 30, 0};
-	event_margins.state = EvaluateEffectiveAssState(
-		{&file, &event_margins.line, {100.0, 100.0}, 2000});
+	event_margins.state = PerspectiveEvent(file, event_margins.line, {.width = 100.0, .height = 100.0}).At(2000);
 	ASSERT_TRUE(event_margins.state);
 	EXPECT_DOUBLE_EQ(
 		40.0, event_margins.state.value.text_style.available_wrap_width);

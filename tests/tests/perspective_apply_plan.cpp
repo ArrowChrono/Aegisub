@@ -1,13 +1,15 @@
 #include <main.h>
 
+#include "../../src/ass/document_edit.h"
 #include "../../src/ass/workspace.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
 #include "../../src/ass_style.h"
 #include "../../src/perspective_apply_plan.h"
-#include "../../src/perspective_quad_edit_state.h"
+#include "../../src/geometry/perspective_quad_edit_state.h"
 #include "../../src/subtitle_command_session.h"
+#include "../../src/subtitle_history.h"
 
 #include <libaegisub/signal.h>
 
@@ -66,6 +68,16 @@ Quad CurrentQuad(PerspectiveCaptureResult const& capture) {
 		return {};
 	}
 	return *capture.source->current_quad;
+}
+
+PerspectiveExecutionResult ExecutePerspectiveMutationPlan(AssFile& file, PerspectiveApplyContext const& context,
+	PerspectiveMutationPlan const& plan, int *installed = nullptr) {
+	auto resolved = ResolvePerspectiveMutationPlan(file, context, plan);
+	if (resolved) {
+		int revision;
+		aegisub::ass::PublishDialogueText(file, *resolved.line, plan.ReplacementText(), "apply Perspective quad", installed ? *installed : revision);
+	}
+	return resolved;
 }
 
 struct ApplyFixture {
@@ -1466,6 +1478,37 @@ TEST(perspective_apply_plan, rejects_invalid_blocked_and_no_change_targets_witho
 	EXPECT_EQ(fixture.line->Text.get(), blocked_capture.source->fingerprint.line.text);
 }
 
+TEST(perspective_apply_plan, recovered_geometry_reports_the_source_command_before_solving) {
+	ApplyFixture fixture;
+	fixture.line->Text = R"({\an7\pos(100,100)\ frz15\p1}m 0 0 l 100 0 100 50 0 50)";
+	auto const capture = fixture.Capture();
+	ASSERT_TRUE(capture);
+	auto const plan = BuildPerspectiveMutationPlan(fixture.file, fixture.context, *capture.source, Translate(CurrentQuad(capture), 5, 0));
+	EXPECT_EQ(PerspectivePlanError::ApplyBlocked, plan.error);
+	EXPECT_EQ(AssApplyBlocker::RecoveredGeometry, plan.apply_blocker);
+	ASSERT_TRUE(plan.geometry_issue);
+	EXPECT_EQ(aegisub::ass::Target::Libass, plan.geometry_issue->target);
+	EXPECT_EQ(aegisub::ass::field::RotateZ, plan.geometry_issue->fields);
+	auto const span = plan.geometry_issue->span;
+	EXPECT_EQ(R"(\ frz15)", fixture.line->Text.get().substr(span.start, span.length));
+	EXPECT_FALSE(plan.geometry_issue->reason.empty());
+	EXPECT_FALSE(plan.plan);
+}
+
+TEST(perspective_apply_plan, matching_current_frame_does_not_authorize_flattening_motion) {
+	ApplyFixture fixture;
+	fixture.line->Text = R"({\an7\move(100,100,200,200)\p1}m 0 0 l 100 0 100 50 0 50)";
+	auto const capture = fixture.Capture();
+	ASSERT_TRUE(capture);
+	ASSERT_TRUE(capture.source->current_quad);
+	auto const blocked = BuildPerspectiveMutationPlan(
+		fixture.file, fixture.context, *capture.source, CurrentQuad(capture));
+	EXPECT_EQ(PerspectivePlanError::ApplyBlocked, blocked.error);
+	EXPECT_EQ(AssApplyBlocker::UnsupportedMove, blocked.apply_blocker);
+	EXPECT_FALSE(blocked.plan);
+	EXPECT_EQ(fixture.line->Text.get(), capture.source->fingerprint.line.text);
+}
+
 TEST(perspective_apply_plan, named_style_reset_is_captured_read_only_and_blocks_apply) {
 	ApplyFixture fixture;
 	auto* added = new AssStyle(DefaultStyleLine());
@@ -1490,6 +1533,12 @@ TEST(perspective_apply_plan, named_style_reset_is_captured_read_only_and_blocks_
 	EXPECT_EQ(PerspectivePlanError::ApplyBlocked, planned.error);
 	EXPECT_EQ(AssApplyBlocker::UnsupportedNamedReset, planned.apply_blocker);
 	EXPECT_FALSE(planned.plan);
+
+	ASSERT_TRUE(MatchesPerspectiveSource(fixture.file, fixture.context, capture.source->fingerprint));
+	added->angle += 15;
+	EXPECT_FALSE(MatchesPerspectiveSource(fixture.file, fixture.context, capture.source->fingerprint));
+	EXPECT_EQ(PerspectivePlanError::StaleSource, BuildPerspectiveMutationPlan(
+		fixture.file, fixture.context, *capture.source, Translate(CurrentQuad(capture), 4.0, 0.0)).error);
 }
 
 TEST(perspective_apply_plan, rejects_spacing_change_hidden_by_ass_output) {
@@ -1786,6 +1835,59 @@ TEST(perspective_apply_plan, execute_revalidates_after_planning_and_preserves_pr
 	EXPECT_NE(original_text, planned.plan->ReplacementText());
 }
 
+void ApplyAndCommit(ApplyFixture& fixture, PerspectiveMutationPlan const& plan, aegisub::SubtitleCommandSession& session, int& revision) {
+	auto local = session.BeginLocalCommit(aegisub::LocalCommitFeedback::ObserveSelf);
+	auto const executed = ExecutePerspectiveMutationPlan(fixture.file, fixture.context, plan, &revision);
+	ASSERT_TRUE(executed) << DescribePerspectivePlanError(executed.error);
+}
+
+TEST(perspective_apply_plan, history_failure_keeps_original_and_notification_failure_allows_one_undo) {
+	ApplyFixture fixture;
+	auto& file = fixture.file;
+	aegisub::SubtitleCommandSession session(&file);
+	SubtitleHistory history;
+	bool fail_capture = false;
+	agi::signal::Connection undo = file.AddUndoManager([&](AssFileCommit commit) {
+		history.Record(file, commit, [&] {
+			if (fail_capture) throw std::bad_alloc();
+			return SubtitleHistoryBookmark{};
+		}, 10);
+	});
+	file.Commit("", AssFile::COMMIT_NEW);
+	auto const baseline = history.CurrentRevision();
+	auto const original = fixture.line->Text.get();
+	auto const capture = fixture.Capture();
+	ASSERT_TRUE(capture);
+	auto const planned = BuildPerspectiveMutationPlan(file, fixture.context, *capture.source,
+		Translate(CurrentQuad(capture), 12.0, 8.0));
+	ASSERT_TRUE(planned);
+	fail_capture = true;
+	int revision = -1;
+	EXPECT_THROW(ApplyAndCommit(fixture, *planned.plan, session, revision), std::bad_alloc);
+	EXPECT_EQ(-1, revision);
+	EXPECT_EQ(baseline, history.CurrentRevision());
+	EXPECT_FALSE(history.CanUndo());
+	EXPECT_FALSE(session.IsLocalCommitInProgress());
+	ASSERT_EQ(original, fixture.line->Text.get());
+
+	fail_capture = false;
+	agi::signal::Connection notice = file.AddCommitDetailsListener([&](AssFileCommitDetails details) {
+		EXPECT_EQ(fixture.line, details.single_line);
+		EXPECT_TRUE(session.ShouldObserveLocalCommit());
+		EXPECT_TRUE(history.CanUndo());
+		throw std::runtime_error("observer");
+	});
+	EXPECT_THROW(ApplyAndCommit(fixture, *planned.plan, session, revision), std::runtime_error);
+	EXPECT_EQ(history.CurrentRevision(), revision);
+	notice.Disconnect();
+	EXPECT_FALSE(session.IsLocalCommitInProgress());
+	EXPECT_EQ(planned.plan->ReplacementText(), fixture.line->Text.get());
+	ASSERT_TRUE(history.Undo(file, [](SubtitleHistoryBookmark const&) {}));
+	EXPECT_EQ(original, file.Events.front().Text.get());
+	EXPECT_EQ(baseline, history.CurrentRevision());
+	EXPECT_FALSE(history.CanUndo());
+}
+
 TEST(perspective_apply_plan, explicit_transactions_use_exact_line_metadata_and_never_amend) {
 	ApplyFixture fixture;
 	aegisub::SubtitleCommandSession session(&fixture.file);
@@ -1810,20 +1912,7 @@ TEST(perspective_apply_plan, explicit_transactions_use_exact_line_metadata_and_n
 			fixture.file, fixture.context, *capture.source,
 			Translate(CurrentQuad(capture), 5.0 + index, 2.0));
 		ASSERT_TRUE(planned) << DescribePerspectivePlanError(planned.error);
-		auto const executed = ExecutePerspectiveMutationPlan(
-			fixture.file, fixture.context, *planned.plan);
-		ASSERT_TRUE(executed) << DescribePerspectivePlanError(executed.error);
-
-		session.ResetCommitId();
-		AssDialogue const* changed[] = {executed.line};
-		commit_ids[index] = session.CommitWithFeedback(
-			"apply Perspective quad",
-			AssFile::COMMIT_DIAG_TEXT,
-			-1,
-			executed.line,
-			changed,
-			aegisub::LocalCommitFeedback::ObserveSelf);
-		session.ResetCommitId();
+		ApplyAndCommit(fixture, *planned.plan, session, commit_ids[index]);
 		EXPECT_EQ(-1, session.GetCommitId());
 	}
 

@@ -1,11 +1,11 @@
 #include <main.h>
 
-#include "../../src/motion_track/gray_convert.h"
-#include "../../src/motion_track/ncc.h"
+#include "../../src/video_analysis/gray_convert.h"
+#include "../../src/video_analysis/ncc.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
 
 #ifdef AEGISUB_WITH_HIGHWAY
-#include "../../src/simd/motion_track_ncc_simd.h"
+#include "../../src/simd/ncc_simd.h"
 #endif
 
 #include <cstdint>
@@ -13,6 +13,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using namespace aegisub::video_analysis;
 
 // Small textured scene with an object that translates at integer velocity.
 SyntheticTranslationScene MakeScene(double vx = 0.0, double vy = 0.0) {
@@ -84,6 +85,22 @@ TEST(motion_track_gray_convert, flipped_reads_rows_bottom_up) {
 		for (int x = 0; x < 3; ++x)
 			EXPECT_EQ(a.gray[size_t(y) * 3 + size_t(x)],
 			          b.gray[size_t(2 - y) * 3 + size_t(x)]);
+}
+
+TEST(motion_track_gray_convert, flipped_crop_preserves_requested_origin_and_pads_with_visible_mean) {
+	std::uint8_t const data[]{30, 30, 30, 255, 40, 40, 40, 255, 0, 0, 0, 0,
+							 10, 10, 10, 255, 21, 21, 21, 255, 0, 0, 0, 0};
+	BgraView const view{.data = data, .stride = 12, .width = 2, .height = 2, .flipped = true};
+	GrayPatch out;
+	out.frame = 7;
+	ASSERT_TRUE(BgraToGray(view, {.x = -1, .y = -1, .w = 4, .h = 2}, out));
+	EXPECT_EQ(7, out.frame);
+	EXPECT_EQ(-1, out.origin_x);
+	EXPECT_EQ(-1, out.origin_y);
+	EXPECT_EQ(4, out.stride);
+	EXPECT_EQ((std::vector<std::uint8_t>{16, 16, 16, 16, 16, 10, 21, 16}), out.gray);
+	ASSERT_TRUE(BgraToGray(view, {.x = 2, .y = 0, .w = 2, .h = 1}, out));
+	EXPECT_EQ((std::vector<std::uint8_t>{128, 128}), out.gray);
 }
 
 TEST(motion_track_gray_convert, logical_row_to_physical_row_maps_row_order) {

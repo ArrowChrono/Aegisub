@@ -19,7 +19,7 @@
 #include "async_video_provider_host.h"
 #include "align_video/scan.h"
 #include "include/aegisub/video_provider.h"
-#include "motion_track/frame_reader.h"
+#include "video_analysis/frame.h"
 #include "source_frame_format_selection.h"
 #include "ui_dispatch.h"
 #include "video_memory_stats.h"
@@ -105,7 +105,7 @@ public:
 	/// Decodes one raw frame into `out`. Out-of-range frames yield
 	/// FrameUnavailable; decode failures map to DecodeError; unexpected
 	/// exceptions to Error. Never throws.
-	aegisub::motion_track::FrameReadResult FetchBgra(int frame, aegisub::motion_track::RawBgraView& out) noexcept;
+	aegisub::video_analysis::FrameReadResult FetchBgra(int frame, aegisub::video_analysis::RawBgraView& out) noexcept;
 };
 
 /// Asynchronous helper for video frame requests.

@@ -1,4 +1,5 @@
 #include "translation_backend.h"
+#include "../video_analysis/ncc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,6 +7,7 @@
 #include <string>
 
 namespace aegisub::motion_track {
+using namespace video_analysis;
 
 TrackSample const* FindSample(
 	std::vector<TrackSample> const& samples, int frame) {

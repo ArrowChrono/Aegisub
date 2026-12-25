@@ -2,6 +2,8 @@
 
 #include "motion_track/session.h"
 #include "vector2d.h"
+#include "geometry/perspective_quad_geometry.h"
+#include <map>
 
 #include <libaegisub/color.h>
 
@@ -28,6 +30,12 @@ struct EditPose {
 	bool valid = true;
 };
 
+[[nodiscard]] std::optional<EditPose> LockedView(motion_track::MotionTrackSnapshot const& track, int frame);
+
+[[nodiscard]] std::optional<perspective::Matrix3> CanvasWarp(perspective::Matrix3 const& transform,
+	perspective::Matrix3 const& canvas, int width, int height);
+[[nodiscard]] std::optional<motion_track::RoiRect> ClampSeedRoi(motion_track::RoiRect roi, int width, int height);
+
 struct Viewport {
 	Vector2D origin{0, 0};
 	Vector2D extent{0, 0};
@@ -47,10 +55,11 @@ struct PlanPreviewPoint {
 };
 
 struct PlanPreviewData {
+	std::map<int, std::map<size_t, perspective::Quad>> outlines;
 	std::vector<std::vector<PlanPreviewPoint>> paths;
 };
 
-[[nodiscard]] std::shared_ptr<const PlanPreviewData> BuildPlanPreview(
+[[nodiscard]] std::shared_ptr<PlanPreviewData> BuildPlanPreview(
 	motion_track::MotionTrackApplyPlan const& plan, int storage_width, int storage_height,
 	int script_width, int script_height);
 
@@ -62,6 +71,11 @@ struct OverlaySnapshot {
 	std::shared_ptr<const motion_track::MotionTrackSnapshot> track;
 	std::shared_ptr<const PlanPreviewData> plan;
 	std::optional<EditPose> editing_pose;
+	std::optional<size_t> active_line;
+	bool editing_text = false;
+	std::optional<motion_track::FrameInterval> repair;
+	EditPose view;
+	std::optional<perspective::Quad> draft;
 };
 
 enum class RoiGrab : std::uint8_t { None,
@@ -84,6 +98,7 @@ struct RoiEdit {
 struct InteractionResult {
 	bool handled = false;
 	std::optional<RoiEdit> edit;
+	bool cancelled = false;
 };
 
 [[nodiscard]] EditPose PoseFromAnchorRide(motion_track::TrackSample const& ride,
@@ -94,6 +109,8 @@ struct InteractionResult {
 [[nodiscard]] EditPose CurrentPose(OverlaySnapshot const& snapshot);
 [[nodiscard]] std::optional<Vector2D> CanvasToStorage(Viewport const& viewport, Vector2D point);
 [[nodiscard]] RoiGrab HitTest(Vector2D point, motion_track::RoiRect roi, float tolerance_x, float tolerance_y);
+
+[[nodiscard]] RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point);
 
 class RoiController {
 	RoiGrab grab = RoiGrab::None;

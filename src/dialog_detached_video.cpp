@@ -35,7 +35,6 @@
 #include "dialog_detached_video.h"
 
 #include "dialog_manager.h"
-#include "dialog_motion_track.h"
 
 #include "format.h"
 #include "include/aegisub/context.h"
@@ -129,11 +128,7 @@ void RestoreVisualTool(VideoDisplay *display, agi::Context *context, SavedVisual
 			display->SetTool(agi::make_unique<VisualToolDrag>(display, context));
 			break;
 		case SavedVisualTool::MotionTrack:
-			// Only restore when the motion-track dialog is still alive.
-			if (context->GetUI().dialog->Get<DialogMotionTrack>())
-				display->SetTool(agi::make_unique<VisualToolMotionTrack>(display, context));
-			else
-				display->SetTool(agi::make_unique<VisualToolCross>(display, context));
+			display->SetTool(agi::make_unique<VisualToolMotionTrack>(display, context));
 			break;
 		case SavedVisualTool::Measure:
 			display->SetTool(agi::make_unique<VisualToolMeasure>(display, context));
@@ -224,8 +219,7 @@ DialogDetachedVideo::~DialogDetachedVideo() {
 	// The re-dock bookkeeping lives in OnClose, which the teardown path skips
 	// (the dialog is deleted directly, without a close event). Put the
 	// context's pointers back onto the attached controls before this dialog
-	// destroys its child display, so whatever runs later in teardown — e.g.
-	// DialogMotionTrack's ResetOverlayTool — never follows the dying detached
+	// destroys its child display, so later teardown never follows the dying detached
 	// display. Idempotent after OnClose, which restores the same values.
 	auto ui = context->GetUI();
 	ui.videoDisplay = old_display;

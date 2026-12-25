@@ -1,6 +1,7 @@
 #include <main.h>
 
 #include "../../src/align_video_fade.h"
+#include "../../src/video_analysis/visibility.h"
 #include "../../src/ass/structured_edit.h"
 #include "../../src/align_video/ramp.h"
 
@@ -97,7 +98,7 @@ TEST(align_video_fade, fits_a_gradual_visibility_ramp) {
 		1.00, 0.99, 1.01, 1.00
 	};
 
-	auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+	auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 	ASSERT_TRUE(fit.detected);
 	EXPECT_GE(fit.outer_index, 2);
 	EXPECT_LE(fit.outer_index, 5);
@@ -114,7 +115,7 @@ TEST(align_video_fade, reports_first_visible_frame_and_confirmed_plateau) {
 		1.00, 1.00, 1.00, 1.00
 	};
 
-	auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+	auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 	ASSERT_TRUE(fit.detected);
 	EXPECT_EQ(4, fit.outer_index);
 	EXPECT_EQ(23, fit.inner_index);
@@ -132,7 +133,7 @@ TEST(align_video_fade, fits_a_thirty_frame_fade_independently_of_transparent_pad
 
 		// Transparent lead-in length must not change whether the same ramp
 		// is recognized or move either boundary relative to its own samples.
-		auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, plateau_samples);
+		auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, plateau_samples);
 		EXPECT_TRUE(fit.detected);
 		EXPECT_EQ(padding, fit.outer_index);
 		EXPECT_EQ(padding + fade_frames - 1, fit.inner_index);
@@ -140,7 +141,7 @@ TEST(align_video_fade, fits_a_thirty_frame_fade_independently_of_transparent_pad
 		// Keep the same observation count and plateau, but replace the ramp
 		// with transparency. A long observation window alone is not a fade.
 		std::fill(samples.begin(), samples.end() - plateau_samples, 0.0);
-		auto const hard_cut = aegisub::align_video_fade::FitVisibilityCurve(samples, plateau_samples);
+		auto const hard_cut = aegisub::video_analysis::FitVisibilityCurve(samples, plateau_samples);
 		EXPECT_FALSE(hard_cut.detected);
 	}
 }
@@ -166,7 +167,7 @@ TEST(align_video_fade, keeps_a_faint_tail_before_the_fitted_onset_without_follow
 		}
 		samples.insert(samples.end(), ramp.begin(), ramp.end());
 
-		auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+		auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 		ASSERT_TRUE(fit.detected);
 		EXPECT_EQ(padding + 4, fit.outer_index);
 		EXPECT_EQ(padding + 34, fit.inner_index);
@@ -182,7 +183,7 @@ TEST(align_video_fade, does_not_extend_across_a_gap_to_an_isolated_background_ed
 
 	// The isolated edge and the first ramp sample are two frames apart.
 	// Reusing the forward persistence check for lookback would join them.
-	auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+	auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 	ASSERT_TRUE(fit.detected);
 	EXPECT_EQ(4, fit.outer_index);
 	EXPECT_EQ(33, fit.inner_index);
@@ -198,7 +199,7 @@ TEST(align_video_fade, bounds_faint_tail_lookback_to_two_samples_before_the_fitt
 			samples.push_back(static_cast<double>(frame) / 30);
 		samples.insert(samples.end(), 4, 1.0);
 
-		auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+		auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 		ASSERT_TRUE(fit.detected);
 		EXPECT_EQ(faint_samples + 1, fit.outer_index);
 		EXPECT_EQ(faint_samples + 33, fit.inner_index);
@@ -215,7 +216,7 @@ TEST(align_video_fade, preserves_fade_boundaries_across_the_power_cache_limit) {
 
 		// The third ramp sample first exceeds 1% visibility. Its position
 		// and the confirmed plateau must survive the uncached long-ramp path.
-		auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+		auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 		ASSERT_TRUE(fit.detected);
 		EXPECT_EQ(6, fit.outer_index);
 		EXPECT_EQ(fade_frames + 3, fit.inner_index);
@@ -230,7 +231,7 @@ TEST(align_video_fade, confirms_the_first_frame_matching_a_full_platform) {
 
 	EXPECT_EQ(
 		4,
-		aegisub::align_video_fade::FindConfirmedPlateauStart(samples, platform, 4));
+		aegisub::video_analysis::FindConfirmedPlateauStart(samples, platform, 4));
 }
 
 TEST(align_video_fade, derives_plateau_tolerance_from_temporal_noise) {
@@ -241,7 +242,7 @@ TEST(align_video_fade, derives_plateau_tolerance_from_temporal_noise) {
 
 	EXPECT_EQ(
 		2,
-		aegisub::align_video_fade::FindConfirmedPlateauStart(samples, platform, 4));
+		aegisub::video_analysis::FindConfirmedPlateauStart(samples, platform, 4));
 }
 
 TEST(align_video_fade, rejects_a_hard_cut) {
@@ -250,7 +251,7 @@ TEST(align_video_fade, rejects_a_hard_cut) {
 		1.00, 1.00, 1.00, 1.00, 1.00, 1.00
 	};
 
-	auto const fit = aegisub::align_video_fade::FitVisibilityCurve(samples, 4);
+	auto const fit = aegisub::video_analysis::FitVisibilityCurve(samples, 4);
 	EXPECT_FALSE(fit.detected);
 }
 

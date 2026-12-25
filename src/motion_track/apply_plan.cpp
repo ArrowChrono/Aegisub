@@ -4,21 +4,18 @@
 
 #include "../ass_time_projection.h"
 #include "ass/structured_edit.h"
-#include "ass/geometry_source.h"
-#include "ass/command_scan.h"
+#include "ass/geometry_edit.h"
 #include "../perspective_ass_state.h"
 
 #include "ass/workspace.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
-#include "ass_info.h"
 #include "ass_style.h"
-#include "ass_style_resolution.h"
 
-#include <libaegisub/ass/text.h>
 #include <libaegisub/ass/time.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -41,7 +38,6 @@ struct SimilarityBase {
 	double border_x = 0, border_y = 0;
 	double shadow_x = 0, shadow_y = 0;
 	double blur = 0;
-	bool operator==(SimilarityBase const&) const = default;
 };
 
 bool WithinGeometryRange(double value) {
@@ -56,66 +52,35 @@ bool IsPaddedReset(ass::SyntaxTree const& tree, ass::Operation const& op) {
 		tree.Slice(tag.argument).find_first_of("()") == std::string_view::npos;
 }
 
-std::optional<SimilarityBase> ReadSimilarityRun(ass::Run const& run, ass::Fields mask) {
+// The same bundle must work for every run on both targets, including
+// aliases resolved against different style definitions.
+std::optional<ass::GeometryIssue> ResolveSimilarityBase(AssDialogue const& line, ass::Snapshot const& tree,
+	ass::Fields mask, ass::EventCapture& definitions, SimilarityBase& base, ass::Fields& written) {
 	using namespace ass::field;
-	if ((run.timed & mask) != 0) {
-		return {};
+	std::optional<ass::Run> reference;
+	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
+		auto const event = definitions.Capture(line, tree, target);
+		if (ass::HasUnmodeledMarkup(target, *tree) || event.event_style < 0 ||
+			std::ranges::any_of(event.resets, [](auto const& entry) { return entry.second < 0; }))
+			return ass::GeometryIssue{.target = target, .fields = mask, .span = {.length = tree->Source().size()}, .reason = "unresolved style or markup"};
+		auto evaluation = event.At({}, ass::EvaluateMode::ValuesOnly);
+		for (auto const& op : evaluation.operations) {
+			if ((op.writes & mask) != 0 && op.binding != ass::Binding::Exact && !IsPaddedReset(*evaluation.tree, op))
+				return ass::GeometryIssue{.target = target, .fields = op.writes & mask, .span = op.consumed, .reason = "inexact run binding"};
+			written |= op.writes & mask;
+		}
+		if (auto issue = ass::GeometryRunConflict(evaluation, mask, reference ? &*reference : nullptr)) return issue;
+		if (!reference) reference = std::move(evaluation.runs.front());
 	}
-	SimilarityBase base;
 	for (auto [key, value] : {std::pair{RotateZ, &base.angle}, {ScaleX, &base.scale_x}, {ScaleY, &base.scale_y},
 			{BorderX, &base.border_x}, {BorderY, &base.border_y},
 			{ShadowX, &base.shadow_x}, {ShadowY, &base.shadow_y}, {Blur, &base.blur}}) {
-		if ((key & mask) == 0) {
-			continue;
-		}
-		auto const& property = run.At(key);
-		if (property.state != ass::ValueState::Known || !property.number || !WithinGeometryRange(*property.number)) {
-			return {};
-		}
-		*value = *property.number;
+		if ((key & mask) == 0) continue;
+		*value = reference->At(key).number.value();
+		if (!WithinGeometryRange(*value))
+			return ass::GeometryIssue{.target = ass::Target::Libass, .fields = key, .span = reference->text, .reason = "geometry outside supported range"};
 	}
-	return base;
-}
-
-// One bundle replaces these fields on every visible run. Evaluate the original
-// line so aliases, resets and command order match each target's style lookup.
-std::optional<SimilarityBase> ResolveSimilarityBase(AssDialogue const& line,
-													ApplyPlanOptions const& options, ass::Fields& written,
-													ass::EventCapture& definitions) {
-	using namespace ass::field;
-	ass::Fields mask = RotateZ | Scale;
-	if (options.mode == ApplyMode::Exact) {
-		mask |= (options.scale_border ? Border : 0) | (options.scale_shadow ? Shadow : 0) | (options.scale_blur ? Blur : 0);
-	}
-	auto const tree = ass::ParseDialogueText(line.Text.get());
-	std::optional<SimilarityBase> base;
-	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
-		if (ass::HasUnmodeledMarkup(target, *tree)) {
-			return {};
-		}
-		auto const event = definitions.Capture(line, tree, target);
-		if (event.event_style < 0 || std::ranges::any_of(event.resets, [](auto const& entry) { return entry.second < 0; })) {
-			return {};
-		}
-		auto const evaluation = event.At({});
-		if (evaluation.runs.empty() || evaluation.damage || (evaluation.uncertain_line & mask) != 0) {
-			return {};
-		}
-		for (auto const& op : evaluation.operations) {
-			if ((op.writes & mask) != 0 && op.binding != ass::Binding::Exact && !IsPaddedReset(*tree, op)) {
-				return {};
-			}
-			written |= op.writes & mask;
-		}
-		for (auto const& run : evaluation.runs) {
-			auto const current = ReadSimilarityRun(run, mask);
-			if (!current || (base && *base != *current)) {
-				return {};
-			}
-			base = current;
-		}
-	}
-	return base;
+	return {};
 }
 
 bool ResolveDialogueOriginInfo(AssFile const& file, ass::LinePlacement const& placement,
@@ -159,39 +124,7 @@ void FillApplyInputScriptResolution(ApplyPlanInput& input, AssFile const& file) 
 	input.script_height = std::max(1, h);
 }
 
-AssStyle const *MotionTrackStyleReference::Resolve(AssFile const& file) const {
-	return strict_reset ? ass_style_resolution::ResolveResetStyle(file, name)
-	                    : ass_style_resolution::ResolveEventStyle(file, name);
-}
-
 namespace {
-MotionTrackLineFingerprint FingerprintLine(AssDialogue const& line) {
-	MotionTrackLineFingerprint fp;
-	fp.identity = reinterpret_cast<std::uintptr_t>(&line);
-	fp.id = line.Id;
-	fp.row = line.Row;
-	fp.comment = line.Comment;
-	fp.layer = line.Layer;
-	fp.margins = line.Margin;
-	fp.start_ms = line.Start.GetMillisecond();
-	fp.end_ms = line.End.GetMillisecond();
-	fp.style = line.Style.get();
-	fp.actor = line.Actor.get();
-	fp.effect = line.Effect.get();
-	fp.extradata_ids = line.ExtradataIds.get();
-	fp.text = line.Text.get();
-	return fp;
-}
-
-bool SameLineFingerprint(AssDialogue const& line, MotionTrackLineFingerprint const& expected) {
-	return reinterpret_cast<std::uintptr_t>(&line) == expected.identity && line.Id == expected.id
-		&& line.Row == expected.row && line.Comment == expected.comment && line.Layer == expected.layer
-		&& line.Margin == expected.margins && line.Start.GetMillisecond() == expected.start_ms
-		&& line.End.GetMillisecond() == expected.end_ms
-		&& line.Style.get() == expected.style && line.Actor.get() == expected.actor && line.Effect.get() == expected.effect
-		&& line.ExtradataIds.get() == expected.extradata_ids && line.Text.get() == expected.text;
-}
-
 bool SameTimecodes(agi::vfr::Framerate const& left,
 				   agi::vfr::Framerate const& right, int frame_count) {
 	// IsVFR is the source representation (CFR vs a v2 table), not the
@@ -214,50 +147,17 @@ bool SameTimecodes(agi::vfr::Framerate const& left,
 	return left.TimeAtFrame(n, agi::vfr::Time::START) == right.TimeAtFrame(n, agi::vfr::Time::START);
 }
 
-std::vector<std::string> ScriptInfoEntries(AssFile const& file) {
-	std::vector<std::string> entries;
-	entries.reserve(file.Info.size());
-	for (auto const& info : file.Info)
-		entries.push_back(info.GetEntryData());
-	return entries;
-}
-
 } // namespace
-
-std::set<MotionTrackStyleReference> MotionTrackStyleReferences(std::vector<AssDialogue *> const& lines) {
-	std::set<MotionTrackStyleReference> refs;
-	for (auto *line : lines) {
-		if (!line) continue;
-		refs.insert({.name = line->Style.get()});
-		ass::VisitGeometryResets(line->Text.get(), [&](std::string_view name) {
-			// Capture both resolvers used by the simple and full-geometry planners.
-			refs.insert({.name = std::string(name), .strict_reset = true});
-			refs.insert({.name = std::string(name)});
-		});
-	}
-	return refs;
-}
 
 MotionTrackSourceSnapshot CaptureMotionTrackSource(
 	AssFile const& file,
 	std::vector<AssDialogue *> const& lines,
 	agi::vfr::Framerate const& timecodes,
 	int video_frame_count) {
-	MotionTrackSourceSnapshot snap;
-	snap.file_identity = reinterpret_cast<std::uintptr_t>(&file);
-	snap.script_info_entries = ScriptInfoEntries(file);
-	snap.timecodes = timecodes;
-	snap.video_frame_count = video_frame_count;
-	for (auto const& ref : MotionTrackStyleReferences(lines)) {
-		auto& definition = snap.styles[ref];
-		if (auto *style = ref.Resolve(file)) definition = *style;
-	}
+	MotionTrackSourceSnapshot snap{.script = ass::EditScript(file, lines), .timecodes = timecodes, .video_frame_count = video_frame_count};
 	snap.lines.reserve(lines.size());
-	for (auto *line : lines) {
-		if (!line)
-			continue;
-		snap.lines.push_back(FingerprintLine(*line));
-	}
+	for (auto *line : lines)
+		if (line) snap.lines.emplace_back(*line);
 	return snap;
 }
 
@@ -265,59 +165,44 @@ bool MotionTrackSourceIsCurrent(
 	AssFile const& file,
 	MotionTrackSourceSnapshot const& expected,
 	agi::vfr::Framerate const& timecodes) {
-	if (reinterpret_cast<std::uintptr_t>(&file) != expected.file_identity)
-		return false;
-	if (ScriptInfoEntries(file) != expected.script_info_entries)
-		return false;
-	if (!SameTimecodes(expected.timecodes, timecodes, expected.video_frame_count))
-		return false;
+	if (!MotionTrackTimecodesMatch(expected, timecodes)) return false;
 	std::string unused;
-	return !ResolveMotionTrackSourceLines(const_cast<AssFile&>(file), expected,
-										  unused)
-				.empty();
+	return !ResolveMotionTrackSourceLines(const_cast<AssFile&>(file), expected, unused).empty();
 }
 
 std::vector<AssDialogue *> ResolveMotionTrackSourceLines(
 	AssFile& file,
 	MotionTrackSourceSnapshot const& expected,
 	std::string& message) {
-	std::vector<AssDialogue *> resolved;
-	if (reinterpret_cast<std::uintptr_t>(&file) != expected.file_identity) {
-		message = "subtitle file changed since Analyze";
-		return {};
-	}
 	if (expected.lines.empty()) {
 		message = "no target lines were captured for this session";
 		return {};
 	}
-	for (auto const& [ref, definition] : expected.styles) {
-		auto *style = ref.Resolve(file);
-		if (style ? definition != *style : definition.has_value()) {
-			message = "a tracked style changed since Analyze; re-run Analyze";
-			return {};
-		}
+	if (!expected.script.Matches(file)) {
+		message = "subtitle file or a tracked style changed since Analyze; re-run Analyze";
+		return {};
 	}
-	for (auto const& fp : expected.lines) {
-		AssDialogue *found = nullptr;
-		for (auto& event : file.Events) {
-			if (reinterpret_cast<std::uintptr_t>(&event) == fp.identity && event.Id == fp.id) {
-				found = &event;
-				break;
-			}
-		}
-		if (!found) {
-			message = "a tracked line is no longer in the file; re-run Analyze";
-			return {};
-		}
-		if (!SameLineFingerprint(*found, fp)) {
-			message = "a tracked line changed since Analyze; re-run Analyze";
-			return {};
-		}
-		if (std::find(resolved.begin(), resolved.end(), found) != resolved.end()) {
+	std::map<int, size_t> indices;
+	for (size_t i = 0; i < expected.lines.size(); ++i) {
+		if (!indices.emplace(expected.lines[i].id, i).second) {
 			message = "duplicate target line in the Analyze snapshot";
 			return {};
 		}
-		resolved.push_back(found);
+	}
+	std::vector<AssDialogue *> resolved(expected.lines.size());
+	for (auto& event : file.Events) {
+		auto const found = indices.find(event.Id);
+		if (found == indices.end()) continue;
+		auto const index = found->second;
+		if (resolved[index] || !expected.lines[index].Matches(event)) {
+			message = "a tracked line changed or has a duplicate ID; re-run Analyze";
+			return {};
+		}
+		resolved[index] = &event;
+	}
+	if (std::ranges::find(resolved, nullptr) != resolved.end()) {
+		message = "a tracked line is no longer in the file; re-run Analyze";
+		return {};
 	}
 	return resolved;
 }
@@ -331,8 +216,7 @@ bool MotionTrackContinueTargetsMatch(
 		auto *line = targets[i];
 		auto const& fp = expected.lines[i];
 		if (!line
-		    || reinterpret_cast<std::uintptr_t>(line) != fp.identity
-		    || line->Id != fp.id
+		    || !fp.SameIdentity(*line)
 		    || line->Start.GetMillisecond() != fp.start_ms
 		    || line->End.GetMillisecond() != fp.end_ms)
 			return false;
@@ -348,99 +232,7 @@ bool MotionTrackTimecodesMatch(
 }
 
 namespace {
-
-bool ContainsSimilarityAxis(std::string_view span) {
-	bool found = false;
-	ass::ScanRawTags(span, [&](auto const& raw) {
-		auto const *def = ass::RecognizeEditorPrefix(raw.name);
-		if (def && ass::IsPoseAxis(def->writes) && (def->writes & (ass::field::RotateZ | ass::field::Scale)) != 0) {
-			found = true;
-		}
-	});
-	return found;
-}
-
-// True when `kept` block bytes still contain a \pos/\move a renderer would
-// honor. Uses the raw scan, so the spellings the drop pass cannot classify
-// ("\ pos(...)" or an instance nested in \t) count too.
-bool KeptStillHasPosition(std::string const& kept) {
-	ass::LinePlacement scan;
-	scan.Consume(kept);
-	return scan.start.has_value() || scan.depth_limit;
-}
-
-// A position must precede any surviving first-wins placement. Similarity
-// compensation belongs after the retained bytes and after later style resets.
-std::string ReplaceTagsDropping(std::string_view text, std::string_view position,
-								std::optional<std::string_view> pose = {},
-								std::span<std::string_view const> extra_drops = {}) {
-	std::string out;
-	out.reserve(text.size() + position.size() + 4);
-	bool inserted = false;
-	size_t consumed = 0;
-	for (size_t cursor = 0;;) {
-		auto const [open, close] = agi::ass::NextBraceBlock(text, cursor, agi::ass::BraceMode::Source);
-		if (close == text.npos) break;
-		cursor = close + 1;
-		auto body = text.substr(open + 1, close - open - 1);
-		if (!body.empty() && body.find('\\') == body.npos) continue;
-		// Placement is line-wide, but the pose must precede the first visible run.
-		if (!inserted && open != 0 && pose && !pose->empty()) {
-			out += '{';
-			out += position;
-			out += *pose;
-			out += '}';
-			inserted = true;
-		}
-		out.append(text.substr(consumed, open - consumed));
-		consumed = cursor;
-		std::string kept;
-		kept.reserve(body.size());
-		while (!body.empty()) {
-			auto const raw = ass::TakeOverrideTag(body);
-			if (raw.starts_with('\\')) {
-				auto const command = ass::Recognize(raw.substr(1));
-				auto const name = raw.substr(0, command.name.size() + 1);
-				if (!command.ambiguous && (name == "\\pos" || name == "\\move" || std::ranges::find(extra_drops, name) != extra_drops.end()))
-					continue;
-			}
-			if (pose && ContainsSimilarityAxis(raw)) continue;
-			kept += raw;
-		}
-		if (inserted && kept.empty()) continue;
-		out += '{';
-		bool const lead = !inserted && KeptStillHasPosition(kept);
-		if (lead) out += position;
-		out += kept;
-		if (!inserted && !lead) out += position;
-		if (pose && !pose->empty()) {
-			bool reset = false;
-			if (inserted) {
-				ass::ScanRawTags(kept, [&](auto const& raw) { reset |= ass::ResetArgument(raw.name).has_value(); });
-			}
-			if (!inserted || reset) out += *pose;
-		}
-		out += '}';
-		inserted = true;
-	}
-	if (!inserted) {
-		out += '{';
-		out += position;
-		if (pose) out += *pose;
-		out += '}';
-	}
-	out.append(text.substr(consumed));
-	return out;
-}
-}
-
-std::string ReplacePositionTag(std::string const& text, std::string const& tag) {
-	// pos/move are first-wins in libass: lead the kept bytes whenever a
-	// stale position survives the drop pass (see ReplaceTagsDropping).
-	return ReplaceTagsDropping(text, tag);
-}
-
-namespace {
+constexpr ass::Fields similarity_axes = ass::field::RotateZ | ass::field::Scale;
 
 struct ResolvedPoint {
 	int frame = -1;
@@ -1490,7 +1282,23 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		if (dom_end_ms <= dom_start_ms)
 			continue;
 
-		auto source = ass::ParseDialogueText(line->Text.get());
+		auto const source = ass::ParseDialogueText(line->Text.get());
+		ass::Fields axes = 0;
+		if (input.model == TrackModel::Similarity) {
+			axes = similarity_axes;
+			if (input.options.mode == ApplyMode::Exact) {
+				if (input.options.scale_border) axes |= ass::field::Border;
+				if (input.options.scale_shadow) axes |= ass::field::Shadow;
+				if (input.options.scale_blur) axes |= ass::field::Blur;
+			}
+		}
+		// Diagnose the authored bytes before rebasing can shift or replace them.
+		auto const pose = ass::BindPose(source, ass::field::Position | axes);
+		if (pose.issue) {
+			plan.geometry_issue = pose.issue;
+			plan.message = pose.issue->Describe();
+			return plan;
+		}
 		int duration = line_end - line_start;
 		ass::SourceAnimation animation(source, duration);
 		if (fade_active) {
@@ -1509,13 +1317,11 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			if (definitions == nullptr) {
 				throw std::logic_error("missing similarity style index");
 			}
-			auto const resolved = ResolveSimilarityBase(*line, input.options, written, *definitions);
-			if (!resolved) {
-				plan.status = ApplyPlanStatus::InvalidInput;
-				plan.message = "Similarity requires exact, consistent rotation, scale and selected compensation values across runs and renderers";
+			if (auto issue = ResolveSimilarityBase(*line, source, axes, *definitions, base, written)) {
+				plan.geometry_issue = issue;
+				plan.message = issue->Describe();
 				return plan;
 			}
-			base = *resolved;
 		}
 		// The full geometry writer handles origins and clips after this
 		// planner has resolved temporal coverage and per-frame boundaries.
@@ -1600,7 +1406,13 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		// Resolve every frame in the domain; interior Failed gaps hold the
 		// previous Ok pose only when bounded by Ok on both sides.
 		std::vector<ResolvedPoint> points;
-		std::vector<UncoveredRange> uncovered;
+		std::vector<UncoveredRange> uncovered, held;
+		auto append = [](std::vector<UncoveredRange>& ranges, int frame) {
+			if (!ranges.empty() && ranges.back().last == frame - 1)
+				ranges.back().last = frame;
+			else
+				ranges.push_back({.first = frame, .last = frame});
+		};
 		for (int f = domain.first; f <= domain.last; ++f) {
 			if (auto const *ok = FindOkAt(input.samples, f)) {
 				points.push_back(resolve_point(*ok, f, false));
@@ -1613,16 +1425,14 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				auto const *after = FindNearestOk(
 					input.samples, f + 1, +1, input.decode_interval);
 				if (before && after) {
+					append(held, f);
 					points.push_back(resolve_point(*before, f, true));
 					continue;
 				}
 			}
-			if (!uncovered.empty() && uncovered.back().last == f - 1)
-				uncovered.back().last = f;
-			else
-				uncovered.push_back(UncoveredRange{f, f});
+			append(uncovered, f);
 		}
-
+		if (!held.empty()) plan.held.push_back({.source = line, .ranges = std::move(held)});
 		if (!uncovered.empty()) {
 			any_uncovered = true;
 			uncovered_lines.push_back(LineUncovered{line, std::move(uncovered)});
@@ -1809,7 +1619,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 		// Adapted from croni1012/Aegisub src/typesetting_motion.cpp (ISC license).
 		std::string previous_position, previous_pose;
 		auto extend_previous = [&](PlannedLinePart const& part, std::string const& position, std::string const& pose) {
-			if (input.options.mode != ApplyMode::Exact || frame_parts) return false;
+			if (input.options.mode != ApplyMode::Exact) return false;
 			if (!pl.parts.empty() && pl.parts.back().covered && pl.parts.back().end_ms == part.start_ms &&
 				previous_position == position && previous_pose == pose) {
 				auto& previous = pl.parts.back();
@@ -1836,9 +1646,16 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			part.start_ms = std::clamp(part.start_ms, cursor, dom_end_ms);
 			part.end_ms = std::clamp(part.end_ms, part.start_ms, dom_end_ms);
 			cursor = part.end_ms;
+			if (frame_parts) {
+				// The geometry planner supplies the seed anchor and solves the final pose.
+				part.covered = true;
+				part.text = part_source(part.start_ms, false);
+				pl.parts.push_back(std::move(part));
+				continue;
+			}
 			// Preserve the plan's raw frame boundaries while using ASS's
 			// centisecond event clock for Compact windows and knot rebasing.
-			bool const compact = input.options.mode == ApplyMode::Compact && !frame_parts;
+			bool const compact = input.options.mode == ApplyMode::Compact;
 			int const event_start_ms = compact ? CentisecondRounded(part.start_ms) : part.start_ms;
 			int const event_end_ms = compact ? CentisecondRounded(part.end_ms) : part.end_ms;
 
@@ -1879,7 +1696,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				auto const pose_tags = CompactPoseTags(points, piece, input.timecodes,
 													   event_start_ms, event_end_ms, {style_angle, style_scale_x, style_scale_y}, inline_frz, inline_scale,
 													   file, input, compact_geometry, position_tag);
-				part.text = ReplaceTagsDropping(part_source(part.start_ms, false), position_tag, pose_tags);
+				part.text = ass::RewritePlacement(part_source(part.start_ms, false), position_tag, pose_tags, similarity_axes);
 				part.covered = true;
 				part.x0 = ex0;
 				part.y0 = ey0;
@@ -1905,13 +1722,6 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				bool const emit_scale =
 					inline_scale || rounded2(pt.scale_pct_x) != rounded2(style_scale_x) || rounded2(pt.scale_pct_y) != rounded2(style_scale_y);
 				int const dec_s = input.options.position_decimals;
-				// The position and transform components are spliced
-				// separately: \pos must be able to lead the kept bytes
-				// (libass pos/move first-wins), while the transform tags
-				// keep their historical append-after placement (last-wins;
-				// a leading transform would let a surviving kept tag
-				// override it, and the drop pass already removes the whole
-				// inline \frz/\fr/\fscx/\fscy family so none can).
 				std::string const pos_tag =
 					"\\pos(" + FormatCoord(pt.x, dec_s) + "," + FormatCoord(pt.y, dec_s) + ")";
 				std::string transforms;
@@ -1934,14 +1744,14 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 				// Adapted from croni1012/Aegisub src/typesetting_motion.cpp
 				// (ISC license) --
 				// growth compensation.
-				std::vector<std::string_view> growth_drops;
+				ass::Fields replace = similarity_axes;
 				double const growth_geo = std::sqrt(
 					std::max(0.0, pt.growth_x * pt.growth_y));
 				auto scaled_differs = [](double base, double growth,
 										 double style_default) {
 					return FormatCoord(base * growth, 2) != FormatCoord(base, 2) || FormatCoord(base, 2) != FormatCoord(style_default, 2);
 				};
-				auto emit_pair = [&](double x, double y, double style, std::string_view both, std::string_view horizontal, std::string_view vertical) {
+				auto emit_pair = [&](double x, double y, double style, ass::Fields fields, std::string_view both, std::string_view horizontal, std::string_view vertical) {
 					if (x == y && x >= 0) {
 						if (!scaled_differs(x, growth_geo, style)) return;
 						transforms += both;
@@ -1954,25 +1764,22 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 						transforms += vertical;
 						transforms += FormatCoord(y * pt.growth_y, 2);
 					}
-					growth_drops.insert(growth_drops.end(), {both, horizontal, vertical});
+					replace |= fields;
 				};
 				if (input.options.scale_border)
-					emit_pair(base.border_x, base.border_y, style_outline_w, "\\bord", "\\xbord", "\\ybord");
+					emit_pair(base.border_x, base.border_y, style_outline_w, ass::field::Border, "\\bord", "\\xbord", "\\ybord");
 				if (input.options.scale_shadow)
-					emit_pair(base.shadow_x, base.shadow_y, style_shadow_w, "\\shad", "\\xshad", "\\yshad");
+					emit_pair(base.shadow_x, base.shadow_y, style_shadow_w, ass::field::Shadow, "\\shad", "\\xshad", "\\yshad");
 				if (input.options.scale_blur && scaled_differs(base.blur, growth_geo, 0.0)) {
 					transforms += "\\blur" + FormatCoord(base.blur * growth_geo, 2);
-					growth_drops.emplace_back("\\blur");
+					replace |= ass::field::Blur;
 				}
 
-				// The position component goes in ahead of any surviving
-				// stale position (first-wins); the transform components
-				// append after the kept bytes so they stay last-wins.
 				part.x0 = part.x1 = pt.x;
 				part.y0 = part.y1 = pt.y;
 				part.covered = true;
 				if (extend_previous(part, pos_tag, transforms)) continue;
-				part.text = ReplaceTagsDropping(part_source(part.start_ms, false), pos_tag, transforms, growth_drops);
+				part.text = ass::RewritePlacement(part_source(part.start_ms, false), pos_tag, transforms, replace);
 				pl.parts.push_back(std::move(part));
 				continue;
 			}
@@ -2024,7 +1831,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			part.x1 = ex1;
 			part.y1 = ey1;
 			if (extend_previous(part, tag, {})) continue;
-			part.text = ReplacePositionTag(part_source(part.start_ms, false), tag);
+			part.text = ass::RewritePlacement(part_source(part.start_ms, false), tag);
 			pl.parts.push_back(std::move(part));
 		}
 
@@ -2151,7 +1958,7 @@ MotionTrackApplyPlan BuildPositionApplyPlan(
 			// sequences together and parse each emitted part only once.
 			size_t part_index = 0;
 			bool parsed_part = false;
-			AssDialogue emitted(*line);
+			AssDialogue emitted(static_cast<AssDialogueBase const&>(*line));
 			ass::LinePlacement emitted_info;
 			int const rendered_start = CentisecondRounded(dom_start_ms);
 			int const rendered_end = CentisecondRounded(dom_end_ms);
@@ -2238,7 +2045,21 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 	MotionTrackApplyPlan result;
 	result.status = ApplyPlanStatus::Ok;
 	std::optional<ass::EventCapture> definitions;
-	for (auto *line : targets) {
+	for (auto const& [index, keys] : input.repairs) {
+		if (index >= targets.size() || keys.size() < 3 || keys.begin()->first < 0 || keys.rbegin()->first >= input.video_frame_count)
+			return invalid("invalid repair interval");
+		for (auto const& [frame, quad] : keys) {
+			for (auto const& point : quad) {
+				if (!std::isfinite(point.x) || !std::isfinite(point.y)) return invalid("invalid repair offset");
+				if ((frame == keys.begin()->first || frame == keys.rbegin()->first) && (point.x || point.y))
+					return invalid("repair endpoints must be fixed");
+			}
+		}
+	}
+	if (!input.layouts.empty() && input.layouts.rbegin()->first >= targets.size())
+		return invalid("layout refers to a missing target");
+	for (size_t index = 0; index < targets.size(); ++index) {
+		auto *line = targets[index];
 		if (!line || line->Comment)
 			continue;
 		auto const [line_start, line_end] = GetAssDialogueTimesForOutput(line->Start, line->End, AssTimeOutputMode::LegacyRounding);
@@ -2252,18 +2073,19 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 					return invalid("Compact requires strictly increasing frame times in the applied range");
 			}
 		}
-		bool const geometry = NeedsGeometryApply(*line, input.model);
+		bool const geometry = input.layouts.contains(index) || input.repairs.contains(index) || NeedsGeometryApply(*line, input.model);
 		if (!geometry && input.model == TrackModel::Similarity && !definitions) {
 			definitions.emplace(const_cast<AssFile&>(file));
 		}
 		MotionTrackApplyPlan part;
 		try {
-			part = geometry ? BuildGeometryApplyPlan(file, line, input)
+			part = geometry ? BuildGeometryApplyPlan(file, line, input, index)
 							: BuildPositionApplyPlan(file, {line}, input, false, definitions ? &*definitions : nullptr);
 		}
 		catch (std::invalid_argument const& error) {
 			return invalid(error.what());
 		}
+		result.held.insert(result.held.end(), part.held.begin(), part.held.end());
 		if (part.status == ApplyPlanStatus::IncompleteCoverage) {
 			result.uncovered.insert(result.uncovered.end(), part.uncovered.begin(), part.uncovered.end());
 			continue;

@@ -4,12 +4,12 @@
 // and the Highway kernel; the final normalized value is one double division,
 // so both paths agree within 1e-6.
 
-#include "types.h"
+#include "frame.h"
 
 #include <cstddef>
 #include <vector>
 
-namespace aegisub::motion_track {
+namespace aegisub::video_analysis {
 
 // Computes zero-mean NCC between templ (top-left anchored) and the image
 // window whose top-left sits at (ox, oy) relative to the image view origin.
@@ -141,4 +141,4 @@ bool SelectInlierPixels(std::vector<double> const& pixel_diffs,
 						RobustInlierParams const& params,
 						std::vector<bool>& kept);
 
-} // namespace aegisub::motion_track
+} // namespace aegisub::video_analysis

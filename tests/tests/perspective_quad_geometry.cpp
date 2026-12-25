@@ -1,6 +1,6 @@
 #include <main.h>
 
-#include "../../src/perspective_quad_geometry.h"
+#include "../../src/geometry/perspective_quad_geometry.h"
 
 #include <array>
 #include <cmath>

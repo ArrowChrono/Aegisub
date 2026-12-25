@@ -80,6 +80,7 @@
 #include "gl_wrap.h"
 #include "visual_tool.h"
 #include "visual_tool_measure.h"
+#include "visual_tool_motion_track.h"
 #include "visual_tool_scale.h"
 #include "visual_tool_shear.h"
 
@@ -713,7 +714,13 @@ bool VideoDisplay::IsSceneCacheUsableForCurrentPlayback() const noexcept {
 	return !con->videoController->IsPlaying();
 }
 
+bool VideoDisplay::CanLockPlaneView() const {
+	return videoRenderer && !dynamic_cast<VideoPresentation *>(videoRenderer.get()) && !last_frame_had_separate_overlay
+		&& scene_cache_enabled && !scene_cache_retry_blocked && !con->videoController->IsPlaying();
+}
+
 bool VideoDisplay::ShouldUseSceneCacheForCurrentFrame() const noexcept {
+	if (dynamic_cast<VisualToolMotionTrack *>(tool.get()) && CanLockPlaneView()) return true;
 	if (!videoRenderer)
 		return false;
 	if (videoRenderer->PrefersSceneCacheForRepaint())
@@ -1608,7 +1615,25 @@ void VideoDisplay::DrawSceneCache(wxSize const&, int canvas_width, int canvas_he
 	E(glOrtho(0.0, canvas_width, 0.0, canvas_height, -1.0, 1.0));
 	E(glMatrixMode(GL_MODELVIEW));
 	E(glLoadIdentity());
-	legacy_gl::DrawTexturedQuad(static_cast<GLuint>(scene_cache_texture), canvas_width, canvas_height);
+	GLdouble matrix[16]{};
+	GLdouble const *warp = nullptr;
+	if (auto *tracking = dynamic_cast<VisualToolMotionTrack *>(tool.get()); tracking && CanLockPlaneView() && !viewport_capture) {
+		if (auto view = tracking->PrepareView(ComposingFrame())) {
+			// Scene textures have a bottom-left origin. Storage and tool overlays use top-left.
+			perspective::Matrix3 const canvas({static_cast<double>(viewport_width) / view->width, 0, static_cast<double>(viewport_left),
+				0, -static_cast<double>(viewport_height) / view->height, static_cast<double>(viewport_bottom + viewport_height), 0, 0, 1});
+			if (auto transform = aegisub::visual_motion_track::CanvasWarp(view->transform, canvas, canvas_width, canvas_height)) {
+				auto const& m = *transform;
+				matrix[0] = m(0, 0); matrix[4] = m(0, 1); matrix[12] = m(0, 2);
+				matrix[1] = m(1, 0); matrix[5] = m(1, 1); matrix[13] = m(1, 2);
+				matrix[3] = m(2, 0); matrix[7] = m(2, 1); matrix[15] = m(2, 2);
+				matrix[10] = 1;
+				warp = matrix;
+			}
+			else tracking->ResetView();
+		}
+	}
+	legacy_gl::DrawTexturedQuad(static_cast<GLuint>(scene_cache_texture), canvas_width, canvas_height, warp);
 	if (GLenum err = glGetError())
 		throw OpenGlException("legacy_gl::DrawTexturedQuad", err);
 }
@@ -1999,6 +2024,7 @@ void VideoDisplay::DoRender() try {
 	int const canvas_width = client_size.GetWidth() * scale_factor;
 	int const canvas_height = client_size.GetHeight() * scale_factor;
 
+	if (auto *tracking = dynamic_cast<VisualToolMotionTrack *>(tool.get())) tracking->ResetView();
 	int const overlay_frame_number = con->videoController->GetPresentedFrameN();
 	if (native) {
 		wxImage capture;
@@ -2126,6 +2152,8 @@ void VideoDisplay::DoRender() try {
 			release_tool_feedback_timer->Stop();
 	}
 	render_trace.SetDetails(presented_new_frame ? 1 : 0, swapped ? 1 : 0);
+	if (swapped && !presented_new_frame && has_displayed_packet)
+		aegisub::async_video_trace::ObservePipelineEvent({.stage = "display_overlay_present", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
 	if (presented_new_frame) {
 		aegisub::async_video_trace::ObservePipelineEvent({.stage = swapped ? "display_present" : "display_swap_failed", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
 		if (zoom_preview)
@@ -2849,19 +2877,18 @@ bool VideoDisplay::ResetShearTool(VisualShearAxis axis) {
 	return shear_tool && shear_tool->Reset(axis);
 }
 
-bool VideoDisplay::CanApplyMeasurePerspective() const {
-	auto *measure_tool = dynamic_cast<VisualToolMeasure const *>(tool && tool->SubtitleRowsReady() ? tool.get() : nullptr);
-	return measure_tool && measure_tool->CanApplyPerspective();
+bool VideoDisplay::CanApplyPlane() const {
+	auto *plane = dynamic_cast<VisualToolMotionTrack const *>(tool.get());
+	return plane && plane->SubtitleRowsReady() && plane->CanApply();
 }
 
-void VideoDisplay::ApplyMeasurePerspective() {
-	if (auto *measure_tool = dynamic_cast<VisualToolMeasure *>(tool && tool->SubtitleRowsReady() ? tool.get() : nullptr))
-		measure_tool->ApplyPerspective();
+void VideoDisplay::ApplyPlane() {
+	if (auto *plane = dynamic_cast<VisualToolMotionTrack *>(tool.get())) plane->Apply();
 }
 
 bool VideoDisplay::CanRemoveMeasureGuide() const {
 	auto *measure_tool = dynamic_cast<VisualToolMeasure const *>(tool && tool->SubtitleRowsReady() ? tool.get() : nullptr);
-	return measure_tool && measure_tool->GetSubMode() == 0;
+	return measure_tool != nullptr;
 }
 
 void VideoDisplay::RemoveMeasureGuide() {

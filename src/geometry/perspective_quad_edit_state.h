@@ -52,8 +52,8 @@ enum class PerspectiveQuadEditError {
 	Quad const& quad);
 
 // Both the quad and point must be expressed in the same coordinate space.
-// Corners have priority over edges, edges over the center; corners retain
-// TL/TR/BR/BL index order.
+// Nearest grip wins. Ties favor corners, edge midpoints, then center in
+// semantic order. Only a miss falls back to the edge segments and interior.
 [[nodiscard]] PerspectiveQuadHandle HitTestPerspectiveQuad(
 	Quad const& quad,
 	Vec2 point,
@@ -80,6 +80,7 @@ class PerspectiveQuadEditState {
 	std::optional<GeometryValidation> gesture_start_validation;
 	Vec2 gesture_start_pointer;
 	PerspectiveQuadHandle active_handle = PerspectiveQuadHandle::None;
+	PerspectiveQuadHandle selected_handle = PerspectiveQuadHandle::None;
 	bool bound = false;
 	bool editable = false;
 
@@ -113,6 +114,10 @@ public:
 		return gesture_start_target.has_value();
 	}
 	[[nodiscard]] bool IsModified() const noexcept;
+	[[nodiscard]] PerspectiveQuadHandle SelectedHandle() const noexcept { return selected_handle; }
+	[[nodiscard]] std::optional<Vec2> SelectedPoint() const;
+	void CycleHandle(bool backwards);
+	[[nodiscard]] PerspectiveQuadEditError Nudge(Vec2 delta);
 	[[nodiscard]] PerspectiveQuadHandle ActiveHandle() const noexcept {
 		return active_handle;
 	}

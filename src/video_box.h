@@ -89,6 +89,7 @@ public:
 		bool isDetached,
 		agi::Context *context);
 	void SyncToContextState();
+	void ShowPlaneBar(wxWindow *bar, bool show);
 	void SyncSecondarySubtitleStripVisibility();
 	void SetSecondarySubtitlePresentationAvailable(bool available);
 	void PrepareForDetachedClose();

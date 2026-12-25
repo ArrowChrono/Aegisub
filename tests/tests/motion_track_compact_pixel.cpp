@@ -150,7 +150,7 @@ struct PixelFixture {
 		EXPECT_TRUE(aspect.has_value());
 		if (!aspect)
 			return std::nullopt;
-		auto const source = EvaluateEffectiveAssState({.file = &file, .line = line, .play_resolution = PlayResolution(), .capture_time_ms = line->Start.GetMillisecond()});
+		auto const source = PerspectiveEvent(file, *line, PlayResolution()).At(line->Start.GetMillisecond());
 		EXPECT_TRUE(source) << DescribeAssStateError(source.error);
 		if (!source)
 			return std::nullopt;
@@ -188,7 +188,7 @@ struct PixelFixture {
 				return {};
 			int const time = input.timecodes.TimeAtFrame(sample.frame);
 			auto const event = EventAt(plan, time);
-			auto const actual = EvaluateEffectiveAssState({.file = &file, .line = &event, .play_resolution = PlayResolution(), .capture_time_ms = time});
+			auto const actual = PerspectiveEvent(file, event, PlayResolution()).At(time);
 			EXPECT_TRUE(actual) << DescribeAssStateError(actual.error) << ' ' << event.Text.get();
 			if (!actual)
 				return {};
@@ -221,7 +221,7 @@ struct PixelFixture {
 					// visible run alone so mixed fonts do not hide its pose.
 					AssDialogue run(event);
 					run.Text = prefix + block->GetText();
-					auto const actual = EvaluateEffectiveAssState({.file = &file, .line = &run, .play_resolution = PlayResolution(), .capture_time_ms = time});
+					auto const actual = PerspectiveEvent(file, run, PlayResolution()).At(time);
 					ASSERT_TRUE(actual) << DescribeAssStateError(actual.error) << ' ' << run.Text.get();
 					double const scale = 100.0 * std::hypot(sample.transform.matrix[0], sample.transform.matrix[3]);
 					double const rotation = file.Styles.front().angle -
@@ -354,7 +354,7 @@ TEST(motion_track_compact_pixel, large_text_or_tight_budget_keeps_piecewise_pose
 				SCOPED_TRACE(sample.frame);
 				int const time = fixture.input.timecodes.TimeAtFrame(sample.frame);
 				auto const event = fixture.EventAt(plan, time);
-				auto const actual = EvaluateEffectiveAssState({.file = &fixture.file, .line = &event, .play_resolution = fixture.PlayResolution(), .capture_time_ms = time});
+				auto const actual = PerspectiveEvent(fixture.file, event, fixture.PlayResolution()).At(time);
 				ASSERT_TRUE(actual) << DescribeAssStateError(actual.error);
 				double const dx = actual.value.transform.position.x * fixture.input.storage_width /
 									  fixture.input.script_width -
@@ -445,7 +445,7 @@ TEST(motion_track_compact_pixel, mixed_font_and_named_reset_preserve_every_run_w
 		alternate->font = "Second Measured Font";
 		fixture.file.Styles.push_back(*alternate);
 		fixture.line->Text = test.text;
-		auto const source = EvaluateEffectiveAssState({.file = &fixture.file, .line = fixture.line, .play_resolution = fixture.PlayResolution(), .capture_time_ms = 0});
+		auto const source = PerspectiveEvent(fixture.file, *fixture.line, fixture.PlayResolution()).At(0);
 		ASSERT_EQ(AssStateError::MixedGeometryRuns, source.error);
 		auto const plan = fixture.Build();
 		ASSERT_EQ(ApplyPlanStatus::Ok, plan.status) << plan.message;
@@ -465,7 +465,7 @@ TEST(motion_track_compact_pixel, mixed_font_and_named_reset_preserve_every_run_w
 				EXPECT_EQ(expected_text[visible_runs], block->GetText());
 				AssDialogue run(event);
 				run.Text = prefix + block->GetText();
-				auto const state = EvaluateEffectiveAssState({.file = &fixture.file, .line = &run, .play_resolution = fixture.PlayResolution(), .capture_time_ms = 500});
+				auto const state = PerspectiveEvent(fixture.file, run, fixture.PlayResolution()).At(500);
 				ASSERT_TRUE(state) << DescribeAssStateError(state.error);
 				EXPECT_EQ(expected_font[visible_runs], state.value.text_style.font_name);
 				++visible_runs;
@@ -486,7 +486,7 @@ TEST(motion_track_compact_pixel, later_zoom_crossing_automatic_wrap_uses_strict_
 	PixelFixture fixture(20.0);
 	fixture.input.script_width = 64;
 	fixture.input.script_height = 36;
-	auto source = EvaluateEffectiveAssState({.file = &fixture.file, .line = fixture.line, .play_resolution = fixture.PlayResolution(), .capture_time_ms = 0});
+	auto source = PerspectiveEvent(fixture.file, *fixture.line, fixture.PlayResolution()).At(0);
 	ASSERT_TRUE(source) << DescribeAssStateError(source.error);
 	auto const seed_bounds = EvaluateAssBaseBounds({.line = fixture.line, .state = &source.value, .text_extents = MeasuredText});
 	ASSERT_TRUE(seed_bounds) << DescribeAssBoundsError(seed_bounds.error);
@@ -557,7 +557,7 @@ TEST(motion_track_compact_pixel, raw_scale_crossing_wrap_boundary_is_not_hidden_
 		double const jitter = sample.frame == 0 || sample.frame == 10 ? 0.0 : (sample.frame % 2 ? 0.052 : -0.052);
 		SetPose(sample, 100.0 + 10.004 * progress + jitter, 0.0);
 	}
-	auto source = EvaluateEffectiveAssState({.file = &fixture.file, .line = fixture.line, .play_resolution = fixture.PlayResolution(), .capture_time_ms = 0});
+	auto source = PerspectiveEvent(fixture.file, *fixture.line, fixture.PlayResolution()).At(0);
 	ASSERT_TRUE(source) << DescribeAssStateError(source.error);
 	source.value.transform.scale_x = 110.00;
 	auto const rounded_bounds = EvaluateAssBaseBounds({.line = fixture.line, .state = &source.value, .text_extents = MeasuredText});

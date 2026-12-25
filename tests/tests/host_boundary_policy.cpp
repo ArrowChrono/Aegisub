@@ -420,6 +420,35 @@ TEST(host_boundary_policy, ass_consumers_use_the_core_scanner_and_text_projectio
 	EXPECT_FALSE(video.contains(src / "ass" / "workspace.h"));
 }
 
+TEST(host_boundary_policy, video_analysis_does_not_depend_on_tracking_or_subtitle_editing) {
+	auto const root = ProjectRoot();
+	std::set<std::string> const primitives{
+		"src/video_analysis/frame.h", "src/video_analysis/gray_convert.cpp",
+		"src/video_analysis/ncc.cpp", "src/video_analysis/visibility.cpp"};
+	auto const images = BuildSrcLocalIncludeClosure(root, primitives);
+	for (auto const& file : primitives)
+		EXPECT_TRUE(images.contains(root / file)) << file;
+	for (auto const& path : images) {
+		auto const name = path.lexically_relative(root / "src").generic_string();
+		EXPECT_TRUE(name.starts_with("video_analysis/") || name.starts_with("simd/")) << name;
+		EXPECT_NE(name, "video_analysis/auto_blur.h");
+	}
+	std::set<std::string> const consumers{
+		"src/async_video_provider.cpp", "src/align_video/scan.cpp", "src/dialog_auto_blur.cpp",
+		"src/subtitle_overlay_blend.cpp", "src/video_frame_diff.cpp"};
+	auto const closure = BuildSrcLocalIncludeClosure(root, consumers);
+	for (auto const& file : consumers)
+		ASSERT_TRUE(closure.contains(root / file)) << file;
+	for (auto const& path : closure) {
+		auto const name = path.lexically_relative(root / "src").generic_string();
+		EXPECT_FALSE(name.starts_with("motion_track/") || name.starts_with("plane_edit/")) << name;
+	}
+	auto const tracking = BuildSrcLocalIncludeClosure(root, {"src/motion_track/session.cpp"});
+	ASSERT_TRUE(tracking.contains(root / "src/motion_track/session.cpp"));
+	EXPECT_FALSE(tracking.contains(root / "src/async_video_provider.h"));
+	EXPECT_FALSE(tracking.contains(root / "src/align_video_fade.h"));
+}
+
 TEST(host_boundary_policy, ass_readers_do_not_own_edit_policy_or_candidates) {
 	auto const root = ProjectRoot();
 	std::set<std::string> const readers{
@@ -428,7 +457,7 @@ TEST(host_boundary_policy, ass_readers_do_not_own_edit_policy_or_candidates) {
 		"src/ass/font_geometry.cpp", "src/ass/geometry_source.cpp"};
 	auto const closure = BuildSrcLocalIncludeClosure(root, readers);
 	ASSERT_GE(closure.size(), readers.size());
-	for (auto const *header : {"rewrite_policy.h", "structured_edit.h", "document_edit.h", "output_optimization.h", "output_export.h"}) {
+	for (auto const *header : {"geometry_edit.h", "rewrite_policy.h", "structured_edit.h", "document_edit.h", "output_optimization.h", "output_export.h"}) {
 		EXPECT_FALSE(closure.contains(root / "src" / "ass" / header)) << header;
 	}
 	for (auto const *name : {"semantics.h", "semantics.cpp", "workspace.h", "workspace.cpp"}) {
@@ -461,7 +490,7 @@ TEST(host_boundary_policy, ass_output_and_document_edits_are_independent) {
 
 TEST(host_boundary_policy, ass_measurement_reads_targets_without_edit_transactions) {
 	auto const root = ProjectRoot();
-	auto const closure = BuildSrcLocalIncludeClosure(root, {"src/visual_tool_measure.cpp"});
+	auto const closure = BuildSrcLocalIncludeClosure(root, {"src/visual_tool_motion_track.cpp"});
 	auto const ass = root / "src" / "ass";
 	ASSERT_TRUE(closure.contains(ass / "workspace.h"));
 	for (auto const *header : {"document_edit.h", "structured_edit.h", "rewrite_policy.h", "output_export.h", "output_optimization.h"}) {
@@ -522,10 +551,44 @@ TEST(host_boundary_policy, motion_rebases_source_animation_through_structured_ed
 
 TEST(host_boundary_policy, perspective_and_geometry_share_target_reset_names) {
 	auto const src = ProjectRoot() / "src";
-	for (auto const *name : {"perspective_ass_state.cpp", "ass/geometry_source.cpp", "ass/font_geometry.cpp"}) {
+	auto const perspective = src / "perspective_ass_state.cpp";
+	ASSERT_TRUE(std::filesystem::is_regular_file(perspective));
+	EXPECT_FALSE(FindLiteralHits(perspective, "ReadGeometryPreview(").empty());
+	for (auto const *literal : {"AssOverrideTag", "CanonicalizeTagText(", "EditorArguments(", "ReadResetName("})
+		EXPECT_TRUE(FindLiteralHits(perspective, literal).empty()) << literal;
+	for (auto const *name : {"ass/geometry_source.cpp", "ass/font_geometry.cpp"}) {
 		auto const path = src / name;
 		ASSERT_TRUE(std::filesystem::is_regular_file(path));
 		EXPECT_FALSE(FindLiteralHits(path, "ReadResetName(").empty()) << name;
+	}
+}
+
+TEST(host_boundary_policy, tracking_surfaces_delegate_plan_and_document_operations) {
+	for (auto const *file : {"visual_tool_motion_track.cpp", "visual_tool_motion_track_shared.cpp"}) {
+		auto const path = ProjectRoot() / "src" / file;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		for (auto const *call : {"PerspectiveEvent", "SolvePerspectiveTags(", "BuildApplyPlan(",
+			"CapturePerspectiveSource(", "BuildPerspectiveMutationPlan(", "ResolvePerspectiveMutationPlan(", "PublishDialogueText(",
+			"RewritePerspectiveTags(", "InstallApplyPlan(", "PublishCommit(", "CommitWithFeedback("}) {
+			auto const hits = FindLiteralHits(path, call);
+			EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+		}
+	}
+}
+
+TEST(host_boundary_policy, perspective_paint_only_consumes_preview) {
+	std::ifstream stream(ProjectRoot() / "src" / "visual_tool_motion_track.cpp");
+	ASSERT_TRUE(stream);
+	std::string const source(std::istreambuf_iterator<char>(stream), {});
+	for (auto const* method : {"DrawOverlay(", "DrawPerspective("}) {
+		auto const begin = source.find(std::string("void VisualToolMotionTrack::") + method);
+		ASSERT_NE(begin, std::string::npos);
+		auto const end = source.find("\n}", begin);
+		ASSERT_NE(end, std::string::npos);
+		auto const body = source.substr(begin, end - begin);
+		for (auto const* call : {"UpdatePerspectivePreview(", "SolvePerspectivePreview(",
+			"BuildPerspectiveMutationPlan(", "ResolvePerspectiveMutationPlan(", "PublishDialogueText(", "CommitWithFeedback("})
+			EXPECT_EQ(body.find(call), std::string::npos) << method << call;
 	}
 }
 
@@ -547,12 +610,38 @@ TEST(host_boundary_policy, perspective_uses_channels_for_sampling_and_rewrite) {
 	}
 }
 
+TEST(host_boundary_policy, geometry_and_attachment_edits_are_independent_of_tracking) {
+	auto const root = ProjectRoot();
+	std::set<std::string> const geometry{
+		"src/geometry/perspective_quad_geometry.cpp", "src/geometry/perspective_forward.cpp",
+		"src/geometry/perspective_quad_edit_state.cpp", "src/geometry/path_transform.cpp"};
+	auto const primitives = BuildSrcLocalIncludeClosure(root, geometry);
+	for (auto const& file : geometry)
+		EXPECT_TRUE(primitives.contains(root / file)) << file;
+	for (auto const& path : primitives) {
+		auto const name = path.lexically_relative(root / "src").generic_string();
+		EXPECT_TRUE(name.starts_with("geometry/")) << name;
+	}
+	for (auto const *file : {"src/visual_geometry_link.cpp", "src/ass/geometry_edit.cpp"}) {
+		auto const dependencies = BuildSrcLocalIncludeClosure(root, {file});
+		EXPECT_TRUE(dependencies.contains(root / file)) << file;
+		for (auto const& path : dependencies) {
+			auto const name = path.lexically_relative(root / "src").generic_string();
+			EXPECT_FALSE(name.starts_with("motion_track/") || name.starts_with("plane_edit/")) << name;
+			if (std::string_view(file).starts_with("src/ass/"))
+				EXPECT_FALSE(name.starts_with("geometry/")) << name;
+		}
+	}
+}
+
 TEST(host_boundary_policy, geometry_transformers_consume_attachment_facts) {
-	auto const path = ProjectRoot() / "src" / "motion_track" / "geometry_tags.cpp";
-	ASSERT_TRUE(std::filesystem::is_regular_file(path));
-	for (auto const *literal : {"ScanRawTags(", "SplitLibassArgs(", "ParseVectorClipScale(", "NextBraceBlock("}) {
-		auto const hits = FindLiteralHits(path, literal);
-		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+	for (auto const *file : {"ass/geometry_edit.cpp", "motion_track/geometry_tags.cpp"}) {
+		auto const path = ProjectRoot() / "src" / file;
+		ASSERT_TRUE(std::filesystem::is_regular_file(path));
+		for (auto const *literal : {"ScanRawTags(", "SplitLibassArgs(", "ParseVectorClipScale(", "NextBraceBlock("}) {
+			auto const hits = FindLiteralHits(path, literal);
+			EXPECT_TRUE(hits.empty()) << JoinLines(hits);
+		}
 	}
 }
 

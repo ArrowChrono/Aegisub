@@ -5140,9 +5140,9 @@ TEST(async_video_provider_raw_batch, fetches_frames_and_reports_completed) {
 		identity,
 		[&](RawFrameAccess& access) {
 			for (int f : {3, 5, 9}) {
-				aegisub::motion_track::RawBgraView view;
+				aegisub::video_analysis::RawBgraView view;
 				auto read = access.FetchBgra(f, view);
-				if (read.status != aegisub::motion_track::FrameReadStatus::Ok)
+				if (read.status != aegisub::video_analysis::FrameReadStatus::Ok)
 					return RawVideoBatchStatus::DecodeError;
 				if (view.width != 2 || view.height != 2 || view.pitch < 8)
 					return RawVideoBatchStatus::Error;
@@ -5181,12 +5181,12 @@ TEST(async_video_provider_raw_batch, out_of_range_frame_maps_to_frame_unavailabl
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(-1, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			read = access.FetchBgra(100, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});
@@ -5206,9 +5206,9 @@ TEST(async_video_provider_raw_batch, decode_error_maps_to_decode_error) {
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::DecodeError)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::DecodeError)
 				return RawVideoBatchStatus::Error;
 			if (read.message.find("boom") == std::string::npos)
 				return RawVideoBatchStatus::Error;
@@ -5229,9 +5229,9 @@ TEST(async_video_provider_raw_batch, non_agi_exception_maps_to_error) {
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::Error)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::Error)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});
@@ -5254,9 +5254,9 @@ TEST(async_video_provider_raw_batch, invalid_frame_buffer_maps_to_frame_unavaila
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});
@@ -5279,9 +5279,9 @@ TEST(async_video_provider_raw_batch, wrapping_pitch_product_maps_to_frame_unavai
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});
@@ -5308,9 +5308,9 @@ TEST(async_video_provider_raw_batch, wrapping_width_with_zero_pitch_maps_to_fram
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});
@@ -5333,9 +5333,9 @@ TEST(async_video_provider_raw_batch, zero_pitch_with_matching_geometry_maps_to_f
 	RawVideoBatchResult result = provider->RunRawVideoBatch(
 		provider->GetRawVideoIdentity(),
 		[&](RawFrameAccess& access) {
-			aegisub::motion_track::RawBgraView view;
+			aegisub::video_analysis::RawBgraView view;
 			auto read = access.FetchBgra(0, view);
-			if (read.status != aegisub::motion_track::FrameReadStatus::FrameUnavailable)
+			if (read.status != aegisub::video_analysis::FrameReadStatus::FrameUnavailable)
 				return RawVideoBatchStatus::Error;
 			return RawVideoBatchStatus::Completed;
 		});

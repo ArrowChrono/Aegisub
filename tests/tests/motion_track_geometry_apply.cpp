@@ -63,7 +63,7 @@ struct Fixture {
 	}
 
 	[[nodiscard]] ForwardResult Render(AssDialogue const& event, int time) const {
-		auto const evaluated = EvaluateEffectiveAssState({.file = &file, .line = &event, .play_resolution = {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}, .capture_time_ms = time});
+		auto const evaluated = PerspectiveEvent(file, event, {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}).At(time);
 		EXPECT_TRUE(evaluated) << DescribeAssStateError(evaluated.error);
 		if (!evaluated)
 			return {.error = ForwardError::NonFiniteState};
@@ -143,6 +143,42 @@ struct Fixture {
 
 } // namespace
 
+TEST(motion_track_geometry_apply, geometry_rejection_identifies_authored_bytes_before_seed_placement) {
+	Fixture fixture;
+	std::string const original = R"({\pos(0300,0200)\frz12junk\p1}m 0 0 l 120 0 120 40 0 40)";
+	fixture.line->Text = original;
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+	EXPECT_FALSE(plan.has_mutations());
+	EXPECT_EQ(original, fixture.line->Text.get());
+	ASSERT_TRUE(plan.geometry_issue) << plan.message;
+	auto const& issue = *plan.geometry_issue;
+	EXPECT_EQ(aegisub::ass::Target::Libass, issue.target);
+	EXPECT_EQ(aegisub::ass::field::RotateZ, issue.fields);
+	EXPECT_EQ(R"(\frz12junk)", original.substr(issue.span.start, issue.span.length));
+	EXPECT_FALSE(issue.reason.empty());
+	EXPECT_EQ(issue.Describe(), plan.message);
+}
+
+TEST(motion_track_geometry_apply, animation_rejected_before_geometry_preserves_source) {
+	Fixture fixture;
+	fixture.line->Text = R"({\pos(300,200)\t(0,500,\frz30)\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+	EXPECT_FALSE(plan.geometry_issue);
+	EXPECT_FALSE(plan.message.empty());
+	EXPECT_EQ(R"({\pos(300,200)\t(0,500,\frz30)\p1}m 0 0 l 120 0 120 40 0 40)", fixture.line->Text.get());
+}
+
+TEST(motion_track_geometry_apply, named_reset_keeps_the_blocker_message) {
+	Fixture fixture;
+	fixture.line->Text = R"({\pos(300,200)\rDefault\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	EXPECT_EQ(ApplyPlanStatus::InvalidInput, plan.status);
+	EXPECT_FALSE(plan.geometry_issue);
+	EXPECT_EQ(DescribeAssApplyBlocker(AssApplyBlocker::UnsupportedNamedReset), plan.message);
+}
+
 TEST(motion_track_geometry_apply, exact_affine_composes_existing_3d_shear_origin_and_nonuniform_resolutions) {
 	Fixture fixture;
 	fixture.input.script_width = 1280;
@@ -179,6 +215,27 @@ TEST(motion_track_geometry_apply, exact_homography_matches_independent_four_corn
 	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
 	fixture.ExpectFrames(plan, 0.05);
 	EXPECT_EQ(10u, plan.event_count);
+}
+
+TEST(motion_track_geometry_apply, full_pose_freezes_move_at_seed_and_keeps_sliced_fade) {
+	Fixture fixture(5);
+	fixture.line->Text = R"({\an7\move(300,200,320,210,0,400)\org(250.25,170.5)\frz12\p1}m 0 0 l 120 0 120 40 0 40)";
+	fixture.input.seed_time_ms = 200;
+	fixture.input.options.apply_fad = true;
+	auto& fade = fixture.input.fade_interval.emplace();
+	fade.fade_in.detected = true;
+	fade.fade_in.full_visibility_frame = 2;
+	for (int frame = 0; frame < 5; ++frame)
+		fixture.Matrix(frame, {1, 0, 2.0 * (frame - 2), 0, 1, 0, 0, 0, 1});
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	fixture.ExpectFrames(plan, 0.05);
+	auto const *first = fixture.Part(plan, 0);
+	auto const *seed = fixture.Part(plan, 2);
+	ASSERT_NE(nullptr, first);
+	ASSERT_NE(nullptr, seed);
+	EXPECT_NE(std::string::npos, first->text.find("\\fad"));
+	EXPECT_EQ(std::string::npos, seed->text.find("\\fad"));
+	EXPECT_EQ(std::string::npos, seed->text.find("\\move("));
 }
 
 TEST(motion_track_geometry_apply, exact_position_precision_applies_even_to_unchanged_geometry) {
@@ -284,7 +341,7 @@ TEST(motion_track_geometry_apply, text_homography_calibrates_layout_glyph_width_
 		leading = 0.0;
 		return true;
 	};
-	auto const evaluated = EvaluateEffectiveAssState({.file = &fixture.file, .line = fixture.line, .play_resolution = {.width = 960, .height = 540}, .capture_time_ms = 0});
+	auto const evaluated = PerspectiveEvent(fixture.file, *fixture.line, {.width = 960, .height = 540}).At(0);
 	ASSERT_TRUE(evaluated) << DescribeAssStateError(evaluated.error);
 	ASSERT_FALSE(evaluated.value.drawing_mode);
 	EXPECT_EQ(6, evaluated.value.transform.alignment);
@@ -366,7 +423,7 @@ TEST(motion_track_geometry_apply, vertical_font_affine_tracking_preserves_semant
 		emitted.Start = static_cast<int>(agi::Time(part->start_ms));
 		emitted.End = static_cast<int>(agi::Time(part->end_ms));
 		emitted.Text = part->text;
-		auto const evaluated = EvaluateEffectiveAssState({.file = &fixture.file, .line = &emitted, .play_resolution = {.width = 1920, .height = 1080}, .capture_time_ms = fixture.input.timecodes.TimeAtFrame(frame)});
+		auto const evaluated = PerspectiveEvent(fixture.file, emitted, {.width = 1920, .height = 1080}).At(fixture.input.timecodes.TimeAtFrame(frame));
 		ASSERT_TRUE(evaluated) << DescribeAssStateError(evaluated.error);
 		EXPECT_DOUBLE_EQ(90.0, evaluated.value.transform.rotation_z);
 		EXPECT_EQ("@Vertical Motion", evaluated.value.text_style.font_name);

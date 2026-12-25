@@ -69,7 +69,6 @@ std::optional<JumpToTarget> ShowJumpToDialog(agi::Context *c, JumpToTarget prefe
 void ShowKanjiTimerDialog(agi::Context *c);
 void ShowLogWindow(agi::Context *c);
 void ShowAutoBlurDialog(agi::Context *c);
-void ShowMotionTrackDialog(agi::Context *c);
 void ShowPreferences(wxWindow *parent);
 void ShowPropertiesDialog(agi::Context *c);
 void ShowSelectLinesDialog(agi::Context *c);

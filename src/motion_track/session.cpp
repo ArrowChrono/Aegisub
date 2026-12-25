@@ -1,10 +1,12 @@
 #include "session.h"
 
-#include "../align_video_fade.h"
+#include "../video_analysis/visibility.h"
+#include "../geometry/perspective_quad_geometry.h"
 
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -37,20 +39,6 @@ TrackTransform Centered(TrackSample const& sample, double origin_x, double origi
 	auto shape = Position(sample.transform, origin_x - sample.center_x, origin_y - sample.center_y);
 	shape.matrix[2] = shape.matrix[5] = 0;
 	return shape;
-}
-
-bool Inverse(TrackTransform const& transform, TrackTransform& inverse) {
-	auto const& m = transform.matrix;
-	auto& out = inverse.matrix;
-	out = {m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
-		   m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
-		   m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
-	double const determinant = m[0] * out[0] + m[1] * out[3] + m[2] * out[6];
-	if (!std::isfinite(determinant) || std::abs(determinant) < 1e-9)
-		return false;
-	for (double& value : out)
-		value /= determinant;
-	return true;
 }
 
 // --- Fade interval extraction, phase B ------------------------------------
@@ -114,6 +102,105 @@ MotionTrackSession::MotionTrackSession(SessionDomains domains, RoiRect roi,
 	: domains_(domains), roi_(roi), direction_(direction), model_(model),
 	  backend_config_(std::move(backend_config)) {
 	Publish(false);
+}
+
+std::unique_ptr<MotionTrackSession> MotionTrackSession::ContinueTracking() const {
+	auto next = std::make_unique<MotionTrackSession>(domains_, roi_, direction_, model_, backend_config_);
+	next->samples_ = samples_;
+	next->origin_seed_frame_ = origin_seed_frame_;
+	next->origin_center_x_ = origin_center_x_;
+	next->origin_center_y_ = origin_center_y_;
+	next->has_origin_ = has_origin_;
+	next->revision_ = revision_;
+	next->Publish(false);
+	return next;
+}
+
+std::unique_ptr<MotionTrackSession> MotionTrackSession::IntervalArm(FrameInterval interval, TrackDirection direction, RoiRect roi) const {
+	if (interval.first < domains_.direction_domain.first || interval.last > domains_.direction_domain.last ||
+		interval.last - interval.first < 2 || direction == TrackDirection::Bidirectional) return {};
+	auto domains = domains_;
+	domains.direction_domain = domains.decode_interval = interval;
+	auto arm = std::make_unique<MotionTrackSession>(domains, roi, direction, model_, backend_config_);
+	arm->SetBackendSeed(direction == TrackDirection::Forward ? interval.first : interval.last,
+		roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
+	return arm;
+}
+
+IntervalCandidate CompareInterval(MotionTrackSnapshot const& accepted, MotionTrackSnapshot const& forward,
+	MotionTrackSnapshot const& backward, FrameInterval interval, std::vector<perspective::Vec2> const& corners, double limit) {
+	using namespace perspective;
+	IntervalCandidate result{.revision = accepted.revision, .interval = interval};
+	if (corners.empty() || !std::isfinite(limit) || limit <= 0 || interval.first < 0 || interval.last - interval.first < 2 ||
+		interval.first < accepted.direction_domain.first || interval.last > accepted.direction_domain.last ||
+		forward.stop_reason != AnalyzeStopReason::Completed || backward.stop_reason != AnalyzeStopReason::Completed ||
+		forward.model != accepted.model || backward.model != accepted.model ||
+		forward.origin_seed_frame != interval.first || backward.origin_seed_frame != interval.last) return result;
+	auto absolute = [](MotionTrackSnapshot const& track, int frame) -> std::optional<Matrix3> {
+		auto const *sample = FindSample(track.samples, frame);
+		if (!sample) return {};
+		auto h = RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x,
+			.center_y = track.origin_center_y}, track.model);
+		if (!h) return {};
+		return Matrix3(h->matrix);
+	};
+	auto const first = absolute(accepted, interval.first), last = absolute(accepted, interval.last);
+	if (!first || !last) return result;
+	Matrix3 const origin({1, 0, accepted.origin_center_x, 0, 1, accepted.origin_center_y, 0, 0, 1});
+	auto const inverse = origin.Inverse();
+	if (!inverse) return result;
+	double forward_error = 0, backward_error = 0;
+	std::vector<TrackSample> left, right;
+	for (int frame = interval.first; frame <= interval.last; ++frame) {
+		auto f = absolute(forward, frame), b = absolute(backward, frame);
+		if (!f || !b) {
+			result.worst_frame = frame;
+			return result;
+		}
+		// Each arm measures motion about its own ROI center. Compose in absolute
+		// storage coordinates before returning to the original seed convention.
+		Homography const a(*f * *first), z(*b * *last);
+		for (auto corner : corners) {
+			auto p = a.Map(corner), q = z.Map(corner);
+			if (!p || !q) return result;
+			double const distance = std::hypot(p->x - q->x, p->y - q->y);
+			if (frame == interval.first) backward_error = std::max(backward_error, distance);
+			if (frame == interval.last) forward_error = std::max(forward_error, distance);
+			if (distance > result.disagreement) {
+				result.disagreement = distance;
+				result.worst_frame = frame;
+			}
+		}
+		if (frame == interval.first || frame == interval.last) continue;
+		auto append = [&](auto& samples, MotionTrackSnapshot const& track, Homography const& h) {
+			auto sample = *FindSample(track.samples, frame);
+			auto m = (*inverse * h.Matrix() * origin).Values();
+			if (!std::isfinite(m[8]) || std::abs(m[8]) < 1e-12) return false;
+			double const w = m[8];
+			for (double& v : m) v /= w;
+			sample.transform.matrix = m;
+			sample.center_x = accepted.origin_center_x + m[2];
+			sample.center_y = accepted.origin_center_y + m[5];
+			samples.push_back(sample);
+			return true;
+		};
+		if (!append(left, forward, a) || !append(right, backward, z)) return result;
+	}
+	if (result.disagreement <= limit) result.samples = forward_error <= backward_error ? std::move(left) : std::move(right);
+	return result;
+}
+
+bool MotionTrackSession::AcceptInterval(IntervalCandidate const& candidate) {
+	if (candidate.revision != revision_ || candidate.samples.empty() ||
+		candidate.interval.first < domains_.direction_domain.first || candidate.interval.last > domains_.direction_domain.last ||
+		candidate.interval.last - candidate.interval.first - 1 != static_cast<int>(candidate.samples.size())) return false;
+	int expected = candidate.interval.first;
+	for (auto const& sample : candidate.samples)
+		if (sample.frame != ++expected || sample.status != TrackStatus::Ok || sample.model != model_) return false;
+	CommitSamples(candidate.samples);
+	fade_interval_ = ExtractFadeInterval(samples_, backend_seed_frame_);
+	Publish(false);
+	return true;
 }
 
 RangeCheck MotionTrackSession::CheckRange() const {
@@ -226,6 +313,14 @@ void MotionTrackSession::Publish(bool running) {
 	snapshot->backend_seed_frame = backend_seed_frame_;
 	snapshot->decode_interval = domains_.decode_interval;
 	snapshot->direction_domain = domains_.direction_domain;
+	// A one-way run never requests the opposite arm. Keep earlier seeds on
+	// Continue, but leave the far endpoint intact so a premature stop is visible.
+	if (!samples_.empty()) {
+		if (direction_ == TrackDirection::Forward)
+			snapshot->direction_domain.first = std::max(snapshot->direction_domain.first, samples_.front().frame);
+		else if (direction_ == TrackDirection::Backward)
+			snapshot->direction_domain.last = std::min(snapshot->direction_domain.last, samples_.back().frame);
+	}
 	snapshot->direction = direction_;
 	snapshot->model = model_;
 	snapshot->samples = samples_;
@@ -258,6 +353,12 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 	auto release_lease =
 		agi::make_scope_exit([&] { lease_handle.Release(); });
 	provider_generation_ = lease_handle.Generation();
+	using Clock = std::chrono::steady_clock;
+	auto start_timer = [&] { return hooks.observe_duration ? Clock::now() : Clock::time_point{}; };
+	auto report = [&](char const *phase, Clock::time_point start) {
+		if (hooks.observe_duration)
+			hooks.observe_duration(phase, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+	};
 
 	if (CheckRange() == RangeCheck::TooLong) {
 		Invalidate(AnalyzeStopReason::Error, "range exceeds the hard cap");
@@ -269,44 +370,10 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 		return hooks.user_cancelled && hooks.user_cancelled();
 	};
 
-	// One-frame fetch through either the production batch executor or the
-	// plain reader (core tests). Shared by the seed transaction and the
-	// stepping loop so both always traverse the same provider path.
-	//
-	// One batch per frame means one worker Sync per frame. That is not
-	// batchable as the loop stands: the crop for frame N+1 comes out of
-	// backend.Step on frame N, so the fetch list is not known ahead of time.
-	// Amortizing the round trip would mean running the stepping loop itself
-	// inside the batch callback, i.e. on the video worker thread, with
-	// progress/cancel/Publish crossing threads -- a redesign, not a tweak.
-	auto fetch_frame = [&](int frame, RoiRect crop, GrayPatch& out)
-		-> FrameReadResult {
-		if (!hooks.run_batch)
-			return reader.FetchGray(frame, crop, out);
-		switch (hooks.run_batch([&](MotionFrameReader& batched) {
-			return batched.FetchGray(frame, crop, out);
-		})) {
-			case RawVideoBatchStatus::Completed:
-				return FrameReadResult{FrameReadStatus::Ok, {}};
-			case RawVideoBatchStatus::ProviderChanged:
-				return FrameReadResult{FrameReadStatus::ProviderChanged,
-									   "provider changed"};
-			case RawVideoBatchStatus::FrameUnavailable:
-				return FrameReadResult{FrameReadStatus::FrameUnavailable,
-									   "frame unavailable"};
-			case RawVideoBatchStatus::DecodeError:
-				return FrameReadResult{FrameReadStatus::DecodeError,
-									   "decode failed"};
-			default:
-				return FrameReadResult{FrameReadStatus::Error,
-									   "batch failed"};
-		}
-	};
-
 	// Seed fetch + Reset as an independent single-frame transaction.
 	{
 		GrayPatch patch;
-		auto read = fetch_frame(backend_seed_frame_, roi_, patch);
+		auto read = reader.FetchGray(backend_seed_frame_, roi_, patch);
 		if (read.status != FrameReadStatus::Ok) {
 			auto const reason = StopReasonFromFrameRead(read.status);
 			Invalidate(reason, read.message);
@@ -365,10 +432,12 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 
 		std::vector<TrackSample> delta;
 		auto commit = [&] {
+			auto const start = start_timer();
 			if (!delta.empty())
 				CommitSamples(delta);
 			delta.clear();
 			Publish(true);
+			report("motion.batch_publish", start);
 		};
 
 		int cursor_frame = arm.first;
@@ -433,7 +502,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			}
 
 			GrayPatch patch;
-			auto read = fetch_frame(cursor_frame, crop, patch);
+			auto read = reader.FetchGray(cursor_frame, crop, patch);
 			if (read.status == FrameReadStatus::ProviderChanged) {
 				Invalidate(AnalyzeStopReason::ProviderChanged,
 						   "video provider changed during analysis");
@@ -460,7 +529,9 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			request.init_rotation = arm.state->last_rotation;
 			request.init_scale = arm.state->last_scale;
 			request.init_transform = arm.state->last_transform;
+			auto const start = start_timer();
 			auto step = backend.Step(request);
+			report("motion.registration", start);
 
 			++done_frames;
 			if (hooks.progress)
@@ -490,6 +561,8 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				TrackSample sample;
 				sample.frame = cursor_frame;
 				sample.model = model_;
+				sample.texture_balance = step.texture_balance;
+				sample.inlier_fraction = step.inlier_fraction;
 				sample.status = TrackStatus::Ok;
 				sample.confidence = step.confidence;
 				sample.residual = step.residual;
@@ -514,6 +587,8 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				TrackSample sample;
 				sample.frame = cursor_frame;
 				sample.model = model_;
+				sample.texture_balance = step.texture_balance;
+				sample.inlier_fraction = step.inlier_fraction;
 				sample.status = TrackStatus::Failed;
 				sample.failure = step.failure;
 				// Last accepted position: where the tracker lost the object;
@@ -600,6 +675,44 @@ RoiRideAnchor RideAnchorAtFrame(MotionTrackSnapshot const& snap, int frame) {
 	return anchor;
 }
 
+std::optional<TrackTransform> RelativeStorageTransform(
+	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model) {
+	using perspective::Matrix3;
+	if (!anchor.valid || sample.status != TrackStatus::Ok) return std::nullopt;
+	Matrix3 const from_anchor({1, 0, -anchor.center_x, 0, 1, -anchor.center_y, 0, 0, 1});
+	Matrix3 const to_frame({1, 0, sample.center_x, 0, 1, sample.center_y, 0, 0, 1});
+	Matrix3 relative;
+	if (model != TrackModel::Translation) {
+		auto const inverse = Matrix3({anchor.m00, anchor.m01, 0, anchor.m10, anchor.m11, 0,
+			anchor.p, anchor.q, 1}).Inverse();
+		if (!inverse) return std::nullopt;
+		// Remove translation before comparing the two centered shapes. With a
+		// projective denominator this also changes the linear coefficients.
+		auto const& m = sample.transform.matrix;
+		auto const shape = Position(sample.transform, -m[2], -m[5]);
+		relative = Matrix3(shape.matrix) * *inverse;
+	}
+	return TrackTransform{.matrix = (to_frame * relative * from_anchor).Values()};
+}
+
+std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int frame,
+	perspective::Quad const& source, perspective::Quad const& target) {
+	using namespace perspective;
+	auto const *sample = FindSample(track.samples, frame);
+	if (!sample) return {};
+	auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x,
+		.center_y = track.origin_center_y}, track.model);
+	if (!pose) return {};
+	Rect const unit{.left = 0, .top = 0, .right = 1, .bottom = 1};
+	auto before = MakeHomography(unit, source);
+	auto after = MakeHomography(unit, target);
+	if (!before || !after) return {};
+	auto reference = Matrix3(pose->matrix).Inverse();
+	auto inverse = before.value.Matrix().Inverse();
+	if (!reference || !inverse) return {};
+	return TrackTransform{.matrix = (*reference * after.value.Matrix() * *inverse).Values()};
+}
+
 RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
 					  RoiRideAnchor const& anchor) {
 	if (!anchor.valid)
@@ -608,26 +721,19 @@ RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
 	if (!dst || dst->status != TrackStatus::Ok)
 		return roi;
 
-	// Map anchor-centered coordinates through the full relative projective
-	// transform. Both center translations remain explicit in storage space.
-	TrackTransform anchor_shape;
-	anchor_shape.matrix = {anchor.m00, anchor.m01, 0, anchor.m10, anchor.m11, 0,
-						   anchor.p, anchor.q, 1};
-	TrackTransform inverse;
-	if (!Inverse(anchor_shape, inverse))
-		return roi;
-	auto const relative = Multiply(ShapeFromSample(*dst, snap), inverse);
+	auto const relative = RelativeStorageTransform(*dst, anchor, snap.model);
+	if (!relative) return roi;
 	bool valid = true;
 	double denominator_sign = 0;
 	auto const map = [&](double x, double y) {
-		double const dx = x - anchor.center_x, dy = y - anchor.center_y;
-		auto const& m = relative.matrix;
-		double const w = m[6] * dx + m[7] * dy + m[8];
-		if (!std::isfinite(w) || std::abs(w) < 1e-9 || denominator_sign * w < 0)
+		auto const& m = relative->matrix;
+		double const w = m[6] * x + m[7] * y + m[8];
+		if (!std::isfinite(w) || std::abs(w) < 1e-9 || denominator_sign * w < 0) {
 			valid = false;
+			return std::pair<double, double>{};
+		}
 		denominator_sign = w;
-		return std::pair<double, double>(dst->center_x + (m[0] * dx + m[1] * dy + m[2]) / w,
-										 dst->center_y + (m[3] * dx + m[4] * dy + m[5]) / w);
+		return std::pair{(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w};
 	};
 
 	// Half-open corners, matching the grips the overlay draws (roi.x .. x+w).
@@ -720,7 +826,7 @@ FadeInterval MotionTrackSession::ExtractFadeInterval(
 		if (n < 2 * kFadePlateauSamples + kFadeMinOutsideSamples)
 			return edge;
 
-		auto const platform = align_video_fade::BuildPlateauReference(
+		auto const platform = video_analysis::BuildPlateauReference(
 			std::span<double const>(vis).first(kFadePlateauSamples));
 		if (!platform.valid)
 			return edge;
@@ -730,7 +836,7 @@ FadeInterval MotionTrackSession::ExtractFadeInterval(
 		// sample past the last confirming start leaves the failing window,
 		// which contains the departure.
 		int b = 0;
-		while (b + kFadePlateauSamples <= n && align_video_fade::FindConfirmedPlateauStart(
+		while (b + kFadePlateauSamples <= n && video_analysis::FindConfirmedPlateauStart(
 												   std::span<double const>(vis).subspan(b), platform,
 												   kFadePlateauSamples) == 0)
 			++b;
@@ -748,7 +854,7 @@ FadeInterval MotionTrackSession::ExtractFadeInterval(
 		// The plateau tail handed to the fit must itself be confirmed.
 		if (r < kFadePlateauSamples || n - r < kFadeMinOutsideSamples)
 			return edge;
-		if (align_video_fade::FindConfirmedPlateauStart(
+		if (video_analysis::FindConfirmedPlateauStart(
 				std::span<double const>(vis).subspan(
 					r - kFadePlateauSamples, kFadePlateauSamples),
 				platform, kFadePlateauSamples) != 0)
@@ -781,7 +887,7 @@ FadeInterval MotionTrackSession::ExtractFadeInterval(
 			window_frames.push_back(frames[i]);
 		}
 
-		auto const fit = align_video_fade::FitVisibilityCurve(
+		auto const fit = video_analysis::FitVisibilityCurve(
 			window, kFadePlateauSamples);
 		if (!fit.detected)
 			return edge;

@@ -9,7 +9,8 @@
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "include/aegisub/subtitles_provider.h"
-#include "motion_track/raw_batch_motion_frame_reader.h"
+#include "async_video_provider.h"
+#include "video_analysis/gray_convert.h"
 #include "project.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
@@ -25,7 +26,6 @@
 namespace {
 using namespace aegisub::video_analysis;
 namespace ass = aegisub::ass;
-using namespace aegisub::motion_track;
 
 void Measure(wxWindow *parent, agi::ContextCoreSession core, RawVideoIdentity identity, int reference, std::vector<Sample>& samples, std::vector<RoiRect> const& path) {
 	DialogProgress progress(parent, _("Auto Blur"), _("Measuring defocus..."), true);
@@ -38,7 +38,6 @@ void Measure(wxWindow *parent, agi::ContextCoreSession core, RawVideoIdentity id
 		try {
 			auto fetch = [&](size_t offset, std::span<Patch> output) {
 				auto result = provider->RunRawVideoBatch(identity, [&](RawFrameAccess& access) {
-					RawBatchMotionFrameReader reader(access);
 					GrayPatch gray;
 					for (size_t j = 0; j < output.size(); j++) {
 						if (guard.ChangeRequested() || sink->IsCancelled()) return RawVideoBatchStatus::ProviderChanged;
@@ -48,7 +47,9 @@ void Measure(wxWindow *parent, agi::ContextCoreSession core, RawVideoIdentity id
 							samples[i].fit.failure = Failure::Outside;
 							continue;
 						}
-						if (reader.FetchGray(samples[i].frame, roi, gray).status != FrameReadStatus::Ok) return RawVideoBatchStatus::DecodeError;
+						RawBgraView view;
+						if (access.FetchBgra(samples[i].frame, view).status != FrameReadStatus::Ok || !BgraToGray(AsBgraView(view), roi, gray))
+							return RawVideoBatchStatus::DecodeError;
 						std::ranges::copy(gray.gray, output[j].begin());
 					}
 					return RawVideoBatchStatus::Completed;

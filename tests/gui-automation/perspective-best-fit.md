@@ -24,15 +24,14 @@ unselected event whose text and metadata must remain unchanged. Mouse gestures
 create and edit a convex target with corners `(140,150)`, `(510,180)`, `(465,325)`,
 `(180,285)` in a 640×480 video canvas.
 
-- Best Fit defaults off when its key is absent from the isolated configuration.
-- Toolbar and Preferences changes synchronize in both directions; the checked
-  state survives a clean restart without overwriting ignored settings.
-- Best Fit produces different tags from the constrained reduced mode and can
-  write perspective axes despite a saved Fax + Frz Only setting. Its output
+- Entering the plane editor reuses the active outline. An empty-space drag leaves it unchanged. Switching to Measure and back preserves the edited target.
+- The context bar reflects Preferences changes. Switching the tag policy from
+  shear and rotation to Best Fit survives restart and preserves the saved tolerance.
+- Best Fit produces different tags from the restricted mode. Its output
   contains exactly one of each `pos`, `fscx`, `fscy`, `fax`, `fay`, `frx`, `fry`,
   and `frz`, including zero-valued fields. At least one generated numeric field
   uses the requested four decimal places instead of shortened digits.
-- With Best Fit enabled, changing Fax + Frz Only and Shape Tolerance does not
+- With Best Fit enabled, changing Shape Tolerance does not
   change output for the same source and target.
 - Fit Text off preserves both original scales.
 - Two decimal places limits every generated geometry tag; zero decimal places

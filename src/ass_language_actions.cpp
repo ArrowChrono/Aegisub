@@ -441,12 +441,6 @@ bool AssLanguageActions::HasLanguageSource(uint64_t document, int id, std::strin
 }
 
 namespace {
-std::vector<int> SelectedIds(SelectionController const& selection) {
-	std::vector<int> ids;
-	for (auto row : selection.GetSortedSelection()) ids.push_back(row->Id);
-	return ids;
-}
-
 wxString ExplainFailure(aegisub::ass::TargetFailure const& failure) {
 	using namespace aegisub::ass;
 	if (std::string_view(failure.what()) == "unmodeled_markup")
@@ -528,7 +522,7 @@ aegisub::ass::LineVersion AssLanguageActions::EditVersion() const {
 }
 
 void AssLanguageActions::PublishCandidates(aegisub::ass::EditBatch const& batch, wxString const& label) {
-	auto conflict = batch.Publish(*language_file, EditVersion(), aegisub::ass::SelectedLanguageTargets().Models(), SelectedIds(*language_selection), from_wx(label));
+	auto conflict = batch.Publish(*language_file, EditVersion(), aegisub::ass::SelectedLanguageTargets().Models(), language_selection->GetSortedSelectionIds(), from_wx(label));
 	if (!conflict) return;
 	auto error = conflict->live ? DescribeChange(conflict->row, *conflict->saved, *conflict->live) : _("The selected subtitles changed. Open a new preview.");
 	wxMessageBox(error, label, wxOK | wxICON_WARNING, &editor);
@@ -771,7 +765,7 @@ void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
 		if (input.ShowModal() != wxID_OK || !valid()) return;
 		std::optional<FontEdit> plan;
 		try {
-			plan.emplace(*language_file, EditVersion(), SelectedLanguageTargets().Models(), SelectedIds(*language_selection), from_wx(input.GetValue()));
+			plan.emplace(*language_file, EditVersion(), SelectedLanguageTargets().Models(), language_selection->GetSortedSelectionIds(), from_wx(input.GetValue()));
 		}
 		catch (std::invalid_argument const& error) {
 			auto reason = std::string_view(error.what());
@@ -808,7 +802,7 @@ void AssLanguageActions::AddSharedFontPreview(wxMenu& menu) {
 			return;
 		}
 		if (!ShowPreview(&editor, label, message, wxOK | wxCANCEL) || !valid()) return;
-		if (!plan->Publish(*language_file, EditVersion(), SelectedLanguageTargets().Models(), SelectedIds(*language_selection), from_wx(label)))
+		if (!plan->Publish(*language_file, EditVersion(), SelectedLanguageTargets().Models(), language_selection->GetSortedSelectionIds(), from_wx(label)))
 			wxMessageBox(_("The shared style or its references changed. Open a new preview."), label, wxOK | wxICON_WARNING, &editor); }, item->GetId());
 }
 

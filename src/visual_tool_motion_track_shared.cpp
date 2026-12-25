@@ -1,12 +1,9 @@
 #include "visual_tool_motion_track_shared.h"
 
 #include "motion_track/apply_plan.h"
-#include "perspective_quad_geometry.h"
-#include "translation_service.h"
+#include "geometry/perspective_quad_geometry.h"
 #include "video_overlay_draw_context.h"
 #include "visual_tool_roi_press_policy.h"
-
-#include <libaegisub/format.h>
 
 #include <algorithm>
 #include <cmath>
@@ -79,24 +76,12 @@ EditPose PoseFromAnchorRide(
 	TrackSample const& ride, aegisub::motion_track::RoiRideAnchor const& anchor,
 	TrackModel model) {
 	EditPose pose;
-	using perspective::Matrix3;
-	Matrix3 const to_ride({1, 0, ride.center_x, 0, 1, ride.center_y, 0, 0, 1});
-	Matrix3 const from_anchor({1, 0, -anchor.center_x, 0, 1, -anchor.center_y, 0, 0, 1});
-	Matrix3 relative;
-	if (model != TrackModel::Translation) {
-		auto const& m = ride.transform.matrix;
-		Matrix3 const centered({m[0] - m[2] * m[6], m[1] - m[2] * m[7], 0,
-								m[3] - m[5] * m[6], m[4] - m[5] * m[7], 0, m[6], m[7], 1});
-		auto const anchor_inverse = Matrix3({anchor.m00, anchor.m01, 0,
-											 anchor.m10, anchor.m11, 0, anchor.p, anchor.q, 1})
-										.Inverse();
-		if (!anchor_inverse) {
-			pose.valid = false;
-			return pose;
-		}
-		relative = centered * *anchor_inverse;
+	auto const projection = RelativeStorageTransform(ride, anchor, model);
+	if (!projection) {
+		pose.valid = false;
+		return pose;
 	}
-	Matrix3 const forward = to_ride * relative * from_anchor;
+	perspective::Matrix3 const forward(projection->matrix);
 	auto const inverse = forward.Inverse();
 	if (!inverse) {
 		pose.valid = false;
@@ -106,6 +91,39 @@ EditPose PoseFromAnchorRide(
 	pose.inverse.matrix = inverse->Values();
 	pose.identity = false;
 	return pose;
+}
+
+std::optional<EditPose> LockedView(MotionTrackSnapshot const& track, int frame) {
+	auto const *sample = FindSample(track.samples, frame);
+	if (!sample) return std::nullopt;
+	auto pose = PoseFromAnchorRide(*sample, RideAnchorAtFrame(track, track.origin_seed_frame), track.model);
+	if (!PoseSupportsRoi(pose, {.x = 0, .y = 0, .w = track.storage_width, .h = track.storage_height})) return std::nullopt;
+	if (perspective::ValidateProjectionDomain(perspective::Homography(perspective::Matrix3(pose.inverse.matrix)),
+		{.left = 0, .top = 0, .right = static_cast<double>(track.storage_width), .bottom = static_cast<double>(track.storage_height)}) != perspective::GeometryError::None)
+		return std::nullopt;
+	return pose;
+}
+
+std::optional<perspective::Matrix3> CanvasWarp(perspective::Matrix3 const& transform,
+	perspective::Matrix3 const& canvas, int width, int height) {
+	auto const inverse = canvas.Inverse();
+	if (!inverse) return {};
+	perspective::Homography const warp(canvas * transform * *inverse);
+	// GL clips negative w, even when all four corners have the same sign.
+	// The scene texture also includes the bars outside the video viewport.
+	if (warp.Denominator({.x = 0, .y = 0}) <= 0 || perspective::ValidateProjectionDomain(warp,
+		{.left = 0, .top = 0, .right = static_cast<double>(width), .bottom = static_cast<double>(height)}) != perspective::GeometryError::None)
+		return {};
+	return warp.Matrix();
+}
+
+std::optional<RoiRect> ClampSeedRoi(RoiRect roi, int width, int height) {
+	if (width < RoiMinSide || height < RoiMinSide) return {};
+	roi.w = std::clamp(roi.w, RoiMinSide, std::min(RoiMaxSide, width));
+	roi.h = std::clamp(roi.h, RoiMinSide, std::min(RoiMaxSide, height));
+	roi.x = std::clamp(roi.x, 0, width - roi.w);
+	roi.y = std::clamp(roi.y, 0, height - roi.h);
+	return roi;
 }
 
 RoiGrab HitTest(
@@ -175,13 +193,21 @@ std::optional<RoiEdit> RoiController::Normalize(RoiRect roi) const {
 		if (!PoseSupportsRoi(pose, roi))
 			return std::nullopt;
 	}
-	else {
-		roi.w = std::clamp(roi.w, RoiMinSide, std::min(RoiMaxSide, storage_width));
-		roi.h = std::clamp(roi.h, RoiMinSide, std::min(RoiMaxSide, storage_height));
-		roi.x = std::clamp(roi.x, 0, storage_width - roi.w);
-		roi.y = std::clamp(roi.y, 0, storage_height - roi.h);
-	}
+	else
+		roi = *ClampSeedRoi(roi, storage_width, storage_height);
 	return RoiEdit{.roi = roi, .reanchor = pose.identity};
+}
+
+RoiGrab HitRegion(OverlaySnapshot const& snapshot, Vector2D point) {
+	auto storage = CanvasToStorage(snapshot.viewport, point);
+	if (!storage) return RoiGrab::None;
+	auto const pose = CurrentPose(snapshot);
+	auto const anchor_point = PoseToAnchor(pose, *storage);
+	float const tolerance_x = HandleTolerance * static_cast<float>(snapshot.viewport.storage_width) / snapshot.viewport.extent.X();
+	float const tolerance_y = HandleTolerance * static_cast<float>(snapshot.viewport.storage_height) / snapshot.viewport.extent.Y();
+	return snapshot.roi && anchor_point && PoseSupportsRoi(pose, *snapshot.roi)
+						 ? HitTest(*anchor_point, *snapshot.roi, tolerance_x, tolerance_y)
+						 : RoiGrab::None;
 }
 
 InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D point) {
@@ -195,11 +221,7 @@ InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D
 	last_point = point;
 	pose = CurrentPose(snapshot);
 	auto const anchor_point = PoseToAnchor(pose, *storage);
-	float const tolerance_x = HandleTolerance * static_cast<float>(storage_width) / snapshot.viewport.extent.X();
-	float const tolerance_y = HandleTolerance * static_cast<float>(storage_height) / snapshot.viewport.extent.Y();
-	auto const hit = snapshot.roi && anchor_point && PoseSupportsRoi(pose, *snapshot.roi)
-						 ? HitTest(*anchor_point, *snapshot.roi, tolerance_x, tolerance_y)
-						 : RoiGrab::None;
+	auto const hit = HitRegion(snapshot, point);
 	if (IsResize(hit)) {
 		grab = hit;
 		fixed_left = static_cast<float>(snapshot.roi->x);
@@ -227,7 +249,7 @@ InteractionResult RoiController::Move(OverlaySnapshot const& snapshot, Vector2D 
 	auto const storage = CanvasToStorage(snapshot.viewport, point);
 	if (!Matches(snapshot) || !storage) {
 		CaptureLost();
-		return {.handled = true, .edit = std::nullopt};
+		return {.handled = true, .edit = std::nullopt, .cancelled = true};
 	}
 	last_point = point;
 	if (grab == RoiGrab::Band) {
@@ -266,7 +288,7 @@ InteractionResult RoiController::Release(OverlaySnapshot const& snapshot, Vector
 	if (!Active())
 		return {};
 	InteractionResult result{.handled = true, .edit = std::nullopt};
-	if (point != last_point)
+	if (point != last_point || !Matches(snapshot) || !CanvasToStorage(snapshot.viewport, point))
 		result = Move(snapshot, point);
 	CaptureLost();
 	return result;
@@ -276,7 +298,7 @@ void RoiController::CaptureLost() {
 	grab = RoiGrab::None;
 }
 
-std::shared_ptr<const PlanPreviewData> BuildPlanPreview(
+std::shared_ptr<PlanPreviewData> BuildPlanPreview(
 	MotionTrackApplyPlan const& plan, int storage_width, int storage_height,
 	int script_width, int script_height) {
 	if (!plan.has_mutations() || storage_width <= 0 || storage_height <= 0 || script_width <= 0 || script_height <= 0)
@@ -325,7 +347,38 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 		in_range = current_frame >= snap->samples.front().frame && current_frame <= snap->samples.back().frame;
 	}
 
-	if (auto const& plan = snapshot.plan; plan && !plan->paths.empty()) {
+	auto const& plan = snapshot.plan;
+	if (snapshot.draft || (plan && plan->outlines.contains(current_frame))) {
+		auto draw_outline = [&](perspective::Quad const& target, bool active) {
+			Vector2D points[4];
+			for (size_t i = 0; i < 4; ++i) {
+				auto const point = PoseToAnchor(snapshot.view, {static_cast<float>(target[i].x), static_cast<float>(target[i].y)});
+				if (!point) return;
+				points[i] = Vector2D(static_cast<float>(video_pos.X() + point->X() * scale_x), static_cast<float>(video_pos.Y() + point->Y() * scale_y));
+			}
+			agi::Color const blue = active && snapshot.repair ? agi::Color(255, 145, 32) : agi::Color(42, 152, 255);
+			draw.SetLineColour(blue, active && snapshot.editing_text ? 1.f : 0.4f, 2);
+			draw.SetFillColour(blue, 0.f);
+			draw.DrawPolygon(points, 4);
+			if (active && snapshot.editing_text) {
+				draw.SetFillColour(blue, 1.f);
+				for (auto const& point : points) draw.DrawCircle(point, 3.f);
+				if (snapshot.repair) {
+					auto const range = *snapshot.repair;
+					draw.DrawText(std::to_string(range.first) + "–" + std::to_string(range.last),
+						static_cast<int>(points[0].X()) + 6, static_cast<int>(points[0].Y()) + 6, {.colour = blue});
+				}
+			}
+		};
+		if (plan && plan->outlines.contains(current_frame)) {
+			for (auto const& [index, quad] : plan->outlines.at(current_frame)) {
+				if (index != snapshot.active_line || !snapshot.draft) draw_outline(quad, false);
+			}
+		}
+		if (snapshot.draft) draw_outline(*snapshot.draft, true);
+		draw.SetLineColour(line, 1.f, 2);
+	}
+	else if (plan && plan->outlines.empty() && !plan->paths.empty()) {
 		{
 			agi::Color const& ghost = style.secondary;
 			draw.SetLineColour(ghost, 0.8f, 1);
@@ -347,7 +400,7 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 		}
 	}
 
-	if (snapshot.roi) {
+	if (snapshot.roi && snapshot.view.identity) {
 		auto const roi = *snapshot.roi;
 		EditPose const pose = CurrentPose(snapshot);
 
@@ -373,60 +426,32 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 			}
 		}
 
-		Vector2D box_top_left;
-		if (valid_roi && !pose.identity) {
+		if (valid_roi) {
 			Vector2D pts[8];
 			for (int i = 0; i < 8; ++i)
-				pts[i] = Vector2D(
-					static_cast<float>(video_pos.X() + storage_pts[i].X() * scale_x),
+				pts[i] = Vector2D(static_cast<float>(video_pos.X() + storage_pts[i].X() * scale_x),
 					static_cast<float>(video_pos.Y() + storage_pts[i].Y() * scale_y));
-			Vector2D const quad[4] = {pts[0], pts[2], pts[4], pts[6]};
-			draw.SetFillColour(agi::Color(0, 0, 0), 0.0f);
-			draw.DrawPolygon(quad, 4);
-			draw.SetFillColour(line, 1.0f);
-			for (auto const& p : pts)
-				draw.DrawRectangle(
-					Vector2D(p.X() - HandleHalfSize, p.Y() - HandleHalfSize),
-					Vector2D(p.X() + HandleHalfSize, p.Y() + HandleHalfSize));
-			box_top_left = pts[0];
-		}
-		else if (valid_roi) {
-			Vector2D const p1(static_cast<float>(video_pos.X() + roi.x * scale_x),
-							  static_cast<float>(video_pos.Y() + roi.y * scale_y));
-			Vector2D const p2(p1.X() + static_cast<float>(roi.w * scale_x),
-							  p1.Y() + static_cast<float>(roi.h * scale_y));
-			draw.SetFillColour(agi::Color(0, 0, 0), 0.0f);
-			draw.DrawRectangle(p1, p2);
-			draw.SetFillColour(line, 1.0f);
-			for (auto const& storage_pt : storage_pts) {
-				Vector2D const p(
-					static_cast<float>(video_pos.X() + storage_pt.X() * scale_x),
-					static_cast<float>(video_pos.Y() + storage_pt.Y() * scale_y));
-				draw.DrawRectangle(
-					Vector2D(p.X() - HandleHalfSize, p.Y() - HandleHalfSize),
-					Vector2D(p.X() + HandleHalfSize, p.Y() + HandleHalfSize));
+			agi::Color const yellow(255, 211, 40);
+			draw.SetLineColour(yellow, snapshot.editing_text ? 0.5f : 1.f, 1);
+			draw.SetFillColour(yellow, 1.f);
+			for (int i = 0; i < 8; i += 2) {
+				auto const a = pts[i], b = pts[(i + 2) % 8];
+				float const dx = b.X() - a.X(), dy = b.Y() - a.Y();
+				float const length = std::hypot(dx, dy);
+				if (!std::isfinite(length) || length <= 0) continue;
+				auto at = [&](float t) { return Vector2D(a.X() + dx * t, a.Y() + dy * t); };
+				float const spacing = std::max(8.f, length / 1024.f);
+				for (float d = 0; d < length; d += spacing)
+					draw.DrawLine(at(d / length), at(std::min(1.f, (d + spacing * 0.6f) / length)));
 			}
-			box_top_left = p1;
-		}
-
-		if (valid_roi && !snapshot.editing_pose && in_range) {
-			auto const *s = FindSample(snap->samples, current_frame);
-			std::string label;
-			if (s && s->status == TrackStatus::Ok)
-				label = agi::format(_("ncc %.2f").c_str(), s->confidence);
-			else if (s && s->status == TrackStatus::Failed)
-				label = _("lost");
-			if (!label.empty()) {
-				VideoOverlayTextStyle style;
-				style.colour = line;
-				auto const extent = draw.MeasureText(label, style);
-				draw.DrawText(label, static_cast<int>(box_top_left.X()),
-							  static_cast<int>(box_top_left.Y()) - extent.GetHeight() - 4, style);
-			}
+			if (!snapshot.editing_text) for (auto const& point : pts)
+				draw.DrawRectangle({point.X() - HandleHalfSize, point.Y() - HandleHalfSize},
+					{point.X() + HandleHalfSize, point.Y() + HandleHalfSize});
+			draw.SetLineColour(line, 1.f, 2);
 		}
 	}
 
-	if (!snap || snap->samples.empty() || !in_range)
+	if (snapshot.editing_text || !snap || snap->samples.empty() || !in_range)
 		return;
 
 	std::vector<Vector2D> past;

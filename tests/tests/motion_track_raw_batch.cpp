@@ -2,7 +2,7 @@
 
 #include "../../src/include/aegisub/subtitles_provider.h"
 #include "../../src/motion_track/raw_batch_motion_frame_reader.h"
-#include "../../src/motion_track/video_provider_lease.h"
+#include "../../src/video/provider_lease.h"
 
 #include "../../src/async_video_provider.h"
 #include "../../src/include/aegisub/video_provider.h"
@@ -16,6 +16,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using aegisub::VideoProviderLeaseState;
 
 class FakeSubtitlesProvider final : public SubtitlesProvider {
 	void LoadSubtitles(const char*, size_t) override {}
@@ -73,31 +74,18 @@ TEST(motion_track_raw_batch_reader, converts_inbounds_pixels_with_bt601) {
 		agi::make_unique<FakeSubtitlesProvider>(),
 		AsyncVideoProviderEventSink{});
 
-	RawVideoBatchResult result = provider->RunRawVideoBatch(
-		provider->GetRawVideoIdentity(),
-		[&](RawFrameAccess& access) {
-			RawBatchMotionFrameReader reader(access);
-			RawBgraView probe;
-			if (access.FetchBgra(2, probe).status != FrameReadStatus::Ok)
-				return RawVideoBatchStatus::Error;
-
-			GrayPatch patch;
-			auto read = reader.FetchGray(2, RoiRect{0, 0, 4, 3}, patch);
-			if (read.status != FrameReadStatus::Ok)
-				return RawVideoBatchStatus::Error;
-
-			for (int y = 0; y < 3; ++y)
-				for (int x = 0; x < 4; ++x) {
-					int b = (x * 10 + 2) & 0xFF;
-					int g = (y * 20 + 2) & 0xFF;
-					int r = (x + y + 2) & 0xFF;
-					int expected = (77 * r + 150 * g + 29 * b) >> 8;
-					if (patch.gray[size_t(y) * 4 + size_t(x)] != expected)
-						return RawVideoBatchStatus::Error;
-				}
-			return RawVideoBatchStatus::Completed;
-		});
-	EXPECT_EQ(RawVideoBatchStatus::Completed, result.status);
+	RawBatchMotionFrameReader reader(*provider, provider->GetRawVideoIdentity());
+	GrayPatch patch;
+	ASSERT_EQ(FrameReadStatus::Ok, reader.FetchGray(2, {.w = 4, .h = 3}, patch).status);
+	ASSERT_EQ(12u, patch.gray.size());
+	EXPECT_EQ(2, patch.frame);
+	for (int y = 0; y < 3; ++y)
+		for (int x = 0; x < 4; ++x) {
+			int const b = x * 10 + 2;
+			int const g = y * 20 + 2;
+			int const r = x + y + 2;
+			EXPECT_EQ((77 * r + 150 * g + 29 * b) >> 8, patch.gray[size_t(y) * 4 + x]);
+		}
 }
 
 TEST(motion_track_raw_batch_reader, out_of_bounds_roi_uses_intersection_mean_fill) {
@@ -106,44 +94,37 @@ TEST(motion_track_raw_batch_reader, out_of_bounds_roi_uses_intersection_mean_fil
 		agi::make_unique<FakeSubtitlesProvider>(),
 		AsyncVideoProviderEventSink{});
 
-	RawVideoBatchResult result = provider->RunRawVideoBatch(
-		provider->GetRawVideoIdentity(),
-		[&](RawFrameAccess& access) {
-			RawBatchMotionFrameReader reader(access);
+	RawBatchMotionFrameReader reader(*provider, provider->GetRawVideoIdentity());
+	GrayPatch patch;
+	ASSERT_EQ(FrameReadStatus::Ok, reader.FetchGray(1, {.x = 2, .y = 0, .w = 4, .h = 3}, patch).status);
+	ASSERT_EQ(12u, patch.gray.size());
+	auto const gray_at = [](int x, int y) {
+		return (77 * (x + y + 1) + 150 * (y * 20 + 1) + 29 * (x * 10 + 1)) >> 8;
+	};
+	int sum = 0;
+	for (int y = 0; y < 3; ++y)
+		sum += gray_at(2, y) + gray_at(3, y);
+	int const fill = (sum + 3) / 6;
+	for (int y = 0; y < 3; ++y)
+		for (int x = 0; x < 4; ++x)
+			EXPECT_EQ(x < 2 ? gray_at(2 + x, y) : fill, patch.gray[size_t(y) * 4 + x]);
+}
 
-			// Columns 0..1 inside, columns 2..3 outside.
-			GrayPatch patch;
-			if (reader.FetchGray(1, RoiRect{2, 0, 4, 3}, patch).status
-			    != FrameReadStatus::Ok)
-				return RawVideoBatchStatus::Error;
+TEST(motion_track_raw_batch_reader, stale_identity_and_missing_frame_are_distinct) {
+	auto provider = agi::make_unique<AsyncVideoProvider>(
+		agi::make_unique<PatternVideoProvider>(),
+		agi::make_unique<FakeSubtitlesProvider>(),
+		AsyncVideoProviderEventSink{});
 
-			auto const gray_at = [&](int sx, int sy) {
-				int b = (sx * 10 + 1) & 0xFF;
-				int g = (sy * 20 + 1) & 0xFF;
-				int r = (sx + sy + 1) & 0xFF;
-				return static_cast<std::uint8_t>((77 * r + 150 * g + 29 * b) >> 8);
-			};
-			long long sum = 0;
-			long long count = 0;
-			for (int y = 0; y < 3; ++y)
-				for (int sx = 2; sx < 4; ++sx) {
-					sum += gray_at(sx, y);
-					++count;
-				}
-			auto const fill =
-				static_cast<std::uint8_t>((sum + count / 2) / count);
-			// ROI columns 0..1 are real scene pixels (scene x 2..3); columns
-			// 2..3 fall outside and carry the intersection-mean fill.
-			for (int y = 0; y < 3; ++y)
-				for (int x = 0; x < 4; ++x) {
-					std::uint8_t const expected =
-					    x < 2 ? gray_at(2 + x, y) : fill;
-					if (patch.gray[size_t(y) * 4 + size_t(x)] != expected)
-						return RawVideoBatchStatus::Error;
-				}
-			return RawVideoBatchStatus::Completed;
-		});
-	EXPECT_EQ(RawVideoBatchStatus::Completed, result.status);
+	auto identity = provider->GetRawVideoIdentity();
+	GrayPatch patch;
+	RawBatchMotionFrameReader reader(*provider, identity);
+	RoiRect const roi{.w = 4, .h = 3};
+	EXPECT_EQ(FrameReadStatus::FrameUnavailable, reader.FetchGray(identity.frame_count, roi, patch).status);
+	++identity.generation;
+	RawBatchMotionFrameReader stale(*provider, identity);
+	EXPECT_EQ(FrameReadStatus::ProviderChanged, stale.FetchGray(0, roi, patch).status);
+	EXPECT_TRUE(patch.gray.empty());
 }
 
 TEST(motion_track_provider_lease, acquire_release_and_drain) {

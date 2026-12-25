@@ -4,7 +4,6 @@
 
 #include <libaegisub/ass/text.h>
 #include <libaegisub/string_utils.h>
-#include <charconv>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -743,11 +742,7 @@ SourceAnimation::SourceAnimation(Snapshot snapshot, int duration) : source(std::
 					}
 					if (form.HasAcceleration()) {
 						tag.acceleration = args[args.size() - 2];
-						double acceleration = 0;
-						auto const& value = tag.acceleration;
-						auto const parsed = std::from_chars(value.data(), value.data() + value.size(), acceleration);
-						valid = valid && parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() &&
-								std::isfinite(acceleration) && acceleration > 0;
+						valid = valid && ParseTagDecimal(tag.acceleration).value_or(0) > 0;
 					}
 					valid = valid && tag.values[0] <= tag.values[1];
 				}
@@ -773,6 +768,25 @@ SourceAnimation::SourceAnimation(Snapshot snapshot, int duration) : source(std::
 		});
 	}
 	if (!error.empty()) throw std::invalid_argument(error);
+	if (tags.empty()) return;
+	// A target can hide a whole override inside markup. Match the consumed
+	// command, excluding the horizontal padding left untouched above.
+	for (auto target : {Target::Libass, Target::VSFilter}) {
+		auto const view = TargetView(source, target);
+		auto const operations = Bind(*view, target);
+		auto op = operations.begin();
+		for (auto const& tag : tags) {
+			while (op != operations.end() && op->consumed.start < tag.span.start) ++op;
+			if (op == operations.end() || op->consumed != tag.span || !op->definition || op->transform)
+				throw TargetFailure("ambiguous_animation", target);
+			auto const& node = view->Tags()[op->node];
+			bool const padded = op->binding == Binding::Compatible && node.span.End() > tag.span.End() &&
+				view->Slice(node.span).substr(tag.span.length).find_first_not_of(" \t") == text.npos;
+			if ((!padded && op->binding != Binding::Exact) || op->parameters.size() != node.slots.size() ||
+				op->definition != Lookup(view->Slice(node.name)))
+				throw TargetFailure("inexact_animation", target, op->writes);
+		}
+	}
 }
 
 std::string SourceAnimation::Rebase(int offset, bool keep_move) const {

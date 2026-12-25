@@ -12,13 +12,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <set>
 #include <stdexcept>
 
 namespace aegisub::motion_track {
 namespace {
 
-constexpr int schema_version = 1;
+constexpr int schema_version = 2;
 
 json::UnknownElement Number(double value) {
 	if (std::isnan(value))
@@ -203,6 +202,8 @@ json::Object Sample(TrackSample const& sample) {
 	value["center_x"] = Number(sample.center_x);
 	value["center_y"] = Number(sample.center_y);
 	value["fade_visibility"] = Number(sample.fade_visibility);
+	value["texture_balance"] = Number(sample.texture_balance);
+	value["inlier_fraction"] = Number(sample.inlier_fraction);
 	json::Array matrix;
 	for (double entry : sample.transform.matrix)
 		matrix.emplace_back(Number(entry));
@@ -221,6 +222,8 @@ TrackSample Sample(json::Object const& value) {
 	sample.center_x = Number(value.at("center_x"));
 	sample.center_y = Number(value.at("center_y"));
 	sample.fade_visibility = Number(value.at("fade_visibility"));
+	sample.texture_balance = Number(value.at("texture_balance"));
+	sample.inlier_fraction = Number(value.at("inlier_fraction"));
 	auto const& matrix = Array(value, "matrix");
 	if (matrix.size() != sample.transform.matrix.size())
 		throw std::runtime_error("Diagnostic transform must have nine entries");
@@ -269,8 +272,9 @@ json::Object Plan(MotionTrackApplyPlan const& plan, std::vector<AssDialogue *> c
 		lines.emplace_back(std::move(item));
 	}
 	value["lines"] = std::move(lines);
+	auto ranges_for = [&](auto const& groups) {
 	json::Array uncovered;
-	for (auto const& line : plan.uncovered) {
+	for (auto const& line : groups) {
 		json::Object item;
 		item["source"] = SourceIndex(targets, line.source);
 		json::Array ranges;
@@ -279,7 +283,10 @@ json::Object Plan(MotionTrackApplyPlan const& plan, std::vector<AssDialogue *> c
 		item["ranges"] = std::move(ranges);
 		uncovered.emplace_back(std::move(item));
 	}
-	value["uncovered"] = std::move(uncovered);
+	return uncovered;
+	};
+	value["uncovered"] = ranges_for(plan.uncovered);
+	value["held"] = ranges_for(plan.held);
 	json::Array review;
 	for (auto *line : plan.needs_manual_review)
 		review.emplace_back(SourceIndex(targets, line));
@@ -305,7 +312,8 @@ MotionTrackApplyPlan Plan(json::Object const& value, std::vector<AssDialogue *> 
 		}
 		plan.lines.push_back(std::move(line));
 	}
-	for (auto const& entry : Array(value, "uncovered")) {
+	auto read_ranges = [&](char const *key, auto& groups) {
+	for (auto const& entry : Array(value, key)) {
 		auto const& item = static_cast<json::Object const&>(entry);
 		LineUncovered line;
 		line.source = Source(targets, item.at("source"));
@@ -313,8 +321,11 @@ MotionTrackApplyPlan Plan(json::Object const& value, std::vector<AssDialogue *> 
 			auto interval = Interval(static_cast<json::Object const&>(range));
 			line.ranges.push_back({.first = interval.first, .last = interval.last});
 		}
-		plan.uncovered.push_back(std::move(line));
+		groups.push_back(std::move(line));
 	}
+	};
+	read_ranges("uncovered", plan.uncovered);
+	read_ranges("held", plan.held);
 	for (auto const& entry : Array(value, "needs_manual_review"))
 		plan.needs_manual_review.push_back(Source(targets, entry));
 	return plan;
@@ -401,9 +412,7 @@ void WriteMotionTrackDebugBundle(std::ostream& output, AssFile const& file,
 		dialogue.emplace_back(std::move(value));
 	}
 	source["dialogue"] = std::move(dialogue);
-	std::set<AssStyle const *> referenced;
-	for (auto const& ref : MotionTrackStyleReferences(targets))
-		referenced.insert(ref.Resolve(file));
+	auto const referenced = ass::ReferencedGeometryStyles(file, targets);
 	json::Array styles;
 	for (auto const& style : file.Styles)
 		if (referenced.contains(&style))
@@ -411,6 +420,32 @@ void WriteMotionTrackDebugBundle(std::ostream& output, AssFile const& file,
 	source["styles"] = std::move(styles);
 	root["source"] = std::move(source);
 	json::Object parameters;
+	json::Array layouts;
+	for (auto const& [index, layout] : input.layouts) {
+		json::Object entry;
+		entry["index"] = static_cast<int>(index);
+		json::Array matrix;
+		for (double value : layout.matrix) matrix.emplace_back(Number(value));
+		entry["matrix"] = std::move(matrix);
+		layouts.emplace_back(std::move(entry));
+	}
+	parameters["layouts"] = std::move(layouts);
+	json::Array repairs;
+	for (auto const& [index, keys] : input.repairs) {
+		for (auto const& [frame, quad] : keys) {
+			json::Object entry;
+			entry["index"] = static_cast<int>(index);
+			entry["frame"] = frame;
+			json::Array offsets;
+			for (auto point : quad) {
+				offsets.emplace_back(Number(point.x));
+				offsets.emplace_back(Number(point.y));
+			}
+			entry["offsets"] = std::move(offsets);
+			repairs.emplace_back(std::move(entry));
+		}
+	}
+	parameters["repairs"] = std::move(repairs);
 	parameters["model"] = static_cast<int>(input.model);
 	parameters["origin_center_x"] = Number(input.origin_center_x);
 	parameters["origin_center_y"] = Number(input.origin_center_y);
@@ -498,6 +533,28 @@ MotionTrackDebugBundle ReadMotionTrackDebugBundle(std::istream& stream,
 	}
 	auto const& value = Object(root, "input");
 	auto& input = bundle.input;
+	for (json::Object const& entry : Array(value, "layouts")) {
+		auto const index = static_cast<size_t>(Integer(entry.at("index")));
+		auto const& matrix = Array(entry, "matrix");
+		TrackTransform layout;
+		if (index >= bundle.targets.size() || matrix.size() != layout.matrix.size())
+			throw std::runtime_error("Invalid layout transform");
+		std::ranges::transform(matrix, layout.matrix.begin(), [](auto const& item) { return Number(item); });
+		if (!perspective::Matrix3(layout.matrix).Inverse() || !input.layouts.emplace(index, layout).second)
+			throw std::runtime_error("Singular or duplicated layout transform");
+	}
+	for (json::Object const& entry : Array(value, "repairs")) {
+		auto const index = static_cast<size_t>(Integer(entry.at("index")));
+		auto const frame = Integer(entry.at("frame"));
+		auto const& offsets = Array(entry, "offsets");
+		perspective::Quad quad;
+		if (index >= bundle.targets.size() || offsets.size() != quad.size() * 2)
+			throw std::runtime_error("Invalid repair offsets");
+		auto it = offsets.begin();
+		for (auto& point : quad) point = {.x = Number(*it++), .y = Number(*it++)};
+		if (!input.repairs[index].emplace(frame, quad).second)
+			throw std::runtime_error("Duplicate repair frame");
+	}
 	input.model = static_cast<TrackModel>(Integer(value.at("model")));
 	input.origin_center_x = Number(value.at("origin_center_x"));
 	input.origin_center_y = Number(value.at("origin_center_y"));

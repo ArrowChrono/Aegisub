@@ -7,9 +7,10 @@
 #include "../../src/font_face_selection.h"
 #include "../../src/libass_runtime.h"
 #include "../../src/motion_track/apply_source.h"
+#include "../../src/motion_track/geometry_tags.h"
 #include "../../src/perspective_apply_plan.h"
 #include "../../src/perspective_ass_state.h"
-#include "../../src/perspective_quad_edit_state.h"
+#include "../../src/geometry/perspective_quad_edit_state.h"
 #include "../../src/perspective_tag_solver.h"
 
 #include "../../src/ass/output_optimization.h"
@@ -1203,6 +1204,41 @@ class motion_track_text_libass_render : public testing::TestWithParam<TextMotion
 std::string TextCaseName(TextMotionCase const& value) {
 	return std::string(std::get<0>(value) == TrackModel::Affine ? "Affine" : "Homography") + (std::get<1>(value) == ApplyMode::Exact ? "Exact" : "Compact");
 }
+}
+
+TEST(perspective_libass_render, projected_cubic_clip_matches_saved_dense_reference) {
+	if (!libass::runtime::IsAvailable())
+		GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto session = StartLibass();
+	ASSERT_NE(nullptr, session.library);
+	ASSERT_NE(nullptr, session.renderer);
+	std::array<double, 9> const matrix{1, 0.1, 120, 0.05, 1, 60, 0.0009, 0.00035, 1};
+	std::vector<Vec2> curve;
+	for (int i = 0; i <= 512; ++i) {
+		double const t = i / 512.0, u = 1 - t;
+		curve.push_back({.x = 300 * t * t * (3 * u + t), .y = 600 * u * t});
+	}
+	std::string const prefix = R"({\an7\pos(0,0)\bord0\shad0\clip()";
+	std::string const suffix = R"()\p1}m 0 0 l 620 0 620 330 0 330)";
+	auto const actual = TransformGeometryTags(prefix + "m 0 0 b 0 200 300 200 300 0" + suffix,
+		perspective::Matrix3(matrix), 0.05);
+	ASSERT_TRUE(actual.success) << actual.error;
+	auto const directory = std::filesystem::path("artifacts") / "projected-cubic";
+	std::filesystem::create_directories(directory);
+	auto const path = directory / "clip.ass";
+	WriteRasterText(path, MakeScript(actual.text));
+	auto reloaded = ReadAssFileForCore(path, "UTF-8");
+	ASSERT_EQ(1u, reloaded.Events.size());
+	auto const saved = directory / "reloaded.ass";
+	WriteAssFileForCore(&reloaded, saved, agi::vfr::Framerate(25.0), "UTF-8", AssWriteOptions{});
+	auto const mask = Render(session.library, session.renderer, ReadRasterText(saved));
+	auto const reference = Render(session.library, session.renderer, MakeScript(prefix + RasterPolygon(curve, matrix) + suffix));
+	auto const measured = MeasureRaster(mask, reference);
+	ASSERT_GT(measured.reference_pixels, 1000u);
+	ASSERT_GT(measured.actual_pixels, 1000u);
+	EXPECT_LE(measured.actual_to_reference, RasterRadius);
+	EXPECT_LE(measured.reference_to_actual, RasterRadius);
+	EXPECT_EQ(0u, measured.outside_dilated_pixels);
 }
 
 TEST_P(motion_track_libass_render, saved_motion_matches_raw_matrix_polygon_reference) {

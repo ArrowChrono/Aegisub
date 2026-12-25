@@ -1,11 +1,8 @@
 #include "perspective_apply_plan.h"
 
-#include "ass/workspace.h"
+#include "ass/document_edit.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
-#include "ass_info.h"
-#include "ass_style.h"
-#include "ass_style_resolution.h"
 
 #include <cmath>
 #include <utility>
@@ -57,178 +54,26 @@ bool SameContext(
 		&& left.output_mapping.scale_y == right.output_mapping.scale_y;
 }
 
-PerspectiveDialogueFingerprint FingerprintDialogue(AssDialogue const& line) {
-	return {
-		line.Id,
-		line.Row,
-		line.Comment,
-		line.Layer,
-		line.Margin,
-		line.Start.GetMillisecond(),
-		line.End.GetMillisecond(),
-		line.Style.get(),
-		line.Actor.get(),
-		line.Effect.get(),
-		line.ExtradataIds.get(),
-		line.Text.get(),
-	};
-}
-
-PerspectiveStyleFingerprint FingerprintStyle(AssStyle const& style) {
-	return {
-		style.GetEntryData(),
-		style.name,
-		style.font,
-		style.fontsize,
-		style.bold,
-		style.italic,
-		style.underline,
-		style.strikeout,
-		style.scalex,
-		style.scaley,
-		style.spacing,
-		style.angle,
-		style.borderstyle,
-		style.outline_w,
-		style.shadow_w,
-		style.alignment,
-		style.Margin,
-		style.encoding,
-	};
-}
-
-bool SameStyle(
-	PerspectiveStyleFingerprint const& left,
-	PerspectiveStyleFingerprint const& right) {
-	return left.entry_data == right.entry_data
-		&& left.name == right.name
-		&& left.font == right.font
-		&& left.font_size == right.font_size
-		&& left.bold == right.bold
-		&& left.italic == right.italic
-		&& left.underline == right.underline
-		&& left.strikeout == right.strikeout
-		&& left.scale_x == right.scale_x
-		&& left.scale_y == right.scale_y
-		&& left.spacing == right.spacing
-		&& left.angle == right.angle
-		&& left.border_style == right.border_style
-		&& left.outline_width == right.outline_width
-		&& left.shadow_width == right.shadow_width
-		&& left.alignment == right.alignment
-		&& left.margins == right.margins
-		&& left.encoding == right.encoding;
-}
-
-bool SameOptionalStyle(
-	std::optional<PerspectiveStyleFingerprint> const& left,
-	std::optional<PerspectiveStyleFingerprint> const& right) {
-	if (left.has_value() != right.has_value())
-		return false;
-	return !left || SameStyle(*left, *right);
-}
-
-bool SameDialogue(
-	PerspectiveDialogueFingerprint const& left,
-	PerspectiveDialogueFingerprint const& right) {
-	return left.id == right.id
-		&& left.row == right.row
-		&& left.comment == right.comment
-		&& left.layer == right.layer
-		&& left.margins == right.margins
-		&& left.start_ms == right.start_ms
-		&& left.end_ms == right.end_ms
-		&& left.style == right.style
-		&& left.actor == right.actor
-		&& left.effect == right.effect
-		&& left.extradata_ids == right.extradata_ids
-		&& left.text == right.text;
-}
-
 PerspectiveSourceFingerprint FingerprintSource(
 	AssFile const& file,
 	AssDialogue const& line,
 	PerspectiveApplyContext const& context) {
-	PerspectiveSourceFingerprint result;
-	result.file_identity = reinterpret_cast<std::uintptr_t>(&file);
-	result.line_identity = reinterpret_cast<std::uintptr_t>(&line);
-	result.context = context;
-	result.line = FingerprintDialogue(line);
-	result.script_info_entries.reserve(file.Info.size());
-	for (auto const& info : file.Info)
-		result.script_info_entries.push_back(info.GetEntryData());
-	if (auto const* style = aegisub::ass_style_resolution::ResolveEventStyle(
-		file, line.Style.get()))
-		result.event_style = FingerprintStyle(*style);
-	return result;
+	AssDialogue const* lines[] = {&line};
+	return {.context = context, .line = aegisub::ass::EditLine(line), .script = aegisub::ass::EditScript(file, lines)};
 }
 
 bool SameFingerprint(
 	PerspectiveSourceFingerprint const& left,
 	PerspectiveSourceFingerprint const& right) {
-	return left.file_identity == right.file_identity
-		&& left.line_identity == right.line_identity
-		&& SameContext(left.context, right.context)
-		&& SameDialogue(left.line, right.line)
-		&& left.script_info_entries == right.script_info_entries
-		&& SameOptionalStyle(left.event_style, right.event_style);
+	return SameContext(left.context, right.context) && left.line == right.line && left.script == right.script;
 }
 
-// Field-by-field equivalent of SameFingerprint(FingerprintSource(...), expected)
-// without building any temporary copies: staleness checks run on every Apply
-// and on every rebind, so they must not deep-copy the whole script info table,
-// event style and line text each time.
 bool FingerprintMatchesInPlace(
 	AssFile const& file,
 	AssDialogue const& line,
 	PerspectiveApplyContext const& context,
 	PerspectiveSourceFingerprint const& expected) {
-	if (reinterpret_cast<std::uintptr_t>(&file) != expected.file_identity
-		|| reinterpret_cast<std::uintptr_t>(&line) != expected.line_identity
-		|| !SameContext(context, expected.context)
-		|| line.Id != expected.line.id
-		|| line.Row != expected.line.row
-		|| line.Comment != expected.line.comment
-		|| line.Layer != expected.line.layer
-		|| line.Margin != expected.line.margins
-		|| line.Start.GetMillisecond() != expected.line.start_ms
-		|| line.End.GetMillisecond() != expected.line.end_ms
-		|| line.Style.get() != expected.line.style
-		|| line.Actor.get() != expected.line.actor
-		|| line.Effect.get() != expected.line.effect
-		|| line.ExtradataIds.get() != expected.line.extradata_ids
-		|| line.Text.get() != expected.line.text)
-		return false;
-	if (file.Info.size() != expected.script_info_entries.size())
-		return false;
-	for (std::size_t index = 0; index < file.Info.size(); ++index) {
-		if (file.Info[index].GetEntryData() != expected.script_info_entries[index])
-			return false;
-	}
-	auto const* style = aegisub::ass_style_resolution::ResolveEventStyle(
-		file, line.Style.get());
-	if (!style != !expected.event_style)
-		return false;
-	if (!style)
-		return true;
-	return style->GetEntryData() == expected.event_style->entry_data
-		&& style->name == expected.event_style->name
-		&& style->font == expected.event_style->font
-		&& style->fontsize == expected.event_style->font_size
-		&& style->bold == expected.event_style->bold
-		&& style->italic == expected.event_style->italic
-		&& style->underline == expected.event_style->underline
-		&& style->strikeout == expected.event_style->strikeout
-		&& style->scalex == expected.event_style->scale_x
-		&& style->scaley == expected.event_style->scale_y
-		&& style->spacing == expected.event_style->spacing
-		&& style->angle == expected.event_style->angle
-		&& style->borderstyle == expected.event_style->border_style
-		&& style->outline_w == expected.event_style->outline_width
-		&& style->shadow_w == expected.event_style->shadow_width
-		&& style->alignment == expected.event_style->alignment
-		&& style->Margin == expected.event_style->margins
-		&& style->encoding == expected.event_style->encoding;
+	return SameContext(context, expected.context) && expected.line.Matches(line) && expected.script.Matches(file);
 }
 
 bool SamePoint(Vec2 left, Vec2 right) {
@@ -405,12 +250,12 @@ PerspectiveCaptureResult CapturePerspectiveSource(
 		return CaptureFailure(PerspectivePlanError::SourceNotInFile);
 	}
 
-	auto const state = EvaluateEffectiveAssState({
-		&file, &line, context.play_resolution, context.capture_time_ms});
+	auto const state = PerspectiveEvent(file, line, context.play_resolution).At(context.capture_time_ms);
 	if (!state) {
 		PerspectiveCaptureResult result;
 		result.error = PerspectivePlanError::StateEvaluationFailed;
 		result.state_error = state.error;
+		result.geometry_issue = state.geometry_issue;
 		result.apply_blocker = state.apply_blocker;
 		return result;
 	}
@@ -444,6 +289,7 @@ PerspectiveCaptureResult CapturePerspectiveSource(
 		.apply_blocker = state.apply_blocker,
 	};
 	result.apply_blocker = state.apply_blocker;
+	result.geometry_issue = state.geometry_issue;
 	return result;
 }
 
@@ -482,7 +328,7 @@ bool MatchesPerspectiveSource(
 	AssFile const& file,
 	PerspectiveApplyContext const& context,
 	PerspectiveSourceFingerprint const& expected) {
-	if (!ValidContext(context) || !SameContext(context, expected.context))
+	if (!ValidContext(context))
 		return false;
 	PerspectivePlanError resolve_error = PerspectivePlanError::None;
 	auto const* line = ResolveUniqueLine(file, expected.line.id, resolve_error);
@@ -490,7 +336,7 @@ bool MatchesPerspectiveSource(
 		&& FingerprintMatchesInPlace(file, *line, context, expected);
 }
 
-void PreparePerspectiveSolverInput(
+PerspectiveTagRewriter PreparePerspectiveSolverInput(
 	PerspectiveSourceSnapshot const& source, SolverInput& input) {
 	input.source = source.forward_input;
 	input.locked_rotation_z = PerspectiveRotationLock(source.state);
@@ -501,7 +347,7 @@ void PreparePerspectiveSolverInput(
 	}
 	PerspectiveTagRewriter rewriter(source.fingerprint.line.text,
 									source.state.transform, source.state.event_style_transform);
-	input.measure_tag_cost = [rewriter = std::move(rewriter),
+	input.measure_tag_cost = [rewriter,
 							  policy = input.representation_policy,
 							  best_fit = input.best_fit,
 							  preserve_rotation_z = input.best_fit && input.locked_rotation_z.has_value()](EvaluatedTransformState const& state,
@@ -512,6 +358,7 @@ void PreparePerspectiveSolverInput(
 			return std::nullopt;
 		return result.cost;
 	};
+	return rewriter;
 }
 
 PerspectivePlanResult BuildPerspectiveMutationPlan(
@@ -537,8 +384,7 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 		file, expected_source.fingerprint.line.id, resolve_error);
 	if (!line)
 		return PlanFailure(resolve_error);
-	if (!SameContext(current_context, expected_source.fingerprint.context)
-		|| !FingerprintMatchesInPlace(
+	if (!FingerprintMatchesInPlace(
 			file, *line, current_context, expected_source.fingerprint))
 		return PlanFailure(PerspectivePlanError::StaleSource);
 
@@ -561,6 +407,7 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 	if (captured.source->apply_blocker != AssApplyBlocker::None) {
 		auto result = PlanFailure(PerspectivePlanError::ApplyBlocked);
 		result.apply_blocker = captured.source->apply_blocker;
+		result.geometry_issue = captured.geometry_issue;
 		return result;
 	}
 
@@ -574,7 +421,7 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 	solver_input.representation_policy = representation_policy;
 	solver_input.edge_anchor = edge_anchor;
 	solver_input.maximum_decimals = ClampPerspectiveDecimalPlaces(maximum_decimals);
-	PreparePerspectiveSolverInput(*captured.source, solver_input);
+	auto const rewriter = PreparePerspectiveSolverInput(*captured.source, solver_input);
 	auto solver = SolvePerspectiveTags(solver_input);
 	if (!solver) {
 		auto result = PlanFailure(PerspectivePlanError::SolverFailed);
@@ -588,11 +435,8 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 		return result;
 	}
 
-	auto rewrite = RewritePerspectiveTags(
-		captured.source->fingerprint.line.text,
-		captured.source->state.transform,
-		captured.source->state.event_style_transform,
-		*solver.candidate,
+	auto rewrite = rewriter.Rewrite(
+		solver.candidate->state, solver.candidate->serialized,
 		scale_policy,
 		solver_input.representation_policy,
 		best_fit,
@@ -605,20 +449,19 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 	if (!rewrite.changed || rewrite.text == captured.source->fingerprint.line.text)
 		return PlanFailure(PerspectivePlanError::NoChange);
 
-	AssDialogue staged(static_cast<AssDialogueBase const&>(*line));
-	staged.Text = rewrite.text;
-	auto const staged_state = EvaluateEffectiveAssState({
-		&file, &staged, current_context.play_resolution,
-		current_context.capture_time_ms});
+	auto const staged = aegisub::ass::StageDialogue(*line, rewrite.text);
+	auto const staged_state = PerspectiveEvent(file, staged, current_context.play_resolution).At(current_context.capture_time_ms);
 	if (!staged_state) {
 		auto result = PlanFailure(PerspectivePlanError::StagedStateEvaluationFailed);
 		result.state_error = staged_state.error;
 		result.apply_blocker = staged_state.apply_blocker;
+		result.geometry_issue = staged_state.geometry_issue;
 		return result;
 	}
 	if (!staged_state.CanApply()) {
 		auto result = PlanFailure(PerspectivePlanError::StagedApplyBlocked);
 		result.apply_blocker = staged_state.apply_blocker;
+		result.geometry_issue = staged_state.geometry_issue;
 		return result;
 	}
 	// Exact on purpose, and it stays exact. Preserve never re-serializes the
@@ -715,7 +558,7 @@ PerspectivePlanResult BuildPerspectiveMutationPlan(
 	return result;
 }
 
-PerspectiveExecutionResult ExecutePerspectiveMutationPlan(
+PerspectiveExecutionResult ResolvePerspectiveMutationPlan(
 	AssFile& file,
 	PerspectiveApplyContext const& current_context,
 	PerspectiveMutationPlan const& plan) {
@@ -725,18 +568,11 @@ PerspectiveExecutionResult ExecutePerspectiveMutationPlan(
 	auto* line = ResolveUniqueLine(file, plan.LineId(), resolve_error);
 	if (!line)
 		return ExecutionFailure(resolve_error);
-	if (!SameContext(current_context, plan.Source().context)
-		|| !FingerprintMatchesInPlace(
+	if (!FingerprintMatchesInPlace(
 			file, *line, current_context, plan.Source()))
 		return ExecutionFailure(PerspectivePlanError::StaleSource);
 	if (line->Text.get() == plan.ReplacementText())
 		return ExecutionFailure(PerspectivePlanError::NoChange);
-
-	decltype(line->Text) replacement(plan.ReplacementText());
-	if (!FingerprintMatchesInPlace(
-			file, *line, current_context, plan.Source()))
-		return ExecutionFailure(PerspectivePlanError::StaleSource);
-	line->Text = std::move(replacement);
 
 	PerspectiveExecutionResult result;
 	result.line = line;

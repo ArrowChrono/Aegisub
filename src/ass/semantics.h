@@ -32,6 +32,9 @@ enum class ValueState : std::uint8_t { Known,
 									   Unsupported,
 									   Ambiguous,
 									   Invalid };
+// Classify an authored switch before applying any renderer fallback.
+[[nodiscard]] ValueState FontSwitchState(Target target, Fields key, double value);
+
 struct Context {
 	Target target = Target::Unspecified;
 	StyleValues event;

@@ -4,6 +4,14 @@
 #include "workspace.h"
 
 namespace aegisub::ass {
+// Stage a private candidate with the original identity and metadata. When an
+// output interval is supplied, evaluate it on the serialized ASS clock.
+[[nodiscard]] AssDialogue StageDialogue(AssDialogue const& source, std::string const& text,
+	std::optional<std::pair<int, int>> output_ms = {});
+
+// The history owner assigns revision on installation, before notifying observers.
+void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision);
+
 struct StyleReference {
 	int id, line;
 	std::string text, style;

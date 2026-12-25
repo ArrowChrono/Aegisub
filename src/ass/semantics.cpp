@@ -16,6 +16,13 @@
 #include <stdexcept>
 
 namespace aegisub::ass {
+ValueState FontSwitchState(Target target, Fields key, double value) {
+	// Negative encodings differ between xy and pinterf.
+	if (key == field::Encoding) return target == Target::VSFilter && value < 0 ? ValueState::Ambiguous : ValueState::Known;
+	if (key == field::Weight && value > 900) return ValueState::Unsupported;
+	return IsSwitchValue(key, value) ? ValueState::Known : ValueState::Invalid;
+}
+
 namespace {
 std::string DecodeText(std::string_view raw, Target target, int wrap_mode) {
 	std::string text;
@@ -982,17 +989,17 @@ struct Evaluator {
 				else number = scalar();
 			}
 			if (!empty && number) {
-				// Only valid negative encodings differ between xy and pinterf.
-				if (key == field::Encoding && context.target == Target::VSFilter && *number < 0) {
+				auto const state = toggle || key == field::Encoding ? FontSwitchState(context.target, key, *number) : ValueState::Known;
+				if (state == ValueState::Ambiguous) {
 					set(Value({}, "encoding_fallback", ValueState::Ambiguous));
 					return;
 				}
-				if (key == field::Weight && *number > 900) {
+				if (state == ValueState::Unsupported) {
 					IssueAt("unsupported_value", op.node);
 					set(Value({}, "unsupported_value", ValueState::Unsupported));
 					return;
 				}
-				if (toggle && !IsSwitchValue(key, *number)) {
+				if (state == ValueState::Invalid) {
 					invalid = true;
 					fallback = true;
 					set(Value(base, "style_fallback"));
@@ -1499,7 +1506,7 @@ std::vector<std::string_view> ExactPlacementArguments(std::string_view command) 
 		return {};
 	}
 	for (size_t i = 0; i < args.size(); ++i) {
-		if (i < 4 ? !ParseTagNumber(args[i]) : !ParseTagInteger(args[i])) {
+		if (i < 4 ? !ParseTagDecimal(args[i]) : !ParseTagInteger(args[i])) {
 			return {};
 		}
 	}

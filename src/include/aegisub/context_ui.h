@@ -29,6 +29,7 @@ class SecondarySubtitleSession;
 class SubsEditBox;
 class VideoDisplay;
 class VisualGuideController;
+class PlaneEditingSession;
 class wxWindow;
 
 namespace agi {
@@ -46,6 +47,7 @@ struct ContextUiState {
 	VideoDisplay *videoDisplay = nullptr;
 	std::shared_ptr<SecondarySubtitleSession> secondarySubtitleSession;
 	std::shared_ptr<VisualGuideController> visualGuideController;
+	std::unique_ptr<PlaneEditingSession> planeEditor;
 
 	ContextUiState();
 	~ContextUiState();
@@ -64,6 +66,7 @@ struct ContextUiSession {
 	VideoDisplay *&videoDisplay;
 	std::shared_ptr<SecondarySubtitleSession>& secondarySubtitleSession;
 	std::shared_ptr<VisualGuideController>& visualGuideController;
+	std::unique_ptr<PlaneEditingSession>& planeEditor;
 
 	explicit ContextUiSession(ContextUiState& state);
 };
@@ -81,6 +84,7 @@ struct ConstContextUiSession {
 	VideoDisplay *const& videoDisplay;
 	std::shared_ptr<SecondarySubtitleSession> const& secondarySubtitleSession;
 	std::shared_ptr<VisualGuideController> const& visualGuideController;
+	std::unique_ptr<PlaneEditingSession> const& planeEditor;
 
 	explicit ConstContextUiSession(ContextUiState const& state);
 };

@@ -3263,10 +3263,6 @@ msgstr ""
 msgid "Zoom video out"
 msgstr ""
 
-#: ../src/command/video.cpp:901
-msgid "&Motion Track..."
-msgstr ""
-
 #: ../src/command/video.cpp:902 ../src/dialog_motion_track.cpp:108
 #: ../src/dialog_motion_track.cpp:461 ../src/dialog_motion_track.cpp:472
 #: ../src/dialog_motion_track.cpp:477 ../src/dialog_motion_track.cpp:484
@@ -3280,10 +3276,6 @@ msgstr ""
 #: ../src/dialog_motion_track.cpp:807 ../src/dialog_motion_track.cpp:822
 #: ../src/dialog_motion_track.cpp:861 ../src/dialog_motion_track.cpp:864
 msgid "Motion Track"
-msgstr ""
-
-#: ../src/command/video.cpp:903
-msgid "Open the motion tracking dialog"
 msgstr ""
 
 #: ../src/command/vis_tool.cpp:60 ../src/command/vis_tool.cpp:61
@@ -3313,11 +3305,6 @@ msgstr ""
 
 #: ../src/command/vis_tool.cpp:94 ../src/command/vis_tool.cpp:95
 msgid "Measure"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:96
-msgid ""
-"Measure with temporary guides or draw a Perspective target for subtitles"
 msgstr ""
 
 #: ../src/command/vis_tool.cpp:102 ../src/command/vis_tool.cpp:103
@@ -3462,30 +3449,6 @@ msgstr ""
 
 #: ../src/command/vis_tool.cpp:268
 msgid "Nudge the current visual tool value down by a large step"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:292 ../src/command/vis_tool.cpp:293
-msgid "Measure: Segment"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:294
-msgid "Measure distances with temporary guides"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:300 ../src/command/vis_tool.cpp:301
-msgid "Measure: Perspective Quad"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:302 ../src/visual_tool_measure.cpp:1900
-msgid "Draw a target quadrilateral for the active subtitle"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:308 ../src/command/vis_tool.cpp:309
-msgid "Measure: Apply Perspective Quad"
-msgstr ""
-
-#: ../src/command/vis_tool.cpp:310
-msgid "Apply the drawn target quadrilateral to the active subtitle line"
 msgstr ""
 
 #: ../src/command/vis_tool.cpp:325 ../src/command/vis_tool.cpp:326
@@ -12418,4 +12381,253 @@ msgstr ""
 
 #: ../src/dialog_align.cpp
 msgid "Select at least one result to apply."
+msgstr ""
+
+#: ../src/command/video.cpp:936
+msgid "Plane editing (Perspective and Motion Track)"
+msgstr ""
+
+#: ../src/command/video.cpp:938
+msgid "Edit perspective and track motion on the video"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:96
+msgid "Measure with temporary guides"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:274
+msgid "Apply plane edits"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:276
+msgid "Apply the verified perspective or motion to subtitles"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:180
+msgid "Add tracking"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:181
+msgid "Redraw"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:182
+msgid "Reset outline"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:184
+msgid "Fit text"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:185
+msgid "Repair range"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:186
+msgid "Undo repair"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:187
+msgid "Lock view"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:188
+msgid "Previous issue"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:189
+msgid "Next issue"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:190
+msgid "Reset layout"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:191
+msgid "Start tracking"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:192
+msgid "Update layout"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:197
+msgid "Advanced..."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:300
+msgid "Whole track"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:304
+msgid "Unlock view"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:306
+msgid "Adjust text"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:306
+msgid "Select region"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:321
+msgid "Keep font size"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:331
+#, c-format
+msgid "Size %.1f%% of target, deviation %.2f px"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:332
+#, c-format
+msgid "Ready to apply (deviation %.2f px)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:334
+msgid "Drag to draw an outline"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:335
+msgid "Tab selects a handle. Shift + arrows nudges by 0.1 px. Hold Z to magnify or H to hide guides."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:352
+#, c-format
+msgid "Line %d held on frames %d–%d"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:352
+#, c-format
+msgid "Line %d missing frames %d–%d"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:357
+msgid "Select a textured area that moves with the text."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:358
+msgid "Subtitles changed. Update the layout to keep the track."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:360
+msgid "Restore the previous model and direction or track again."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:361
+msgid "Position preview only (font not measured)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:362
+msgid "Ready to apply"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:363
+msgid "Choose a larger textured region and try again."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:382
+msgid "Try tracking"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:383
+msgid "Retrack range..."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:392
+msgid "Use this frame as the line reference"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:393
+msgid "Fit new text to the previous outline"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:470
+msgid "Tracking settings"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1568
+msgid "Perspective settings"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1576
+msgid "Automatic reduction"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1577
+msgid "Shear and rotation only"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1578
+msgid "Best fit (no reduction)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1580
+msgid "Tag policy"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1590
+msgid "Shape tolerance (px)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:1591
+msgid "Clear held edge"
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:311
+msgid "Correct the outline or press Escape before tracking again."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:362
+msgid "Tracking failed. Choose another textured area and try again."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:402
+msgid "Correct the subtitle corners before applying."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:1011
+#, c-format
+msgid "Correct frame %d or press Escape first."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:1091
+msgid "Correct the remaining outlines before applying."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:1020
+msgid "Keep the outline convex and its corners in order within the visible plane."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Line motion"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow track"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Static only (whole line)"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Restore last track"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Select a tracked frame with a visible subtitle outline."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Region changed. Preview still uses the last track."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Return to the static line and choose Follow track before applying the group."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Select a line in the tracked group to apply the result."
 msgstr ""

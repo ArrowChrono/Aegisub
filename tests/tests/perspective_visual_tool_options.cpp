@@ -23,7 +23,7 @@ TEST(perspective_visual_tool_options, default_configs_define_persistent_solve_op
 
 		EXPECT_TRUE(options.Get("Tool/Visual/Perspective/Fit Text")->GetBool())
 			<< relative_path;
-		EXPECT_FALSE(options.Get("Tool/Visual/Perspective/Fax Frz Only")->GetBool())
+		EXPECT_EQ(0, options.Get("Tool/Visual/Perspective/Tag Policy")->GetInt())
 			<< relative_path;
 		// 4 by default: two digits with a 0.1 px rounding budget refuses drags
 		// that only need one more decimal, and CompactField already shortens
@@ -72,7 +72,7 @@ TEST(perspective_visual_tool_options, preferences_expose_all_persistent_perspect
 	std::string const text(std::istreambuf_iterator<char>(stream), {});
 	EXPECT_NE(std::string::npos, text.find("page_visual_tools"));
 	EXPECT_NE(std::string::npos, text.find("Tool/Visual/Perspective/Fit Text"));
-	EXPECT_NE(std::string::npos, text.find("Tool/Visual/Perspective/Fax Frz Only"));
+	EXPECT_NE(std::string::npos, text.find("Tool/Visual/Perspective/Tag Policy"));
 	EXPECT_NE(std::string::npos, text.find("Tool/Visual/Perspective/Decimal Places"));
 	EXPECT_NE(std::string::npos, text.find("Tool/Visual/Perspective/Shape Tolerance"));
 }

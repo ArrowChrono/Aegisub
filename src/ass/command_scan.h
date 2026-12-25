@@ -77,6 +77,8 @@ inline std::string_view TakeOverrideTag(std::string_view& remaining) {
 }
 
 struct TagDefinition;
+// The list starts at the opening parenthesis. Preserve empty slots and the modifier tail.
+[[nodiscard]] std::vector<std::string> EditorArgumentList(std::string_view text);
 // Keep mutable slots, including empty fade arguments, separate from timing roles.
 [[nodiscard]] std::vector<std::string> EditorArguments(std::string_view command, TagDefinition const& def, std::string_view *suffix = nullptr);
 

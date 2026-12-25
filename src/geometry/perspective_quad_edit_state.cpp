@@ -159,6 +159,15 @@ PerspectiveQuadHandle HitTestPerspectiveQuad(
 	if (!IsFinite(point) || !std::isfinite(tolerance) || tolerance < 0.0)
 		return PerspectiveQuadHandle::None;
 
+	auto nearest = PerspectiveQuadHandle::None;
+	double best = tolerance;
+	auto consider = [&](Vec2 candidate, PerspectiveQuadHandle handle) {
+		double const distance = std::hypot(candidate.x - point.x, candidate.y - point.y);
+		if (distance < best || (distance == best && nearest == PerspectiveQuadHandle::None)) {
+			best = distance;
+			nearest = handle;
+		}
+	};
 	constexpr PerspectiveQuadHandle corner_handles[] = {
 		PerspectiveQuadHandle::TopLeft,
 		PerspectiveQuadHandle::TopRight,
@@ -168,9 +177,7 @@ PerspectiveQuadHandle HitTestPerspectiveQuad(
 	for (std::size_t index = 0; index < quad.size(); ++index) {
 		if (!IsFinite(quad[index]))
 			return PerspectiveQuadHandle::None;
-		if (std::hypot(quad[index].x - point.x, quad[index].y - point.y)
-			<= tolerance)
-			return corner_handles[index];
+		consider(quad[index], corner_handles[index]);
 	}
 
 	constexpr PerspectiveQuadHandle edge_handles[] = {
@@ -181,17 +188,29 @@ PerspectiveQuadHandle HitTestPerspectiveQuad(
 	};
 	for (auto const edge_handle : edge_handles) {
 		auto const midpoint = EdgeMidpoint(quad, edge_handle);
-		if (midpoint
-			&& std::hypot(midpoint->x - point.x, midpoint->y - point.y)
-				<= tolerance)
-			return edge_handle;
+		if (midpoint)
+			consider(*midpoint, edge_handle);
 	}
+	if (auto const center = PerspectiveQuadArithmeticCenter(quad))
+		consider(*center, PerspectiveQuadHandle::Center);
+	if (nearest != PerspectiveQuadHandle::None)
+		return nearest;
 
-	auto const center = PerspectiveQuadArithmeticCenter(quad);
-	if (center && std::hypot(center->x - point.x, center->y - point.y)
-		<= tolerance)
-		return PerspectiveQuadHandle::Center;
-	return PerspectiveQuadHandle::None;
+	bool inside = false;
+	for (std::size_t i = 0; i < quad.size(); ++i) {
+		auto const a = quad[i];
+		auto const b = quad[(i + 1) % quad.size()];
+		auto const edge = b - a;
+		if (edge.SquareLength() > 0) {
+			double const t = std::clamp((point - a).Dot(edge) / edge.SquareLength(), 0.0, 1.0);
+			consider(a + edge * t, edge_handles[i]);
+		}
+		if ((a.y > point.y) != (b.y > point.y)
+			&& point.x < a.x + (point.y - a.y) * edge.x / edge.y)
+			inside = !inside;
+	}
+	return nearest == PerspectiveQuadHandle::None && inside
+		? PerspectiveQuadHandle::Center : nearest;
 }
 
 Quad PerspectiveQuadFromOppositeCorners(Vec2 first, Vec2 second) {
@@ -256,6 +275,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::Bind(
 		: std::nullopt;
 	bound = true;
 	editable = is_editable;
+	selected_handle = PerspectiveQuadHandle::None;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
 }
@@ -270,6 +290,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::RefreshCurrent(
 	bool const initialize_target = !is_editable && current.has_value();
 	auto previous_target = target;
 	auto previous_validation = validation;
+	auto const selection = selected_handle;
 
 	auto const error = Bind(
 		std::move(current),
@@ -280,6 +301,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::RefreshCurrent(
 
 	target = std::move(previous_target);
 	validation = std::move(previous_validation);
+	selected_handle = selection;
 	return PerspectiveQuadEditError::None;
 }
 
@@ -298,6 +320,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::ReplaceTarget(
 	}
 	target = replacement;
 	validation = ValidateQuad(replacement);
+	selected_handle = PerspectiveQuadHandle::None;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
 }
@@ -311,6 +334,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::DropTarget() {
 		return PerspectiveQuadEditError::GestureAlreadyActive;
 	target.reset();
 	validation.reset();
+	selected_handle = PerspectiveQuadHandle::None;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
 }
@@ -321,6 +345,7 @@ void PerspectiveQuadEditState::Clear() {
 	validation.reset();
 	bound = false;
 	editable = false;
+	selected_handle = PerspectiveQuadHandle::None;
 	ClearGesture();
 }
 
@@ -436,6 +461,7 @@ PerspectiveQuadEditError PerspectiveQuadEditState::UpdateGesture(
 PerspectiveQuadEditError PerspectiveQuadEditState::FinishGesture() {
 	if (!IsGestureActive())
 		return PerspectiveQuadEditError::NoGesture;
+	selected_handle = active_handle;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
 }
@@ -458,8 +484,37 @@ PerspectiveQuadEditError PerspectiveQuadEditState::UseCurrent() {
 		return PerspectiveQuadEditError::NoCurrentQuad;
 	target = current_quad;
 	validation = ValidateQuad(*target);
+	selected_handle = PerspectiveQuadHandle::None;
 	ClearGesture();
 	return PerspectiveQuadEditError::None;
+}
+
+std::optional<Vec2> PerspectiveQuadEditState::SelectedPoint() const {
+	if (!target) return std::nullopt;
+	auto const handle = IsGestureActive() ? active_handle : selected_handle;
+	if (auto const corner = CornerIndex(handle)) return (*target)[*corner];
+	if (handle == PerspectiveQuadHandle::Center) return PerspectiveQuadArithmeticCenter(*target);
+	return EdgeMidpoint(*target, handle);
+}
+
+void PerspectiveQuadEditState::CycleHandle(bool backwards) {
+	if (!IsEditable() || !target || IsGestureActive()) return;
+	using H = PerspectiveQuadHandle;
+	constexpr std::array order{H::Center, H::TopLeft, H::EdgeTop, H::TopRight, H::EdgeRight,
+		H::BottomRight, H::EdgeBottom, H::BottomLeft, H::EdgeLeft};
+	auto const it = std::ranges::find(order, selected_handle);
+	auto const index = it == order.end() ? 0u : static_cast<unsigned>(it - order.begin());
+	selected_handle = order[(index + (backwards ? order.size() - 1 : 1)) % order.size()];
+}
+
+PerspectiveQuadEditError PerspectiveQuadEditState::Nudge(Vec2 delta) {
+	auto const selection = selected_handle;
+	auto const handle = selection == PerspectiveQuadHandle::None ? PerspectiveQuadHandle::Center : selection;
+	if (auto error = BeginGesture(handle, {}); error != PerspectiveQuadEditError::None)
+		return error;
+	auto const result = UpdateGesture(delta);
+	ClearGesture();
+	return result;
 }
 
 void PerspectiveQuadEditState::ClearGesture() {

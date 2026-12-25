@@ -30,19 +30,22 @@ public:
 	int GetCommitId() const noexcept { return commit_id; }
 	void ResetCommitId() noexcept { commit_id = -1; }
 
+	[[nodiscard]] auto BeginLocalCommit(LocalCommitFeedback feedback) {
+		++local_commit_depth;
+		auto const previous_feedback = std::exchange(current_feedback, feedback);
+		return agi::make_scope_exit([this, previous_feedback] {
+			current_feedback = previous_feedback;
+			--local_commit_depth;
+		});
+	}
+
 	int CommitWithFeedback(
 		std::string const& description,
 		int type,
 		int amend_id,
 		AssDialogue *single_line,
 		LocalCommitFeedback feedback) {
-		++local_commit_depth;
-		auto const previous_feedback = current_feedback;
-		current_feedback = feedback;
-		auto reset_local_commit_depth = agi::make_scope_exit([&] {
-			current_feedback = previous_feedback;
-			--local_commit_depth;
-		});
+		auto local = BeginLocalCommit(feedback);
 		commit_id = ass->Commit(description, type, amend_id, single_line);
 		return commit_id;
 	}
@@ -54,13 +57,7 @@ public:
 		AssDialogue *single_line,
 		AssDialogueCommitSpan changed_lines,
 		LocalCommitFeedback feedback) {
-		++local_commit_depth;
-		auto const previous_feedback = current_feedback;
-		current_feedback = feedback;
-		auto reset_local_commit_depth = agi::make_scope_exit([&] {
-			current_feedback = previous_feedback;
-			--local_commit_depth;
-		});
+		auto local = BeginLocalCommit(feedback);
 		commit_id = ass->Commit(description, type, amend_id, single_line, changed_lines);
 		return commit_id;
 	}

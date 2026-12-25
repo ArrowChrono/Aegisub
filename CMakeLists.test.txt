@@ -24,6 +24,14 @@ add_executable(vfr-benchmark EXCLUDE_FROM_ALL tests/vfr_benchmark.cpp)
 target_compile_features(vfr-benchmark PRIVATE cxx_std_20)
 target_link_libraries(vfr-benchmark PRIVATE aegisub_core)
 
+# Use the same GDI font measurements as the Windows canvas.
+if(WIN32 AND WITH_LSMASNATIVE)
+    add_executable(plane-benchmark EXCLUDE_FROM_ALL tests/plane_benchmark.cpp)
+    target_compile_features(plane-benchmark PRIVATE cxx_std_20)
+    target_compile_definitions(plane-benchmark PRIVATE CMAKE_BUILD)
+    target_link_libraries(plane-benchmark PRIVATE aegisub_core)
+endif()
+
 add_executable(lua-workspace-source-e2e EXCLUDE_FROM_ALL
     tests/gui-automation/lua-workspace/source_roundtrip.cpp
 )
@@ -206,7 +214,6 @@ if(GTEST_FOUND)
         src/ass_style_storage.cpp
         src/ass_file_app.cpp
         src/secondary_subtitle_reload_policy.cpp
-        src/align_video_fade.cpp
         src/video_color_pick.cpp
         src/video_color_pick_preview.cpp
         src/simd/bgra_to_rgb.cpp

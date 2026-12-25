@@ -82,9 +82,6 @@ bool NormalizeVsfilterAssItalic(int raw_value, bool event_style_italic) noexcept
 /// platform default charset, while non-negative values are preserved.
 int NormalizeVsfilterAssCharset(int raw_value, int event_style_charset) noexcept;
 
-/// Resolve a mutable font-family override against the VSFilter event baseline.
-[[nodiscard]] std::string ResolveFontFamily(AssOverrideTag const& tag, std::string const& event_family);
-
 /// Font selection inputs in the mutable override projection.
 [[nodiscard]] bool IsFontAffectingTag(AssOverrideTag const& tag);
 /// A verbatim command can hide renderer-visible font inputs from the mutable reader.
@@ -108,7 +105,7 @@ public:
 	void SetCurrentStyle(AssFontStyleBaseline const& style);
 	/// Apply a single font override when the caller already handles resets and
 	/// transform timing. An out-of-range size argument uses the event fallback.
-	void ApplyLeaf(AssOverrideTag const& tag, double progress, double max_size_argument);
+	void ApplyLeaf(std::string_view name, std::optional<std::string> argument, double progress, double max_size_argument);
 	/// Returns whether this tag or its transform body supplied a font request or reset.
 	bool ApplyTag(AssOverrideTag const& tag,
 	              AssFontResetStyleResolver const& resolve_reset_style = {});

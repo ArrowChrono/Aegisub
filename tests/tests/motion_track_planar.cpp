@@ -140,6 +140,8 @@ TEST(motion_track_planar, rejects_flat_template_and_fully_occluded_frame) {
 	auto flat = backend.Step(Request(patch, 1));
 	EXPECT_EQ(TrackStatus::Failed, flat.status);
 	EXPECT_EQ(TrackFailureReason::NccLow, flat.failure);
+	EXPECT_EQ(0, flat.texture_balance);
+	EXPECT_EQ(0, flat.inlier_fraction);
 }
 
 TEST(motion_track_planar, partial_occlusion_retains_visible_plane) {
@@ -149,6 +151,9 @@ TEST(motion_track_planar, partial_occlusion_retains_visible_plane) {
 	auto patch = Render(TrackModel::Homography, 1, {.x = 32, .y = 16, .w = 144, .h = 112}, true);
 	auto result = backend.Step(Request(patch, 1));
 	ASSERT_EQ(TrackStatus::Ok, result.status) << static_cast<int>(result.failure);
+	EXPECT_GT(result.texture_balance, 0);
+	EXPECT_GE(result.inlier_fraction, 0.65);
+	EXPECT_LT(result.inlier_fraction, 1);
 	ExpectCorners(result, Pose(TrackModel::Homography, 1), kCenterX + 0.8, kCenterY - 0.4);
 }
 

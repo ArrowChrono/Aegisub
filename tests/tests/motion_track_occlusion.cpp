@@ -5,7 +5,7 @@
 
 #include <main.h>
 
-#include "../../src/motion_track/ncc.h"
+#include "../../src/video_analysis/ncc.h"
 #include "../../src/motion_track/synthetic_frame_reader.h"
 #include "../../src/motion_track/translation_backend.h"
 
@@ -16,6 +16,7 @@
 
 namespace {
 using namespace aegisub::motion_track;
+using namespace aegisub::video_analysis;
 
 RoiRect const kObject{20, 14, 40, 28};
 

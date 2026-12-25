@@ -776,9 +776,10 @@ set(AEGISUB_CORE_SOURCES
     src/perspective_ass_bounds.cpp
     src/perspective_apply_plan.cpp
     src/perspective_ass_state.cpp
-    src/perspective_forward.cpp
-    src/perspective_quad_geometry.cpp
-    src/perspective_quad_edit_state.cpp
+    src/geometry/path_transform.cpp
+    src/geometry/perspective_forward.cpp
+    src/geometry/perspective_quad_geometry.cpp
+    src/geometry/perspective_quad_edit_state.cpp
     src/perspective_tag_solver.cpp
     # Motion tracking and ASS geometry output
     src/motion_track/apply_plan.cpp
@@ -789,8 +790,6 @@ set(AEGISUB_CORE_SOURCES
     src/motion_track/geometry_preview.cpp
     src/motion_track/geometry_tags.cpp
     src/motion_track/planar_backend.cpp
-    src/motion_track/gray_convert.cpp
-    src/motion_track/ncc.cpp
     src/motion_track/raw_batch_motion_frame_reader.cpp
     src/motion_track/session.cpp
     src/motion_track/similarity_backend.cpp
@@ -801,11 +800,15 @@ set(AEGISUB_CORE_SOURCES
     src/ass/tag_definition.cpp
     src/ass/command_scan.cpp
     src/ass/font_geometry.cpp
+    src/ass/geometry_edit.cpp
     src/ass/geometry_source.cpp
     src/ass/syntax_tree.cpp
     src/ass/rewrite_policy.cpp
     src/ass/structured_edit.cpp
     src/video_analysis/auto_blur.cpp
+    src/video_analysis/gray_convert.cpp
+    src/video_analysis/ncc.cpp
+    src/video_analysis/visibility.cpp
     src/ass/document_edit.cpp
     src/ass/output_optimization.cpp
     src/ass/output_export.cpp
@@ -1221,7 +1224,7 @@ add_executable(Aegisub WIN32
     src/libresrc/libresrc.cpp
     src/dialog_about.cpp
     src/dialog_align.cpp
-    src/dialog_motion_track.cpp
+    src/plane_editing_session.cpp
     src/dialog_auto_blur.cpp
     src/dialog_attachments.cpp
     src/dialog_automation.cpp

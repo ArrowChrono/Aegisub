@@ -122,15 +122,13 @@ class motion_track_apply_source : public testing::Test {
 
 	void ExpectSourceSnapshot(MotionTrackSourceSnapshot const& expected) const {
 		auto const& actual = source.Snapshot();
-		EXPECT_EQ(expected.file_identity, actual.file_identity);
-		EXPECT_EQ(expected.script_info_entries, actual.script_info_entries);
-		EXPECT_EQ(expected.styles, actual.styles);
+		EXPECT_EQ(expected.script, actual.script);
 		EXPECT_EQ(expected.video_frame_count, actual.video_frame_count);
 		ASSERT_EQ(expected.timecodes.IsLoaded(), actual.timecodes.IsLoaded());
 		for (int frame = 0; frame <= expected.video_frame_count; ++frame)
 			EXPECT_EQ(expected.timecodes.TimeAtFrame(frame), actual.timecodes.TimeAtFrame(frame)) << frame;
 		ASSERT_EQ(expected.lines.size(), actual.lines.size());
-		auto fields = [](MotionTrackLineFingerprint const& line) {
+		auto fields = [](aegisub::ass::EditLine const& line) {
 			return std::tie(line.identity, line.id, line.row, line.comment, line.layer, line.margins,
 							line.start_ms, line.end_ms, line.style, line.actor, line.effect,
 							line.extradata_ids, line.text);
@@ -1322,6 +1320,103 @@ TEST_F(motion_track_apply_source, reapply_preparation_exception_preserves_last_a
 	EXPECT_FALSE(source.ContinueTargetsMatch(selection));
 }
 
+TEST_F(motion_track_apply_source, refresh_layout_requires_original_live_rows_and_preserves_motion) {
+	auto stale = Plan(ApplyMode::Exact);
+	selection.front()->Text = R"({pos(0,0)}translated)";
+	EXPECT_FALSE(MotionTrackSourceIsCurrent(file, source.Snapshot(), input.timecodes));
+	EXPECT_FALSE(source.RefreshLayout(file, {untouched}, input.timecodes));
+	EXPECT_FALSE(source.RefreshLayout(file, selection, agi::vfr::Framerate(25.0)));
+	ASSERT_TRUE(source.RefreshLayout(file, selection, input.timecodes));
+	EXPECT_FALSE(Apply(stale, input.timecodes));
+	EXPECT_EQ(0, commits);
+	auto updated = Plan(ApplyMode::Exact);
+	ASSERT_TRUE(updated.has_mutations()) << updated.message;
+	ASSERT_TRUE(Apply(updated, input.timecodes));
+	ASSERT_EQ(40u, selection.size());
+	EXPECT_TRUE(source.OriginalLines().empty());
+	EXPECT_NE(std::string::npos, selection[19]->Text.get().find("translated"));
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes));
+	EXPECT_EQ(1, commits);
+}
+
+TEST_F(motion_track_apply_source, layout_refresh_rejects_unrelated_metadata_and_out_of_video_retiming) {
+	auto *line = selection.front();
+	line->Layer++;
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes));
+	line->Layer--;
+	line->End = 2500;
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes));
+	line->End = 1500;
+	line->Text = "shorter translation";
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes, FrameInterval{.first = 0, .last = 10}));
+	EXPECT_EQ(1950, source.Snapshot().lines.front().end_ms);
+	ASSERT_TRUE(source.RefreshLayout(file, source.OriginalLines(), input.timecodes, input.direction_domain));
+	EXPECT_TRUE(MotionTrackSourceIsCurrent(file, source.Snapshot(), input.timecodes));
+	EXPECT_EQ(1500, source.Snapshot().lines.front().end_ms);
+	EXPECT_EQ(0, commits);
+}
+
+TEST_F(motion_track_apply_source, trimming_a_one_way_track_keeps_the_untouched_opposite_endpoint) {
+	auto *line = selection.front();
+	line->End = 1700;
+	EXPECT_TRUE(source.RefreshLayout(file, selection, input.timecodes, FrameInterval{.first = 12, .last = 19}));
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	line->Start = 300;
+	EXPECT_TRUE(source.RefreshLayout(file, selection, input.timecodes, FrameInterval{.first = 0, .last = 10}));
+	line->Start = 1300;
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes, FrameInterval{.first = 0, .last = 10}));
+}
+
+TEST_F(motion_track_apply_source, layout_refresh_requires_a_resolvable_style_and_unchanged_script) {
+	selection.front()->Style = "Missing";
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes));
+	selection.front()->Style = "Default";
+	file.SetScriptInfo("PlayResX", "1280");
+	EXPECT_FALSE(source.RefreshLayout(file, selection, input.timecodes));
+}
+
+TEST_F(motion_track_apply_source, bounded_losses_are_reported_per_line_and_missing_end_blocks_apply) {
+	input.model = TrackModel::Translation;
+	input.samples[6].status = input.samples[7].status = TrackStatus::Failed;
+	auto plan = Plan(ApplyMode::Compact);
+	ASSERT_TRUE(plan.has_mutations());
+	ASSERT_EQ(2u, plan.held.size());
+	for (auto const& line : plan.held) {
+		ASSERT_EQ(1u, line.ranges.size());
+		EXPECT_EQ(6, line.ranges[0].first);
+		EXPECT_EQ(7, line.ranges[0].last);
+	}
+	input.samples.pop_back();
+	plan = Plan(ApplyMode::Exact);
+	EXPECT_FALSE(plan.has_mutations());
+	ASSERT_EQ(2u, plan.uncovered.size());
+	EXPECT_EQ(19, plan.uncovered[0].ranges.at(0).first);
+}
+
+TEST_F(motion_track_apply_source, exact_confirmation_counts_combined_output_events) {
+	for (int rows : {1, 2}) {
+		for (int total : {100, 101}) {
+			SCOPED_TRACE(total);
+			SCOPED_TRACE(rows);
+			input.model = TrackModel::Translation;
+			input.options.mode = ApplyMode::Exact;
+			input.video_frame_count = 101;
+			input.decode_interval = input.direction_domain = {.first = 0, .last = 100};
+			input.samples.clear();
+			for (int i = 0; i < 101; ++i)
+				input.samples.push_back({.frame = i, .status = TrackStatus::Ok, .center_x = static_cast<double>(i)});
+			auto targets = selection;
+			targets.resize(rows);
+			targets.front()->End = (rows == 1 ? total : total - 40) * 100;
+			if (rows == 2) targets.back()->End = 4000;
+			auto plan = BuildApplyPlan(file, targets, input);
+			ASSERT_TRUE(plan.has_mutations()) << plan.message;
+			EXPECT_EQ(total, plan.event_count);
+			EXPECT_EQ(total == 101, plan.needs_confirmation());
+		}
+	}
+}
+
 TEST_F(motion_track_apply_source, compact_exact_round_trip_reuses_baseline_and_preserves_other_lines) {
 	auto compact = Plan(ApplyMode::Compact);
 	ASSERT_TRUE(compact.has_mutations()) << compact.message;
@@ -1345,10 +1440,7 @@ TEST_F(motion_track_apply_source, compact_exact_round_trip_reuses_baseline_and_p
 	EXPECT_EQ(40, selection.back()->Row);
 	for (int frame : {0, 9, 19}) {
 		auto *line = selection[frame];
-		auto const state = perspective::EvaluateEffectiveAssState({.file = &file,
-																   .line = line,
-																   .play_resolution = {.width = 1920.0, .height = 1080.0},
-																   .capture_time_ms = input.timecodes.TimeAtFrame(frame)});
+		auto const state = perspective::PerspectiveEvent(file, *line, {.width = 1920.0, .height = 1080.0}).At(input.timecodes.TimeAtFrame(frame));
 		ASSERT_TRUE(state) << perspective::DescribeAssStateError(state.error);
 		EXPECT_NEAR(2.0 * frame, state.value.transform.position.x, 1e-6);
 		EXPECT_NEAR(15.0 - 0.5 * frame, state.value.transform.rotation_z, 1e-6);

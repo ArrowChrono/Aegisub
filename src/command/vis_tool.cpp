@@ -93,7 +93,7 @@ namespace {
 		CMD_ICON(visual_measure)
 		STR_MENU("Measure")
 		STR_DISP("Measure")
-		STR_HELP("Measure with temporary guides or draw a Perspective target for subtitles")
+		STR_HELP("Measure with temporary guides")
 	};
 
 	struct visual_mode_rotate_z final : public visual_tool_command<VisualToolRotateZ> {
@@ -268,54 +268,20 @@ namespace {
 		STR_HELP("Nudge the current visual tool value down by a large step")
 	};
 
-	// mode values match VisualToolMeasure::SubMode: segment=0, perspective=1
-	template<int Mode>
-	struct measure_submode : public Command {
-		CMD_TYPE(COMMAND_VALIDATE | COMMAND_RADIO)
-
-		bool Validate(const agi::Context *c) override {
-			return c->GetUI().videoDisplay->ToolIsType(typeid(VisualToolMeasure));
-		}
-
-		bool IsActive(const agi::Context *c) override {
-			return Validate(c) && c->GetUI().videoDisplay->GetToolSubMode() == Mode;
-		}
-
-		void operator()(agi::Context *c) override {
-			c->GetUI().videoDisplay->SetToolSubMode(Mode);
-		}
-	};
-
-	struct measure_mode_segment final : public measure_submode<0> {
-		CMD_NAME("video/tool/measure/segment")
-		CMD_ICON(visual_measure)
-		STR_MENU("Measure: Segment")
-		STR_DISP("Measure: Segment")
-		STR_HELP("Measure distances with temporary guides")
-	};
-
-	struct measure_mode_perspective final : public measure_submode<1> {
-		CMD_NAME("video/tool/measure/perspective")
-		CMD_ICON(visual_vector_clip_drag)
-		STR_MENU("Measure: Perspective Quad")
-		STR_DISP("Measure: Perspective Quad")
-		STR_HELP("Draw a target quadrilateral for the active subtitle")
-	};
-
-	struct measure_perspective_apply final : public Command {
-		CMD_NAME("video/tool/measure/perspective/apply")
+	struct plane_apply final : public Command {
+		CMD_NAME("video/tool/motion_track/apply")
 		CMD_ICON(button_audio_commit)
-		STR_MENU("Measure: Apply Perspective Quad")
-		STR_DISP("Measure: Apply Perspective Quad")
-		STR_HELP("Apply the drawn target quadrilateral to the active subtitle line")
+		STR_MENU("Apply plane edits")
+		STR_DISP("Apply plane edits")
+		STR_HELP("Apply the verified perspective or motion to subtitles")
 		CMD_TYPE(COMMAND_VALIDATE)
 
 		bool Validate(const agi::Context *c) override {
-			return c->GetUI().videoDisplay->CanApplyMeasurePerspective();
+			return c->GetUI().videoDisplay->CanApplyPlane();
 		}
 
 		void operator()(agi::Context *c) override {
-			c->GetUI().videoDisplay->ApplyMeasurePerspective();
+			c->GetUI().videoDisplay->ApplyPlane();
 		}
 	};
 
@@ -437,9 +403,7 @@ namespace cmd {
 		reg(agi::make_unique<visual_shear_reset_x>());
 		reg(agi::make_unique<visual_shear_reset_y>());
 		reg(agi::make_unique<visual_mode_measure>());
-		reg(agi::make_unique<measure_mode_segment>());
-		reg(agi::make_unique<measure_mode_perspective>());
-		reg(agi::make_unique<measure_perspective_apply>());
+		reg(agi::make_unique<plane_apply>());
 		reg(agi::make_unique<measure_guide_delete>());
 
 		reg(agi::make_unique<visual_tool_nudge_left>());

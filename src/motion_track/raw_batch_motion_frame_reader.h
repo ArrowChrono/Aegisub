@@ -1,36 +1,26 @@
 #pragma once
 
-// Instance lives only on the RunRawVideoBatch callback stack; it must never
-// be owned by the session or outlive the callback. Gray conversion happens
-// immediately per fetch — the provider-owned BGRA view dies at the next
-// FetchBgra call.
-
 #include "frame_reader.h"
-
-#include "types.h"
-
-#include "gray_convert.h"
 #include "../async_video_provider.h"
 
-#include <vector>
+#include <functional>
+#include <utility>
 
 namespace aegisub::motion_track {
 
+// The caller holds a provider lease for RunAnalyze. Only the owned gray
+// patch leaves the synchronous batch, never a borrowed decoder frame.
 class RawBatchMotionFrameReader final : public MotionFrameReader {
+	AsyncVideoProvider& provider;
+	RawVideoIdentity identity;
+	std::function<void(char const *, double)> observe_duration;
+
 public:
-	explicit RawBatchMotionFrameReader(RawFrameAccess& access)
-	: access(access) {}
+	RawBatchMotionFrameReader(AsyncVideoProvider& provider, RawVideoIdentity identity,
+		std::function<void(char const *, double)> observe_duration = {})
+	: provider(provider), identity(identity), observe_duration(std::move(observe_duration)) {}
 
-	// Mirrors the production out-of-bounds rule: pixels outside the frame are
-	// filled with the mean gray of the in-bounds intersection; a fully
-	// off-frame ROI is filled with neutral 128 and still reports Ok — the
-	// backend's flat/low-texture criteria turn that into Failed. Only invalid
-	// frame indices produce FrameUnavailable (via FetchBgra bounds check).
 	FrameReadResult FetchGray(int frame, RoiRect roi, GrayPatch& out) override;
-
-private:
-	RawFrameAccess& access;
-
 };
 
 } // namespace aegisub::motion_track

@@ -1,18 +1,22 @@
 #include "document_edit.h"
+#include "edit_source.h"
+#include "geometry_source.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
+#include "../ass_info.h"
 #include "../ass_style_resolution.h"
+#include "../ass_time_projection.h"
 #include <algorithm>
 #include <iterator>
 
 namespace aegisub::ass {
 namespace {
 template <class Swap>
-void PublishEdit(AssFile& file, std::string const& label, int type, AssDialogueCommitSpan changed, Swap swap_state) {
+void PublishEdit(AssFile& file, std::string const& label, int type, AssDialogueCommitSpan changed, int& id, Swap swap_state, AssDialogue *single_line = nullptr) {
+	id = -1;
 	// SubtitleHistory skips empty descriptions once a baseline exists.
 	if (label.empty()) throw std::invalid_argument("missing_undo_description");
-	int id = -1;
-	AssFileCommit commit{.message = label, .commit_id = &id, .single_line = nullptr, .type = file.PrepareCommit(type), .changed_lines = changed};
+	AssFileCommit commit{.message = label, .commit_id = &id, .single_line = single_line, .type = file.PrepareCommit(type), .changed_lines = changed};
 	swap_state();
 	try {
 		file.PublishCommit(commit);
@@ -24,6 +28,109 @@ void PublishEdit(AssFile& file, std::string const& label, int type, AssDialogueC
 		throw;
 	}
 }
+}
+
+void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision) {
+	decltype(line.Text) replacement(text);
+	AssDialogue const *changed[] = {&line};
+	PublishEdit(file, label, AssFile::COMMIT_DIAG_TEXT, changed, revision, [&] { line.Text.swap(replacement); }, &line);
+}
+
+AssDialogue StageDialogue(AssDialogue const& source, std::string const& text, std::optional<std::pair<int, int>> output_ms) {
+	AssDialogueBase staged = source;
+	staged.Text = text;
+	if (output_ms) {
+		auto const [start, end] = GetAssDialogueTimesForOutput(output_ms->first, output_ms->second, AssTimeOutputMode::LegacyRounding);
+		staged.Start = start;
+		staged.End = end;
+	}
+	return AssDialogue(staged);
+}
+
+EditLine::EditLine(AssDialogue const& line)
+: identity(reinterpret_cast<std::uintptr_t>(&line)), id(line.Id), row(line.Row), comment(line.Comment), layer(line.Layer),
+  margins(line.Margin), start_ms(line.Start.GetMillisecond()), end_ms(line.End.GetMillisecond()), style(line.Style.get()),
+  actor(line.Actor.get()), effect(line.Effect.get()), extradata_ids(line.ExtradataIds.get()), text(line.Text.get()) {}
+
+bool EditLine::SameIdentity(AssDialogue const& line) const {
+	return identity == reinterpret_cast<std::uintptr_t>(&line) && id == line.Id;
+}
+
+bool EditLine::Matches(AssDialogue const& line) const {
+	return SameIdentity(line) && line.Row == row && line.Comment == comment && line.Layer == layer
+		&& line.Margin == margins && line.Start.GetMillisecond() == start_ms && line.End.GetMillisecond() == end_ms
+		&& line.Style.get() == style && line.Actor.get() == actor && line.Effect.get() == effect
+		&& line.ExtradataIds.get() == extradata_ids && line.Text.get() == text;
+}
+
+std::set<EditStyleKey> GeometryStyleKeys(std::span<AssDialogue const *const> lines) {
+	using enum EditStyleKey::Lookup;
+	std::set<EditStyleKey> keys;
+	for (auto const *line : lines) {
+		if (!line) continue;
+		for (auto lookup : {Source, LibassEvent, VSFilterEvent})
+			keys.insert({.name = line->Style.get(), .lookup = lookup});
+		VisitGeometryResets(line->Text.get(), [&](std::string_view name) {
+			for (auto lookup : {Source, Reset, VSFilterReset})
+				keys.insert({.name = std::string(name), .lookup = lookup});
+		});
+	}
+	return keys;
+}
+
+namespace {
+auto StyleLookup(AssFile const& file) {
+	// The graph also serves mutable style editors. Keep it local and expose
+	// only read-only definitions while capturing or comparing a document.
+	return [&file, graph = ass_style_resolution::BuildStyleDefinitions(const_cast<AssFile&>(file))](EditStyleKey const& key) -> AssStyle const * {
+		using enum EditStyleKey::Lookup;
+		if (key.lookup == Source) return ass_style_resolution::ResolveEventStyle(file, key.name);
+		if (key.lookup == Reset) return ass_style_resolution::ResolveResetStyle(file, key.name);
+		int index;
+		if (key.lookup == VSFilterReset) {
+			auto const found = graph.xy.find(key.name);
+			if (found == graph.xy.end()) return nullptr;
+			index = found->second.row;
+		}
+		else {
+			auto const event = graph.Event(key.name);
+			index = key.lookup == LibassEvent ? event.libass.row : event.xy.row;
+		}
+		return index < 0 ? nullptr : graph.styles.at(index).style;
+	};
+}
+}
+
+std::set<AssStyle const *> ReferencedGeometryStyles(AssFile const& file, std::span<AssDialogue const *const> lines) {
+	auto const resolve = StyleLookup(file);
+	std::set<AssStyle const *> referenced;
+	for (auto const& key : GeometryStyleKeys(lines))
+		if (auto const *style = resolve(key)) referenced.insert(style);
+	return referenced;
+}
+
+EditScript::EditScript(AssFile const& file, std::span<AssDialogue const *const> lines)
+: file_identity(reinterpret_cast<std::uintptr_t>(&file)) {
+	script_info_entries.reserve(file.Info.size());
+	for (auto const& info : file.Info) script_info_entries.push_back(info.GetEntryData());
+	auto const resolve = StyleLookup(file);
+	for (auto const& key : GeometryStyleKeys(lines)) {
+		auto& saved = styles[key];
+		if (auto const *style = resolve(key)) saved = *style;
+	}
+}
+
+bool EditScript::Matches(AssFile const& file) const {
+	if (file_identity != reinterpret_cast<std::uintptr_t>(&file) || file.Info.size() != script_info_entries.size()) return false;
+	for (size_t i = 0; i < file.Info.size(); ++i)
+		if (file.Info[i].GetEntryData() != script_info_entries[i]) return false;
+	auto const resolve = StyleLookup(file);
+	for (auto const& [key, saved] : styles) {
+		auto const *live = resolve(key);
+		if (static_cast<bool>(live) != saved.has_value()) return false;
+		if (live && (*live != *saved || live->GetEntryData() != saved->GetEntryData())) return false;
+	}
+	return true;
 }
 
 static bool PreservesFontReferences(ass_style_resolution::StyleResolutionGraph const& before, int index, AssStyle const& replacement) {
@@ -111,7 +218,8 @@ bool FontEdit::Publish(AssFile& file, LineVersion current, std::span<Target cons
 	if (original.font == staged.font) return true;
 	auto& style = *std::next(file.Styles.begin(), index);
 	auto replacement = staged;
-	PublishEdit(file, label, AssFile::COMMIT_STYLES, {}, [&] { style.SwapFontState(replacement); });
+	int revision;
+	PublishEdit(file, label, AssFile::COMMIT_STYLES, {}, revision, [&] { style.SwapFontState(replacement); });
 	return true;
 }
 
@@ -224,7 +332,8 @@ std::optional<EditConflict> EditBatch::Publish(AssFile& file, LineVersion curren
 	}
 	if (i != entries.size()) return EditConflict{};
 	if (!rows.empty()) {
-		PublishEdit(file, label, AssFile::COMMIT_DIAG_TEXT, rows, [&] {
+		int revision;
+		PublishEdit(file, label, AssFile::COMMIT_DIAG_TEXT, rows, revision, [&] {
 			for (size_t j = 0; j < rows.size(); ++j) rows[j]->Text.swap(replacements[j]);
 		});
 	}
