@@ -166,6 +166,11 @@ Keep the default libstdc++ toolchain; selecting libc++ is a separate dependency
 ABI decision. PFFFT can be supplied separately; missing optional packages do not
 prove those features were built.
 
+Numeric parsing requires [fast_float](https://github.com/fastfloat/fast_float/releases/tag/v9.0.2).
+The vcpkg manifest supplies version 9.0.2. For native or container builds,
+copy the release's `include/fast_float` directory into `include/`. Native builds can
+also set `FAST_FLOAT_INCLUDE_DIR` to the parent directory of `fast_float/`.
+
 For GUI playback, place [miniaudio 0.11.25](https://github.com/mackron/miniaudio/releases/tag/0.11.25)'s
 single header at `include/miniaudio.h` or pass `-DMINIAUDIO_INCLUDE_DIR=<directory>`.
 The Windows vcpkg manifest supplies the same header. Linux playback uses the
@@ -264,7 +269,7 @@ The container runner clones Git history into its Linux filesystem, overlays
 tracked working-tree files, and runs the `linux-clang` workflow. Other
 untracked/ignored source inputs are not copied except the required RagBag public
 ABI header at `include/ragbag/subtitle_plugin_api.h`, `include/miniaudio.h`
-and a prepared `include/stringzilla` header directory if present. Source is mounted read-only;
+and prepared `include/fast_float` and `include/stringzilla` directories if present. Source is mounted read-only;
 existing Windows products and private `CMakeLists.user.txt` are not imported.
 Tracked files stored as LF in Git have Windows CRLF converted back to LF only
 in the container copy, including resource manifests. Shell files are also

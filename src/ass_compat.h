@@ -6,6 +6,7 @@
 
 #include <libaegisub/color.h>
 #include <libaegisub/string_utils.h>
+#include <libaegisub/util.h>
 
 #include <algorithm>
 #include <charconv>
@@ -170,7 +171,7 @@ inline bool ParseFloat(agi::util::strings::view text, double& out) {
 	}
 
 	double parsed = 0.0;
-	auto result = std::from_chars(p, end, parsed);
+	auto result = agi::util::try_parse(p, end, parsed);
 	if (result.ec != std::errc() || result.ptr == p || !std::isfinite(parsed))
 		return false;
 	out = parsed;

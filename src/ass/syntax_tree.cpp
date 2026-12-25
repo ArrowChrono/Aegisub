@@ -4,6 +4,7 @@
 
 #include <libaegisub/ass/text.h>
 #include <libaegisub/icu.h>
+#include <libaegisub/util.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -41,7 +42,7 @@ bool TransformPrefix(std::string_view raw) {
 	if (text.empty()) return false;
 	double n = 0;
 	auto end = text.data() + text.size();
-	auto result = std::from_chars(text.data(), end, n, std::chars_format::fixed);
+	auto result = agi::util::try_parse(text.data(), end, n, std::chars_format::fixed);
 	return result.ec == std::errc{} && result.ptr == end && std::isfinite(n);
 }
 }

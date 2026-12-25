@@ -12,7 +12,10 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+#pragma once
+
 #include <algorithm>
+#include <charconv>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -27,8 +30,13 @@ namespace agi { namespace util {
 		return std::max(a, std::min(b, c));
 	}
 
-	bool try_parse(std::string_view str, double *out);
-	bool try_parse(std::string_view str, int *out);
+	/// Parse a numeric prefix with std::from_chars sign, range and end-pointer semantics.
+	std::from_chars_result try_parse(char const *first, char const *last, double& out,
+	                                 std::chars_format format = std::chars_format::general);
+
+	/// Parse the whole view, allowing a leading '+'. Leave the output unchanged on failure.
+	bool try_parse(std::string_view text, double *out);
+	bool try_parse(std::string_view text, int *out);
 
 	/// strftime, but on std::string rather than a fixed buffer
 	/// @param fmt strftime format string

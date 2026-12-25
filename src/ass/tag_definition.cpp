@@ -1,6 +1,8 @@
 #include "tag_definition.h"
 #include "command_scan.h"
 
+#include <libaegisub/util.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -278,7 +280,7 @@ std::optional<double> ReadFiniteNumber(std::string_view text, std::chars_format 
 		if (begin == end || text[begin] == '-') return {};
 	}
 	double value = 0;
-	auto parsed = std::from_chars(text.data() + begin, text.data() + end, value, format);
+	auto parsed = agi::util::try_parse(text.data() + begin, text.data() + end, value, format);
 	if (parsed.ec != std::errc{} || parsed.ptr != text.data() + end || !std::isfinite(value)) return {};
 	return value;
 }
@@ -350,7 +352,7 @@ Value ParseValue(std::string_view name, std::string_view raw) {
 	if (token.empty() || (token.front() != '.' && (token.front() < '0' || token.front() > '9'))) return invalid("invalid_number");
 	double number = 0;
 	auto end = token.data() + token.size();
-	auto result = std::from_chars(token.data(), end, number, std::chars_format::fixed);
+	auto result = agi::util::try_parse(token.data(), end, number, std::chars_format::fixed);
 	if (result.ec == std::errc::invalid_argument) return invalid("invalid_number");
 	if (result.ec != std::errc{} || !std::isfinite(number)) return invalid("number_out_of_range");
 	if (result.ptr != end) return invalid("trailing_characters", result.ptr - text.data());

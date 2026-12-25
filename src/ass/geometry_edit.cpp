@@ -2,6 +2,8 @@
 #include "semantics.h"
 #include "command_scan.h"
 
+#include <libaegisub/util.h>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -361,7 +363,7 @@ PreparedAffineGeometry::PreparedAffineGeometry(std::string_view text) : source(t
 					double value = 0;
 					auto const *begin = tag.shape.data() + offset;
 					auto const *number_begin = begin + (ch == '+');
-					auto const parsed = std::from_chars(number_begin, tag.shape.data() + end, value);
+					auto const parsed = agi::util::try_parse(number_begin, tag.shape.data() + end, value);
 					if (parsed.ec != std::errc{} || parsed.ptr == number_begin || !std::isfinite(value) || std::abs(value) > max_fixed_coordinate) {
 						error = "Malformed vector clip drawing.";
 						offset = end;

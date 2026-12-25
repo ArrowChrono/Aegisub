@@ -9,6 +9,7 @@
     "boost-multiprecision",
     "boost-regex",
     "cli11",
+    "fast-float",
     {
       "name": "fontconfig",
       "platform": "!windows & !osx"

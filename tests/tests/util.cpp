@@ -17,7 +17,9 @@
 #include <libaegisub/util.h>
 #include <libaegisub/string_utils.h>
 
+#include <charconv>
 #include <cmath>
+#include <limits>
 #include <string_view>
 
 #ifdef _WIN32
@@ -72,6 +74,49 @@ TEST(lagi_util, try_parse_bounded_numbers) {
 	EXPECT_TRUE(std::isinf(d));
 	ASSERT_TRUE(util::try_parse("NaN", &d));
 	EXPECT_TRUE(std::isnan(d));
+}
+
+TEST(lagi_util, try_parse_double_prefix) {
+	std::string_view text = "-1.25e2px";
+	auto const first = text.data();
+	auto const end = first + text.size();
+	double value = 42;
+	auto fixed = util::try_parse(first, end, value, std::chars_format::fixed);
+	ASSERT_EQ(std::errc{}, fixed.ec);
+	EXPECT_EQ(first + 5, fixed.ptr);
+	EXPECT_EQ(-1.25, value);
+	auto general = util::try_parse(first, end, value);
+	ASSERT_EQ(std::errc{}, general.ec);
+	EXPECT_EQ(first + 7, general.ptr);
+	EXPECT_EQ(-125, value);
+	for (std::string_view bad : {"+1", " 1", ".", ""}) {
+		auto result = util::try_parse(bad.data(), bad.data() + bad.size(), value);
+		EXPECT_EQ(std::errc::invalid_argument, result.ec);
+		EXPECT_EQ(bad.data(), result.ptr);
+		EXPECT_EQ(-125, value);
+	}
+	for (std::string_view bad : {"1e999px", "1e-999px"}) {
+		auto result = util::try_parse(bad.data(), bad.data() + bad.size(), value);
+		EXPECT_EQ(std::errc::result_out_of_range, result.ec);
+		EXPECT_EQ(bad.data() + bad.size() - 2, result.ptr);
+		EXPECT_EQ(-125, value);
+		auto scientific = util::try_parse(bad.data(), bad.data() + bad.size(), value, std::chars_format::scientific);
+		EXPECT_EQ(std::errc::result_out_of_range, scientific.ec);
+		EXPECT_EQ(result.ptr, scientific.ptr);
+		EXPECT_EQ(-125, value);
+	}
+}
+
+TEST(lagi_util, try_parse_double_rounding) {
+	double value = 0;
+	ASSERT_TRUE(util::try_parse("4.9406564584124654e-324", &value));
+	EXPECT_EQ(std::numeric_limits<double>::denorm_min(), value);
+	ASSERT_TRUE(util::try_parse("1.7976931348623157e308", &value));
+	EXPECT_EQ(std::numeric_limits<double>::max(), value);
+	ASSERT_TRUE(util::try_parse("9007199254740993", &value));
+	EXPECT_EQ(9007199254740992., value);
+	ASSERT_TRUE(util::try_parse("9007199254740995", &value));
+	EXPECT_EQ(9007199254740996., value);
 }
 
 TEST(lagi_util, try_parse_int) {

@@ -17,6 +17,7 @@
 #include "parser.h"
 #include "libaegisub/color.h"
 #include <libaegisub/util.h>
+#include <fast_float/fast_float.h>
 #include <charconv>
 #include <cstddef>
 #include <string_view>
@@ -31,8 +32,7 @@ bool Consume(View& input, char c) {
 void Blanks(View& input) {
 	while (!input.empty() && (input.front() == ' ' || input.front() == '\t')) input.remove_prefix(1);
 }
-template<typename T>
-bool Number(View& input, T& value) {
+bool Integer(View& input, int& value) {
 	auto text = input;
 	if (Consume(text, '+') && text.starts_with('-')) return false;
 	if (text.empty()) return false;
@@ -90,7 +90,7 @@ bool agi::parser::parse(Color& dst, std::string const& str) {
 	// trailing check exposes the channels already read by the legacy API.
 	int decimal = 0;
 	unsigned color = 0;
-	if (Number(text, decimal))
+	if (Integer(text, decimal))
 		color = static_cast<unsigned>(decimal);
 	else {
 		Consume(text, '&');
@@ -104,21 +104,51 @@ bool agi::parser::parse(Color& dst, std::string const& str) {
 }
 
 namespace agi::util {
+std::from_chars_result try_parse(char const *first, char const *last, double& out, std::chars_format format) {
+	if (first == last) {
+		return {.ptr = first, .ec = std::errc::invalid_argument};
+	}
+	// Both fast_float and MSVC can write zero or infinity on range errors.
+	double value;
+	std::from_chars_result result;
+	auto const *digits = *first == '-' ? first + 1 : first;
+	// Preserve the platform's NaN payloads and spelling rules for special values.
+	if ((digits != last && (*digits == 'n' || *digits == 'N' || *digits == 'i' || *digits == 'I')) ||
+		(format != std::chars_format::general && format != std::chars_format::fixed)) {
+		result = std::from_chars(first, last, value, format);
+	}
+	else {
+		auto const parsed = fast_float::from_chars(first, last, value, format == std::chars_format::fixed
+			? fast_float::chars_format::fixed : fast_float::chars_format::general);
+		result = {.ptr = parsed.ptr, .ec = parsed.ec};
+	}
+	if (result.ec == std::errc{}) {
+		out = value;
+	}
+	return result;
+}
+
 bool try_parse(View text, double *out) {
+	if (Consume(text, '+') && text.starts_with('-')) return false;
+	if (text.empty()) return false;
+	auto const *first = text.data();
+	auto const *last = first + text.size();
 	// ASS drawing coordinates are usually integers. Preserve the sign of -0.
-	int integer = 0;
-	if (try_parse(text, &integer)) {
+	int integer;
+	auto const parsed = std::from_chars(first, last, integer);
+	if (parsed.ec == std::errc{} && parsed.ptr == last) {
 		*out = integer == 0 && text.starts_with('-') ? -0.0 : static_cast<double>(integer);
 		return true;
 	}
-	double value = 0;
-	if (!Number(text, value) || !text.empty()) return false;
+	double value;
+	auto const result = try_parse(first, last, value);
+	if (result.ec != std::errc{} || result.ptr != last) return false;
 	*out = value;
 	return true;
 }
 bool try_parse(View text, int *out) {
 	int value = 0;
-	if (!Number(text, value) || !text.empty()) return false;
+	if (!Integer(text, value) || !text.empty()) return false;
 	*out = value;
 	return true;
 }

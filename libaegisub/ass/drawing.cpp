@@ -1,8 +1,8 @@
 #include "libaegisub/ass/drawing.h"
+#include "libaegisub/util.h"
 
 #include <array>
 #include <cassert>
-#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -108,7 +108,7 @@ bool ReadNumber(char const* cursor, char const* end, char const*& number_end, do
 	}
 
 	double parsed = 0.0;
-	auto parsed_result = std::from_chars(parse_start, end, parsed, std::chars_format::general);
+	auto parsed_result = util::try_parse(parse_start, end, parsed);
 	if (parsed_result.ptr == parse_start || parsed_result.ec != std::errc() || !std::isfinite(parsed))
 		return false;
 

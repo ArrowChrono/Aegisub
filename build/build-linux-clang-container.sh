@@ -17,6 +17,9 @@ cp include/ragbag/subtitle_plugin_api.h /work/source/include/ragbag/
 if [[ -f include/miniaudio.h ]]; then
     cp include/miniaudio.h /work/source/include/
 fi
+if [[ -d include/fast_float ]]; then
+    cp -r include/fast_float /work/source/include/
+fi
 if [[ -d include/stringzilla ]]; then
     cp -r include/stringzilla /work/source/include/
 fi

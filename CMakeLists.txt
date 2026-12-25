@@ -384,6 +384,12 @@ target_compile_definitions(libaegisub PRIVATE CMAKE_BUILD)
 if(WIN32 AND AEGISUB_LUAJIT_SHARED)
     target_compile_definitions(libaegisub PRIVATE LUA_BUILD_AS_DLL)
 endif()
+find_path(FAST_FLOAT_INCLUDE_DIR NAMES fast_float/fast_float.h
+    HINTS "${PROJECT_SOURCE_DIR}/include")
+if(NOT FAST_FLOAT_INCLUDE_DIR)
+    message(FATAL_ERROR "fast_float headers required. Set FAST_FLOAT_INCLUDE_DIR or install fast-float.")
+endif()
+target_include_directories(libaegisub PRIVATE ${FAST_FLOAT_INCLUDE_DIR})
 target_include_directories(libaegisub PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libaegisub/include>"
 )
