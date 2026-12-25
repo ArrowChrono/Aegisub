@@ -158,6 +158,9 @@ struct Anchor {
 	size_t source;
 	bool operator==(Anchor const&) const = default;
 };
+// Both endpoints and the interpolated position are truncated in eighths of a
+// storage pixel. Scales map script units to storage pixels on each axis.
+[[nodiscard]] Anchor SampleVSFilterPosition(Anchor start, Anchor end, double progress, double scale_x, double scale_y);
 struct ClipRectangle {
 	std::array<double, 4> coordinates;
 	bool inverse;
@@ -284,7 +287,19 @@ struct Evaluation {
 	[[nodiscard]] std::optional<Explanation> Sample(size_t byte, Fields field) const;
 	std::vector<Issue> issues;
 };
-Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode mode = EvaluateMode::Full);
+// Bind once for repeated samples of the same source and renderer. Each
+// evaluation owns the operations it annotates while computing run values.
+class BoundDialogue {
+	Snapshot source, view;
+	Target target;
+	std::vector<Operation> operations;
+	friend Evaluation Evaluate(Snapshot const&, Context const&, EvaluateMode, BoundDialogue const*);
+
+public:
+	BoundDialogue(Snapshot const& tree, Target target);
+};
+Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode mode = EvaluateMode::Full,
+	BoundDialogue const* bound = nullptr);
 // Excludes drawings. Unknown if unresolved text could change the answer.
 [[nodiscard]] std::optional<bool> HasVerticalText(Snapshot const& tree, Context const& context);
 

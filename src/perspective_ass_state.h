@@ -14,6 +14,7 @@
 #include <vector>
 
 namespace aegisub::ass {
+class BoundDialogue;
 struct EventSnapshot;
 }
 
@@ -22,7 +23,7 @@ namespace perspective {
 // Read-only comparison at one absolute video timestamp. Explicit placement
 // only. Clip masks and layout still require independent validation.
 [[nodiscard]] std::optional<EvaluatedTransformState> ReadLanguageTransform(
-	aegisub::ass::EventSnapshot const& event, int video_ms);
+	aegisub::ass::EventSnapshot const& event, int video_ms, aegisub::ass::BoundDialogue const* bound = nullptr);
 
 enum class AssStateError {
 	None,
@@ -140,11 +141,24 @@ struct RewriteResult {
 class PerspectiveTagRewriter {
 	struct Data;
 	std::shared_ptr<Data const> data;
+	struct Trial {
+		aegisub::ass::Fields replace = 0;
+		std::string commands;
+		std::size_t fixed_bytes = 0, run_insertions = 0, tag_count = 0;
+	};
+	Trial previous;
+	[[nodiscard]] RewriteResult Evaluate(EvaluatedTransformState const& target,
+		SerializedTransformState const& serialized, PerspectiveScalePolicy scale_policy,
+		PerspectiveRepresentationPolicy policy, bool best_fit, bool preserve_rotation_z, Trial* trial) const;
 
 	public:
 	PerspectiveTagRewriter(std::string_view source_text,
 						   EvaluatedTransformState const& source_state,
 						   EvaluatedTransformState const& event_style_state);
+	[[nodiscard]] std::optional<PerspectiveTagCost> MeasureCost(
+		EvaluatedTransformState const& target, SerializedTransformState const& serialized,
+		PerspectiveScalePolicy scale_policy, PerspectiveRepresentationPolicy policy,
+		bool best_fit = false, bool preserve_rotation_z = false);
 	[[nodiscard]] RewriteResult Rewrite(
 		EvaluatedTransformState const& target,
 		SerializedTransformState const& serialized,

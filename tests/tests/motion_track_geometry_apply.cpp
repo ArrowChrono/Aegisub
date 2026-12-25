@@ -1,5 +1,6 @@
 #include <main.h>
 
+#include "../../src/ass/workspace.h"
 #include "../../src/motion_track/apply_plan.h"
 #include "../../src/perspective_ass_bounds.h"
 #include "../../src/perspective_ass_state.h"
@@ -97,6 +98,27 @@ struct Fixture {
 					return &part;
 		}
 		return nullptr;
+	}
+
+	void ExpectSeedPosition(MotionTrackApplyPlan const& plan, double expected) {
+		using namespace aegisub::ass;
+		auto const *part = Part(plan, input.timecodes.FrameAtTime(input.seed_time_ms));
+		ASSERT_NE(nullptr, part);
+		AssDialogue written(*line);
+		written.Text = part->text;
+		written.Start = static_cast<int>(agi::Time(part->start_ms));
+		written.End = static_cast<int>(agi::Time(part->end_ms));
+		for (auto const *event : {line, &written}) {
+			auto snapshot = InspectEvent(file, *event, ParseDialogueText(event->Text.get()), Target::VSFilter);
+			snapshot.context.play_width = input.script_width;
+			snapshot.context.play_height = input.script_height;
+			snapshot.context.project_position = true;
+			snapshot.context.storage_width = input.storage_width;
+			snapshot.context.storage_height = input.storage_height;
+			auto const pose = ReadLanguageTransform(snapshot, input.seed_time_ms);
+			ASSERT_TRUE(pose);
+			EXPECT_NEAR(expected, pose->position.x, 0.05) << event->Text.get();
+		}
 	}
 
 	void ExpectFrames(MotionTrackApplyPlan const& plan, double tolerance) const {
@@ -527,6 +549,48 @@ TEST(motion_track_geometry_apply, measures_stable_text_once_and_rechecks_wrap_af
 	}
 }
 
+TEST(motion_track_geometry_apply, compact_prefers_motion_alone_when_the_whole_span_fits) {
+	Fixture fixture(5);
+	auto& input = fixture.input;
+	input.options.mode = ApplyMode::Compact;
+	input.options.compact_epsilon = 0.5;
+	input.origin_center_x = 300;
+	input.origin_center_y = 200;
+	for (int i = 0; i < 5; ++i)
+		fixture.Matrix(i, {1 + 0.0008 * i, 0, 2.0 * i, 0, 1, 0, 0, 0, 1});
+	auto const motion = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	fixture.ExpectFrames(motion, input.options.compact_epsilon);
+	ASSERT_EQ(1u, motion.event_count);
+	auto const& text = motion.lines.front().parts.front().text;
+	EXPECT_NE(std::string::npos, text.find(R"(\move()"));
+	EXPECT_EQ(std::string::npos, text.find(R"(\t()"));
+
+	// The same endpoints also admit a translation here, but the interior
+	// needs the changing scale to stay within the pixel budget.
+	fixture.Matrix(2, {1.005, 0, 4, 0, 1, 0, 0, 0, 1});
+	auto const scaled = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	fixture.ExpectFrames(scaled, input.options.compact_epsilon);
+	ASSERT_EQ(1u, scaled.event_count);
+	EXPECT_NE(std::string::npos, scaled.lines.front().parts.front().text.find(R"(\fscx)"));
+}
+
+TEST(motion_track_geometry_apply, compact_rechecks_simpler_motion_on_the_vsfilter_position_grid) {
+	Fixture fixture(5);
+	auto& input = fixture.input;
+	input.options.mode = ApplyMode::Compact;
+	input.options.compact_epsilon = 0.5;
+	input.origin_center_x = 300;
+	input.origin_center_y = 200;
+	for (int i = 0; i < 5; ++i)
+		fixture.Matrix(i, {1 + 0.0009 * i, 0, 2.025 * i, 0, 1, 0, 0, 0, 1});
+	// Motion alone misses the last right edge by 0.432 px. VSFilter also
+	// truncates 308.1 to 308, taking the combined error beyond 0.5 px.
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	fixture.ExpectFrames(plan, input.options.compact_epsilon);
+	ASSERT_EQ(1u, plan.event_count);
+	EXPECT_NE(std::string::npos, plan.lines.front().parts.front().text.find(R"(\fscx)"));
+}
+
 TEST(motion_track_geometry_apply, compact_linear_nonuniform_affine_scale_fits_one_event) {
 	Fixture fixture(20);
 	fixture.input.options.mode = ApplyMode::Compact;
@@ -534,11 +598,74 @@ TEST(motion_track_geometry_apply, compact_linear_nonuniform_affine_scale_fits_on
 		fixture.Matrix(frame, {1 + 0.01 * frame, 0, 0, 0, 1 + 0.005 * frame, 0, 0, 0, 1});
 	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
 	fixture.ExpectFrames(plan, fixture.input.options.compact_epsilon);
-	ASSERT_EQ(1u, plan.event_count) << plan.message;
-	auto const *part = fixture.Part(plan, 10);
+	// Scaling around (320,240) moves the top left by -0.2 on each axis
+	// per frame. A single move cannot reproduce that on the VSFilter grid.
+	EXPECT_GT(plan.event_count, 1U);
+	fixture.line->Text = R"({\an7\pos(320,240)\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto const anchored = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	fixture.ExpectFrames(anchored, fixture.input.options.compact_epsilon);
+	ASSERT_EQ(1U, anchored.event_count) << anchored.message;
+	auto const *part = fixture.Part(anchored, 10);
 	ASSERT_NE(nullptr, part);
 	EXPECT_NE(std::string::npos, part->text.find("\\t("));
 }
+
+class motion_track_vfr_ramp : public testing::TestWithParam<bool> {};
+
+TEST_P(motion_track_vfr_ramp, compact_uses_one_power_curve_despite_rounded_intermediate_poses) {
+	Fixture fixture(41);
+	auto& input = fixture.input;
+	std::vector<int> times;
+	for (int i = 0; i <= 40; ++i) {
+		times.push_back((i * 40) + ((i % 3) * 2));
+	}
+	input.timecodes = agi::vfr::Framerate(times);
+	input.options.mode = ApplyMode::Compact;
+	input.options.position_decimals = 4;
+	fixture.line->End = input.timecodes.TimeAtFrame(40, agi::vfr::END);
+	fixture.line->Text = R"({\an7\pos(320,240)\p1}m 0 0 l 120 0 120 40 0 40)";
+	for (int i = 0; i <= 40; ++i) {
+		double const u = static_cast<double>(times[i]) / times.back();
+		double const zoom = GetParam() ? 1 + (0.2 * u * u) : 1;
+		double const shear = GetParam() ? 0 : 0.3 * u * u;
+		fixture.Matrix(i, {zoom, shear, 0, 0, 1, 0, 0, 0, 1});
+	}
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	fixture.ExpectFrames(plan, input.options.compact_epsilon);
+	ASSERT_TRUE(plan.can_publish()) << plan.publication_error;
+	ASSERT_EQ(1U, plan.event_count);
+	auto const& text = plan.lines.front().parts.front().text;
+	auto const transform = text.find(R"(\t()");
+	ASSERT_NE(std::string::npos, transform);
+	EXPECT_EQ(transform, text.rfind(R"(\t()")) << text;
+}
+
+INSTANTIATE_TEST_SUITE_P(channel, motion_track_vfr_ramp, testing::Bool());
+
+class motion_track_zoom : public testing::TestWithParam<bool> {};
+
+TEST_P(motion_track_zoom, compact_keeps_accelerated_and_reversing_zoom_in_one_moving_event) {
+	bool const reverse = GetParam();
+	Fixture fixture(21);
+	auto& input = fixture.input;
+	input.options.mode = ApplyMode::Compact;
+	input.options.position_decimals = 4;
+	fixture.line->End = input.timecodes.TimeAtFrame(20, agi::vfr::END);
+	fixture.line->Text = R"({\an7\pos(320,240)\p1}m 0 0 l 120 0 120 40 0 40)";
+	for (int i = 0; i <= 20; ++i) {
+		double const t = reverse ? std::min(i, 20 - i) / 10.0 : i / 20.0;
+		fixture.Matrix(i, {1 + (0.2 * t * t), 0, static_cast<double>(i), 0, 1, 0, 0, 0, 1});
+	}
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	fixture.ExpectFrames(plan, input.options.compact_epsilon);
+	ASSERT_TRUE(plan.can_publish()) << plan.publication_error;
+	ASSERT_EQ(1U, plan.event_count) << reverse;
+	auto const& text = plan.lines.front().parts.front().text;
+	EXPECT_NE(std::string::npos, text.find(R"(\move()"));
+	EXPECT_EQ(reverse, text.find(R"(\t()") != text.rfind(R"(\t()"));
+}
+
+INSTANTIATE_TEST_SUITE_P(direction, motion_track_zoom, testing::Bool());
 
 TEST(motion_track_geometry_apply, compact_nonlinear_projective_motion_respects_every_frame_error_budget) {
 	Fixture fixture(20);
@@ -590,6 +717,65 @@ TEST(motion_track_geometry_apply, similarity_stabilizes_shape_layout_and_attache
 				EXPECT_NE(std::string::npos, part.text.find(R"(\bord10.00)")) << part.text;
 		}
 	}
+}
+
+TEST(motion_track_geometry_apply, vsfilter_seed_truncates_move_endpoints_before_interpolation) {
+	Fixture fixture;
+	fixture.input.seed_time_ms = 500;
+	fixture.input.options.position_decimals = 4;
+	fixture.line->Text = R"({\an7\move(100.1,100,200.2,100,0,1000)\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	// VSFilter's midpoint is 150.0. Freezing libass's 150.15 gives 150.125.
+	if (!plan.can_publish()) {
+		EXPECT_NE(std::string::npos, plan.publication_error.find("VSFilter"));
+		return;
+	}
+	fixture.ExpectSeedPosition(plan, 150.0);
+}
+
+TEST(motion_track_geometry_apply, vsfilter_seed_preserves_authored_precision_before_truncation) {
+	Fixture fixture;
+	fixture.input.seed_time_ms = 500;
+	fixture.input.options.position_decimals = 4;
+	fixture.line->Text = R"({\an7\pos(100.1249999,100)\p1}m 0 0 l 120 0 120 40 0 40)";
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	ASSERT_TRUE(plan.can_publish()) << plan.message << plan.publication_error;
+	fixture.ExpectSeedPosition(plan, 100.0);
+}
+
+TEST(motion_track_geometry_apply, exact_checks_outline_after_vsfilter_position_truncation) {
+	using namespace aegisub::ass;
+	Fixture fixture(1);
+	auto& input = fixture.input;
+	input.origin_center_x = 300;
+	input.origin_center_y = 200;
+	input.options.position_decimals = 4;
+	fixture.file.SetScriptInfo("PlayResX", "1920");
+	fixture.file.SetScriptInfo("PlayResY", "1080");
+	fixture.line->Text = R"({\an7\bord40\pos(300,200)\p1}m 0 0 l 120 0 120 40 0 40)";
+	fixture.Matrix(0, {1, 0, 0, 0, 0.99917, 0.027, 0, 0, 1});
+	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+	auto const *part = fixture.Part(plan, 0);
+	ASSERT_NE(nullptr, part) << plan.message;
+	AssDialogue event(*fixture.line);
+	event.Text = part->text;
+	auto snapshot = InspectEvent(fixture.file, event, ParseDialogueText(part->text), Target::VSFilter);
+	snapshot.context.project_position = true;
+	snapshot.context.storage_width = input.storage_width;
+	snapshot.context.storage_height = input.storage_height;
+	auto const pose = ReadLanguageTransform(snapshot, 0);
+	ASSERT_TRUE(pose);
+	ForwardInput forward;
+	forward.play_resolution = {.width = 1920, .height = 1080};
+	forward.bounds.kind = BoundsKind::Drawing;
+	forward.bounds.rectangle = {.left = 0, .top = 0, .right = 120, .bottom = 40};
+	auto const projected = ForwardQuad(forward, *pose);
+	ASSERT_TRUE(projected);
+	// With no scale tag the base rectangle fits, but its top border misses by 0.0602 px.
+	auto const top = projected.transform.Map({.x = 0, .y = -40});
+	ASSERT_TRUE(top);
+	EXPECT_NEAR(200.027 - (40 * 0.99917), top->y, 0.05) << part->text;
 }
 
 TEST(motion_track_geometry_apply, similarity_quantization_accounts_for_scaled_effects) {
@@ -694,6 +880,37 @@ TEST(motion_track_geometry_apply, translation_filters_motion_before_applying_cor
 	}
 }
 
+TEST(motion_track_geometry_apply, held_projective_frames_keep_the_last_written_pose) {
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		Fixture fixture(6);
+		auto& input = fixture.input;
+		input.model = TrackModel::Homography;
+		input.options.mode = mode;
+		input.options.position_decimals = 4;
+		input.origin_center_x = 300;
+		input.origin_center_y = 200;
+		for (int i = 0; i < 6; ++i) {
+			double const wave = std::sin((i + 2) * 0.04);
+			double const dx = (i + 2) * 0.5, dy = (i + 2) * 0.125;
+			double const p = 0.00035 * wave, q = -0.00015 * wave;
+			fixture.Matrix(i, {1 + 0.08 * wave + dx * p, 0.03 * wave + dx * q, dx,
+				0.01 * wave + dy * p, 1 - 0.06 * wave + dy * q, dy, p, q, 1});
+			if (i >= 2 && i <= 4) input.samples[i].status = TrackStatus::Failed;
+		}
+		auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, input);
+		fixture.ExpectFrames(plan, mode == ApplyMode::Exact ? 0.05 : input.options.compact_epsilon);
+		auto const* held = fixture.Part(plan, 2);
+		ASSERT_NE(nullptr, held);
+		EXPECT_EQ(std::string::npos, held->text.find("\\t("));
+		EXPECT_EQ(std::string::npos, held->text.find("\\move("));
+		for (int i = mode == ApplyMode::Exact ? 1 : 2; i <= 4; ++i) {
+			auto const* part = fixture.Part(plan, i);
+			ASSERT_NE(nullptr, part);
+			EXPECT_EQ(held->text, part->text);
+		}
+	}
+}
+
 TEST(motion_track_geometry_apply, failed_gap_holds_full_affine_pose_and_resumes_at_next_good_frame) {
 	Fixture fixture;
 	fixture.input.options.mode = ApplyMode::Compact;
@@ -792,8 +1009,19 @@ TEST(motion_track_geometry_apply, vfr_compact_uses_serialized_event_start_after_
 	fixture.input.samples[4].status = TrackStatus::Failed;
 	auto const plan = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
 	fixture.ExpectFrames(plan, fixture.input.options.compact_epsilon);
-	ASSERT_EQ(3u, plan.event_count) << plan.message;
-	auto const *resumed = fixture.Part(plan, 5);
+	EXPECT_GT(plan.event_count, 3U);
+	// Keep the same VFR scale changes and held gap with a fixed, grid-aligned
+	// anchor to isolate rounding of the resumed transform's time window.
+	fixture.input.origin_center_x = 300;
+	fixture.input.origin_center_y = 200;
+	for (int frame = 0; frame < 20; ++frame) {
+		double const time = times[frame];
+		fixture.Matrix(frame, {1 + (0.0008 * time), 0, 0, 0, 1 + (0.0004 * time), 0, 0, 0, 1});
+	}
+	auto const anchored = BuildApplyPlan(fixture.file, {fixture.line}, fixture.input);
+	fixture.ExpectFrames(anchored, fixture.input.options.compact_epsilon);
+	ASSERT_EQ(3U, anchored.event_count) << anchored.message;
+	auto const *resumed = fixture.Part(anchored, 5);
 	ASSERT_NE(nullptr, resumed);
 	EXPECT_EQ(195, resumed->start_ms);
 	EXPECT_EQ(200, static_cast<int>(agi::Time(resumed->start_ms)));

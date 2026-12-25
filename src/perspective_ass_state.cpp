@@ -2,6 +2,7 @@
 
 #include "ass/geometry_edit.h"
 #include "ass/semantics.h"
+#include "ass/tag_definition.h"
 #include "ass/workspace.h"
 #include "ass_compat.h"
 #include "ass_dialogue.h"
@@ -429,15 +430,32 @@ struct RewriteDelta {
 	bool keep_shear_x_tags = false;
 	bool keep_shear_y_tags = false;
 	bool keep_rotation_z_tags = false;
-};
+	std::string commands;
+	bool reusable = false;
 
-bool AppendTag(std::string& bundle, std::string_view name, std::string const& value) {
-	if (value.empty())
-		return false;
-	bundle.append(name);
-	bundle.append(value);
-	return true;
-}
+	bool AppendTag(std::string& bundle, std::string_view name, std::string const& value) {
+		if (value.empty()) {
+			return false;
+		}
+		auto const start = bundle.size();
+		bundle.append(name);
+		bundle.append(value);
+		if (reusable) {
+			commands.append(name);
+			if (name == "\\an") {
+				commands.append(value);
+			}
+			else if (name == "\\pos" || name == "\\org") {
+				reusable = value.find_first_not_of("0123456789-.,()") == std::string::npos
+					&& !ass::ExactPlacementArguments(std::string_view(bundle).substr(start + 1)).empty();
+			}
+			else {
+				reusable = value.find_first_not_of("0123456789-.") == std::string::npos && ass::ParseTagDecimal(value).has_value();
+			}
+		}
+		return true;
+	}
+};
 
 std::optional<RewriteDelta> MakeRewriteDelta(
 	EvaluatedTransformState const& source,
@@ -447,7 +465,7 @@ std::optional<RewriteDelta> MakeRewriteDelta(
 	PerspectiveScalePolicy scale_policy,
 	PerspectiveRepresentationPolicy representation_policy,
 	bool best_fit,
-	bool preserve_rotation_z) {
+	bool preserve_rotation_z, bool scoring) {
 	if (!FiniteTransform(source) || !FiniteTransform(event_style)
 		|| !FiniteTransform(target))
 		return std::nullopt;
@@ -459,6 +477,7 @@ std::optional<RewriteDelta> MakeRewriteDelta(
 		return std::nullopt;
 
 	RewriteDelta delta;
+	delta.reusable = scoring;
 	// A restricted candidate is either the clean subset form the policy
 	// filter accepts outright, or it keeps the source's restricted tags
 	// exactly. In the kept form the original spelling is the only text that
@@ -474,44 +493,54 @@ std::optional<RewriteDelta> MakeRewriteDelta(
 		return delta;
 
 	bool const inherit_alignment = !best_fit && target.alignment == event_style.alignment;
-	if (!inherit_alignment && !AppendTag(delta.line_bundle, "\\an",
-		FormatAssNumber(target.alignment, 0))) return std::nullopt;
+	if (!inherit_alignment && !delta.AppendTag(delta.line_bundle, "\\an", FormatAssNumber(target.alignment, 0))) {
+		return std::nullopt;
+	}
 	// A line-wide alignment override changes the renderer's default position.
 	// Without the event Style margins here, keep position explicit in that case.
 	bool const inherit_position = inherit_alignment
 		&& SamePoint(target.position, event_style.position);
-	if (!inherit_position && !AppendTag(delta.line_bundle, "\\pos",
-										serialized.position))
+	if (!inherit_position && !delta.AppendTag(delta.line_bundle, "\\pos", serialized.position)) {
 		return std::nullopt;
+	}
 	if (target.origin && !delta.keep_restricted_tags) {
-		if (!serialized.origin || !AppendTag(delta.line_bundle, "\\org", *serialized.origin))
+		if (!serialized.origin || !delta.AppendTag(delta.line_bundle, "\\org", *serialized.origin)) {
 			return std::nullopt;
+		}
 	}
 
 	if (scale_policy == PerspectiveScalePolicy::Fit && (best_fit || !NearlyEqual(target.scale_x, event_style.scale_x))) {
-		if (!AppendTag(delta.run_bundle, "\\fscx",
-					   serialized.scale_x))
+		if (!delta.AppendTag(delta.run_bundle, "\\fscx", serialized.scale_x)) {
 			return std::nullopt;
+		}
 	}
 	if (scale_policy == PerspectiveScalePolicy::Fit && (best_fit || !NearlyEqual(target.scale_y, event_style.scale_y))) {
-		if (!AppendTag(delta.run_bundle, "\\fscy",
-					   serialized.scale_y))
+		if (!delta.AppendTag(delta.run_bundle, "\\fscy", serialized.scale_y)) {
 			return std::nullopt;
+		}
 	}
-	if (!delta.keep_shear_x_tags && (best_fit || !NearlyEqual(target.shear_x, event_style.shear_x)) && !AppendTag(delta.run_bundle, "\\fax", serialized.shear_x))
+	if (!delta.keep_shear_x_tags && (best_fit || !NearlyEqual(target.shear_x, event_style.shear_x))
+		&& !delta.AppendTag(delta.run_bundle, "\\fax", serialized.shear_x)) {
 		return std::nullopt;
-	if (!delta.keep_shear_y_tags && !delta.keep_restricted_tags && (best_fit || !NearlyEqual(target.shear_y, event_style.shear_y)) && !AppendTag(delta.run_bundle, "\\fay", serialized.shear_y))
+	}
+	if (!delta.keep_shear_y_tags && !delta.keep_restricted_tags && (best_fit || !NearlyEqual(target.shear_y, event_style.shear_y))
+		&& !delta.AppendTag(delta.run_bundle, "\\fay", serialized.shear_y)) {
 		return std::nullopt;
+	}
 	if (!delta.keep_restricted_tags) {
-		if ((best_fit || !EquivalentRotation(target.rotation_x, event_style.rotation_x)) && !AppendTag(delta.run_bundle, "\\frx",
-																									   serialized.rotation_x))
+		if ((best_fit || !EquivalentRotation(target.rotation_x, event_style.rotation_x))
+			&& !delta.AppendTag(delta.run_bundle, "\\frx", serialized.rotation_x)) {
 			return std::nullopt;
-		if ((best_fit || !EquivalentRotation(target.rotation_y, event_style.rotation_y)) && !AppendTag(delta.run_bundle, "\\fry",
-																									   serialized.rotation_y))
+		}
+		if ((best_fit || !EquivalentRotation(target.rotation_y, event_style.rotation_y))
+			&& !delta.AppendTag(delta.run_bundle, "\\fry", serialized.rotation_y)) {
 			return std::nullopt;
+		}
 	}
-	if (!delta.keep_rotation_z_tags && (best_fit || !EquivalentRotation(target.rotation_z, event_style.rotation_z)) && !AppendTag(delta.run_bundle, "\\frz", best_fit && preserve_rotation_z ? FormatAssNumber(target.rotation_z, 9) : serialized.rotation_z))
+	if (!delta.keep_rotation_z_tags && (best_fit || !EquivalentRotation(target.rotation_z, event_style.rotation_z))
+		&& !delta.AppendTag(delta.run_bundle, "\\frz", best_fit && preserve_rotation_z ? FormatAssNumber(target.rotation_z, 9) : serialized.rotation_z)) {
 		return std::nullopt;
+	}
 
 	return delta;
 }
@@ -545,20 +574,23 @@ char const* DescribeAssApplyBlocker(AssApplyBlocker blocker) {
 	return "unknown Perspective Apply blocker";
 }
 
-std::optional<EvaluatedTransformState> ReadLanguageTransform(aegisub::ass::EventSnapshot const& event, int video_ms) {
+std::optional<EvaluatedTransformState> ReadLanguageTransform(aegisub::ass::EventSnapshot const& event, int video_ms,
+	aegisub::ass::BoundDialogue const* bound) {
 	using namespace aegisub::ass;
 	auto elapsed = static_cast<std::int64_t>(video_ms) - event.start;
 	auto const& context = event.context;
 	if (!context.duration_ms || elapsed < 0 || elapsed >= *context.duration_ms || event.event_style < 0 ||
 		!context.effect.empty() || !event.tree || !event.tree->Diagnostics().empty() || HasUnmodeledMarkup(context.target, *event.tree)) return {};
-	auto const line = event.At(video_ms, EvaluateMode::ValuesOnly);
-	if (!line.position || !line.alignment.number || line.runs.size() != 1 || !line.issues.empty() || line.uncertain_line ||
+	auto const line = event.At(video_ms, EvaluateMode::ValuesOnly, bound);
+	if (!line.position || !line.alignment.number || !line.issues.empty() || line.uncertain_line ||
 		std::ranges::any_of(line.operations, [](auto const& op) { return op.binding != Binding::Exact; })) return {};
-	auto const& run = line.runs.front();
-	auto const& a = run.attributes;
 	if (line.alignment.state != ValueState::Known || !std::isfinite(*line.alignment.number) ||
 		GeometryRunConflict(line, PoseAxes | field::Border | field::Shadow)) return {};
 	if (*line.alignment.number < 1 || *line.alignment.number > 9) return {};
+	// GeometryRunConflict requires a nonempty set of uniform pose channels.
+	// Color and other unrelated run boundaries do not change the transform.
+	auto const& run = line.runs.front();
+	auto const& a = run.attributes;
 	std::optional<Vec2> origin;
 	if (line.origin) {
 		auto point = line.OriginPoint();
@@ -724,6 +756,20 @@ RewriteResult PerspectiveTagRewriter::Rewrite(
 	PerspectiveRepresentationPolicy representation_policy,
 	bool best_fit,
 	bool preserve_rotation_z) const {
+	return Evaluate(target, serialized, scale_policy, representation_policy, best_fit, preserve_rotation_z, nullptr);
+}
+
+std::optional<PerspectiveTagCost> PerspectiveTagRewriter::MeasureCost(
+	EvaluatedTransformState const& target, SerializedTransformState const& serialized,
+	PerspectiveScalePolicy scale_policy, PerspectiveRepresentationPolicy policy,
+	bool best_fit, bool preserve_rotation_z) {
+	auto const result = Evaluate(target, serialized, scale_policy, policy, best_fit, preserve_rotation_z, &previous);
+	return result ? std::optional(result.cost) : std::nullopt;
+}
+
+RewriteResult PerspectiveTagRewriter::Evaluate(EvaluatedTransformState const& target,
+	SerializedTransformState const& serialized, PerspectiveScalePolicy scale_policy,
+	PerspectiveRepresentationPolicy representation_policy, bool best_fit, bool preserve_rotation_z, Trial* trial) const {
 	RewriteResult result;
 	auto const& source = data->source;
 	switch (PoseBlocker(source)) {
@@ -734,9 +780,9 @@ RewriteResult PerspectiveTagRewriter::Rewrite(
 		case AssApplyBlocker::None: break;
 	}
 	if (!result) return result;
-	auto const delta = MakeRewriteDelta(
+	auto delta = MakeRewriteDelta(
 		data->source_state, data->event_style_state, target, serialized, scale_policy,
-		representation_policy, best_fit, preserve_rotation_z);
+		representation_policy, best_fit, preserve_rotation_z, trial != nullptr);
 	if (!delta) {
 		result.error = RewriteError::InvalidTarget;
 		return result;
@@ -753,8 +799,21 @@ RewriteResult PerspectiveTagRewriter::Rewrite(
 		if (delta->keep_shear_x_tags) replace &= ~ShearX;
 		if (delta->keep_shear_y_tags) replace &= ~ShearY;
 		if (delta->keep_rotation_z_tags) replace &= ~RotateZ;
+		// Only fixed decimal arguments may vary. The same commands and replacement
+		// mask on this immutable source keep every insertion and reset site fixed.
+		auto const inserted = [&](size_t runs) { return delta->line_bundle.size() + (runs * delta->run_bundle.size()); };
+		if (trial != nullptr && delta->reusable && trial->replace == replace && trial->commands == delta->commands) {
+			result.cost.tag_count = trial->tag_count;
+			result.cost.byte_count = trial->fixed_bytes + inserted(trial->run_insertions);
+			return result;
+		}
 		try {
 			auto output = ass::RewritePose(source, {.replace = replace, .line = delta->line_bundle, .run = delta->run_bundle});
+			if (trial != nullptr && delta->reusable) {
+				*trial = {.replace = replace, .commands = std::move(delta->commands),
+					.fixed_bytes = output.text.size() - inserted(output.run_insertions),
+					.run_insertions = output.run_insertions, .tag_count = output.tag_count};
+			}
 			result.text = std::move(output.text);
 			result.cost.tag_count = output.tag_count;
 		}

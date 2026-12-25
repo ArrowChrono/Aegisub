@@ -147,6 +147,28 @@ AssDialogue *MotionTrackApplySource::PreparedApply::LiveLine(AssDialogue const *
 
 std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::Prepare(
 	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message) {
+	if (!plan.can_publish()) {
+		message = plan.has_mutations() ? plan.publication_error : plan.message;
+		return {};
+	}
+	return Stage(file, plan, timecodes, message);
+}
+
+std::unique_ptr<AssFile> MotionTrackApplySource::PreviewCopy(AssFile& file, MotionTrackApplyPlan const& plan,
+	agi::vfr::Framerate const& timecodes, std::vector<AssDialogue *>& outputs) {
+	std::string message;
+	auto staged = Stage(file, plan, timecodes, message);
+	if (!staged) {
+		return {};
+	}
+	auto copy = std::make_unique<AssFile>();
+	copy->swap(staged->Candidate());
+	outputs = std::move(staged->state->outputs);
+	return copy;
+}
+
+std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::Stage(
+	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message) {
 	if (!MotionTrackSourceIsCurrent(file, *snapshot_, timecodes)) {
 		message = "The subtitles or timecodes changed; re-run Analyze first.";
 		return {};

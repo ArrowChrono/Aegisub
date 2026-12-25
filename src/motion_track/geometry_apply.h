@@ -4,6 +4,8 @@
 
 #include <span>
 
+namespace aegisub::ass { class EventCapture; }
+
 namespace aegisub::motion_track {
 
 struct ResolvedPoint {
@@ -29,6 +31,7 @@ struct ResolvedPoint {
 [[nodiscard]] AssDialogue StageSeedPosition(AssFile const& file, AssDialogue const& line, ApplyPlanInput const& input);
 bool NeedsGeometryApply(AssDialogue const& line, TrackModel model);
 MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput const& input, size_t index,
-	std::span<ResolvedPoint const> points, MotionTrackApplyPlan result);
+	std::span<ResolvedPoint const> points, perspective::Vec2 seed_anchor, ass::Snapshot const& authored_placement,
+	ass::EventCapture& definitions, MotionTrackApplyPlan result);
 
 } // namespace aegisub::motion_track

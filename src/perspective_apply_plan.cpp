@@ -351,12 +351,8 @@ PerspectiveTagRewriter PreparePerspectiveSolverInput(
 							  policy = input.representation_policy,
 							  best_fit = input.best_fit,
 							  preserve_rotation_z = input.best_fit && input.locked_rotation_z.has_value()](EvaluatedTransformState const& state,
-																										   SerializedTransformState const& serialized, PerspectiveScalePolicy scale_policy)
-		-> std::optional<PerspectiveTagCost> {
-		auto const result = rewriter.Rewrite(state, serialized, scale_policy, policy, best_fit, preserve_rotation_z);
-		if (!result)
-			return std::nullopt;
-		return result.cost;
+																										   SerializedTransformState const& serialized, PerspectiveScalePolicy scale_policy) mutable {
+		return rewriter.MeasureCost(state, serialized, scale_policy, policy, best_fit, preserve_rotation_z);
 	};
 	return rewriter;
 }

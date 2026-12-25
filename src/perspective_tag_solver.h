@@ -169,6 +169,8 @@ struct SolverInput {
 	// Upper bound on digits after the decimal point in generated tags.
 	// Per-field caps still apply (position/scale 4, rotation 5, shear 6).
 	int maximum_decimals = kMaxPerspectiveDecimalPlaces;
+	// A position writer may impose a tighter cap than the other pose fields.
+	int position_decimals = kMaxPerspectiveDecimalPlaces;
 	// Permitted model simplification, independently of numeric precision.
 	// This selects the economy band; a larger unavoidable error is still
 	// returned for the existing preview to display.
@@ -180,6 +182,9 @@ struct SolverInput {
 		EvaluatedTransformState const&, SerializedTransformState const&,
 		PerspectiveScalePolicy)>
 		measure_tag_cost;
+	// Prefer poses that survive the output device's coordinate rounding.
+	// If no family fits, retain a preview for independent validation.
+	std::function<bool(EvaluatedTransformState const&)> fits_output;
 	std::optional<EvaluatedTransformState> event_style;
 };
 
@@ -287,6 +292,9 @@ struct SolverResult {
 	ForwardInput const& candidate,
 	Quad const& target,
 	OutputCoordinateMapping output_mapping);
-[[nodiscard]] SolverResult SolvePerspectiveTags(SolverInput const& input);
+// For adjacent tracking frames, prefer continuing an implicit perspective
+// representation within both budgets. A rejected seed falls back to all families.
+[[nodiscard]] SolverResult SolvePerspectiveTags(SolverInput const& input,
+	EvaluatedTransformState const* previous = nullptr);
 
 }

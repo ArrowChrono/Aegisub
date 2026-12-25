@@ -244,6 +244,8 @@ struct MotionTrackApplyPlan {
 	ApplyPlanStatus status = ApplyPlanStatus::InvalidInput;
 	std::string message;
 	std::optional<ass::GeometryIssue> geometry_issue;
+	// A failed renderer check keeps numerical outlines available for repair.
+	std::string publication_error;
 	std::vector<PlannedLine> lines;
 	std::vector<LineUncovered> uncovered;
 	std::vector<LineUncovered> held;
@@ -256,6 +258,9 @@ struct MotionTrackApplyPlan {
 
 	bool needs_confirmation() const {
 		return status == ApplyPlanStatus::NeedsConfirmation;
+	}
+	[[nodiscard]] bool can_publish() const {
+		return has_mutations() && publication_error.empty();
 	}
 	bool has_mutations() const {
 		return (status == ApplyPlanStatus::Ok || status == ApplyPlanStatus::NeedsConfirmation) && !lines.empty();

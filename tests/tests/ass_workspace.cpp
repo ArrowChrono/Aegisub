@@ -40,6 +40,54 @@ TEST(ass_workspace, position_edits_require_strict_bindings_and_fresh_sources) {
 	EXPECT_THROW(request(ass_cases::S03, {Target::Libass, Target::VSFilterMod}), TargetFailure);
 }
 
+class ass_workspace_binding : public testing::TestWithParam<Target> {
+protected:
+	EventSnapshot const event = Capture();
+	BoundDialogue const bound{event.tree, GetParam()};
+
+	static EventSnapshot Capture() {
+		AssFile file;
+		file.LoadDefault();
+		auto& row = file.Events.front();
+		row.Start = 700;
+		row.End = 1700;
+		row.Text = R"({\move(10,20,110,20,0,1000)\fscx100\t(0,1000,2,\fscx180)}A<!--{\frz30}-->B{\r}C)";
+		return InspectEvent(file, row, ParseDialogueText(row.Text.get()), GetParam());
+	}
+};
+
+TEST_P(ass_workspace_binding, samples_each_event_time_independently) {
+	for (int time : {1699, 700, 1200, 800, 1200}) {
+		SCOPED_TRACE(time);
+		auto const expected = event.At(time, EvaluateMode::ValuesOnly);
+		auto const actual = event.At(time, EvaluateMode::ValuesOnly, &bound);
+		EXPECT_EQ(expected.position, actual.position);
+		EXPECT_EQ(expected.runs, actual.runs);
+	}
+}
+
+TEST_P(ass_workspace_binding, samples_linear_motion_and_accelerated_scale_on_the_event_clock) {
+	auto const midpoint = event.At(1200, EvaluateMode::ValuesOnly, &bound);
+	ASSERT_TRUE(midpoint.position);
+	ASSERT_FALSE(midpoint.runs.empty());
+	EXPECT_DOUBLE_EQ(60., midpoint.position->x);
+	EXPECT_EQ(120., midpoint.runs.front().scale_x.number);
+}
+
+TEST_P(ass_workspace_binding, rejects_a_different_target) {
+	auto other = event;
+	other.context.target = GetParam() == Target::Libass ? Target::VSFilter : Target::Libass;
+	EXPECT_THROW((void)other.At(700, EvaluateMode::ValuesOnly, &bound), std::invalid_argument);
+}
+
+TEST_P(ass_workspace_binding, rejects_a_different_source) {
+	auto other = event;
+	other.tree = ParseDialogueText("different");
+	EXPECT_THROW((void)other.At(700, EvaluateMode::ValuesOnly, &bound), std::invalid_argument);
+}
+
+INSTANTIATE_TEST_SUITE_P(renderer, ass_workspace_binding, testing::Values(Target::Libass, Target::VSFilter));
+
 TEST(ass_workspace, picture_rank_uses_projected_time_and_visible_clip_side) {
 	AssFile file;
 	file.LoadDefault();

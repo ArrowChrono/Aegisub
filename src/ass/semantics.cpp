@@ -23,6 +23,20 @@ ValueState FontSwitchState(Target target, Fields key, double value) {
 	return IsSwitchValue(key, value) ? ValueState::Known : ValueState::Invalid;
 }
 
+Anchor SampleVSFilterPosition(Anchor start, Anchor end, double progress, double scale_x, double scale_y) {
+	double const sx = 8. * scale_x;
+	double const sy = 8. * scale_y;
+	double x = std::trunc(start.x * sx);
+	double y = std::trunc(start.y * sy);
+	double const x2 = std::trunc(end.x * sx);
+	double const y2 = std::trunc(end.y * sy);
+	if (x != x2 || y != y2) {
+		x = std::trunc(((1 - progress) * x) + (progress * x2));
+		y = std::trunc(((1 - progress) * y) + (progress * y2));
+	}
+	return {.x = x / sx, .y = y / sy, .source = start.source};
+}
+
 namespace {
 std::string DecodeText(std::string_view raw, Target target, int wrap_mode) {
 	std::string text;
@@ -475,18 +489,9 @@ struct Evaluator {
 		auto placement = [&](double x, double y, double x2, double y2, double progress) {
 			if (context.target != Target::VSFilter || !context.project_position)
 				return Anchor{.x = std::lerp(x, x2, progress), .y = std::lerp(y, y2, progress), .source = op.node};
-			// VSFilter truncates endpoints AND the weighted result in eighths of a storage pixel.
-			double sx = 8. * context.storage_width / context.play_width;
-			double sy = 8. * context.storage_height / context.play_height;
-			x = std::trunc(x * sx);
-			y = std::trunc(y * sy);
-			x2 = std::trunc(x2 * sx);
-			y2 = std::trunc(y2 * sy);
-			if (x != x2 || y != y2) {
-				x = std::trunc(((1 - progress) * x) + (progress * x2));
-				y = std::trunc(((1 - progress) * y) + (progress * y2));
-			}
-			return Anchor{.x = x / sx, .y = y / sy, .source = op.node};
+			return SampleVSFilterPosition({.x = x, .y = y, .source = op.node}, {.x = x2, .y = y2, .source = op.node}, progress,
+				static_cast<double>(context.storage_width) / context.play_width,
+				static_cast<double>(context.storage_height) / context.play_height);
 		};
 		if (context.project_position && !HasStorageScale()) {
 			Invalidate(op, ValueState::MissingContext, "missing_resolution");
@@ -1587,14 +1592,23 @@ StaticPose LeadingPose(SyntaxTree const& tree, std::vector<Operation> operations
 }
 
 namespace {
-Evaluator StartEvaluation(Snapshot const& tree, Context const& context, EvaluateMode mode) {
-	auto view = TargetView(tree, context.target);
-	return Evaluator{.result = {.mode = mode, .tree = view, .target = context.target, .operations = Bind(*view, context.target), .relative_ms = context.relative_ms, .duration_ms = context.duration_ms, .video_ms = context.video_ms}, .context = context, .tree = *view};
+Evaluator StartEvaluation(Snapshot const& view, Context const& context, EvaluateMode mode,
+	std::vector<Operation> const* bound = nullptr) {
+	return Evaluator{.result = {.mode = mode, .tree = view, .target = context.target,
+		.operations = bound != nullptr ? *bound : Bind(*view, context.target),
+		.relative_ms = context.relative_ms, .duration_ms = context.duration_ms, .video_ms = context.video_ms}, .context = context, .tree = *view};
 }
 }
 
-Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode mode) {
-	auto evaluator = StartEvaluation(tree, context, mode);
+BoundDialogue::BoundDialogue(Snapshot const& tree, Target target)
+: source(tree), view(TargetView(tree, target)), target(target), operations(Bind(*view, target)) {}
+
+Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode mode, BoundDialogue const* bound) {
+	if (bound != nullptr && (bound->source != tree || bound->target != context.target)) {
+		throw std::invalid_argument("mismatched dialogue binding");
+	}
+	auto evaluator = bound != nullptr ? StartEvaluation(bound->view, context, mode, &bound->operations)
+		: StartEvaluation(TargetView(tree, context.target), context, mode);
 	evaluator.EvaluateRuns([&](Run const& run) {
 		if (mode != EvaluateMode::DiagnosticsOnly) evaluator.result.runs.push_back(run);
 	});
@@ -1602,7 +1616,7 @@ Evaluation Evaluate(Snapshot const& tree, Context const& context, EvaluateMode m
 }
 
 std::optional<bool> HasVerticalText(Snapshot const& tree, Context const& context) {
-	auto evaluator = StartEvaluation(tree, context, EvaluateMode::ValuesOnly);
+	auto evaluator = StartEvaluation(TargetView(tree, context.target), context, EvaluateMode::ValuesOnly);
 	bool unknown = false;
 	bool vertical = false;
 	evaluator.EvaluateRuns([&](Run const& run) {

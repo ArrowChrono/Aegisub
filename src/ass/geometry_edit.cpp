@@ -248,7 +248,12 @@ PoseText RewritePose(PoseSource const& source, PoseUpdate const& update) {
 		result.tag_count += static_cast<size_t>(std::ranges::count(tags, '\\'));
 	};
 	auto line = [&] { insert(update.line, field::Position | field::Alignment | field::Origin); };
-	auto run = [&] { insert(update.run, field::Style); };
+	auto run = [&] {
+		if (!update.run.empty()) {
+			++result.run_insertions;
+		}
+		insert(update.run, field::Style);
+	};
 	bool initial = true;
 	if (blocks.empty() || blocks.front().kind != BlockKind::Override || (!append && blocks.front().span.length == 2)) {
 		if (!update.line.empty() || !update.run.empty()) {

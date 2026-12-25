@@ -51,6 +51,14 @@ class MotionTrackApplySource {
 		void Finalize(agi::vfr::Framerate const& timecodes);
 		void Install();
 	};
+	private:
+	std::unique_ptr<PreparedApply> Stage(AssFile& file, MotionTrackApplyPlan const& plan,
+		agi::vfr::Framerate const& timecodes, std::string& message);
+
+	public:
+	// Detached target comparisons do not grant permission to install a plan.
+	std::unique_ptr<AssFile> PreviewCopy(AssFile& file, MotionTrackApplyPlan const& plan,
+		agi::vfr::Framerate const& timecodes, std::vector<AssDialogue *>& outputs);
 	std::unique_ptr<PreparedApply> Prepare(AssFile& file, MotionTrackApplyPlan const& plan,
 										   agi::vfr::Framerate const& timecodes, std::string& message);
 

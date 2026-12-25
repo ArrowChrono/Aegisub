@@ -1,9 +1,10 @@
 #include "geometry_apply.h"
 
+#include "compact_geometry.h"
 #include "geometry_tags.h"
 #include "session.h"
 #include "../ass/document_edit.h"
-#include "../ass/semantics.h"
+#include "../ass/workspace.h"
 #include "../ass_time_projection.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -47,9 +49,14 @@ struct GeometryFrame {
 	int time = 0;
 	bool held = false;
 	Quad target;
+	Quad vsfilter_target;
 	Quad projected;
 	EvaluatedTransformState state;
 	std::string text;
+	// Only the first frame of an accepted Compact span carries its proof.
+	size_t checked_frames = 0;
+	int checked_start = 0;
+	int checked_end = 0;
 };
 
 constexpr auto pose_channels = std::array{
@@ -64,29 +71,167 @@ bool SameOrigin(EvaluatedTransformState const& a, EvaluatedTransformState const&
 		   (!a.origin || (a.origin->x == b.origin->x && a.origin->y == b.origin->y));
 }
 
+// Start with motion alone, then allow in-plane rotation and uniform zoom,
+// independent scales and shear, and finally changes to the plane itself.
+// Retain the first pose's fixed origin and any constant source channels.
+std::array<EvaluatedTransformState, 4> SpanEndpoints(
+	EvaluatedTransformState const& first, EvaluatedTransformState const& last) {
+	auto motion = first;
+	motion.position = last.position;
+	auto similarity = motion;
+	similarity.rotation_z = last.rotation_z;
+	if (last.scale_x * first.scale_y == last.scale_y * first.scale_x) {
+		similarity.scale_x = last.scale_x;
+		similarity.scale_y = last.scale_y;
+	}
+	auto affine = last;
+	affine.rotation_x = first.rotation_x;
+	affine.rotation_y = first.rotation_y;
+	return {motion, similarity, affine, last};
+}
+
+ass::EventSnapshot ProjectionEvent(ass::EventCapture& definitions, AssDialogue const& line,
+	ass::Snapshot const& tree, ass::Target target, ApplyPlanInput const& input) {
+	auto event = definitions.Capture(line, tree, target);
+	auto const [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding);
+	event.start = start;
+	event.context.duration_ms = end - start;
+	event.context.play_width = input.script_width;
+	event.context.play_height = input.script_height;
+	event.context.storage_width = input.storage_width;
+	event.context.storage_height = input.storage_height;
+	event.context.project_position = true;
+	return event;
+}
+
+// Even the full pose can miss an interior sample after VSFilter truncates
+// the interpolated position. Verify the serialized span before accepting it.
+std::string ProjectionFailure(ass::EventCapture& definitions, AssDialogue const& candidate,
+	std::span<GeometryFrame const> frames, ForwardInput const& source,
+	OutputCoordinateMapping mapping, ApplyPlanInput const& input) {
+	auto const tree = ass::ParseDialogueText(candidate.Text.get());
+	ForwardInput check = source;
+	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
+		auto const event = ProjectionEvent(definitions, candidate, tree, target, input);
+		std::optional<ass::BoundDialogue> bound;
+		if (frames.size() > 1) {
+			bound.emplace(event.tree, target);
+		}
+		double const budget = input.options.mode == ApplyMode::Exact ? 0.05 : input.options.compact_epsilon;
+		for (auto const& frame : frames) {
+			auto const pose = ReadLanguageTransform(event, frame.time, bound ? &*bound : nullptr);
+			if (pose) {
+				check.state = *pose;
+				auto const measured = MeasurePerspectiveResidual(check, target == ass::Target::VSFilter ? frame.vsfilter_target : frame.target, mapping);
+				if (measured && measured.max_error <= budget) {
+					continue;
+				}
+			}
+			return std::string(target == ass::Target::VSFilter ? "VSFilter" : "libass") +
+				" at frame " + std::to_string(frame.frame) + (pose ? ": geometry exceeds the pixel error budget" : ": unresolved geometry");
+		}
+	}
+	return {};
+}
+
+// Pose knots can change shape but share one move across the entire event.
+// Judge that move on both renderer grids when choosing where to split a ramp.
+double RampError(std::span<GeometryFrame const> frames, size_t index, PoseValues const& values,
+	ForwardInput const& source, OutputCoordinateMapping mapping) {
+	auto const& first = frames.front();
+	auto const& last = frames.back();
+	auto const& frame = frames[index];
+	double const u = static_cast<double>(frame.time - first.time) / (last.time - first.time);
+	auto const a = first.state.position;
+	auto const b = last.state.position;
+	auto pose = first.state;
+	pose.position = {.x = std::lerp(a.x, b.x, u), .y = std::lerp(a.y, b.y, u)};
+	for (size_t c = 0; c < pose_channels.size(); ++c) {
+		pose.*pose_channels[c] = values[c];
+	}
+	auto check = source;
+	auto error = [&](Quad const& target) {
+		check.state = pose;
+		auto const measured = MeasurePerspectiveResidual(check, target, mapping);
+		return measured ? measured.max_error : std::numeric_limits<double>::infinity();
+	};
+	double const libass = error(frame.target);
+	auto const grid = ass::SampleVSFilterPosition({.x = a.x, .y = a.y, .source = 0},
+		{.x = b.x, .y = b.y, .source = 0}, u, mapping.scale_x, mapping.scale_y);
+	pose.position = {.x = grid.x, .y = grid.y};
+	return std::max(libass, error(frame.vsfilter_target));
+}
+
+PoseSample SamplePose(EvaluatedTransformState const& state, PoseSample const *previous, int time) {
+	PoseSample point{.time = time};
+	for (size_t i = 0; i < pose_channels.size(); ++i) {
+		double value = state.*pose_channels[i];
+		if (previous != nullptr && i >= 4) {
+			value = previous->values[i] + std::remainder(value - previous->values[i], 360.0);
+		}
+		point.values[i] = point.written[i] = value;
+	}
+	return point;
+}
+
 // Generate the actual ASS interpolation before checking its geometry. This
 // includes decimal rounding and event-relative time windows in the error test.
-std::string AnimatedText(GeometryFrame const& first, GeometryFrame const& last,
-						 int event_start, int position_decimals) {
+std::string AnimatedText(std::span<GeometryFrame const> frames, EvaluatedTransformState const& end_pose,
+	int event_start, int position_decimals, PoseError const& projected_error) {
+	auto const& first = frames.front();
+	int const last_time = frames.back().time;
 	int const t0 = std::max(0, first.time - event_start);
-	int const t1 = std::max(t0 + 1, last.time - event_start);
+	int const t1 = std::max(t0 + 1, last_time - event_start);
 	std::string position;
-	if (first.state.position.x != last.state.position.x || first.state.position.y != last.state.position.y) {
+	if (first.state.position.x != end_pose.position.x || first.state.position.y != end_pose.position.y) {
 		position = "\\move(" + FormatAssNumber(first.state.position.x, position_decimals) + "," +
-			FormatAssNumber(first.state.position.y, position_decimals) + "," + FormatAssNumber(last.state.position.x, position_decimals) + "," +
-			FormatAssNumber(last.state.position.y, position_decimals) + "," + std::to_string(t0) + "," + std::to_string(t1) + ")";
+			FormatAssNumber(first.state.position.y, position_decimals) + "," + FormatAssNumber(end_pose.position.x, position_decimals) + "," +
+			FormatAssNumber(end_pose.position.y, position_decimals) + "," + std::to_string(t0) + "," + std::to_string(t1) + ")";
 	}
 	std::string animated;
-	for (size_t i = 0; i < pose_channels.size(); ++i) {
-		auto const channel = pose_channels[i];
-		double end = last.state.*channel;
-		if (i >= 4)
-			end = first.state.*channel + std::remainder(end - first.state.*channel, 360.0);
-		if (end != first.state.*channel)
-			animated += std::string(pose_names[i]) + FormatAssNumber(end, 6);
+	auto append = [&](auto const& from, auto const& to, int start, int end, double acceleration) {
+		std::string tags;
+		for (size_t i = 0; i < pose_names.size(); ++i) {
+			if (to[i] != from[i]) {
+				tags += std::string(pose_names[i]) + FormatAssNumber(to[i], 6);
+			}
+		}
+		if (tags.empty()) {
+			return;
+		}
+		animated += "\\t(" + std::to_string(start) + "," + std::to_string(end) + ",";
+		if (acceleration != 1.0) {
+			animated += FormatAssNumber(acceleration, 6) + ",";
+		}
+		animated += tags + ")";
+	};
+	if (projected_error) {
+		std::vector<PoseSample> samples;
+		samples.reserve(frames.size());
+		for (auto const& frame : frames) {
+			samples.push_back(SamplePose(frame.state, samples.empty() ? nullptr : &samples.back(), frame.time - event_start));
+		}
+		// Rounded intermediate tags can obscure a common power curve. Allow
+		// one percent of each channel's excursion when proposing the exponent.
+		// Only the projected error can authorize a ramp or the final event.
+		PoseValues tolerances{};
+		for (size_t c = 0; c < tolerances.size(); ++c) {
+			auto const [lo, hi] = std::ranges::minmax_element(samples, {}, [c](auto const& point) { return point.values[c]; });
+			tolerances[c] = (hi->values[c] - lo->values[c]) * 0.01;
+		}
+		for (auto const& piece : FitPosePieces(samples, tolerances, projected_error)) {
+			auto const& a = samples[piece.i0];
+			auto const& b = samples[piece.i1];
+			append(a.written, b.written, a.time, b.time, piece.acceleration);
+		}
 	}
-	if (position.empty() && animated.empty()) return first.text;
-	if (!animated.empty()) animated = "\\t(" + std::to_string(t0) + "," + std::to_string(t1) + "," + animated + ")";
+	else {
+		auto const a = SamplePose(first.state, nullptr, t0);
+		append(a.written, SamplePose(end_pose, &a, t1).written, t0, t1, 1.0);
+	}
+	if (position.empty() && animated.empty()) {
+		return first.text;
+	}
 	auto const source = ass::BindPose(ass::ParseDialogueText(first.text), ass::field::Position | ass::PoseAxes);
 	return ass::RewritePose(source, {.replace = position.empty() ? 0 : ass::field::Position, .animate = ass::PoseAxes,
 		.line = position, .run = animated, .order = ass::PoseUpdate::Order::After}).text;
@@ -122,7 +267,8 @@ Quad RepairOffset(RepairKeys const& keys, int frame, agi::vfr::Framerate const& 
 }
 
 MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput const& input, size_t index,
-	std::span<ResolvedPoint const> points, MotionTrackApplyPlan result) {
+	std::span<ResolvedPoint const> points, perspective::Vec2 seed_anchor, ass::Snapshot const& authored_placement,
+	ass::EventCapture& definitions, MotionTrackApplyPlan result) {
 	if (input.options.mode == ApplyMode::Compact && input.options.compact_epsilon <= 0)
 		return Failure("full geometry Compact requires a positive pixel error budget");
 	bool const similarity = input.model == TrackModel::Similarity;
@@ -134,6 +280,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		(input.options.scale_border || input.options.scale_shadow || input.options.scale_blur))
 		return Failure("border/shadow/blur scaling requires Exact similarity tracking");
 	auto const *line = result.lines.front().source;
+	auto const seed_position = "\\pos" + FormatAssPoint(seed_anchor, 6);
 	auto const frozen = StageSeedPosition(file, *line, input);
 	// Selected lines can start after or end before the common tracking seed.
 	// Geometry is static here; only the position anchor uses the original seed.
@@ -165,25 +312,56 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		return Failure(DescribeAssBoundsError(bounds.error));
 	source.bounds = bounds.value;
 	source.state = evaluated.value.transform;
-	auto const seed_position = "\\pos" + FormatAssPoint(source.state.position, 6);
+	source.state.position = seed_anchor;
 	auto const base = ForwardQuad(source);
 	if (!base)
 		return Failure(DescribeForwardError(base.error));
 	OutputCoordinateMapping const mapping{.scale_x = static_cast<double>(input.storage_width) / input.script_width,
 										  .scale_y = static_cast<double>(input.storage_height) / input.script_height};
+	// VSFilter truncates the original endpoints before interpolation. Sampling
+	// the frozen position would also round authored coordinates to six decimals.
+	auto grid_pose = source.state;
+	if (authored_placement) {
+		auto const event = ProjectionEvent(definitions, *line, authored_placement, ass::Target::VSFilter, input);
+		auto const sampled = event.At(input.seed_time_ms, ass::EvaluateMode::ValuesOnly);
+		if (!sampled.position) {
+			return Failure("VSFilter could not resolve the original seed position");
+		}
+		grid_pose.position = {.x = sampled.position->x, .y = sampled.position->y};
+	}
+	else {
+		ass::Anchor const anchor{.x = seed_anchor.x, .y = seed_anchor.y, .source = 0};
+		auto const grid = ass::SampleVSFilterPosition(anchor, anchor, 0., mapping.scale_x, mapping.scale_y);
+		grid_pose.position = {.x = grid.x, .y = grid.y};
+	}
+	auto const grid_position = grid_pose.position;
+	auto const grid_base = ForwardQuad(source, grid_pose);
+	if (!grid_base) {
+		return Failure(DescribeForwardError(grid_base.error));
+	}
 	bool const clip = InspectGeometryTags(line->Text.get()).has_clip;
 	std::vector<GeometryFrame> frames;
 	auto& parts = result.lines.front().parts;
 	auto& outlines = result.lines.front().outlines;
 	outlines.reserve(points.size());
 	frames.reserve(parts.size());
-	PerspectiveTagRewriter const cost_writer(frozen.Text.get(), evaluated.value.transform,
+	PerspectiveTagRewriter cost_writer(frozen.Text.get(), evaluated.value.transform,
 											 evaluated.value.event_style_transform);
 	double const position_factor = std::pow(10.0, input.options.position_decimals);
 	double const output_error = input.options.mode == ApplyMode::Exact
 									? 0.05
 									: input.options.compact_epsilon;
+	// Composing the script transform can round a corner differently from
+	// applying the storage matrix about its anchor. Avoid spending the last
+	// few bits on optional simplifications. Final readback uses the full budget.
+	auto const within_budget = [&](Vec2 a, Vec2 b) {
+		double const magnitude = std::max({std::abs(b.x) * mapping.scale_x, std::abs(b.y) * mapping.scale_y,
+			std::abs(input.origin_center_x), std::abs(input.origin_center_y)});
+		double const roundoff = 8 * std::numeric_limits<double>::epsilon() * magnitude;
+		return std::hypot((a.x - b.x) * mapping.scale_x, (a.y - b.y) * mapping.scale_y) + roundoff <= output_error;
+	};
 	auto const repair = input.repairs.find(index);
+	std::optional<EvaluatedTransformState> seed;
 	size_t next = 0;
 	for (auto& part : parts) {
 		if (!part.covered) {
@@ -238,6 +416,17 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			if (!from_base) return Failure("singular source outline");
 			matrix = after.value.Matrix() * *from_base;
 		}
+		auto grid_target = target;
+		if (grid_position.x != seed_anchor.x || grid_position.y != seed_anchor.y) {
+			Homography const adjusted(matrix);
+			for (size_t i = 0; i < grid_target.size(); ++i) {
+				auto const point = adjusted.Map(grid_base.quad[i]);
+				if (!point) {
+					return Failure("VSFilter source crosses the perspective projection plane");
+				}
+				grid_target[i] = *point;
+			}
+		}
 		auto const positioned = ass::RewritePlacement(std::move(part.text), seed_position);
 		SolverInput solve;
 		solve.source = source;
@@ -263,6 +452,34 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		// Shape simplification and serialization share one output budget.
 		if (repair != input.repairs.end()) solve.max_error *= 0.5;
 		solve.shape_tolerance = solve.max_error;
+		auto const written_position = [&](Vec2 pos) {
+			return Vec2{.x = std::round(pos.x * position_factor) / position_factor,
+				.y = std::round(pos.y * position_factor) / position_factor};
+		};
+		if (input.options.mode == ApplyMode::Exact) {
+			solve.position_decimals = input.options.position_decimals;
+		}
+		solve.fits_output = [&](EvaluatedTransformState state) {
+			auto const pos = written_position(state.position);
+			state.position = pos;
+			// Compare the direct corners too. Reconstructing a homography for
+			// residual samples can lose the last bit at the budget boundary.
+			auto const direct = ForwardQuad(solve.source, state);
+			if (!direct || !std::ranges::equal(direct.quad, target, within_budget)) {
+				return false;
+			}
+			ass::Anchor const anchor{.x = pos.x, .y = pos.y, .source = 0};
+			auto const grid = ass::SampleVSFilterPosition(anchor, anchor, 0., mapping.scale_x, mapping.scale_y);
+			if (grid.x == pos.x && grid.y == pos.y && grid_position.x == source.state.position.x && grid_position.y == source.state.position.y) {
+				return true;
+			}
+			auto projected = solve.source;
+			projected.state = state;
+			projected.state.position = {.x = grid.x, .y = grid.y};
+			auto const measured = MeasurePerspectiveResidual(projected, grid_target, mapping);
+			return measured && measured.max_error <= (input.options.mode == ApplyMode::Exact ? solve.max_error : output_error) &&
+				std::ranges::equal(measured.projected, grid_target, within_budget);
+		};
 		// Check position precision during candidate selection and compression,
 		// so an economical pose cannot crowd out another pose that survives
 		// the final position rounding within the user's geometry error budget.
@@ -271,18 +488,27 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			-> std::optional<PerspectiveTagCost> {
 			ForwardInput quantized = solve.source;
 			quantized.state = state;
-			quantized.state.position = {.x = std::round(state.position.x * position_factor) / position_factor,
-										.y = std::round(state.position.y * position_factor) / position_factor};
+			quantized.state.position = written_position(state.position);
 			auto const residual = MeasurePerspectiveResidual(quantized, target, mapping);
-			if (!residual || residual.max_error > output_error)
+			if (!residual || residual.max_error > (input.options.mode == ApplyMode::Exact ? solve.max_error : output_error)) {
 				return std::nullopt;
+			}
 			auto actual = serialized;
 			actual.position = FormatAssPoint(quantized.state.position, input.options.position_decimals);
-			auto const rewritten = cost_writer.Rewrite(quantized.state, actual, scale_policy,
-													   PerspectiveRepresentationPolicy::Automatic);
-			return rewritten ? std::optional(rewritten.cost) : std::nullopt;
+			return cost_writer.MeasureCost(quantized.state, actual, scale_policy, PerspectiveRepresentationPolicy::Automatic);
 		};
-		auto const solved = SolvePerspectiveTags(solve);
+		// Re-solving a stationary target from its rounded output can oscillate
+		// between equally valid tags. Keep the original seed throughout a hold.
+		if (frames.empty() || frames.back().frame < 0 || frames.back().frame + 1 != frame ||
+			(repair != input.repairs.end() && repair->second.contains(frame)))
+			seed.reset();
+		else if (!std::ranges::equal(frames.back().target, target, [](Vec2 a, Vec2 b) {
+			return a.x == b.x && a.y == b.y;
+		})) {
+			if (held || frames.back().held) seed.reset();
+			else seed = frames.back().state;
+		}
+		auto const solved = SolvePerspectiveTags(solve, seed ? &*seed : nullptr);
 		if (!solved && solved.forward_error != ForwardError::None)
 			return Failure(std::string(DescribeForwardError(solved.forward_error)) + " at frame " + std::to_string(frame));
 		if (!solved)
@@ -337,7 +563,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		part.text = staged.Text.get();
 		part.x0 = part.x1 = written_state.value.transform.position.x;
 		part.y0 = part.y1 = written_state.value.transform.position.y;
-		frames.push_back({.frame = frame, .time = input.timecodes.TimeAtFrame(frame), .held = held, .target = target,
+		frames.push_back({.frame = frame, .time = input.timecodes.TimeAtFrame(frame), .held = held, .target = target, .vsfilter_target = grid_target,
 			.projected = residual.projected, .state = written_state.value.transform, .text = part.text});
 	}
 
@@ -372,16 +598,50 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			bool origins_match = true;
 			for (size_t i = span.first + 1; i <= span.last; ++i)
 				origins_match = origins_match && SameOrigin(frames[span.first].state, frames[i].state);
-			part.text = AnimatedText(frames[span.first], frames[span.last], static_cast<int>(agi::Time(part.start_ms)), input.options.position_decimals);
-			auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
-			double worst_error = origins_match ? 0.0 : input.options.compact_epsilon + 1.0;
+			auto const& first = frames[span.first];
+			auto const& last = frames[span.last];
+			auto const endpoints = SpanEndpoints(first.state, last.state);
 			size_t worst = (span.first + span.last) / 2;
-			candidate_outlines.clear();
-			if (origins_match) {
+			bool accepted = false;
+			auto const segment = std::span(frames).subspan(span.first, span.last - span.first + 1);
+			for (size_t n = 0; origins_match && n <= endpoints.size(); ++n) {
+				bool const ramps = n == endpoints.size();
+				auto const& end = ramps ? last.state : endpoints[n];
+				bool const full = n + 1 >= endpoints.size();
+				if (!full) {
+					if (std::ranges::all_of(pose_channels, [&](auto field) { return end.*field == endpoints[n + 1].*field; }))
+						continue;
+					// A cheap endpoint rejection cannot authorize a span. The full
+					// candidate always runs to find the worst frame for splitting.
+					auto const projected = ForwardQuad(source, end);
+					if (!projected || !std::ranges::equal(projected.quad, last.target, within_budget))
+						continue;
+				}
+				PoseError projected_error;
+				if (ramps) {
+					// More pose knots cannot bend the single move between anchors.
+					if (segment.size() < 3 || !std::ranges::all_of(segment, [&](auto const& frame) {
+						double const u = static_cast<double>(frame.time - first.time) / (last.time - first.time);
+						return within_budget(first.state.position * (1 - u) + last.state.position * u, frame.state.position);
+					})) {
+						break;
+					}
+					projected_error = [&](size_t i, PoseValues const& values) {
+						return RampError(segment, i, values, source, mapping) / output_error;
+					};
+				}
+				auto text = AnimatedText(segment, end, static_cast<int>(agi::Time(part.start_ms)), input.options.position_decimals, projected_error);
+				if (ramps && text == part.text) {
+					break;
+				}
+				part.text = std::move(text);
+				auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
 				PerspectiveEvent const prepared(file, candidate, source.play_resolution);
+				double worst_error = 0.0;
+				candidate_outlines.clear();
 				for (size_t i = span.first; i <= span.last; ++i) {
 					auto const state = prepared.At(frames[i].time);
-					double error = input.options.compact_epsilon + 1.0;
+					double error = output_error + 1.0;
 					if (state && CheckAssPoseBounds(source.bounds, evaluated.value, state.value) == AssBoundsError::None) {
 						ForwardInput check = source;
 						check.state = state.value.transform;
@@ -393,15 +653,34 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 					}
 					if (error > worst_error) {
 						worst_error = error;
-						worst = i;
+						if (!ramps) {
+							worst = i;
+						}
 					}
+					if (!full && error > output_error) break;
 				}
+				auto const count = span.last - span.first + 1;
+				if (worst_error > output_error || candidate_outlines.size() != count) continue;
+				if (!ProjectionFailure(definitions, candidate, segment, source, mapping, input).empty()) {
+					// Preview errors do not localize a renderer-specific failure.
+					// Bisect to keep repeated checks bounded on long spans.
+					worst = (span.first + span.last) / 2;
+					continue;
+				}
+				// A consumed span will never seed another fit. Retain its exact
+				// serialized text and clock for the final coverage pass.
+				segment.front().text = part.text;
+				segment.front().checked_frames = count;
+				segment.front().checked_start = candidate.Start.GetMillisecond();
+				segment.front().checked_end = candidate.End.GetMillisecond();
+				accepted = true;
+				break;
 			}
-			if (worst_error <= input.options.compact_epsilon && candidate_outlines.size() == span.last - span.first + 1) {
+			if (accepted) {
 				for (size_t i = span.first; i <= span.last; ++i)
 					frames[i].projected = candidate_outlines[i - span.first];
-				part.x1 = frames[span.last].state.position.x;
-				part.y1 = frames[span.last].state.position.y;
+				part.x1 = last.state.position.x;
+				part.y1 = last.state.position.y;
 				compact.push_back(std::move(part));
 			}
 			else {
@@ -427,6 +706,48 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			merged.push_back(std::move(part));
 	}
 	parts = std::move(merged);
+	// Use the serialized clock after all splits and merges, including static
+	// singletons which never entered the span fitter.
+	std::erase_if(frames, [](auto const& frame) { return frame.frame < 0; });
+	auto remaining = std::span<GeometryFrame const>(frames);
+	for (auto const& part : parts) {
+		if (!part.covered) {
+			continue;
+		}
+		auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
+		int const first = std::max(0, input.timecodes.FrameAtTime(candidate.Start.GetMillisecond(), agi::vfr::START));
+		int const last = std::min(input.video_frame_count - 1, input.timecodes.FrameAtTime(candidate.End.GetMillisecond(), agi::vfr::END));
+		if (first > last) {
+			result.publication_error = "libass/VSFilter at frame " + std::to_string(first) +
+				": serialized event covers no video frames";
+			break;
+		}
+		size_t count = 0;
+		for (int frame = first; frame <= last; ++frame) {
+			if (count == remaining.size() || remaining[count].frame != frame) {
+				result.publication_error = "libass/VSFilter at frame " + std::to_string(frame) +
+					": serialized coverage differs from the tracked interval";
+				break;
+			}
+			++count;
+		}
+		if (!result.publication_error.empty()) {
+			break;
+		}
+		auto const& checked = remaining.front();
+		if (checked.checked_frames != count || checked.checked_start != candidate.Start.GetMillisecond() ||
+			checked.checked_end != candidate.End.GetMillisecond() || checked.text != part.text) {
+			result.publication_error = ProjectionFailure(definitions, candidate, remaining.first(count), source, mapping, input);
+			if (!result.publication_error.empty()) {
+				break;
+			}
+		}
+		remaining = remaining.subspan(count);
+	}
+	if (result.publication_error.empty() && !remaining.empty()) {
+		result.publication_error = "libass/VSFilter at frame " + std::to_string(remaining.front().frame) +
+			": serialized output omits tracked frames";
+	}
 	result.status = ApplyPlanStatus::Ok;
 	return result;
 }

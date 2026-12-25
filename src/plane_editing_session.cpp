@@ -663,7 +663,7 @@ bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 
 bool PlaneEditingSession::CanApplyTrack() const {
 	return session && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
-		&& plan && plan->has_mutations() && MotionTrackSettingsMatch(*session->Capture(), SelectedDirection(), SelectedModel())
+		&& plan && plan->can_publish() && MotionTrackSettingsMatch(*session->Capture(), SelectedDirection(), SelectedModel())
 		&& apply_source_.BoundIndex(context->GetCore().selectionController->GetActiveLine()).has_value();
 }
 
@@ -1134,6 +1134,9 @@ void PlaneEditingSession::RebuildPlan(ApplyPlanInput& input, std::vector<AssDial
 		collect(plan->uncovered, false);
 		std::ranges::stable_sort(issues, {}, [](Issue const& item) { return item.range.first; });
 		if (plan->has_mutations()) {
+			if (!plan->publication_error.empty()) {
+				diagnostic = plan->publication_error;
+			}
 			auto preview = aegisub::visual_motion_track::BuildPlanPreview(*plan,
 																		  last_identity.width, last_identity.height, input.script_width, input.script_height);
 			// The planner omits rows outside the direction domain. Preserve the

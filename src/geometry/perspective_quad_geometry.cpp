@@ -26,6 +26,7 @@
 namespace perspective {
 namespace {
 
+constexpr double CornerToleranceFactor = 64.0;
 constexpr double RelativeLinearEpsilon = 1.0e-9;
 constexpr double RelativeAreaEpsilon = 1.0e-12;
 
@@ -232,8 +233,9 @@ double Homography::Denominator(Vec2 point) const {
 }
 
 std::optional<Vec2> Homography::Map(Vec2 point) const {
-	if (!IsFinite(point) || !matrix_.IsFinite())
+	if (!IsFinite(point) || !finite_) {
 		return std::nullopt;
+	}
 	double const denominator = Denominator(point);
 	double const denominator_scale = std::abs(matrix_(2, 0) * point.x)
 		+ std::abs(matrix_(2, 1) * point.y) + std::abs(matrix_(2, 2));
@@ -370,6 +372,10 @@ GeometryError ValidateProjectionDomain(Homography const& homography, Rect const&
 	return GeometryError::None;
 }
 
+double HomographyCornerTolerance(Quad const& target) {
+	return EpsilonFor(target).linear * CornerToleranceFactor;
+}
+
 HomographyResult MakeHomography(Rect const& source, Quad const& target) {
 	auto const source_error = ValidateRect(source);
 	if (source_error != GeometryError::None)
@@ -394,7 +400,7 @@ HomographyResult MakeHomography(Rect const& source, Quad const& target) {
 	if (projection_error != GeometryError::None)
 		return {projection_error};
 	auto const source_corners = MakeQuad(source);
-	double const residual_limit = target_validation.linear_epsilon * 64.0;
+	double const residual_limit = target_validation.linear_epsilon * CornerToleranceFactor;
 	for (std::size_t index = 0; index < target.size(); ++index) {
 		auto const mapped = result.Map(source_corners[index]);
 		if (!mapped || (*mapped - target[index]).SquareLength() > residual_limit * residual_limit)

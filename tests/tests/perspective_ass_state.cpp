@@ -98,6 +98,9 @@ TEST(perspective_ass_state, language_transform_matches_explicit_geometry_without
 		EXPECT_DOUBLE_EQ(15, pose->rotation_z);
 		EXPECT_DOUBLE_EQ(legacy.value.transform.rotation_x, pose->rotation_x);
 		EXPECT_DOUBLE_EQ(legacy.value.transform.shear_x, pose->shear_x);
+		auto const colored = ReadLanguageTransform(inspect(R"({\pos(10,20)\fscx150}A{\c&H00FF00&}B)"), 2000);
+		ASSERT_TRUE(colored);
+		EXPECT_DOUBLE_EQ(150, colored->scale_x);
 		for (auto text : {R"({\pos(10,20)\org(bad,0)}A)", R"({\pos(10,20)\vendor1}A)", R"({\pos(10,20)}A{\fscx150}B)", "A"})
 			EXPECT_FALSE(ReadLanguageTransform(inspect(text), 2000)) << text;
 	}
@@ -1293,6 +1296,38 @@ TEST(perspective_ass_state, rewrite_keeps_unchanged_source_shear_spelling) {
 	EXPECT_EQ(
 		R"({\pos(120,200)\fax0.25\fay0.234567\c&H112233&}text)",
 		changed.text);
+}
+
+TEST(perspective_ass_state, trial_cost_matches_independent_rewrites_across_resets_and_invalid_arguments) {
+	EvaluatedTransformState source;
+	source.alignment = 7;
+	source.position = {.x = 100, .y = 200};
+	constexpr std::string_view text = R"({\pos(100,200)}A{\r}B{\r}C)";
+	PerspectiveTagRewriter writer(text, source, source);
+	auto check = [&](SolverCandidate const& candidate) {
+		auto const score = writer.MeasureCost(candidate.state, candidate.serialized,
+			PerspectiveScalePolicy::Fit, PerspectiveRepresentationPolicy::Automatic);
+		auto const written = RewritePerspectiveTags(text, source, source, candidate);
+		ASSERT_EQ(bool(written), score.has_value());
+		if (score) {
+			EXPECT_EQ(written.text.size(), score->byte_count);
+			EXPECT_EQ(written.cost.tag_count, score->tag_count);
+		}
+	};
+	auto target = source;
+	for (double const angle : {12.345, -1., 0., 2., 100.}) {
+		target.rotation_z = angle;
+		target.position.x += angle;
+		check(Candidate(target));
+	}
+	auto malformed = Candidate(target);
+	malformed.serialized.rotation_z = "1.2.3";
+	check(malformed);
+	malformed = Candidate(target);
+	malformed.serialized.position = "(1,2,3)";
+	check(malformed);
+	check(Candidate(target));
+	check(Candidate(source));
 }
 
 TEST(perspective_ass_state, rewrite_inherits_equivalent_style_rotations_after_each_reset) {

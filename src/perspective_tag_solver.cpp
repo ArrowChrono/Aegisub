@@ -172,17 +172,15 @@ double Quantize(double value, int decimals) {
 void AppendRectSamples(std::vector<Vec2>& samples, Rect bounds, bool include_center) {
 	double const center_x = (bounds.left + bounds.right) / 2.0;
 	double const center_y = (bounds.top + bounds.bottom) / 2.0;
-	std::array<Vec2, 8> const perimeter {{
-		{bounds.left, bounds.top},
-		{bounds.right, bounds.top},
-		{bounds.right, bounds.bottom},
-		{bounds.left, bounds.bottom},
+	auto const corners = MakeQuad(bounds);
+	samples.insert(samples.end(), corners.begin(), corners.end());
+	std::array<Vec2, 4> const midpoints {{
 		{center_x, bounds.top},
 		{bounds.right, center_y},
 		{center_x, bounds.bottom},
 		{bounds.left, center_y},
 	}};
-	samples.insert(samples.end(), perimeter.begin(), perimeter.end());
+	samples.insert(samples.end(), midpoints.begin(), midpoints.end());
 	if (include_center)
 		samples.push_back({center_x, center_y});
 }
@@ -249,14 +247,24 @@ class ResidualReference {
 		return true;
 	}
 
-	// Over-budget trials still validate every projection, but need no further
-	// distances. Final errors keep the full scan and subnormal-scale precision.
+	[[nodiscard]] std::optional<ForwardResult> ProjectTrial(ForwardInput const& source,
+		EvaluatedTransformState const& state, double limit) const {
+		// Round the prefilter outwards. With subnormal pixel scales even a
+		// whole fraction of a script unit can disappear in Measure's product.
+		limit += std::max(8 * std::numeric_limits<double>::epsilon() * limit,
+			std::numeric_limits<double>::denorm_min());
+		// ResidualSamples starts with the four base rectangle corners in MakeQuad order.
+		return TryForwardQuad(source, state, std::span(projected).first<4>(),
+			{.x = limit / mapping.scale_x, .y = limit / mapping.scale_y});
+	}
+
+	// Only shortening trials supply a limit. A single over-budget sample
+	// rejects the trial. Final measurements always scan the entire domain.
 	[[nodiscard]] std::optional<double> Measure(
 		ForwardResult const& candidate,
 		double stop_after = std::numeric_limits<double>::infinity()) const {
 		double maximum_squared = 0.0;
 		double subnormal_maximum = 0.0;
-		bool exceeds_budget = false;
 		double minimum = std::numeric_limits<double>::infinity();
 		double maximum = -std::numeric_limits<double>::infinity();
 		Vec2 worst;
@@ -268,8 +276,6 @@ class ResidualReference {
 			auto const actual = candidate.transform.Map(samples[index]);
 			if (!actual)
 				return std::nullopt;
-			if (exceeds_budget)
-				continue;
 			double const dx = (actual->x - projected[index].x) * mapping.scale_x;
 			double const dy = (actual->y - projected[index].y) * mapping.scale_y;
 			double const squared = dx * dx + dy * dy;
@@ -281,8 +287,9 @@ class ResidualReference {
 				maximum_squared = squared;
 				worst = {.x = dx, .y = dy};
 			}
-			exceeds_budget = maximum_squared > stop_squared
-				&& std::hypot(worst.x, worst.y) > stop_after;
+			if (maximum_squared > stop_squared && std::hypot(worst.x, worst.y) > stop_after) {
+				return std::nullopt;
+			}
 		}
 		if (!ValidDenominators(minimum, maximum))
 			return std::nullopt;
@@ -352,12 +359,11 @@ EvaluatedTransformState CanonicalizeCurrentGeometry(EvaluatedTransformState stat
 std::optional<double> StateResidual(
 	SolverInput const& input,
 	ResidualReference const& reference,
-	EvaluatedTransformState const& state,
-	double stop_after = std::numeric_limits<double>::infinity()) {
+	EvaluatedTransformState const& state) {
 	auto const forward = ForwardQuad(input.source, state);
 	if (!forward)
 		return std::nullopt;
-	return reference.Measure(forward, stop_after);
+	return reference.Measure(forward);
 }
 
 SerializedTransformState Serialize(
@@ -519,7 +525,8 @@ struct QuantizationField {
 std::vector<QuantizationField> QuantizationFields(
 	SolverInput const& input, EvaluatedTransformState const& raw) {
 	int const decimals = ClampPerspectiveDecimalPlaces(input.maximum_decimals);
-	int const position = FieldDecimals(decimals, kPositionDecimals, input.best_fit);
+	int const origin = FieldDecimals(decimals, kPositionDecimals, input.best_fit);
+	int const position = std::min(origin, ClampPerspectiveDecimalPlaces(input.position_decimals));
 	bool const restricted = input.representation_policy == PerspectiveRepresentationPolicy::FaxFrzOnly;
 	bool const multiline = input.source.bounds.multiline_text;
 	std::vector<QuantizationField> fields;
@@ -527,8 +534,8 @@ std::vector<QuantizationField> QuantizationFields(
 	fields.push_back({.scalar = nullptr, .component = 0, .decimals = position});
 	fields.push_back({.scalar = nullptr, .component = 1, .decimals = position});
 	if (raw.origin && !restricted) {
-		fields.push_back({.scalar = nullptr, .component = 2, .decimals = position});
-		fields.push_back({.scalar = nullptr, .component = 3, .decimals = position});
+		fields.push_back({.scalar = nullptr, .component = 2, .decimals = origin});
+		fields.push_back({.scalar = nullptr, .component = 3, .decimals = origin});
 	}
 	auto const add = [&](double EvaluatedTransformState::*field, int cap) {
 		// Inherited style values need no digits in the output. Rounding them
@@ -560,7 +567,7 @@ void RepairQuantization(
 	SolverInput const& input, ResidualReference const& reference,
 	std::span<QuantizationField const> fields, EvaluatedTransformState const& raw,
 	EvaluatedTransformState& state,
-	std::optional<double>& residual) {
+	std::optional<double>& residual, bool position_only = false) {
 	auto const initial = state;
 	std::optional<PerspectiveTagCost> best_cost;
 	auto const consider = [&](EvaluatedTransformState const& trial) {
@@ -573,6 +580,9 @@ void RepairQuantization(
 				state = trial;
 				residual = error;
 			}
+			return false;
+		}
+		if (position_only && !input.fits_output(trial)) {
 			return false;
 		}
 		bool const feasible = error && *error <= input.max_error && HonorsEdgeAnchor(input, landed);
@@ -593,8 +603,9 @@ void RepairQuantization(
 			}
 			return false;
 		}
-		if (best_cost)
+		if (best_cost || position_only) {
 			return false;
+		}
 		if (error && (!residual || *error < *residual)) {
 			state = trial;
 			residual = error;
@@ -602,8 +613,9 @@ void RepairQuantization(
 		return false;
 	};
 	for (std::size_t first = 0; first < fields.size(); ++first) {
-		if (fields[first].Value(initial) == fields[first].Value(raw))
+		if (!position_only && fields[first].Value(initial) == fields[first].Value(raw)) {
 			continue;
+		}
 		double const step = std::pow(10.0, -fields[first].decimals);
 		for (int direction : {-1, 1}) {
 			auto trial = initial;
@@ -611,8 +623,9 @@ void RepairQuantization(
 			if (consider(trial))
 				return;
 			for (std::size_t second = first + 1; second < fields.size(); ++second) {
-				if (fields[second].Value(initial) == fields[second].Value(raw))
+				if (!position_only && fields[second].Value(initial) == fields[second].Value(raw)) {
 					continue;
+				}
 				double const other_step = std::pow(10.0, -fields[second].decimals);
 				for (int other_direction : {-1, 1}) {
 					auto pair = trial;
@@ -625,21 +638,23 @@ void RepairQuantization(
 	}
 }
 
-void CompactQuantization(
-	SolverInput const& input, ResidualReference const& reference,
-	ResidualReference const& target, std::span<QuantizationField const> fields,
-	EvaluatedTransformState const& raw, EvaluatedTransformState& state) {
-	struct Proposal {
-		std::size_t field;
-		double value;
-		std::size_t saved;
-		double error;
-	};
-	std::vector<Proposal> proposals;
+struct DigitProposal {
+	std::size_t field;
+	double value;
+	std::size_t saved;
+	std::size_t written_size;
+	double error;
+};
+
+std::vector<DigitProposal> ShorterSpellings(SolverInput const& input, ResidualReference const& reference,
+	std::span<QuantizationField const> fields, EvaluatedTransformState const& raw,
+	EvaluatedTransformState const& state, std::span<std::size_t> written_sizes) {
+	std::vector<DigitProposal> proposals;
 	proposals.reserve(fields.size() * kMaxPerspectiveDecimalPlaces);
 	for (std::size_t index = 0; index < fields.size(); ++index) {
 		auto const& field = fields[index];
 		auto const original_size = FormatAssNumber(field.Value(state), field.decimals).size();
+		written_sizes[index] = original_size;
 		std::optional<double> previous_value;
 		for (int decimals = 0; decimals < field.decimals; ++decimals) {
 			double const value = Quantize(field.Value(raw), decimals);
@@ -654,57 +669,78 @@ void CompactQuantization(
 			auto trial = state;
 			field.Value(trial) = value;
 			auto const error = StateResidual(input, reference, trial);
-			if (error)
-				proposals.push_back({.field = index, .value = value, .saved = original_size - size, .error = *error});
+			if (error) {
+				proposals.push_back({.field = index, .value = value, .saved = original_size - size,
+					.written_size = FormatAssNumber(value, field.decimals).size(), .error = *error});
+			}
 		}
 	}
+	std::ranges::stable_sort(proposals, [](auto const& left, auto const& right) {
+		return left.saved != right.saved ? left.saved > right.saved : left.error < right.error;
+	});
+	return proposals;
+}
+
+bool AcceptShorterPose(SolverInput const& input, ResidualReference const& reference,
+	ResidualReference const& target, bool in_band, EvaluatedTransformState const& trial,
+	std::optional<PerspectiveTagCost>& current_cost) {
+	auto const landed = reference.ProjectTrial(input.source, trial, input.max_error);
+	if (!landed || !HonorsEdgeAnchor(input, *landed)) {
+		return false;
+	}
+	auto const error = reference.Measure(*landed, input.max_error);
+	if (!error || *error > input.max_error) {
+		return false;
+	}
+	if (in_band) {
+		auto const total = target.Measure(*landed, input.shape_tolerance);
+		if (!total || *total > input.shape_tolerance) {
+			return false;
+		}
+	}
+	if (input.fits_output && !input.fits_output(trial)) {
+		return false;
+	}
+	if (current_cost) {
+		auto const cost = input.measure_tag_cost(trial, Serialize(trial, input.maximum_decimals), input.scale_policy);
+		if (!cost || std::tie(cost->tag_count, cost->byte_count) > std::tie(current_cost->tag_count, current_cost->byte_count)) {
+			return false;
+		}
+		current_cost = cost;
+	}
+	return true;
+}
+
+std::optional<PerspectiveTagCost> CompactQuantization(
+	SolverInput const& input, ResidualReference const& reference,
+	ResidualReference const& target, std::span<QuantizationField const> fields,
+	EvaluatedTransformState const& raw, EvaluatedTransformState& state) {
+	std::vector<std::size_t> written_sizes(fields.size());
+	auto const proposals = ShorterSpellings(input, reference, fields, raw, state, written_sizes);
 	if (proposals.empty())
-		return;
+		return std::nullopt;
 	std::optional<PerspectiveTagCost> current_cost;
 	if (input.measure_tag_cost) {
 		current_cost = input.measure_tag_cost(state,
 											  Serialize(state, input.maximum_decimals), input.scale_policy);
 		if (!current_cost)
-			return;
+			return std::nullopt;
 	}
-	std::ranges::stable_sort(proposals, [](auto const& left, auto const& right) {
-		return left.saved != right.saved ? left.saved > right.saved : left.error < right.error;
-	});
 	auto const initial_total = StateResidual(input, target, state);
 	bool const in_band = initial_total && *initial_total <= input.shape_tolerance;
-	auto const acceptable = [&](EvaluatedTransformState const& trial) {
-		auto const landed = ForwardQuad(input.source, trial);
-		if (!landed || !HonorsEdgeAnchor(input, landed))
-			return false;
-		auto const error = reference.Measure(landed, input.max_error);
-		if (!error || *error > input.max_error)
-			return false;
-		if (in_band) {
-			auto const total = target.Measure(landed, input.shape_tolerance);
-			if (!total || *total > input.shape_tolerance)
-				return false;
-		}
-		if (current_cost) {
-			auto const cost = input.measure_tag_cost(trial,
-													 Serialize(trial, input.maximum_decimals), input.scale_policy);
-			if (!cost || std::tie(cost->tag_count, cost->byte_count) > std::tie(current_cost->tag_count, current_cost->byte_count))
-				return false;
-			current_cost = cost;
-		}
-		return true;
+	auto const shorter = [&](DigitProposal const& proposal) {
+		return proposal.written_size < written_sizes[proposal.field];
 	};
-	auto const shorter = [&](Proposal const& proposal) {
-		auto const& field = fields[proposal.field];
-		return FormatAssNumber(proposal.value, field.decimals).size() < FormatAssNumber(field.Value(state), field.decimals).size();
-	};
-	std::vector<Proposal> rejected;
+	std::vector<DigitProposal> rejected;
 	for (auto const& proposal : proposals) {
 		if (!shorter(proposal))
 			continue;
 		auto trial = state;
 		fields[proposal.field].Value(trial) = proposal.value;
-		if (acceptable(trial))
+		if (AcceptShorterPose(input, reference, target, in_band, trial, current_cost)) {
 			state = trial;
+			written_sizes[proposal.field] = proposal.written_size;
+		}
 		else if (rejected.size() < 12)
 			rejected.push_back(proposal);
 	}
@@ -719,10 +755,14 @@ void CompactQuantization(
 			auto trial = state;
 			fields[left.field].Value(trial) = left.value;
 			fields[right.field].Value(trial) = right.value;
-			if (acceptable(trial))
+			if (AcceptShorterPose(input, reference, target, in_band, trial, current_cost)) {
 				state = trial;
+				written_sizes[left.field] = left.written_size;
+				written_sizes[right.field] = right.written_size;
+			}
 		}
 	}
+	return current_cost;
 }
 
 int SnapBucket(double snap_error, double unit) {
@@ -856,14 +896,27 @@ QuantizeOutcome QuantizeCandidate(
 	if (!input.best_fit && *residual > input.max_error)
 		return RejectedQuantization(*residual, input.max_error);
 
+	std::optional<PerspectiveTagCost> cost;
 	if (!input.best_fit && family != CandidateFamily::NoOp && family != CandidateFamily::PreserveShapeAffine) {
-		CompactQuantization(input, reference, target, fields, raw, state);
+		// Renderer truncation may require the adjacent decimal on both axes,
+		// even when neither spelling gets shorter. Position is always first.
+		if (input.fits_output && !input.fits_output(state)) {
+			RepairQuantization(input, reference, std::span(fields).first<2>(), raw, state, residual, true);
+		}
+		cost = CompactQuantization(input, reference, target, fields, raw, state);
 	}
 	if (family != CandidateFamily::NoOp) {
 		// Adjacent-grid additions may carry binary rounding beyond the final
 		// decimal spelling. Measure the exact values Serialize will write.
-		for (auto const& field : fields)
-			field.Value(state) = Quantize(field.Value(state), field.decimals);
+		for (auto const& field : fields) {
+			auto& value = field.Value(state);
+			double const rounded_value = Quantize(value, field.decimals);
+			// The writer also inspects the numeric pose for style inheritance.
+			if (value != rounded_value) {
+				cost.reset();
+			}
+			value = rounded_value;
+		}
 	}
 
 	auto const final_forward = ForwardQuad(input.source, state);
@@ -883,7 +936,9 @@ QuantizeOutcome QuantizeCandidate(
 	auto score = ScoreCandidate(
 		input.source.state, state, serialized, family, *total_error);
 	if (input.measure_tag_cost) {
-		auto const cost = input.measure_tag_cost(state, serialized, input.scale_policy);
+		if (!cost) {
+			cost = input.measure_tag_cost(state, serialized, input.scale_policy);
+		}
 		if (!cost)
 			return StageRejection(QuantizeStage::ModelRejected);
 		score.emitted_tag_count = cost->tag_count;
@@ -1624,8 +1679,6 @@ std::optional<EvaluatedTransformState> ExplicitOriginCandidate(
 
 using Parameters = std::array<double, ParameterCount>;
 using ResidualVector = std::array<double, CornerResidualCount>;
-using LinearMatrix = std::array<std::array<double, ParameterCount>, ParameterCount>;
-
 Parameters ParametersFromState(EvaluatedTransformState const& state) {
 	return {
 		state.position.x,
@@ -1692,19 +1745,21 @@ bool IsFixedImplicitParameter(std::size_t index, ImplicitModel model) {
 	return model.preserve_plane && (index == 7 || index == 8);
 }
 
-bool EvaluateParameters(
-	SolverInput const& input,
-	Quad const& target,
-	Parameters const& parameters,
-	ImplicitModel model,
-	ResidualVector& residual,
-	double& cost) {
-	auto const state = StateFromParameters(input.source.state, parameters, model);
+struct CornerFit {
+	ForwardJacobian jacobian;
+	ResidualVector residual{};
+	double cost = 0.0;
+};
+
+bool EvaluateCorners(SolverInput const& input, Quad const& target,
+	std::optional<EvaluatedTransformState> const& state, CornerFit& fit) {
 	if (!state)
 		return false;
-	auto const forward = ForwardQuad(input.source, *state);
+	auto const forward = ForwardQuad(input.source, *state, &fit.jacobian);
 	if (!forward)
 		return false;
+	auto& cost = fit.cost;
+	auto& residual = fit.residual;
 	cost = 0.0;
 	for (std::size_t index = 0; index < target.size(); ++index) {
 		residual[index * 2] =
@@ -1717,7 +1772,39 @@ bool EvaluateParameters(
 	return std::isfinite(cost);
 }
 
-bool SolveLinear(LinearMatrix matrix, Parameters right, Parameters& solution) {
+template<std::size_t N>
+bool SolveCornerStep(CornerFit const& fit, OutputCoordinateMapping mapping,
+	std::array<Quad const*, N> const& columns, double damping, std::array<double, N>& solution) {
+	std::array<ResidualVector, N> derivatives{};
+	for (std::size_t col = 0; col < N; ++col) {
+		if (!columns[col])
+			continue;
+		for (std::size_t i = 0; i < columns[col]->size(); ++i) {
+			Vec2 const d = (*columns[col])[i];
+			derivatives[col][2 * i] = d.x * mapping.scale_x;
+			derivatives[col][2 * i + 1] = d.y * mapping.scale_y;
+		}
+	}
+
+	std::array<std::array<double, N>, N> matrix{};
+	std::array<double, N> right{};
+	for (std::size_t left = 0; left < N; ++left) {
+		if (!columns[left]) {
+			matrix[left][left] = 1.0;
+			continue;
+		}
+		for (std::size_t row = 0; row < CornerResidualCount; ++row)
+			right[left] -= derivatives[left][row] * fit.residual[row];
+		for (std::size_t col = 0; col <= left; ++col) {
+			if (!columns[col])
+				continue;
+			for (std::size_t row = 0; row < CornerResidualCount; ++row)
+				matrix[left][col] += derivatives[left][row] * derivatives[col][row];
+			matrix[col][left] = matrix[left][col];
+		}
+		matrix[left][left] += damping * (matrix[left][left] + 1.0e-9);
+	}
+
 	// Singularity is relative to the system's own scale: angle terms and
 	// pixel-coordinate terms mix in one normal matrix, so an absolute pivot
 	// floor either accepts ill-conditioned systems at pixel scale or
@@ -1728,9 +1815,9 @@ bool SolveLinear(LinearMatrix matrix, Parameters right, Parameters& solution) {
 	for (auto const& row : matrix)
 		for (double entry : row)
 			scale = std::max(scale, std::abs(entry));
-	for (std::size_t column = 0; column < ParameterCount; ++column) {
+	for (std::size_t column = 0; column < N; ++column) {
 		std::size_t pivot = column;
-		for (std::size_t row = column + 1; row < ParameterCount; ++row) {
+		for (std::size_t row = column + 1; row < N; ++row) {
 			if (std::abs(matrix[row][column]) > std::abs(matrix[pivot][column]))
 				pivot = row;
 		}
@@ -1741,14 +1828,14 @@ bool SolveLinear(LinearMatrix matrix, Parameters right, Parameters& solution) {
 			std::swap(right[pivot], right[column]);
 		}
 		double const divisor = matrix[column][column];
-		for (std::size_t entry = column; entry < ParameterCount; ++entry)
+		for (std::size_t entry = column; entry < N; ++entry)
 			matrix[column][entry] /= divisor;
 		right[column] /= divisor;
-		for (std::size_t row = 0; row < ParameterCount; ++row) {
+		for (std::size_t row = 0; row < N; ++row) {
 			if (row == column)
 				continue;
 			double const factor = matrix[row][column];
-			for (std::size_t entry = column; entry < ParameterCount; ++entry)
+			for (std::size_t entry = column; entry < N; ++entry)
 				matrix[row][entry] -= factor * matrix[column][entry];
 			right[row] -= factor * right[column];
 		}
@@ -1771,60 +1858,23 @@ std::optional<EvaluatedTransformState> OptimizeImplicitOrigin(
 		model.preserve_shear_x = true;
 		model.preserve_shear_y = true;
 	}
-	ResidualVector residual {};
-	double cost = 0.0;
-	if (!EvaluateParameters(input, target, parameters, model, residual, cost))
+	auto evaluate = [&](Parameters const& p, CornerFit& fit) {
+		return EvaluateCorners(input, target, StateFromParameters(input.source.state, p, model), fit);
+	};
+	CornerFit current;
+	if (!evaluate(parameters, current))
 		return std::nullopt;
+	auto const& j = current.jacobian;
+	std::array columns{&j.position_x, &j.position_y, &j.log_scale_x, &j.log_scale_y,
+		&j.shear_x, &j.shear_y, &j.rotation_z, &j.rotation_x, &j.rotation_y};
+	for (std::size_t col = 0; col < columns.size(); ++col) {
+		if (IsFixedImplicitParameter(col, model))
+			columns[col] = nullptr;
+	}
 	double damping = 1.0e-3;
 	for (int iteration = 0; iteration < maximum_iterations; ++iteration) {
-		std::array<ResidualVector, ParameterCount> derivatives {};
-		for (std::size_t column = 0; column < ParameterCount; ++column) {
-			if (IsFixedImplicitParameter(column, model))
-				continue;
-			double const step = (column < 2 ? 1.0e-4 : 1.0e-6)
-				* std::max(1.0, std::abs(parameters[column]));
-			auto plus = parameters;
-			auto minus = parameters;
-			plus[column] += step;
-			minus[column] -= step;
-			ResidualVector plus_residual {};
-			ResidualVector minus_residual {};
-			double plus_cost = 0.0;
-			double minus_cost = 0.0;
-			bool const has_plus = EvaluateParameters(input, target, plus, model, plus_residual, plus_cost);
-			bool const has_minus = EvaluateParameters(input, target, minus, model, minus_residual, minus_cost);
-			if (!has_plus && !has_minus)
-				return std::nullopt;
-			for (std::size_t row = 0; row < CornerResidualCount; ++row) {
-				if (has_plus && has_minus)
-					derivatives[column][row] = (plus_residual[row] - minus_residual[row]) / (2.0 * step);
-				else if (has_plus)
-					derivatives[column][row] = (plus_residual[row] - residual[row]) / step;
-				else
-					derivatives[column][row] = (residual[row] - minus_residual[row]) / step;
-			}
-		}
-
-		LinearMatrix normal {};
-		Parameters gradient {};
-		for (std::size_t left = 0; left < ParameterCount; ++left) {
-			if (IsFixedImplicitParameter(left, model)) {
-				normal[left][left] = 1.0;
-				continue;
-			}
-			for (std::size_t row = 0; row < CornerResidualCount; ++row)
-				gradient[left] += derivatives[left][row] * residual[row];
-			for (std::size_t right = 0; right < ParameterCount; ++right) {
-				if (IsFixedImplicitParameter(right, model))
-					continue;
-				for (std::size_t row = 0; row < CornerResidualCount; ++row)
-					normal[left][right] += derivatives[left][row] * derivatives[right][row];
-			}
-			normal[left][left] += damping * (normal[left][left] + 1.0e-9);
-			gradient[left] = -gradient[left];
-		}
 		Parameters delta {};
-		if (!SolveLinear(normal, gradient, delta)) {
+		if (!SolveCornerStep(current, input.output_mapping, columns, damping, delta)) {
 			damping *= 10.0;
 			continue;
 		}
@@ -1855,14 +1905,12 @@ std::optional<EvaluatedTransformState> OptimizeImplicitOrigin(
 			trial[7] = std::remainder(trial[7], 2.0 * Pi);
 		if (!IsFixedImplicitParameter(8, model))
 			trial[8] = std::remainder(trial[8], 2.0 * Pi);
-		ResidualVector trial_residual {};
-		double trial_cost = 0.0;
-		if (EvaluateParameters(input, target, trial, model, trial_residual, trial_cost) && trial_cost < cost) {
+		CornerFit candidate;
+		if (evaluate(trial, candidate) && candidate.cost < current.cost) {
 			parameters = trial;
-			residual = trial_residual;
-			cost = trial_cost;
+			current = candidate;
 			damping = std::max(1.0e-12, damping / 3.0);
-			if (delta_norm <= 1.0e-10 || cost <= 1.0e-18)
+			if (delta_norm <= 1.0e-10 || current.cost <= 1.0e-18)
 				break;
 		}
 		else {
@@ -1880,9 +1928,6 @@ std::optional<EvaluatedTransformState> OptimizeImplicitOrigin(
 constexpr std::size_t ExplicitOriginParameterCount = 8;
 using ExplicitOriginParameters =
 	std::array<double, ExplicitOriginParameterCount>;
-using ExplicitOriginMatrix =
-	std::array<std::array<double, ExplicitOriginParameterCount>, ExplicitOriginParameterCount>;
-using ExplicitOriginResidual = std::array<double, CornerResidualCount>;
 
 ExplicitOriginParameters ExplicitOriginParametersFromState(
 	EvaluatedTransformState const& state, bool use_fay) {
@@ -1918,69 +1963,6 @@ std::optional<EvaluatedTransformState> StateFromExplicitOriginParameters(
 	return state;
 }
 
-bool EvaluateExplicitOriginParameters(
-	SolverInput const& input,
-	Quad const& target,
-	ExplicitOriginParameters const& parameters,
-	bool use_fay,
-	ExplicitOriginResidual& residual,
-	double& cost) {
-	auto const state = StateFromExplicitOriginParameters(
-		input.source.state, parameters, use_fay);
-	if (!state)
-		return false;
-	auto const forward = ForwardQuad(input.source, *state);
-	if (!forward)
-		return false;
-	cost = 0.0;
-	for (std::size_t index = 0; index < target.size(); ++index) {
-		residual[index * 2] =
-			(forward.quad[index].x - target[index].x) * input.output_mapping.scale_x;
-		residual[index * 2 + 1] =
-			(forward.quad[index].y - target[index].y) * input.output_mapping.scale_y;
-		cost += residual[index * 2] * residual[index * 2] + residual[index * 2 + 1] * residual[index * 2 + 1];
-	}
-	return std::isfinite(cost);
-}
-
-bool SolveExplicitOriginLinear(
-	ExplicitOriginMatrix matrix,
-	ExplicitOriginParameters right,
-	ExplicitOriginParameters& solution) {
-	double scale = 0.0;
-	for (auto const& row : matrix)
-		for (double const entry : row)
-			scale = std::max(scale, std::abs(entry));
-	for (std::size_t column = 0; column < ExplicitOriginParameterCount; ++column) {
-		std::size_t pivot = column;
-		for (std::size_t row = column + 1;
-			 row < ExplicitOriginParameterCount; ++row) {
-			if (std::abs(matrix[row][column]) > std::abs(matrix[pivot][column]))
-				pivot = row;
-		}
-		if (!(std::abs(matrix[pivot][column]) > scale * 1.0e-12))
-			return false;
-		if (pivot != column) {
-			std::swap(matrix[pivot], matrix[column]);
-			std::swap(right[pivot], right[column]);
-		}
-		double const divisor = matrix[column][column];
-		for (std::size_t entry = column; entry < ExplicitOriginParameterCount; ++entry)
-			matrix[column][entry] /= divisor;
-		right[column] /= divisor;
-		for (std::size_t row = 0; row < ExplicitOriginParameterCount; ++row) {
-			if (row == column)
-				continue;
-			double const factor = matrix[row][column];
-			for (std::size_t entry = column; entry < ExplicitOriginParameterCount; ++entry)
-				matrix[row][entry] -= factor * matrix[column][entry];
-			right[row] -= factor * right[column];
-		}
-	}
-	solution = right;
-	return true;
-}
-
 std::optional<EvaluatedTransformState> OptimizeFixedScaleExplicitOrigin(
 	SolverInput const& input,
 	Quad const& target,
@@ -1991,59 +1973,20 @@ std::optional<EvaluatedTransformState> OptimizeFixedScaleExplicitOrigin(
 	initial.origin = initial.origin.value_or(initial.position);
 	ExplicitOriginParameters parameters =
 		ExplicitOriginParametersFromState(initial, use_fay);
-	ExplicitOriginResidual residual{};
-	double cost = 0.0;
-	if (!EvaluateExplicitOriginParameters(
-			input, target, parameters, use_fay, residual, cost))
+	auto evaluate = [&](ExplicitOriginParameters const& p, CornerFit& fit) {
+		return EvaluateCorners(input, target,
+			StateFromExplicitOriginParameters(input.source.state, p, use_fay), fit);
+	};
+	CornerFit current;
+	if (!evaluate(parameters, current))
 		return std::nullopt;
+	auto const& j = current.jacobian;
+	std::array const columns{&j.position_x, &j.position_y, &j.origin_x, &j.origin_y,
+		use_fay ? &j.shear_y : &j.shear_x, &j.rotation_z, &j.rotation_x, &j.rotation_y};
 	double damping = 1.0e-3;
 	for (int iteration = 0; iteration < 100; ++iteration) {
-		std::array<ExplicitOriginResidual, ExplicitOriginParameterCount> derivatives{};
-		for (std::size_t column = 0; column < ExplicitOriginParameterCount; ++column) {
-			double const step = (column < 4 ? 1.0e-4 : 1.0e-6) * std::max(1.0, std::abs(parameters[column]));
-			auto plus = parameters;
-			auto minus = parameters;
-			plus[column] += step;
-			minus[column] -= step;
-			ExplicitOriginResidual plus_residual{};
-			ExplicitOriginResidual minus_residual{};
-			double plus_cost = 0.0;
-			double minus_cost = 0.0;
-			bool const has_plus = EvaluateExplicitOriginParameters(
-				input, target, plus, use_fay, plus_residual, plus_cost);
-			bool const has_minus = EvaluateExplicitOriginParameters(
-				input, target, minus, use_fay, minus_residual, minus_cost);
-			if (!has_plus && !has_minus)
-				break;
-			for (std::size_t row = 0; row < CornerResidualCount; ++row) {
-				if (has_plus && has_minus)
-					derivatives[column][row] =
-						(plus_residual[row] - minus_residual[row]) / (2.0 * step);
-				else if (has_plus)
-					derivatives[column][row] =
-						(plus_residual[row] - residual[row]) / step;
-				else
-					derivatives[column][row] =
-						(residual[row] - minus_residual[row]) / step;
-			}
-		}
-
-		ExplicitOriginMatrix normal{};
-		ExplicitOriginParameters gradient{};
-		for (std::size_t left = 0; left < ExplicitOriginParameterCount; ++left) {
-			for (std::size_t row = 0; row < CornerResidualCount; ++row)
-				gradient[left] += derivatives[left][row] * residual[row];
-			for (std::size_t right = 0;
-				 right < ExplicitOriginParameterCount; ++right) {
-				for (std::size_t row = 0; row < CornerResidualCount; ++row)
-					normal[left][right] +=
-						derivatives[left][row] * derivatives[right][row];
-			}
-			normal[left][left] += damping * (normal[left][left] + 1.0e-9);
-			gradient[left] = -gradient[left];
-		}
 		ExplicitOriginParameters delta{};
-		if (!SolveExplicitOriginLinear(normal, gradient, delta)) {
+		if (!SolveCornerStep(current, input.output_mapping, columns, damping, delta)) {
 			damping *= 10.0;
 			continue;
 		}
@@ -2057,16 +2000,12 @@ std::optional<EvaluatedTransformState> OptimizeFixedScaleExplicitOrigin(
 		trial[5] = std::remainder(trial[5], 2.0 * Pi);
 		trial[6] = std::clamp(trial[6], -12.0, 12.0);
 		trial[7] = std::clamp(trial[7], -12.0, 12.0);
-		ExplicitOriginResidual trial_residual{};
-		double trial_cost = 0.0;
-		if (EvaluateExplicitOriginParameters(
-				input, target, trial, use_fay, trial_residual, trial_cost) &&
-			trial_cost < cost) {
+		CornerFit candidate;
+		if (evaluate(trial, candidate) && candidate.cost < current.cost) {
 			parameters = trial;
-			residual = trial_residual;
-			cost = trial_cost;
+			current = candidate;
 			damping = std::max(1.0e-12, damping / 3.0);
-			if (delta_norm <= 1.0e-10 || cost <= 1.0e-18)
+			if (delta_norm <= 1.0e-10 || current.cost <= 1.0e-18)
 				break;
 		}
 		else {
@@ -2148,6 +2087,58 @@ double HeldEdgeError(
 		std::hypot(
 			(landed[held.second].x - drawn[held.second].x) * mapping.scale_x,
 			(landed[held.second].y - drawn[held.second].y) * mapping.scale_y));
+}
+
+std::pair<CandidateFamily, ImplicitModel> ProjectiveModel(SolverInput const& input, bool use_fay) {
+	bool const locked = input.locked_rotation_z.has_value();
+	auto const family = locked ? CandidateFamily::ProjectiveImplicitLockedDoubleShear
+		: use_fay ? CandidateFamily::ProjectiveImplicitFay : CandidateFamily::ProjectiveImplicitFax;
+	return {family, ImplicitModel{
+		.preserve_scale = input.scale_policy == PerspectiveScalePolicy::Preserve,
+		.preserve_shear_x = !locked && use_fay,
+		.preserve_shear_y = !locked && !use_fay,
+		.preserve_rotation_z = locked,
+		.locked_rotation_z = input.locked_rotation_z}};
+}
+
+std::optional<SolverCandidate> ContinueProjection(SolverInput const& input,
+	EvaluatedTransformState const& previous, Homography const& transform,
+	ResidualReference& target, ResidualReference& model_reference) {
+	auto const& source = input.source.state;
+	if (previous.origin || source.origin || source.rotation_x != 0 || source.rotation_y != 0 ||
+		input.best_fit || input.scale_policy != PerspectiveScalePolicy::Fit ||
+		input.representation_policy != PerspectiveRepresentationPolicy::Automatic ||
+		input.edge_anchor != PerspectiveEdgeAnchor::None)
+		return std::nullopt;
+
+	// An unlocked single-line fit freezes the unused shear at the seed's
+	// zero. A dual-shear seed needs a fresh decomposition to supply that zero.
+	if (!input.locked_rotation_z && !input.source.bounds.multiline_text &&
+		previous.shear_x != 0 && previous.shear_y != 0)
+		return std::nullopt;
+
+	// Affine diagonals share a midpoint. Each corner can contribute up to
+	// shape_tolerance to the sum difference, independently of digit rounding.
+	auto const& q = input.target;
+	auto const gap = (q[0] - q[1]) + (q[2] - q[3]);
+	if (std::hypot(gap.x * input.output_mapping.scale_x, gap.y * input.output_mapping.scale_y) <= 4 * input.shape_tolerance ||
+		!target.Reset(transform))
+		return std::nullopt;
+
+	auto const [family, model] = ProjectiveModel(input, previous.shear_y != 0 && previous.shear_x == 0);
+	auto const fit = OptimizeImplicitOrigin(input, q, previous, model, 8);
+	if (!fit)
+		return std::nullopt;
+	double const budget = std::min(input.shape_tolerance, input.max_error);
+	auto const error = StateResidual(input, target, *fit);
+	if (!error || *error > budget)
+		return std::nullopt;
+	auto outcome = QuantizeCandidate(input, target, family, *fit, model_reference);
+	if (!outcome.candidate || outcome.candidate->max_error > budget ||
+		(input.fits_output && !input.fits_output(outcome.candidate->state))) {
+		return std::nullopt;
+	}
+	return std::move(outcome.candidate);
 }
 
 // Explains a NoFeasibleCandidate result by the stage every candidate died at,
@@ -2286,9 +2277,6 @@ ResidualResult MeasurePerspectiveResidual(
 	auto const forward = ForwardQuad(candidate);
 	if (!forward)
 		return {ResidualError::InvalidCandidate, GeometryError::None, forward.error};
-	auto const target_validation = ValidateQuad(target);
-	if (!target_validation)
-		return {ResidualError::InvalidTarget, target_validation.error};
 	auto const target_transform = MakeHomography(candidate.bounds.rectangle, target);
 	if (!target_transform)
 		return {ResidualError::InvalidTarget, target_transform.error};
@@ -2302,7 +2290,7 @@ ResidualResult MeasurePerspectiveResidual(
 	return {.max_error = *residual, .projected = forward.quad};
 }
 
-SolverResult SolvePerspectiveTags(SolverInput const& input) {
+SolverResult SolvePerspectiveTags(SolverInput const& input, EvaluatedTransformState const* previous) {
 	auto request = input;
 	if (request.best_fit) {
 		request.representation_policy = PerspectiveRepresentationPolicy::Automatic;
@@ -2378,16 +2366,11 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 		return {SolverError::InvalidTarget, drawn_target_transform.error};
 	if (!affine_target_transform)
 		affine_target_transform = drawn_target_transform.value;
-	std::optional<EvaluatedTransformState> fit_state;
-	if (request.scale_policy == PerspectiveScalePolicy::Preserve) {
-		// Preserve is the same operation as Fit with the size tags pinned. Keep
-		// the Fit winner as a candidate seed so toggling the option does not
-		// replace its plane and orientation with a different decomposition.
-		SolverInput fit_request = request;
-		fit_request.scale_policy = PerspectiveScalePolicy::Fit;
-		if (auto const fitted = SolvePerspectiveTags(fit_request);
-			fitted && fitted.candidate)
-			fit_state = fitted.candidate->state;
+	if (previous) {
+		auto candidate = ContinueProjection(request, *previous, drawn_target_transform.value,
+			target_reference, model_reference);
+		if (candidate)
+			return {.candidate = std::move(candidate), .considered_candidates = 1, .effective_target = drawn_target};
 	}
 
 	struct RawCandidate {
@@ -2449,15 +2432,16 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 	// unrestricted projective solve. Restricted Fax + Frz solves and the
 	// dedicated affine shape candidates have stronger representation contracts
 	// that must remain ahead of this preference.
-	if (fit_state
-		&& request.representation_policy == PerspectiveRepresentationPolicy::Automatic
-		&& !multiline
-		&& !preserve_shape_available) {
-		auto state = *fit_state;
-		state.scale_x = request.source.state.scale_x;
-		state.scale_y = request.source.state.scale_y;
-		raw_candidates.push_back({CandidateFamily::PreserveFitState,
-								  state, affine_target});
+	if (preserve_scale && request.representation_policy == PerspectiveRepresentationPolicy::Automatic
+		&& !multiline && !preserve_shape_available) {
+		SolverInput fit_request = request;
+		fit_request.scale_policy = PerspectiveScalePolicy::Fit;
+		if (auto const fitted = SolvePerspectiveTags(fit_request); fitted && fitted.candidate) {
+			auto state = fitted.candidate->state;
+			state.scale_x = request.source.state.scale_x;
+			state.scale_y = request.source.state.scale_y;
+			raw_candidates.push_back({.family = CandidateFamily::PreserveFitState, .state = state, .effective_target = affine_target});
+		}
 	}
 	auto const add_refit = [&](
 							   CandidateFamily family,
@@ -2578,47 +2562,25 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 		// size and could no longer guarantee a proportional inner frame.
 		auto const generate_projective = [&](Quad const& target,
 											 Homography const& target_transform) {
-			auto const run_family = [&](CandidateFamily family, auto&& fit) {
-				if (auto const state = fit(target))
-					raw_candidates.push_back({.family = family,
-											  .state = *state,
-											  .effective_target = target});
-			};
 			if (auto const local_affine = LocalAffine(target_transform, source_center)) {
-				if (request.locked_rotation_z) {
-					if (auto const initial = DecomposeLockedAffine(
-							*local_affine, request.source, *request.locked_rotation_z, layout_aspect)) {
-						ImplicitModel const model{
-							.preserve_scale = preserve_scale,
-							.preserve_rotation_z = true,
-							.locked_rotation_z = request.locked_rotation_z};
-						run_family(CandidateFamily::ProjectiveImplicitLockedDoubleShear,
-								   [&](Quad const& aim) {
-									   return OptimizeImplicitOrigin(
-										   request, aim, *initial, model);
-								   });
-					}
-				}
-				else {
-					for (bool const use_fay : {false, true}) {
-						if (auto const initial = DecomposeAffine(
-								*local_affine, request.source, use_fay, layout_aspect)) {
-							ImplicitModel model;
-							model.preserve_scale = preserve_scale;
-							// One shear axis per family, frozen at the decomposed
-							// seed's zero on the other axis.
-							if (use_fay)
-								model.preserve_shear_x = true;
-							else
-								model.preserve_shear_y = true;
-							run_family(use_fay ? CandidateFamily::ProjectiveImplicitFay
-											   : CandidateFamily::ProjectiveImplicitFax,
-									   [&](Quad const& aim) {
-										   return OptimizeImplicitOrigin(
-											   request, aim, *initial, model);
-									   });
+				for (bool const use_fay : {false, true}) {
+					auto const initial = request.locked_rotation_z
+						? DecomposeLockedAffine(*local_affine, request.source, *request.locked_rotation_z, layout_aspect)
+						: DecomposeAffine(*local_affine, request.source, use_fay, layout_aspect);
+					if (initial) {
+						auto const [family, model] = ProjectiveModel(request, use_fay);
+						add_refit(family, *initial, model, target);
+						// An implicit origin can force the projected anchor between
+						// renderer grid points. Keep the authored pivot while allowing
+						// the plane angles to follow the tracked perspective.
+						if (request.fits_output && request.source.state.origin && !preserve_scale) {
+							auto pinned = model;
+							pinned.preserve_origin = true;
+							add_refit(CandidateFamily::ProjectiveExplicitOrigin, request.source.state, pinned, target);
 						}
 					}
+					if (request.locked_rotation_z)
+						break;
 				}
 			}
 			// The closed-form origin decomposition derives both shear axes
@@ -2627,27 +2589,22 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 			// closed-form result after fitting changes the quad shape. Re-solving
 			// the same eight projective degrees of freedom with an explicit origin
 			// keeps the target shape while honoring the source scale.
-			if (!multiline) {
-				if (preserve_scale && !request.locked_rotation_z) {
-					for (bool const use_fay : {false, true}) {
-						run_family(CandidateFamily::ProjectiveExplicitOrigin,
-								   [&](Quad const& aim) {
-									   auto const initial = ExplicitOriginCandidate(
-										   request, aim, projection_context, layout_aspect);
-									   if (!initial)
-										   return std::optional<EvaluatedTransformState>{};
-									   return OptimizeFixedScaleExplicitOrigin(
-										   request, aim, *initial, use_fay);
-								   });
+			if (multiline) {
+				return;
+			}
+			auto const initial = ExplicitOriginCandidate(request, target, projection_context, layout_aspect);
+			if (!initial) {
+				return;
+			}
+			if (preserve_scale && !request.locked_rotation_z) {
+				for (bool const use_fay : {false, true}) {
+					if (auto const state = OptimizeFixedScaleExplicitOrigin(request, target, *initial, use_fay)) {
+						raw_candidates.push_back({.family = CandidateFamily::ProjectiveExplicitOrigin, .state = *state, .effective_target = target});
 					}
 				}
-				else {
-					run_family(CandidateFamily::ProjectiveExplicitOrigin,
-							   [&](Quad const& aim) {
-								   return ExplicitOriginCandidate(
-									   request, aim, projection_context, layout_aspect);
-							   });
-				}
+			}
+			else {
+				raw_candidates.push_back({.family = CandidateFamily::ProjectiveExplicitOrigin, .state = *initial, .effective_target = target});
 			}
 		};
 		// Preserve means that the preview is a uniformly scaled copy of the
@@ -2753,6 +2710,7 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 	}
 
 	std::optional<SolverCandidate> best;
+	bool best_fits_output = false;
 	Quad best_target {};
 	// Stage-at-death counters over the raw candidates, so a total failure can
 	// be attributed to the stage that owns the fix. Lock-filter deaths are
@@ -2867,10 +2825,13 @@ SolverResult SolvePerspectiveTags(SolverInput const& input) {
 				continue;
 			}
 		}
+		bool const fits_output = !request.fits_output || (outcome.candidate->max_error <= request.max_error &&
+			request.fits_output(outcome.candidate->state));
 		bool const better = best && (request.best_fit
 										 ? outcome.candidate->max_error < best->max_error
 										 : BetterScore(outcome.candidate->score, best->score));
-		if (!best || better) {
+		if (!best || (fits_output != best_fits_output ? fits_output : better)) {
+			best_fits_output = fits_output;
 			best = std::move(outcome.candidate);
 			best_target = raw.effective_target;
 		}

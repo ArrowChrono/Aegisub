@@ -20,6 +20,7 @@ struct PoseUpdate {
 struct PoseText {
 	std::string text;
 	size_t tag_count = 0;
+	size_t run_insertions = 0;
 };
 // A rejected source or candidate throws invalid_argument before any bytes escape.
 [[nodiscard]] PoseText RewritePose(PoseSource const& source, PoseUpdate const& update);

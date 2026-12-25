@@ -186,29 +186,26 @@ Vec2 ResolveBoundsAlignmentShift(BaseBounds const& bounds, int alignment) {
 
 namespace {
 
-Vec3 RotateZ(Vec3 value, double degrees) {
-	double const angle = degrees * DegreesToRadians;
-	double const cosine = std::cos(angle);
-	double const sine = std::sin(angle);
-	return {cosine * value.x - sine * value.y,
-		sine * value.x + cosine * value.y, value.z};
-}
+struct Rotation {
+	double cosine, sine;
 
-Vec3 RotateX(Vec3 value, double degrees) {
-	double const angle = degrees * DegreesToRadians;
-	double const cosine = std::cos(angle);
-	double const sine = std::sin(angle);
-	return {value.x, cosine * value.y - sine * value.z,
-		sine * value.y + cosine * value.z};
-}
+	explicit Rotation(double degrees)
+	: cosine(std::cos(degrees * DegreesToRadians)), sine(std::sin(degrees * DegreesToRadians)) {}
 
-Vec3 RotateY(Vec3 value, double degrees) {
-	double const angle = degrees * DegreesToRadians;
-	double const cosine = std::cos(angle);
-	double const sine = std::sin(angle);
-	return {cosine * value.x - sine * value.z, value.y,
-		sine * value.x + cosine * value.z};
-}
+	[[nodiscard]] Vec3 AroundZ(Vec3 v) const {
+		return {.x = cosine * v.x - sine * v.y, .y = sine * v.x + cosine * v.y, .z = v.z};
+	}
+	[[nodiscard]] Vec3 AroundX(Vec3 v) const {
+		return {.x = v.x, .y = cosine * v.y - sine * v.z, .z = sine * v.y + cosine * v.z};
+	}
+	[[nodiscard]] Vec3 AroundY(Vec3 v) const {
+		return {.x = cosine * v.x - sine * v.z, .y = v.y, .z = sine * v.x + cosine * v.z};
+	}
+};
+
+struct Orientation {
+	Rotation z, x, y;
+};
 
 std::optional<Vec2> TransformPoint(
 	Vec2 point,
@@ -217,18 +214,22 @@ std::optional<Vec2> TransformPoint(
 	Vec2 origin,
 	double camera_distance,
 	double layout_aspect,
-	double& denominator) {
+	double& denominator,
+	Orientation const& rotation,
+	ForwardJacobian* jacobian,
+	std::size_t i) {
 	Vec2 const shift = ResolveBoundsAlignmentShift(bounds, state.alignment);
 	Vec3 value{
 		.x = point.x * layout_aspect + point.y * state.shear_x + shift.x * layout_aspect,
 		.y = point.x * layout_aspect * state.shear_y + point.y + shift.y,
 		.z = 0.0,
 	};
-	value.x = value.x * state.scale_x / 100.0 + (state.position.x - origin.x) * layout_aspect;
-	value.y = value.y * state.scale_y / 100.0 + state.position.y - origin.y;
-	value = RotateZ(value, -state.rotation_z);
-	value = RotateX(value, -state.rotation_x);
-	value = RotateY(value, state.rotation_y);
+	Vec2 const scaled{.x = value.x * state.scale_x / 100.0, .y = value.y * state.scale_y / 100.0};
+	value.x = scaled.x + (state.position.x - origin.x) * layout_aspect;
+	value.y = scaled.y + state.position.y - origin.y;
+	auto const after_z = rotation.z.AroundZ(value);
+	auto const after_x = rotation.x.AroundX(after_z);
+	value = rotation.y.AroundY(after_x);
 
 	denominator = value.z + camera_distance;
 	if (!std::isfinite(denominator) || !std::isfinite(value.x)
@@ -241,6 +242,33 @@ std::optional<Vec2> TransformPoint(
 	};
 	if (!IsFiniteAndSafe(result))
 		return std::nullopt;
+	if (jacobian) {
+		// Differentiate the perspective divide before restoring script units.
+		auto project = [&](Vec3 d) -> Vec2 {
+			return {.x = (d.x - value.x * d.z / denominator) * projection / layout_aspect,
+				.y = (d.y - value.y * d.z / denominator) * projection};
+		};
+		auto local = [&](Vec3 d) {
+			return project(rotation.y.AroundY(rotation.x.AroundX(rotation.z.AroundZ(d))));
+		};
+		Vec2 const dx = local({.x = 1, .y = 0, .z = 0});
+		Vec2 const dy = local({.x = 0, .y = 1, .z = 0});
+		Vec2 const unit_x{.x = 1, .y = 0}, unit_y{.x = 0, .y = 1};
+		auto& j = *jacobian;
+		j.position_x[i] = state.origin ? dx * layout_aspect : unit_x;
+		j.position_y[i] = state.origin ? dy : unit_y;
+		j.origin_x[i] = unit_x - j.position_x[i];
+		j.origin_y[i] = unit_y - j.position_y[i];
+		j.log_scale_x[i] = dx * scaled.x;
+		j.log_scale_y[i] = dy * scaled.y;
+		j.shear_x[i] = dx * (point.y * state.scale_x / 100.0);
+		j.shear_y[i] = dy * (point.x * layout_aspect * state.scale_y / 100.0);
+		// Z and X use negative ASS angles. Propagate each tangent through
+		// only the rotations following its own axis.
+		j.rotation_z[i] = project(rotation.y.AroundY(rotation.x.AroundX({.x = after_z.y, .y = -after_z.x, .z = 0})));
+		j.rotation_x[i] = project(rotation.y.AroundY({.x = 0, .y = after_x.z, .z = -after_x.y}));
+		j.rotation_y[i] = project({.x = -value.z, .y = 0, .z = value.x});
+	}
 	return result;
 }
 }
@@ -271,8 +299,16 @@ ForwardResult ForwardQuad(ForwardInput const& input) {
 	return ForwardQuad(input, input.state);
 }
 
-ForwardResult ForwardQuad(
-	ForwardInput const& input, EvaluatedTransformState const& state) {
+namespace {
+struct ProjectedCorners {
+	ForwardError error;
+	Quad quad{};
+	Resolution layout{};
+	double camera_distance = 0;
+};
+
+ProjectedCorners ProjectCorners(ForwardInput const& input, EvaluatedTransformState const& state,
+	ForwardJacobian* jacobian) {
 	if (auto const bounds_error = BoundsError(input.bounds.kind);
 		bounds_error != ForwardError::None)
 		return {bounds_error};
@@ -295,13 +331,18 @@ ForwardResult ForwardQuad(
 	// aspect after projection to return script coordinates to the caller.
 
 	Vec2 const origin = state.origin.value_or(state.position);
+	Orientation const rotation{
+		.z = Rotation(-state.rotation_z),
+		.x = Rotation(-state.rotation_x),
+		.y = Rotation(state.rotation_y),
+	};
 	Quad const source_quad = MakeQuad(input.bounds.rectangle);
 	std::array<Vec2, 4> projected;
 	std::array<double, 4> denominators {};
 	for (std::size_t index = 0; index < source_quad.size(); ++index) {
 		auto const transformed = TransformPoint(
 			source_quad[index], input.bounds, state, origin,
-			resolution.camera_distance, resolution.aspect, denominators[index]);
+			resolution.camera_distance, resolution.aspect, denominators[index], rotation, jacobian, index);
 		if (!transformed)
 			return {ForwardError::ProjectionDomain};
 		projected[index] = *transformed;
@@ -331,18 +372,53 @@ ForwardResult ForwardQuad(
 	if (min_denominator <= denominator_epsilon)
 		return {ForwardError::ProjectionDomain};
 
-	Quad const quad = {projected[0], projected[1], projected[2], projected[3]};
-	auto const validation = ValidateQuad(quad);
-	if (!validation)
-		return {ForwardError::InvalidQuad, validation.error, quad,
-			Homography(), resolution.value, resolution.camera_distance};
-	auto const homography = MakeHomography(input.bounds.rectangle, quad);
-	if (!homography)
-		return {homography.error == GeometryError::ProjectionDomain
-				? ForwardError::ProjectionDomain
-				: ForwardError::SingularHomography,
-			homography.error, quad, Homography(), resolution.value, resolution.camera_distance};
+	return {.error = ForwardError::None, .quad = projected,
+		.layout = resolution.value, .camera_distance = resolution.camera_distance};
+}
+
+ForwardResult Reconstruct(Rect bounds, ProjectedCorners const& corners) {
+	auto const& quad = corners.quad;
+	auto const homography = MakeHomography(bounds, quad);
+	if (!homography) {
+		// MakeHomography validates the quad. Only failures need to distinguish
+		// a malformed outline from a singular transform of a valid outline.
+		auto const validation = ValidateQuad(quad);
+		auto const error = homography.error == GeometryError::ProjectionDomain
+			? ForwardError::ProjectionDomain : ForwardError::SingularHomography;
+		return {.error = validation ? error : ForwardError::InvalidQuad,
+			.geometry_error = homography.error, .quad = quad, .transform = {},
+			.resolved_layout = corners.layout, .camera_distance = corners.camera_distance};
+	}
 	return {ForwardError::None, GeometryError::None, quad, homography.value,
-			resolution.value, resolution.camera_distance};
+			corners.layout, corners.camera_distance};
+}
+}
+
+ForwardResult ForwardQuad(ForwardInput const& input, EvaluatedTransformState const& state,
+	ForwardJacobian* jacobian) {
+	auto const corners = ProjectCorners(input, state, jacobian);
+	if (corners.error != ForwardError::None) {
+		return {.error = corners.error};
+	}
+	return Reconstruct(input.bounds.rectangle, corners);
+}
+
+std::optional<ForwardResult> TryForwardQuad(ForwardInput const& input, EvaluatedTransformState const& state,
+	std::span<Vec2 const, 4> reference, Vec2 limits) {
+	auto const corners = ProjectCorners(input, state, nullptr);
+	if (corners.error != ForwardError::None) {
+		return std::nullopt;
+	}
+	// Residuals use the reconstructed matrix. Allow its entire corner error
+	// plus rounding of the axis limits before discarding a trial.
+	double const slack = 2 * HomographyCornerTolerance(corners.quad);
+	for (size_t i = 0; i < reference.size(); ++i) {
+		auto const delta = corners.quad[i] - reference[i];
+		if (std::abs(delta.x) > limits.x + slack || std::abs(delta.y) > limits.y + slack) {
+			return std::nullopt;
+		}
+	}
+	auto const result = Reconstruct(input.bounds.rectangle, corners);
+	return result ? std::optional(result) : std::nullopt;
 }
 }

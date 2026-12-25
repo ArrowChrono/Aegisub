@@ -25,6 +25,92 @@ void ExpectVecNear(Vec2 expected, Vec2 actual, double tolerance = 1.0e-9) {
 }
 }
 
+TEST(perspective_forward, trial_filter_keeps_reconstructed_corners) {
+	auto input = IdentityInput();
+	input.state.rotation_x = 31;
+	input.state.rotation_y = -12;
+	auto const forward = ForwardQuad(input);
+	ASSERT_TRUE(forward);
+	auto reference = MakeQuad(input.bounds.rectangle);
+	for (auto& point : reference) {
+		auto const mapped = forward.transform.Map(point);
+		ASSERT_TRUE(mapped);
+		point = *mapped;
+	}
+	auto const kept = TryForwardQuad(input, input.state, reference, {.x = 0, .y = 0});
+	ASSERT_TRUE(kept);
+	EXPECT_EQ(forward.transform.Matrix().Values(), kept->transform.Matrix().Values());
+}
+
+TEST(perspective_forward, trial_filter_rejects_large_axis_errors_at_each_corner) {
+	auto const input = IdentityInput();
+	auto const forward = ForwardQuad(input);
+	ASSERT_TRUE(forward);
+	auto reference = forward.quad;
+	for (auto& point : reference) {
+		auto const saved = point;
+		point.x += 1;
+		EXPECT_FALSE(TryForwardQuad(input, input.state, reference, {.x = 0.5, .y = 2}));
+		point = saved;
+		point.y -= 1;
+		EXPECT_FALSE(TryForwardQuad(input, input.state, reference, {.x = 2, .y = 0.5}));
+		point = saved;
+	}
+}
+
+TEST(perspective_forward, corner_jacobian_matches_independent_central_differences) {
+	for (bool explicit_origin : {false, true}) {
+		for (bool near_singular : {false, true}) {
+			SCOPED_TRACE(explicit_origin);
+			SCOPED_TRACE(near_singular);
+			auto input = IdentityInput();
+			input.layout_resolution = Resolution{.width = 1440, .height = 1080};
+			input.bounds.alignment_offset = {.x = -7, .y = 4};
+			auto state = input.state;
+			state.alignment = 5;
+			if (explicit_origin)
+				state.origin = Vec2{.x = 112, .y = 190};
+			else
+				state.origin.reset();
+			state.scale_x = 73;
+			state.scale_y = 143;
+			state.shear_x = 0.5;
+			state.shear_y = near_singular ? 1.999 : -0.18;
+			state.rotation_z = 271;
+			state.rotation_x = -58;
+			state.rotation_y = 37;
+			ForwardJacobian jacobian;
+			ASSERT_TRUE(ForwardQuad(input, state, &jacobian));
+			auto check = [&](Quad const& column, auto perturb) {
+				constexpr double step = 1e-6;
+				auto plus = state;
+				auto minus = state;
+				perturb(plus, step);
+				perturb(minus, -step);
+				auto const a = ForwardQuad(input, plus);
+				auto const b = ForwardQuad(input, minus);
+				ASSERT_TRUE(a && b);
+				for (size_t i = 0; i < column.size(); ++i)
+					ExpectVecNear((a.quad[i] - b.quad[i]) / (2 * step), column[i], 2e-6);
+			};
+			check(jacobian.position_x, [](auto& s, double h) { s.position.x += h; });
+			check(jacobian.position_y, [](auto& s, double h) { s.position.y += h; });
+			if (explicit_origin) {
+				check(jacobian.origin_x, [](auto& s, double h) { s.origin->x += h; });
+				check(jacobian.origin_y, [](auto& s, double h) { s.origin->y += h; });
+			}
+			check(jacobian.log_scale_x, [](auto& s, double h) { s.scale_x *= std::exp(h); });
+			check(jacobian.log_scale_y, [](auto& s, double h) { s.scale_y *= std::exp(h); });
+			check(jacobian.shear_x, [](auto& s, double h) { s.shear_x += h; });
+			check(jacobian.shear_y, [](auto& s, double h) { s.shear_y += h; });
+			constexpr double degrees = 180 / std::numbers::pi;
+			check(jacobian.rotation_z, [](auto& s, double h) { s.rotation_z += h * degrees; });
+			check(jacobian.rotation_x, [](auto& s, double h) { s.rotation_x += h * degrees; });
+			check(jacobian.rotation_y, [](auto& s, double h) { s.rotation_y += h * degrees; });
+		}
+	}
+}
+
 TEST(perspective_forward, identity_forward_honors_all_nine_alignments) {
 	for (int alignment = 1; alignment <= 9; ++alignment) {
 		auto input = IdentityInput();

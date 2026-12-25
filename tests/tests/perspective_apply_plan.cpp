@@ -637,9 +637,8 @@ TEST(perspective_apply_plan, preserve_solver_cost_accepts_recursive_fit_scale_ch
 	};
 	auto const preview = SolvePerspectiveTags(prepared);
 	ASSERT_TRUE(preview) << DescribeSolverError(preview.error);
-	// A cost callback frozen to the outer Preserve policy rejects the scale
-	// changes of the recursive Fit solve and loses its continuity candidate.
-	EXPECT_TRUE(accepted_fit_scale_change);
+	// A rectangle already has a dedicated Preserve solution.
+	EXPECT_FALSE(accepted_fit_scale_change);
 	EXPECT_TRUE(accepted_preserve);
 	EXPECT_DOUBLE_EQ(100.0, preview.candidate->state.scale_x);
 	EXPECT_DOUBLE_EQ(100.0, preview.candidate->state.scale_y);
@@ -652,6 +651,17 @@ TEST(perspective_apply_plan, preserve_solver_cost_accepts_recursive_fit_scale_ch
 			  planned.plan->ReplacementText());
 	EXPECT_EQ(4u, preview.candidate->score.emitted_tag_count);
 	EXPECT_EQ(planned.plan->ReplacementText().size(), preview.candidate->score.token_count);
+
+	// A projected corner needs the continuity candidate. A callback frozen
+	// to the outer Preserve policy would reject the Fit scale changes.
+	prepared.target[2].y += 5.0;
+	accepted_preserve = false;
+	auto const projected = SolvePerspectiveTags(prepared);
+	ASSERT_TRUE(projected) << DescribeSolverError(projected.error);
+	EXPECT_TRUE(accepted_fit_scale_change);
+	EXPECT_TRUE(accepted_preserve);
+	EXPECT_DOUBLE_EQ(100.0, projected.candidate->state.scale_x);
+	EXPECT_DOUBLE_EQ(100.0, projected.candidate->state.scale_y);
 }
 
 TEST(perspective_apply_plan, costed_preview_stays_inside_mouse_move_budget) {

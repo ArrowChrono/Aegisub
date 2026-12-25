@@ -498,8 +498,11 @@ class motion_track_geometry_serialized_precision : public motion_track_apply_sou
 		using namespace aegisub::ass;
 		// At frame 3, the original 450 -> 492 trajectory lands at 467.875 on VSFilter.
 		auto tight = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
-		ASSERT_EQ(1u, tight.verified.size());
-		EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
+		ASSERT_EQ(2U, tight.verified.size());
+		auto const split = std::ranges::find(tight.verified, ApplyMode::Compact, &GeometryCopy::mode);
+		ASSERT_NE(tight.verified.end(), split);
+		EXPECT_GT(split->events, actors.size());
+		EXPECT_LT(split->events, actors.size() * input.samples.size());
 		EXPECT_EQ(2u, PreviewGeometry(file, source, input, {.vsfilter = false}, OutputRank::Bytes).verified.size());
 		// 450 -> 597 keeps both candidates inside the same 0.075 px budget.
 		ConfigureGeometry(model, 7.0);
@@ -899,7 +902,75 @@ TEST_P(motion_track_similarity_serialized_precision, compact_vfr_failed_hold_sav
 	RecordProperty("checked_similarity_poses", checked_poses);
 }
 
-TEST_F(motion_track_apply_source, preview_rejects_compact_motion_outside_the_vsfilter_grid_budget) {
+struct GridCase {
+	int script_width = 640;
+	int storage_width = 640;
+	int decimals = 4;
+	double frequency = 0.04;
+	double offset = 0;
+};
+class motion_track_exact_grid : public motion_track_apply_source, public testing::WithParamInterface<GridCase> {};
+
+TEST_P(motion_track_exact_grid, saved_projection_keeps_both_axes_inside_budget) {
+	auto const [width, storage_width, decimals, frequency, offset] = GetParam();
+	using namespace aegisub::ass;
+	file.SetScriptInfo("PlayResX", std::to_string(width));
+	file.SetScriptInfo("PlayResY", std::to_string(width * 9 / 16));
+	auto *style = file.GetStyle("Default");
+	style->outline_w = style->shadow_w = 0;
+	style->UpdateData();
+	selection.resize(1);
+	selection.front()->Text = R"({\an7\pos(160,120)\p1}m 0 0 l 120 0 120 40 0 40)";
+	constexpr int frames = 140;
+	selection.front()->End = input.timecodes.TimeAtFrame(frames - 1, agi::vfr::END);
+	input.model = TrackModel::Homography;
+	input.direction_domain = input.decode_interval = {.first = 0, .last = frames - 1};
+	input.script_width = width;
+	input.storage_width = storage_width;
+	input.script_height = width * 9 / 16;
+	input.storage_height = input.storage_width * 9 / 16;
+	input.video_frame_count = frames;
+	double const scale = static_cast<double>(input.storage_width) / input.script_width;
+	input.origin_center_x = 160 * scale;
+	input.origin_center_y = 120 * scale;
+	input.options.position_decimals = decimals;
+	input.samples.clear();
+	for (int i = 0; i < frames; ++i) {
+		// A third of a script pixel needs rounding up at 1.5x. A paired
+		// sub-grid offset needs both axes adjusted together.
+		double const wave = std::sin(i * frequency);
+		double const step = offset == 0 ? i : 0.0;
+		double const x = offset + (0.5 * step);
+		double const y = offset + (0.125 * step);
+		double const p = 0.00035 * wave;
+		double const q = -0.00015 * wave;
+		TrackSample sample;
+		sample.frame = i;
+		sample.model = input.model;
+		sample.status = TrackStatus::Ok;
+		sample.center_x = input.origin_center_x + x;
+		sample.center_y = input.origin_center_y + y;
+		sample.transform.matrix = {1 + (0.08 * wave) + (x * p), (0.03 * wave) + (x * q), x,
+			(0.01 * wave) + (y * p), 1 - (0.06 * wave) + (y * q), y, p, q, 1};
+		input.samples.push_back(sample);
+	}
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	auto const preview = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
+	auto const exact = std::ranges::find(preview.verified, ApplyMode::Exact, &GeometryCopy::mode);
+	ASSERT_NE(preview.verified.end(), exact);
+	ASSERT_EQ(2U, exact->errors.size());
+	for (auto const& measurement : exact->errors) {
+		EXPECT_EQ(4U * frames, measurement.corners);
+		EXPECT_LE(measurement.pixels, 0.05);
+	}
+}
+
+INSTANTIATE_TEST_SUITE_P(position_rounding, motion_track_exact_grid,
+	testing::Values(GridCase{}, GridCase{.offset = 0.1249},
+		GridCase{.script_width = 1280, .storage_width = 1920},
+		GridCase{.script_width = 1280, .storage_width = 1920, .decimals = 2, .frequency = 0}));
+
+TEST_F(motion_track_apply_source, preview_splits_compact_motion_outside_the_vsfilter_grid_budget) {
 	using namespace aegisub::ass;
 	file.SetScriptInfo("PlayResX", "640");
 	file.SetScriptInfo("PlayResY", "360");
@@ -930,14 +1001,22 @@ TEST_F(motion_track_apply_source, preview_rejects_compact_motion_outside_the_vsf
 	source.Capture(file, selection, input.timecodes, input.video_frame_count);
 	input.options.compact_epsilon = 0.075;
 	auto tight = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
-	ASSERT_EQ(1u, tight.verified.size());
-	EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
-	EXPECT_EQ(2u, PreviewGeometry(file, source, input, {true, false, false}, OutputRank::Bytes).verified.size());
+	ASSERT_EQ(2U, tight.verified.size());
+	auto const split = std::ranges::find(tight.verified, ApplyMode::Compact, &GeometryCopy::mode);
+	ASSERT_NE(tight.verified.end(), split);
+	EXPECT_EQ(2U, split->events);
+	ASSERT_EQ(2U, split->errors.size());
+	for (auto const& error : split->errors) {
+		EXPECT_EQ(32U, error.corners);
+		EXPECT_LE(error.pixels, input.options.compact_epsilon);
+	}
+	EXPECT_EQ(2U, PreviewGeometry(file, source, input, {true, false, false}, OutputRank::Bytes).verified.size());
 	input.options.compact_epsilon = 0.125;
 	auto inclusive = PreviewGeometry(file, source, input, {}, OutputRank::Bytes);
 	ASSERT_EQ(2u, inclusive.verified.size());
 	auto const& compact = inclusive.verified.front();
 	ASSERT_EQ(ApplyMode::Compact, compact.mode);
+	EXPECT_EQ(1U, compact.events);
 	ASSERT_EQ(2u, compact.errors.size());
 	EXPECT_EQ(Target::VSFilter, compact.errors.back().target);
 	EXPECT_EQ(3, compact.errors.back().frame);
@@ -982,6 +1061,24 @@ TEST_P(motion_track_geometry_serialized_precision, preview_checks_saved_candidat
 }
 
 class motion_track_geometry_preview : public motion_track_geometry_serialized_precision {};
+
+TEST_F(motion_track_geometry_preview, serialized_end_cannot_extend_tracking_into_an_untracked_frame) {
+	ConfigureGeometry(TrackModel::Affine);
+	input.timecodes = agi::vfr::Framerate(std::vector<int>{0, 34, 38, 100});
+	input.video_frame_count = 4;
+	input.decode_interval = input.direction_domain = {.first = 0, .last = 1};
+	input.samples.resize(2);
+	for (auto *line : selection) {
+		line->End = 100;
+	}
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		auto const plan = Plan(mode);
+		ASSERT_TRUE(plan.has_mutations()) << plan.message;
+		EXPECT_FALSE(plan.can_publish());
+		EXPECT_NE(std::string::npos, plan.publication_error.find("frame 2")) << plan.publication_error;
+	}
+}
 
 TEST_F(motion_track_geometry_preview, rejects_stale_raw_times_before_and_after_apply) {
 	ConfigureGeometry(TrackModel::Affine);
@@ -1061,8 +1158,14 @@ TEST_F(motion_track_geometry_preview, verifies_only_the_captured_interval_inside
 	source.Capture(file, selection, input.timecodes, input.video_frame_count);
 	auto compare = [&] { return PreviewGeometry(file, source, input, {}, OutputRank::Editability); };
 	auto tight = compare();
-	ASSERT_EQ(1u, tight.verified.size());
-	EXPECT_EQ(ApplyMode::Exact, tight.verified.front().mode);
+	ASSERT_EQ(2U, tight.verified.size());
+	for (auto const& copy : tight.verified) {
+		for (auto const& error : copy.errors) {
+			EXPECT_EQ(64U, error.corners);
+			EXPECT_GE(error.frame, 10);
+			EXPECT_LE(error.frame, 17);
+		}
+	}
 	for (auto& sample : input.samples) {
 		double shift = 15. * (sample.frame - 10);
 		sample.transform.matrix[5] += shift;
@@ -1141,7 +1244,46 @@ INSTANTIATE_TEST_SUITE_P(models_and_position_decimals, motion_track_geometry_ser
 									"Decimals" + std::to_string(std::get<1>(info.param));
 						 });
 
-class motion_track_geometry_atomic_serialized_precision : public motion_track_geometry_serialized_precision {};
+class motion_track_geometry_atomic_serialized_precision : public motion_track_geometry_serialized_precision {
+	protected:
+	void ExpectGridRejection(ApplyMode mode) {
+		auto const before = Entries();
+		auto const preview = Plan(mode);
+		ASSERT_EQ(selection.size(), ProjectPlan(file, preview, input).size()) << preview.message;
+		std::string reason;
+		EXPECT_FALSE(source.Prepare(file, preview, input.timecodes, reason));
+		EXPECT_NE(std::string::npos, reason.find("VSFilter"));
+		EXPECT_NE(std::string::npos, reason.find("frame 0"));
+		EXPECT_EQ(before, Entries());
+		EXPECT_EQ(0, commits);
+	}
+};
+
+TEST_P(motion_track_geometry_atomic_serialized_precision, single_frame_grid_failure_blocks_publication_but_keeps_the_preview) {
+	auto const [model, compact] = GetParam();
+	auto const mode = compact != 0 ? ApplyMode::Compact : ApplyMode::Exact;
+	ConfigureGeometry(model);
+	input.video_frame_count = 1;
+	input.decode_interval = input.direction_domain = {.first = 0, .last = 0};
+	input.samples.resize(1);
+	auto& sample = input.samples.front();
+	sample.transform.matrix = {1, 0, 0.0625, 0, 1, 0, 0, 0, 1};
+	sample.center_x = input.origin_center_x + 0.0625;
+	sample.center_y = input.origin_center_y;
+	input.options.position_decimals = 4;
+	input.options.compact_epsilon = 0.05;
+	for (auto *line : selection) {
+		line->End = 50;
+	}
+	source.Capture(file, selection, input.timecodes, input.video_frame_count);
+	ExpectGridRejection(mode);
+
+	sample.transform.matrix[2] = 0.125;
+	sample.center_x = input.origin_center_x + 0.125;
+	auto const recovered = Plan(mode);
+	ASSERT_TRUE(Apply(recovered, input.timecodes));
+	EXPECT_EQ(1, commits);
+}
 
 TEST_P(motion_track_geometry_atomic_serialized_precision, rejects_both_targets_then_recovers_from_original_source) {
 	auto const [model, compact] = GetParam();

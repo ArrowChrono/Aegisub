@@ -367,7 +367,8 @@ void VisualToolMotionTrack::Apply() {
 		auto const drawn = *editor->edits.QuadEditor().Target();
 		perspective_diagnostic = editor->ApplyStatic(*capture, plan, command_session);
 		if (perspective_diagnostic.empty()) {
-			c->ShowStatus(aegisub::plane_edit::DescribePerspectiveApplySuccess(plan, drawn, *capture));
+			c->ShowStatus(from_wx(wxString::Format(_("Perspective target applied. %s"),
+				to_wx(aegisub::plane_edit::DescribePerspectiveFit(plan, drawn)))));
 			return;
 		}
 	}
@@ -432,17 +433,13 @@ void VisualToolMotionTrack::RefreshBar() {
 		fit->Enable(editable);
 		fit->SetLabel(fit_text_to_target ? _("Fit text") : _("Keep font size"));
 		wxString message = to_wx(LocalizedDiagnostic());
+		int status_width = bar->FromDIP(80);
 		if (message.empty()) {
 			if (editor->edits.TemporaryLine()) message = _("Choose Follow track, then unbind the line to apply a static outline.");
 			else if (CanApply()) {
 				auto const& target = *editor->edits.QuadEditor().Target();
-				auto const distance = aegisub::plane_edit::DrawnDeviation(*perspective_plan, target,
-					perspective_plan->Source().context);
-				double const ratio = std::sqrt(std::abs(perspective::SignedArea(perspective_plan->ResultQuad())
-					/ perspective::SignedArea(target)));
-				message = std::abs(ratio - 1) > 0.01
-					? wxString::Format(_("Size %.1f%% of target, deviation %.2f px"), 100 * ratio, distance)
-					: wxString::Format(_("Ready to apply (deviation %.2f px)"), distance);
+				message = to_wx(aegisub::plane_edit::DescribePerspectiveFit(*perspective_plan, target));
+				status_width = status->GetTextExtent(message).x;
 			}
 			else if (!editor->edits.QuadEditor().HasTarget()) message = _("Drag to draw an outline");
 			else message = _("Tab selects a handle. Shift + arrows nudges by 0.1 px. Hold Z to magnify or H to hide guides.");
@@ -451,7 +448,7 @@ void VisualToolMotionTrack::RefreshBar() {
 			status->SetLabel(message);
 			status->SetToolTip(message);
 		}
-		if (bar->GetSizer()->CalcMin().x + bar->FromDIP(80) > bar->GetClientSize().x) {
+		if (bar->GetSizer()->CalcMin().x + status_width > bar->GetClientSize().x) {
 			redraw->Hide();
 			reset_outline->Hide();
 			fit->Hide();

@@ -93,6 +93,8 @@ public:
 
 class Homography {
 	Matrix3 matrix_;
+	// The matrix stays fixed across all samples of this projection.
+	bool finite_ = matrix_.IsFinite();
 
 public:
 	Homography();
@@ -117,6 +119,8 @@ struct HomographyResult {
 [[nodiscard]] GeometryError ValidateRect(Rect const& rect);
 [[nodiscard]] GeometryValidation ValidateQuad(Quad const& quad);
 [[nodiscard]] GeometryError ValidateProjectionDomain(Homography const& homography, Rect const& domain);
+// Maximum corner displacement allowed when reconstructing a homography.
+[[nodiscard]] double HomographyCornerTolerance(Quad const& target);
 [[nodiscard]] HomographyResult MakeHomography(Rect const& source, Quad const& target);
 [[nodiscard]] std::optional<Vec2> QuadCenter(Quad const& quad);
 

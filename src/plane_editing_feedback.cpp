@@ -352,44 +352,26 @@ std::string DescribePerspectiveFailure(
 			return LocalizedPlanError(diagnostic.error);
 	}
 }
-double DrawnDeviation(perspective::PerspectiveMutationPlan const& plan,
-					  perspective::Quad const& drawn_target, perspective::PerspectiveApplyContext const& context) {
-	double drawn_deviation = 0.0;
+std::string DescribePerspectiveFit(perspective::PerspectiveMutationPlan const& plan,
+	perspective::Quad const& drawn_target) {
+	// The fitted model is measured against the policy's effective target.
+	// Rounding is measured against that model, so the maxima need not add up.
+	auto errors = agi::format(_("Fit error %.3f px, rounding %.3f px").c_str(),
+		plan.SnapError(), plan.Candidate().quantization_error);
 	auto const& result = plan.ResultQuad();
-	for (std::size_t index = 0; index < result.size(); ++index)
-		drawn_deviation = std::max(drawn_deviation, std::hypot(
-														(result[index].x - drawn_target[index].x) * context.output_mapping.scale_x,
-														(result[index].y - drawn_target[index].y) * context.output_mapping.scale_y));
-	return drawn_deviation;
-}
-
-std::string DescribePerspectiveApplySuccess(
-	perspective::PerspectiveMutationPlan const& plan, perspective::Quad const& drawn_target,
-	perspective::PerspectiveApplyContext const& context) {
-	if (plan.Snapped())
-		return agi::format(_("Perspective target applied, snapped %.2f px to the nearest shape "
-							 "the tags can represent.")
-							   .c_str(),
-						   plan.MaxError());
-	auto const drawn_deviation = DrawnDeviation(plan, drawn_target, context);
-	auto const& result = plan.ResultQuad();
-	if (drawn_deviation > perspective::PerspectiveMaxError) {
-		auto const drawn_area = std::abs(perspective::SignedArea(drawn_target));
-		auto const result_area = std::abs(perspective::SignedArea(result));
-		if (drawn_area > 0.0 && result_area > 0.0) {
-			auto const scale_percent = std::sqrt(result_area / drawn_area) * 100.0;
-			if (std::abs(scale_percent - 100.0) > 1.0)
-				return agi::format(_("Perspective target applied; the active policies rescale "
-									 "it to %s%% of the drawn size, landing up to %s px away.")
-									   .c_str(),
-								   agi::format("%.2f", scale_percent), agi::format("%.2f", drawn_deviation));
-		}
-		return agi::format(_("Perspective target applied; the written shape sits up to %s px "
-							 "from the drawn target.")
-							   .c_str(),
-						   agi::format("%.2f", drawn_deviation));
+	auto const& mapping = plan.Source().context.output_mapping;
+	double distance = 0.0;
+	for (std::size_t i = 0; i < result.size(); ++i) {
+		auto const delta = result[i] - drawn_target[i];
+		distance = std::max(distance, std::hypot(delta.x * mapping.scale_x, delta.y * mapping.scale_y));
 	}
-	return _("Perspective target applied. Adjust or redraw the target to apply again.");
+	auto const ratio = std::sqrt(std::abs(perspective::SignedArea(result) / perspective::SignedArea(drawn_target)));
+	if (std::abs(ratio - 1.0) > 0.01)
+		return agi::format(_("%s. Size %.2f%% of target, corner deviation %.2f px").c_str(),
+			errors, 100 * ratio, distance);
+	if (distance > perspective::PerspectiveMaxError)
+		return agi::format(_("%s. Corner deviation %.2f px").c_str(), errors, distance);
+	return errors;
 }
 
 std::string UnreachableTargetDiagnostic(

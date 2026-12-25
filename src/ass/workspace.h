@@ -18,7 +18,8 @@ struct EventSnapshot {
 	Snapshot tree;
 	Context context;
 	bool operator==(EventSnapshot const&) const = default;
-	[[nodiscard]] Evaluation At(std::optional<int> video_ms, EvaluateMode mode = EvaluateMode::Full) const;
+	[[nodiscard]] Evaluation At(std::optional<int> video_ms, EvaluateMode mode = EvaluateMode::Full,
+		BoundDialogue const* bound = nullptr) const;
 	// Resolve a source location using this event style index and the matching target view.
 	[[nodiscard]] std::optional<int> StyleDefinitionAt(Evaluation const& line, size_t byte) const;
 };

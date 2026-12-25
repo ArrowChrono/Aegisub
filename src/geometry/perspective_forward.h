@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace perspective {
@@ -132,10 +133,26 @@ struct ForwardResult {
 	explicit operator bool() const { return error == ForwardError::None; }
 };
 
+// Derivatives of script-space corners with respect to position, explicit
+// origin, natural log scales, shear and angles in radians. With an implicit
+// origin, position moves both anchors and the origin columns are zero.
+struct ForwardJacobian {
+	Quad position_x, position_y;
+	Quad origin_x, origin_y;
+	Quad log_scale_x, log_scale_y;
+	Quad shear_x, shear_y;
+	Quad rotation_z, rotation_x, rotation_y;
+};
+
 [[nodiscard]] char const* DescribeForwardError(ForwardError error);
 [[nodiscard]] ForwardResult ForwardQuad(ForwardInput const& input);
 // Projects an override state while reusing the immutable resolutions and
 // bounds in input. Solver trial states must not copy residual_samples.
 [[nodiscard]] ForwardResult ForwardQuad(
-	ForwardInput const& input, EvaluatedTransformState const& state);
+	ForwardInput const& input, EvaluatedTransformState const& state,
+	ForwardJacobian* jacobian = nullptr);
+// Reject trials whose reconstructed corners cannot reach the reference within
+// the given script-space axis limits. Survivors still need a full residual check.
+[[nodiscard]] std::optional<ForwardResult> TryForwardQuad(ForwardInput const& input,
+	EvaluatedTransformState const& state, std::span<Vec2 const, 4> reference, Vec2 limits);
 }

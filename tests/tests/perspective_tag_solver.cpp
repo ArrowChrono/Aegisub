@@ -621,6 +621,100 @@ TEST(perspective_tag_solver, equivalent_locked_rotation_keeps_affine_representat
 	EXPECT_GT(std::abs(constrained.candidate->state.shear_x), 1.0e-4);
 }
 
+TEST(perspective_tag_solver, warm_start_keeps_affine_choices_inside_the_shape_tolerance) {
+	SolverInput input;
+	input.source = BaseInput();
+	input.source.state.alignment = 2;
+	input.max_error = 0.05;
+	input.shape_tolerance = 0.5;
+	auto previous = input.source.state;
+	previous.rotation_x = 1;
+	previous.rotation_y = -0.5;
+	previous.shear_x = 0.02;
+	auto desired = input.source.state;
+	desired.rotation_x = 0.25;
+	desired.rotation_y = -0.1;
+	input.target = TargetFrom(input.source, desired);
+
+	auto const cold = SolvePerspectiveTags(input);
+	ASSERT_TRUE(cold);
+	ASSERT_GT(cold.candidate->max_error, input.max_error);
+	ASSERT_LE(cold.candidate->max_error, input.shape_tolerance);
+	ASSERT_LE(cold.candidate->quantization_error, input.max_error);
+	auto const warm = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(warm);
+	EXPECT_DOUBLE_EQ(0, warm.candidate->state.rotation_x);
+	EXPECT_DOUBLE_EQ(0, warm.candidate->state.rotation_y);
+	EXPECT_EQ(cold.candidate->serialized.position, warm.candidate->serialized.position);
+}
+
+TEST(perspective_tag_solver, unlocked_double_shear_seed_does_not_pin_a_second_axis) {
+	SolverInput input;
+	input.source = BaseInput();
+	input.source.state.alignment = 2;
+	input.max_error = input.shape_tolerance = 0.05;
+	auto previous = input.source.state;
+	previous.shear_x = 0.1;
+	previous.shear_y = 0.2;
+	previous.rotation_x = 20;
+	previous.rotation_y = -15;
+	auto desired = previous;
+	desired.rotation_x += 0.3;
+	input.target = TargetFrom(input.source, desired);
+
+	auto const warm = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(warm);
+	EXPECT_LE(warm.candidate->max_error, input.max_error);
+	EXPECT_TRUE(warm.candidate->state.shear_x == 0 || warm.candidate->state.shear_y == 0);
+}
+
+TEST(perspective_tag_solver, consecutive_projective_frames_keep_the_shear_axis_and_recheck_the_target) {
+	SolverInput input;
+	input.source = BaseInput();
+	input.source.layout_resolution = Resolution{.width = 1440, .height = 1080};
+	input.output_mapping = {.scale_x = 1.25, .scale_y = 0.75};
+	input.max_error = input.shape_tolerance = 0.05;
+	auto previous = input.source.state;
+	previous.shear_y = -0.18;
+	previous.rotation_x = 23;
+	previous.rotation_y = -17;
+	auto desired = previous;
+	desired.rotation_x += 0.4;
+	desired.position.x += 1.25;
+	input.target = TargetFrom(input.source, desired);
+	auto const result = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(result);
+	EXPECT_DOUBLE_EQ(0, result.candidate->state.shear_x);
+	EXPECT_LT(result.candidate->state.shear_y, -0.1);
+	EXPECT_LE(result.candidate->max_error, input.max_error);
+
+	// A new frame may require a different representation or reject the seed.
+	input.measure_tag_cost = [](EvaluatedTransformState const& state, SerializedTransformState const&,
+		PerspectiveScalePolicy) -> std::optional<PerspectiveTagCost> {
+		if (state.shear_y != 0) return std::nullopt;
+		return PerspectiveTagCost{};
+	};
+	auto const fallback = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(fallback);
+	EXPECT_DOUBLE_EQ(0, fallback.candidate->state.shear_y);
+	EXPECT_LE(fallback.candidate->max_error, input.max_error);
+
+	desired = input.source.state;
+	desired.position.y += 20;
+	input.target = TargetFrom(input.source, desired);
+	auto const translation = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(translation);
+	EXPECT_DOUBLE_EQ(0, translation.candidate->state.rotation_x);
+	EXPECT_DOUBLE_EQ(0, translation.candidate->state.rotation_y);
+	EXPECT_DOUBLE_EQ(desired.position.y, translation.candidate->state.position.y);
+
+	previous.scale_x = 0;
+	input.target = TargetFrom(input.source, fallback.candidate->state);
+	auto const restarted = SolvePerspectiveTags(input, &previous);
+	ASSERT_TRUE(restarted);
+	EXPECT_LE(restarted.candidate->max_error, input.max_error);
+}
+
 TEST(perspective_tag_solver, locked_rotation_uses_no_origin_double_shear_projective_candidate) {
 	auto source = BaseInput();
 	source.state.rotation_z = 270.0;
@@ -654,10 +748,22 @@ TEST(perspective_tag_solver, locked_rotation_uses_no_origin_double_shear_project
 	auto const constrained = SolvePerspectiveTags(input);
 	ASSERT_TRUE(constrained) << DescribeSolverError(constrained.error);
 	ASSERT_TRUE(constrained.candidate);
+	auto const restricted = SolvePerspectiveTags(input, &solved.candidate->state);
+	ASSERT_TRUE(restricted);
+	EXPECT_EQ(constrained.candidate->serialized.position, restricted.candidate->serialized.position);
+	EXPECT_DOUBLE_EQ(constrained.candidate->max_error, restricted.candidate->max_error);
 	// The switch has no projective family, so the locked plane settles for the
 	// nearest clean affine with the rotation still pinned.
 	EXPECT_DOUBLE_EQ(270.0, constrained.candidate->state.rotation_z);
 	EXPECT_TRUE(constrained.candidate->Snapped());
+
+	input.representation_policy = PerspectiveRepresentationPolicy::Automatic;
+	desired.rotation_x += 0.3;
+	input.target = TargetFrom(source, desired);
+	auto const next = SolvePerspectiveTags(input, &solved.candidate->state);
+	ASSERT_TRUE(next);
+	EXPECT_DOUBLE_EQ(270.0, next.candidate->state.rotation_z);
+	EXPECT_LE(next.candidate->max_error, input.max_error);
 }
 
 TEST(perspective_tag_solver, locked_double_shear_handles_equivalent_angles_and_alignment_metrics) {
@@ -1738,6 +1844,32 @@ TEST(perspective_tag_solver, approximate_refit_balances_the_full_drawing_residua
 	EXPECT_LT(full_domain.candidate->max_error, corner_error.max_error - 1.0);
 	EXPECT_LE(full_domain.candidate->quantization_error, input.max_error);
 	EXPECT_TRUE(MatchesPerspectiveRepresentationPolicy(full_domain.candidate->state, input.representation_policy));
+}
+
+TEST(perspective_tag_solver, shortening_keeps_rotations_within_a_subnormal_pixel_budget) {
+	SolverInput input;
+	input.source = BaseInput();
+	input.source.layout_resolution = Resolution{.width = 1440, .height = 1080};
+	input.source.state.outline_x = 3;
+	input.source.state.outline_y = 4;
+	input.source.state.shadow_x = -8;
+	input.source.state.shadow_y = 7;
+	input.source.bounds.residual_samples = {{.x = -33, .y = 1}, {.x = 220, .y = 81}, {.x = 100, .y = 160}};
+	input.target = {{
+		{.x = 389.70400257863082, .y = 309.5021939642603},
+		{.x = 530.81496311490491, .y = 391.40641551520605},
+		{.x = 461.05162741223882, .y = 459.01537092314675},
+		{.x = 319.94066687596478, .y = 377.11114937220094},
+	}};
+	constexpr double unit = std::numeric_limits<double>::denorm_min();
+	input.output_mapping = {.scale_x = unit, .scale_y = unit};
+	input.maximum_decimals = 1;
+	input.position_decimals = 1;
+	input.max_error = input.shape_tolerance = unit;
+	auto const solved = SolvePerspectiveTags(input);
+	ASSERT_TRUE(solved);
+	EXPECT_EQ("-38", solved.candidate->serialized.rotation_z);
+	EXPECT_LE(solved.candidate->quantization_error, unit);
 }
 
 TEST(perspective_tag_solver, residual_scan_keeps_the_last_sample_and_tiny_output_scales) {

@@ -117,10 +117,12 @@ std::optional<GeometryCopy> Compare(AssFile& file, MotionTrackApplySource& sourc
 	auto originals = source.Targets();
 	auto plan = BuildApplyPlan(file, originals, input);
 	if (!plan.has_mutations() || plan.lines.size() != originals.size()) return {};
-	std::string message;
-	auto prepared = source.Prepare(file, plan, input.timecodes, message);
-	if (!prepared) return {};
-	auto& staged = prepared->Candidate();
+	std::vector<AssDialogue *> outputs;
+	auto document = source.PreviewCopy(file, plan, input.timecodes, outputs);
+	if (!document) {
+		return {};
+	}
+	auto& staged = *document;
 	auto dir = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-geometry-%%%%%%%%%%%%%%%%");
 	auto path = dir / "copy.ass";
 	if (!std::filesystem::create_directory(dir)) throw std::runtime_error("temporary_directory_conflict");
@@ -136,7 +138,7 @@ std::optional<GeometryCopy> Compare(AssFile& file, MotionTrackApplySource& sourc
 	ReadAssFileForCore(loaded.get(), path, "UTF-8");
 	// Quantize only planned boundaries. Even an unselected timestamp change
 	// invalidates this detached copy.
-	for (auto line : prepared->Outputs()) {
+	for (auto *line : outputs) {
 		line->Start = static_cast<int>(line->Start);
 		line->End = static_cast<int>(line->End);
 	}
@@ -144,10 +146,10 @@ std::optional<GeometryCopy> Compare(AssFile& file, MotionTrackApplySource& sourc
 	std::map<AssDialogue const *, AssDialogue const *> reopened;
 	auto row = loaded->Events.begin();
 	for (auto const& line : staged.Events) reopened.emplace(&line, &*row++);
-	GeometryCopy copy{.mode = input.options.mode, .document = std::move(loaded), .bytes = std::filesystem::file_size(path), .events = prepared->Outputs().size(), .errors = {}};
+	GeometryCopy copy{.mode = input.options.mode, .document = std::move(loaded), .bytes = std::filesystem::file_size(path), .events = outputs.size(), .errors = {}};
 	for (auto target : targets.Models()) {
 		GeometryErrorSample error{.target = target};
-		auto output = prepared->Outputs().begin();
+		auto output = outputs.begin();
 		for (auto const& line : plan.lines) {
 			std::vector<AssDialogue const *> parts;
 			parts.reserve(line.parts.size());

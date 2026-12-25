@@ -485,11 +485,6 @@ void UnwrapCompactAngles(std::vector<ResolvedPoint>& points) {
 	}
 }
 
-struct PosePiece {
-	size_t i0 = 0, i1 = 0;
-	double acceleration = 1.0;
-};
-
 constexpr std::array<double ResolvedPoint::*, 3> pose_channels{
 	&ResolvedPoint::rot_deg, &ResolvedPoint::scale_pct_x, &ResolvedPoint::scale_pct_y};
 constexpr std::array<double, 3> pose_tolerances{
@@ -500,120 +495,6 @@ double RoundedPose(double value, int decimals = 2) {
 	double rounded = 0.0;
 	std::from_chars(text.data(), text.data() + text.size(), rounded);
 	return rounded;
-}
-
-// Fixed, serialized endpoints make each frame's error constraint an interval
-// of permitted accelerations. Intersect those intervals across every channel;
-// prefer linear interpolation whenever possible. No search grid or relaxed
-// pose tolerance is needed to recognize an accelerated ASS transform.
-std::optional<double> FitPoseAcceleration(std::vector<ResolvedPoint> const& points,
-										  size_t first, size_t last, agi::vfr::Framerate const& timecodes) {
-	int const ta = timecodes.TimeAtFrame(points[first].frame);
-	int const tb = timecodes.TimeAtFrame(points[last].frame);
-	if (last <= first + 1 || tb <= ta)
-		return 1.0;
-	std::array<double, 3> starts{}, ends{};
-	for (size_t channel = 0; channel < pose_channels.size(); ++channel) {
-		starts[channel] = RoundedPose(points[first].*pose_channels[channel]);
-		ends[channel] = RoundedPose(points[last].*pose_channels[channel]);
-	}
-	double lower = 0.0, upper = std::numeric_limits<double>::infinity();
-	for (size_t i = first + 1; i < last; ++i) {
-		double const u = static_cast<double>(timecodes.TimeAtFrame(points[i].frame) - ta) / (tb - ta);
-		for (size_t channel = 0; channel < pose_channels.size(); ++channel) {
-			auto const field = pose_channels[channel];
-			double const a = starts[channel];
-			double const b = ends[channel];
-			double const value = points[i].*field;
-			double const tolerance = pose_tolerances[channel];
-			if (a == b || u <= 0.0 || u >= 1.0) {
-				if (std::abs(value - (u >= 1.0 ? b : a)) > tolerance)
-					return std::nullopt;
-				continue;
-			}
-			double lo = (value - tolerance - a) / (b - a);
-			double hi = (value + tolerance - a) / (b - a);
-			if (lo > hi)
-				std::swap(lo, hi);
-			if (hi <= 0.0 || lo >= 1.0)
-				return std::nullopt;
-			double const log_u = std::log(u);
-			if (hi < 1.0)
-				lower = std::max(lower, std::log(hi) / log_u);
-			if (lo > 0.0)
-				upper = std::min(upper, std::log(lo) / log_u);
-			if (lower > upper)
-				return std::nullopt;
-		}
-	}
-	double const candidate = lower <= 1.0 && upper >= 1.0
-								 ? 1.0
-							 : std::isfinite(upper) ? lower + (upper - lower) * 0.5
-													: lower + 1.0;
-	double const acceleration = std::round(candidate * 1e6) / 1e6;
-	if (!std::isfinite(acceleration) || acceleration <= 0.0)
-		return std::nullopt;
-	// Rounding the exponent must not push a candidate outside the error budget.
-	for (size_t i = first + 1; i < last; ++i) {
-		double const u = std::clamp(static_cast<double>(timecodes.TimeAtFrame(points[i].frame) - ta) / (tb - ta), 0.0, 1.0);
-		double const power = std::pow(u, acceleration);
-		for (size_t channel = 0; channel < pose_channels.size(); ++channel) {
-			auto const field = pose_channels[channel];
-			double const a = starts[channel];
-			double const b = ends[channel];
-			if (std::abs(a + (b - a) * power - points[i].*field) > pose_tolerances[channel])
-				return std::nullopt;
-		}
-	}
-	return acceleration;
-}
-
-std::vector<PosePiece> FitPosePieces(std::vector<ResolvedPoint> const& points,
-									 FitPiece const& position, agi::vfr::Framerate const& timecodes) {
-	std::vector<PosePiece> fitted;
-	std::vector<PosePiece> pending{{.i0 = position.i0, .i1 = position.i1}};
-	while (!pending.empty()) {
-		auto piece = pending.back();
-		pending.pop_back();
-		if (auto acceleration = FitPoseAcceleration(points, piece.i0, piece.i1, timecodes)) {
-			piece.acceleration = *acceleration;
-			fitted.push_back(piece);
-			continue;
-		}
-		int const ta = timecodes.TimeAtFrame(points[piece.i0].frame);
-		int const tb = timecodes.TimeAtFrame(points[piece.i1].frame);
-		size_t worst = piece.i0 + 1;
-		double worst_error = -1.0;
-		for (size_t i = piece.i0 + 1; i < piece.i1; ++i) {
-			int const time = timecodes.TimeAtFrame(points[i].frame);
-			for (size_t channel = 0; channel < pose_channels.size(); ++channel) {
-				auto const field = pose_channels[channel];
-				double const expected = InterpolateByTime(RoundedPose(points[piece.i0].*field),
-														  RoundedPose(points[piece.i1].*field), ta, tb, time);
-				double const error = std::abs(points[i].*field - expected) / pose_tolerances[channel];
-				if (error > worst_error) {
-					worst = i;
-					worst_error = error;
-				}
-			}
-		}
-		pending.push_back({.i0 = worst, .i1 = piece.i1});
-		pending.push_back({.i0 = piece.i0, .i1 = worst});
-	}
-	// A split chosen for the whole interval need not remain necessary after its
-	// neighbours have been fitted. Prune transforms, never position boundaries.
-	for (size_t i = 0; i + 1 < fitted.size();) {
-		if (auto acceleration = FitPoseAcceleration(points, fitted[i].i0, fitted[i + 1].i1, timecodes)) {
-			fitted[i].i1 = fitted[i + 1].i1;
-			fitted[i].acceleration = *acceleration;
-			fitted.erase(fitted.begin() + i + 1);
-			if (i > 0)
-				--i;
-		}
-		else
-			++i;
-	}
-	return fitted;
 }
 
 struct SinglePoseFit {
@@ -795,25 +676,32 @@ std::string CompactPoseTags(std::vector<ResolvedPoint> const& points,
 							int event_start, int event_end, std::array<double, 3> const& style, bool inline_rotation, bool inline_scale,
 							AssFile const& file, ApplyPlanInput const& input, std::optional<perspective::ForwardInput> const& geometry,
 							std::string const& position_tag, std::vector<PlannedPose>& poses) {
-	auto const pieces = FitPosePieces(points, position, timecodes);
-	auto elapsed = [&](size_t index) { return timecodes.TimeAtFrame(points[index].frame) - event_start; };
+	std::vector<PoseSample> samples(position.i1 - position.i0 + 1);
+	for (size_t i = 0; i < samples.size(); ++i) {
+		auto const& point = points[position.i0 + i];
+		samples[i].time = timecodes.TimeAtFrame(point.frame);
+		for (size_t c = 0; c < pose_channels.size(); ++c) {
+			samples[i].values[c] = point.*pose_channels[c];
+			samples[i].written[c] = RoundedPose(samples[i].values[c]);
+		}
+	}
+	auto const pieces = FitPosePieces(samples, pose_tolerances);
+	auto elapsed = [&](size_t index) { return samples[index].time - event_start; };
 	if (pieces.size() > 1 && geometry) {
 		if (auto const fit = FitSinglePoseByGeometry(file, points, position, input, *geometry,
 													 position_tag, event_start, event_end)) {
 			poses.push_back({.values = fit->first});
 			if (fit->last != fit->first)
-				poses.push_back({.values = fit->last, .start_ms = elapsed(position.i0), .end_ms = elapsed(position.i1),
+				poses.push_back({.values = fit->last, .start_ms = elapsed(0), .end_ms = elapsed(samples.size() - 1),
 					.acceleration = fit->acceleration});
 		}
 	}
 	if (poses.empty()) {
 		auto values = [&](size_t index) {
-			std::array<double, 3> result{};
-			for (size_t c = 0; c < pose_channels.size(); ++c)
-				result[c] = RoundedPose(points[index].*pose_channels[c]);
-			return result;
+			auto const& pose = samples[index].written;
+			return std::array{pose[0], pose[1], pose[2]};
 		};
-		size_t initial = position.i0;
+		size_t initial = 0;
 		for (auto const& piece : pieces) {
 			if (elapsed(piece.i1) > 0) break;
 			initial = piece.i1;
@@ -2028,8 +1916,10 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		}
 
 		plan.lines.push_back(std::move(pl));
-		if (geometry)
-			return FinishGeometryPlan(file, input, index, points, std::move(plan));
+		if (geometry) {
+			return FinishGeometryPlan(file, input, index, points, {.x = origin_x, .y = origin_y},
+				placement.start ? source : nullptr, *definitions, std::move(plan));
+		}
 	}
 	plan.status = ApplyPlanStatus::Ok;
 	return plan;
@@ -2106,7 +1996,7 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 			}
 		}
 		bool const geometry = NeedsGeometryApply(*line, input.model) || RequiresShapeEdit(input, index);
-		if (input.model == TrackModel::Similarity && !definitions) {
+		if ((geometry || input.model == TrackModel::Similarity) && !definitions) {
 			definitions.emplace(const_cast<AssFile&>(file));
 		}
 		MotionTrackApplyPlan part;
@@ -2122,6 +2012,9 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 			continue;
 		}
 		if (part.status != ApplyPlanStatus::Ok) return part;
+		if (result.publication_error.empty()) {
+			result.publication_error = std::move(part.publication_error);
+		}
 		for (auto& planned : part.lines) {
 			result.event_count += std::ranges::count_if(planned.parts, &PlannedLinePart::covered);
 			result.lines.push_back(std::move(planned));

@@ -338,7 +338,7 @@ std::vector<Context> TargetContexts(EventModels const& events) {
 	return contexts;
 }
 
-Evaluation EventSnapshot::At(std::optional<int> video_ms, EvaluateMode mode) const {
+Evaluation EventSnapshot::At(std::optional<int> video_ms, EvaluateMode mode, BoundDialogue const* bound) const {
 	auto at = context;
 	if (video_ms) {
 		auto relative = static_cast<int64_t>(*video_ms) - start;
@@ -346,7 +346,7 @@ Evaluation EventSnapshot::At(std::optional<int> video_ms, EvaluateMode mode) con
 		at.relative_ms = static_cast<int>(relative);
 		at.video_ms = video_ms;
 	}
-	return Evaluate(tree, at, mode);
+	return Evaluate(tree, at, mode, bound);
 }
 
 Evaluation PictureAt(EventSnapshot const& event, std::pair<int, int> output, int video_ms, EvaluateMode mode) {
