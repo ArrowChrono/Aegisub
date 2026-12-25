@@ -522,7 +522,7 @@ bool IsCommandAllowed(char command, HighlightState const& state) {
 	}
 }
 
-void StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
+std::size_t StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
 	char command,
 	bool command_allowed,
 	std::vector<HighlightCoord> const& coords,
@@ -548,8 +548,7 @@ void StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
 	}
 	AddLexeme(lexemes, trailing_whitespace, LexemeType::Normal);
 
-	if (!command_allowed || !complete_coords)
-		return;
+	if (!complete_coords) return 0;
 
 	switch (command) {
 		case 'm':
@@ -581,10 +580,11 @@ void StyleDrawingCoordinates(std::vector<Lexeme>& lexemes,
 		default:
 			break;
 	}
+	return complete_coords;
 }
 
 char const* LexDrawingCommand(std::vector<Lexeme>& lexemes, char const* cursor, char const* end, HighlightState& state,
-	std::vector<HighlightCoord>& coords) {
+	std::vector<HighlightCoord>& coords, char const* start, std::vector<Coordinate>* coordinates) {
 	char command = *cursor++;
 	if (command == 'm')
 		state.saw_move = true;
@@ -618,16 +618,22 @@ char const* LexDrawingCommand(std::vector<Lexeme>& lexemes, char const* cursor, 
 		}
 
 		char const* number_end = nullptr;
-		if (!ReadNumber(cursor, end, number_end)) {
+		double value = 0;
+		if (!ReadNumber(cursor, end, number_end, &value)) {
 			trailing_whitespace = whitespace_length;
 			break;
 		}
 
-		coords.push_back({whitespace_length, static_cast<std::size_t>(number_end - cursor)});
+		auto const length = static_cast<std::size_t>(number_end - cursor);
+		coords.push_back({.whitespace_length = whitespace_length, .number_length = length});
+		if (coordinates)
+			coordinates->push_back({.begin = static_cast<std::size_t>(cursor - start), .length = length, .value = value});
 		cursor = number_end;
 	}
 
-	StyleDrawingCoordinates(lexemes, command, command_allowed, coords, trailing_whitespace, state);
+	auto const complete = StyleDrawingCoordinates(lexemes, command, command_allowed, coords, trailing_whitespace, state);
+	if (coordinates && complete < coords.size())
+		coordinates->resize(coordinates->size() - (coords.size() - complete));
 	return cursor;
 }
 
@@ -687,7 +693,8 @@ void AppendCoordinate(std::string& output, std::string_view raw, std::string_vie
 	output += number;
 }
 
-std::vector<Lexeme> LexDrawing(std::string_view text) {
+std::vector<Lexeme> LexDrawing(std::string_view text, std::vector<Coordinate>* coordinates) {
+	if (coordinates) coordinates->clear();
 	std::vector<Lexeme> lexemes;
 	HighlightState state;
 	std::vector<HighlightCoord> coords;
@@ -704,7 +711,7 @@ std::vector<Lexeme> LexDrawing(std::string_view text) {
 			AddLexeme(lexemes, static_cast<std::size_t>(cursor - whitespace_start), LexemeType::Normal);
 		}
 		else if (IsDrawingCommand(static_cast<unsigned char>(*cursor))) {
-			cursor = LexDrawingCommand(lexemes, cursor, end, state, coords);
+			cursor = LexDrawingCommand(lexemes, cursor, end, state, coords, text.data(), coordinates);
 		}
 		else {
 			char const* number_end = nullptr;

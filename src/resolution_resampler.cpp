@@ -87,33 +87,20 @@ namespace {
 
 	std::string transform_drawing(std::string const& drawing, double shift_x, double shift_y, double scale_x, double scale_y) {
 		if (shift_x == 0 && shift_y == 0 && scale_x == 1 && scale_y == 1) return drawing;
-		using enum agi::ass::drawing::LexemeType;
+		std::vector<agi::ass::drawing::Coordinate> coordinates;
+		agi::ass::drawing::LexDrawing(drawing, &coordinates);
 		std::string result;
 		result.reserve(drawing.size());
-		std::string_view remaining(drawing);
-		bool adjacent = false;
-		for (auto const& token : agi::ass::drawing::LexDrawing(drawing)) {
-			auto raw = remaining.substr(0, token.length);
-			remaining.remove_prefix(token.length);
-			bool horizontal = token.type == X || token.type == EndpointX;
-			if (!horizontal && token.type != Y && token.type != EndpointY) {
-				// Preserve command spelling, separators and unpaired source coordinates.
-				result.append(raw);
-				adjacent = false;
-				continue;
-			}
-			double value = 0;
-			if (!AssCompat::ParseFloat(raw, value)) {
-				throw agi::InternalError("Invalid coordinate from ASS drawing lexer");
-			}
-			auto updated = horizontal ? (value + shift_x) * scale_x : (value + shift_y) * scale_y;
-			auto number = float_to_string(checked(updated));
-			agi::ass::drawing::AppendCoordinate(result, raw, number, adjacent);
-			// Highlighting includes the separator between the last two cubic coordinates in EndpointX.
-			auto end = raw.find_last_not_of(" \t\r\n\v\f") + 1;
-			result.append(raw.substr(end));
-			adjacent = end == raw.size();
+		std::size_t offset = 0;
+		for (std::size_t i = 0; i < coordinates.size(); ++i) {
+			auto const& [begin, length, value] = coordinates[i];
+			result.append(drawing, offset, begin - offset);
+			auto const updated = i % 2 == 0 ? (value + shift_x) * scale_x : (value + shift_y) * scale_y;
+			auto const raw = std::string_view(drawing).substr(begin, length);
+			agi::ass::drawing::AppendCoordinate(result, raw, float_to_string(checked(updated)), i != 0 && begin == offset);
+			offset = begin + length;
 		}
+		result.append(drawing, offset);
 		return result;
 	}
 

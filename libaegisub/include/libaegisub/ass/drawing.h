@@ -104,7 +104,14 @@ struct Lexeme {
 	std::size_t length = 0;
 };
 
-std::vector<Lexeme> LexDrawing(std::string_view text);
+struct Coordinate {
+	std::size_t begin, length;
+	double value;
+};
+
+// Optionally collect unquantized pairs from complete groups. Spans exclude
+// separators even when highlighting merges whitespace into an endpoint.
+std::vector<Lexeme> LexDrawing(std::string_view text, std::vector<Coordinate>* coordinates = nullptr);
 
 // Preserve a leading plus and separate adjacent numbers when a sign changes.
 void AppendCoordinate(std::string& output, std::string_view raw, std::string_view number, bool adjacent);

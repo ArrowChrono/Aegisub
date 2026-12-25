@@ -36,10 +36,6 @@ struct GeometryTagResult {
 };
 
 class PreparedAffineGeometry {
-	struct Coordinate {
-		size_t begin, length;
-		double value;
-	};
 	struct Tag {
 		size_t begin, length;
 		bool exact = false;
@@ -47,7 +43,7 @@ class PreparedAffineGeometry {
 		bool rectangle = false;
 		int scale = 1;
 		std::string shape;
-		std::vector<Coordinate> coordinates;
+		std::vector<agi::ass::drawing::Coordinate> coordinates;
 	};
 	std::string source;
 	std::vector<Tag> tags;

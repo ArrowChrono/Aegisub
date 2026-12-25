@@ -2,8 +2,6 @@
 #include "semantics.h"
 #include "command_scan.h"
 
-#include <libaegisub/util.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -130,19 +128,15 @@ class ProjectedAttachments {
 			return true;
 		}
 		auto const shape = args.shape;
-		auto const lexemes = drawing::LexDrawing(shape);
+		std::vector<drawing::Coordinate> coordinates;
+		auto const lexemes = drawing::LexDrawing(shape, &coordinates);
 		if (std::ranges::any_of(lexemes, [](auto const& lexeme) {
 				return lexeme.type == drawing::LexemeType::Error;
 			}))
 			return Fail("Malformed vector clip drawing cannot be transformed safely.");
-		size_t offset = 0;
-		for (auto const& lexeme : lexemes) {
-			if (lexeme.type != drawing::LexemeType::Normal && lexeme.type != drawing::LexemeType::Command) {
-				double const coordinate = ArgToDouble(shape.substr(offset, lexeme.length));
-				if (std::abs(coordinate) > max_fixed_coordinate)
-					return Fail("Vector clip input exceeds the ASS coordinate range.");
-			}
-			offset += lexeme.length;
+		for (auto const& coordinate : coordinates) {
+			if (std::abs(coordinate.value) > max_fixed_coordinate)
+				return Fail("Vector clip input exceeds the ASS coordinate range.");
 		}
 		auto path = drawing::ParseAss(shape, drawing::AssDrawingCompatMode::Libass);
 		if (path.empty()) return true;
@@ -344,41 +338,28 @@ PreparedAffineGeometry::PreparedAffineGeometry(std::string_view text) : source(t
 		else {
 			double const factor = std::ldexp(1.0, 1 - args.scale);
 			tag.shape = args.shape;
-			auto const lexemes = drawing::LexDrawing(tag.shape);
-			if (std::ranges::any_of(lexemes, [](auto const& lexeme) { return lexeme.type == drawing::LexemeType::Error; }))
-				error = "Malformed vector clip drawing.";
-			size_t offset = 0;
-			for (auto lexeme : lexemes) {
-				size_t const end = offset + lexeme.length;
-				if (lexeme.type == drawing::LexemeType::Normal || lexeme.type == drawing::LexemeType::Command || lexeme.type == drawing::LexemeType::Error) {
-					offset = end;
-					continue;
+			auto const lexemes = drawing::LexDrawing(tag.shape, &tag.coordinates);
+			std::size_t offset = 0;
+			for (auto const& lexeme : lexemes) {
+				// The affine editor historically accepts only space, tab and line breaks
+				// inside the merged cubic endpoint, even when highlighting accepts more.
+				if (lexeme.type == drawing::LexemeType::Error || (lexeme.type == drawing::LexemeType::EndpointX &&
+					std::string_view(tag.shape).substr(offset, lexeme.length).find_first_of("\v\f") != std::string_view::npos)) {
+					error = "Malformed vector clip drawing.";
+					return;
 				}
-				while (offset < end) {
-					char const ch = tag.shape[offset];
-					if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-						++offset;
-						continue;
-					}
-					double value = 0;
-					auto const *begin = tag.shape.data() + offset;
-					auto const *number_begin = begin + (ch == '+');
-					auto const parsed = agi::util::try_parse(number_begin, tag.shape.data() + end, value);
-					if (parsed.ec != std::errc{} || parsed.ptr == number_begin || !std::isfinite(value) || std::abs(value) > max_fixed_coordinate) {
-						error = "Malformed vector clip drawing.";
-						offset = end;
-						break;
-					}
-					double const fixed = std::trunc(value * 64);
-					if (fixed != std::nearbyint(value * 64))
-						error = "Vector clip coordinates cannot be represented consistently by libass and VSFilter.";
-					auto const length = static_cast<size_t>(parsed.ptr - begin);
-					tag.coordinates.push_back({.begin = offset, .length = length, .value = fixed / 64 * factor});
-					offset += length;
-				}
+				offset += lexeme.length;
 			}
-			if (tag.coordinates.size() % 2)
-				error = "Incomplete vector clip coordinate pair.";
+			for (auto& coordinate : tag.coordinates) {
+				if (std::abs(coordinate.value) > max_fixed_coordinate) {
+					error = "Malformed vector clip drawing.";
+					break;
+				}
+				double const fixed = std::trunc(coordinate.value * 64);
+				if (fixed != std::nearbyint(coordinate.value * 64))
+					error = "Vector clip coordinates cannot be represented consistently by libass and VSFilter.";
+				coordinate.value = fixed / 64 * factor;
+			}
 		}
 		tags.push_back(std::move(tag));
 	});
