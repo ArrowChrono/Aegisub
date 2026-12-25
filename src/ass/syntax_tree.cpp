@@ -88,9 +88,11 @@ class SyntaxTree::Parser {
 		tree.issues.push_back({.code = code, .span = span, .related = related});
 	}
 	void Emit(LeafKind kind, size_t start, size_t end) {
+		if (tree.leaf_mode == LeafMode::Omit) return;
 		if (end > start || kind == LeafKind::Missing) tree.leaves.push_back({.kind = kind, .span = {.start = start, .length = end - start}});
 	}
 	void Argument(size_t begin, size_t end) {
+		if (tree.leaf_mode == LeafMode::Omit) return;
 		for (size_t i = begin; i < end;) {
 			auto start = i;
 			if (text[i] == '(' || text[i] == ')' || text[i] == ',') {
@@ -355,7 +357,14 @@ class SyntaxTree::Parser {
 	}
 };
 
-SyntaxTree::SyntaxTree(std::string text, TextSyntax syntax) : source(std::move(text)), text_syntax(syntax) { Parser(*this).Parse(); }
+SyntaxTree::SyntaxTree(std::string text, TextSyntax syntax, LeafMode mode)
+: source(std::move(text)), text_syntax(syntax), leaf_mode(mode) {
+	Parser(*this).Parse();
+}
+std::vector<Leaf> const& SyntaxTree::Leaves() const {
+	if (leaf_mode == LeafMode::Omit) throw std::logic_error("ASS leaves were not requested");
+	return leaves;
+}
 std::string_view SyntaxTree::Slice(TextSpan span) const {
 	if (span.start > source.size() || span.length > source.size() - span.start) throw std::out_of_range("ASS byte range");
 	return std::string_view(source).substr(span.start, span.length);
@@ -366,5 +375,7 @@ std::optional<size_t> SyntaxTree::Utf16Offset(size_t byte) const {
 std::optional<size_t> SyntaxTree::ByteOffset(size_t utf16) const {
 	return ConvertOffset(source, utf16, OffsetUnit::Utf16);
 }
-Snapshot ParseDialogueText(std::string text) { return std::make_shared<SyntaxTree const>(std::move(text)); }
+Snapshot ParseDialogueText(std::string text, LeafMode mode) {
+	return std::make_shared<SyntaxTree const>(std::move(text), TextSyntax::Literal, mode);
+}
 }

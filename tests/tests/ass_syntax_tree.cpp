@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "../../src/ass/syntax_tree.h"
+#include "../../src/ass/binder.h"
 #include "ass_language_cases.h"
 #include <algorithm>
 #include <random>
@@ -10,6 +10,11 @@ namespace {
 void CheckLine(std::string const& text) {
 	auto tree = ParseDialogueText(text);
 	EXPECT_EQ(text, tree->Source());
+	auto const compact = ParseDialogueText(text, LeafMode::Omit);
+	EXPECT_EQ(tree->Source(), compact->Source());
+	EXPECT_EQ(tree->Blocks(), compact->Blocks());
+	EXPECT_EQ(tree->Tags(), compact->Tags());
+	EXPECT_EQ(tree->Diagnostics(), compact->Diagnostics());
 	std::string joined;
 	for (auto const& leaf : tree->Leaves()) {
 		ASSERT_EQ(joined.size(), leaf.span.start);
@@ -224,6 +229,28 @@ TEST(ass_syntax_tree, complete_leaf_coverage) {
 		for (int j = 0; j < i % 97; ++j) line += alphabet[gen() % alphabet.size()];
 		CheckLine(line);
 		if (HasFailure()) return;
+	}
+}
+
+TEST(ass_syntax_tree, target_views_preserve_requested_leaf_coverage) {
+	auto const *text = R"(<b>A</b>\\{\pos(1,2)\t(0,100,\clip(2,m 1 2 l 3 4))}B{\blur)";
+	auto const full = ParseDialogueText(text);
+	auto const compact = ParseDialogueText(text, LeafMode::Omit);
+	for (auto target : {Target::Libass, Target::VSFilter, Target::VSFilterMod}) {
+		auto const expected = TargetView(full, target);
+		auto const actual = TargetView(compact, target);
+		EXPECT_EQ(expected->text_syntax, actual->text_syntax);
+		EXPECT_EQ(expected->Blocks(), actual->Blocks());
+		EXPECT_EQ(expected->Tags(), actual->Tags());
+		EXPECT_EQ(expected->Diagnostics(), actual->Diagnostics());
+		EXPECT_FALSE(expected->Leaves().empty());
+		try {
+			(void)actual->Leaves();
+			FAIL() << "An omitted partition must not look like an empty one";
+		}
+		catch (std::logic_error const&) {
+			EXPECT_EQ(LeafMode::Omit, actual->leaf_mode);
+		}
 	}
 }
 

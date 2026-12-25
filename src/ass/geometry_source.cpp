@@ -409,7 +409,7 @@ void VisitGeometryResets(std::string_view text, std::function<void(std::string_v
 	}
 	// Similarity reads target views. Full geometry also previews nested resets
 	// in the source projection, which never authorize a similarity rewrite.
-	auto const tree = ParseDialogueText(std::string(text));
+	auto const tree = ParseDialogueText(std::string(text), LeafMode::Omit);
 	VisitBoundResets(tree, Target::Libass, visit);
 	VisitBoundResets(tree, Target::VSFilter, visit);
 	while (!text.empty()) {
@@ -432,7 +432,7 @@ AttachmentScan ScanAttachments(std::string_view text, std::function<void(Geometr
 	auto bound = [&](std::string_view arguments) {
 		if (!exact) {
 			exact.emplace();
-			auto const tree = ParseDialogueText(std::string(text));
+			auto const tree = ParseDialogueText(std::string(text), LeafMode::Omit);
 			for (auto target : {Target::Libass, Target::VSFilter}) {
 				auto const view = TargetView(tree, target);
 				std::vector<TextSpan> ranges;

@@ -111,7 +111,7 @@ Placement ProjectPlacement(ass::LinePlacement const& placement, AssDialogue cons
 
 bool CanEditClip(std::string const& source, bool vector) {
 	if (source.find("clip") == std::string::npos) return true;
-	ass::SyntaxTree const tree(source);
+	ass::SyntaxTree const tree(source, ass::TextSyntax::Literal, ass::LeafMode::Omit);
 	auto const operations = ass::Bind(tree, ass::Target::Libass);
 	auto const masks = ass::SelectClips(tree, operations);
 	return vector ? CanEditVector(tree, masks) : masks.exact;
@@ -120,7 +120,7 @@ bool CanEditClip(std::string const& source, bool vector) {
 RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
 	RectClip clip{.first = {0, 0}, .second = script_size - 1};
 	if (source.find("clip") == std::string::npos) return clip;
-	ass::SyntaxTree const tree(source);
+	ass::SyntaxTree const tree(source, ass::TextSyntax::Literal, ass::LeafMode::Omit);
 	auto const operations = ass::Bind(tree, ass::Target::Libass);
 	ReadRectangle(clip, tree, ass::SelectClips(tree, operations));
 	return clip;
@@ -129,7 +129,7 @@ RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
 VectorClip ReadVectorClip(std::string const& source, Spline* active) {
 	VectorClip clip;
 	if (source.find("clip") != std::string::npos) {
-		ass::SyntaxTree const tree(source);
+		ass::SyntaxTree const tree(source, ass::TextSyntax::Literal, ass::LeafMode::Omit);
 		auto const operations = ass::Bind(tree, ass::Target::Libass);
 		clip = ReadVector(tree, ass::SelectClips(tree, operations), active);
 	}
@@ -178,7 +178,7 @@ Transform ReadGeometry(AssDialogue const& dialogue, AssStyle const *style, Vecto
 	}
 	if (full) full->clip = {.first = {0, 0}, .second = script_size - 1};
 	if (clips || pose_tags) {
-		ass::SyntaxTree const tree(text);
+		ass::SyntaxTree const tree(text, ass::TextSyntax::Literal, ass::LeafMode::Omit);
 		auto operations = ass::Bind(tree, ass::Target::Libass);
 		if (clips) {
 			auto const masks = ass::SelectClips(tree, operations);
@@ -271,7 +271,7 @@ void SetOverride(AssDialogue& line, std::string tag, std::string const& value, C
 		remove = "\\clip";
 	auto const& source = line.Text.get();
 	if ((tag == "\\clip" || tag == "\\iclip") && source.find("clip") != std::string::npos) {
-		ass::SyntaxTree const tree(source);
+		ass::SyntaxTree const tree(source, ass::TextSyntax::Literal, ass::LeafMode::Omit);
 		auto const operations = ass::Bind(tree, ass::Target::Libass);
 		auto const masks = ass::SelectClips(tree, operations);
 		if (!masks.exact) {

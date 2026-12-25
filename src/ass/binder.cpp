@@ -421,7 +421,7 @@ Snapshot TargetView(Snapshot const& tree, Target target) {
 	if (syntax == tree->text_syntax) {
 		return tree;
 	}
-	return std::make_shared<SyntaxTree const>(source, syntax);
+	return std::make_shared<SyntaxTree const>(source, syntax, tree->leaf_mode);
 }
 
 void VisitBoundResets(Snapshot const& tree, Target target, std::function<void(std::string_view)> const& visit) {

@@ -72,7 +72,7 @@ std::string StaticPoseError(ass::GeometrySource::PoseChange change) {
 }
 
 std::string ClipOrientationError(AssDialogue const& line, AssStyle const *style) {
-	auto const tree = ass::ParseDialogueText(line.Text.get());
+	auto const tree = ass::ParseDialogueText(line.Text.get(), ass::LeafMode::Omit);
 	// A recovered preview cannot establish safe clip orientation for a rewrite.
 	if (std::ranges::any_of(tree->Diagnostics(), [](auto const& issue) { return issue.code == "invalid_transform"; })) {
 		return _("The text orientation could not be determined for the linked clip.");

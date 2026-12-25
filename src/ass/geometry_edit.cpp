@@ -196,7 +196,7 @@ struct Insertion {
 // delimiter can extend a command even if the isolated bundle parses cleanly.
 void CheckInsertions(std::string const& text, std::span<Insertion const> ranges) {
 	if (ranges.empty()) return;
-	auto const tree = ParseDialogueText(text);
+	auto const tree = ParseDialogueText(text, LeafMode::Omit);
 	for (auto const target : {Target::Libass, Target::VSFilter}) {
 		auto const view = TargetView(tree, target);
 		auto const operations = Bind(*view, target);
@@ -311,7 +311,7 @@ PoseText RewritePose(PoseSource const& source, PoseUpdate const& update) {
 std::string RewritePlacement(std::string text, std::string_view position, std::string_view run, Fields axes) {
 	if (position.empty() || (axes & ~(PoseAxes | field::Border | field::Shadow | field::Blur)))
 		throw std::invalid_argument("invalid placement update");
-	auto const source = BindPose(ParseDialogueText(std::move(text)), field::Position | axes);
+	auto const source = BindPose(ParseDialogueText(std::move(text), LeafMode::Omit), field::Position | axes);
 	return RewritePose(source, {.replace = source.fields, .animate = axes & PoseAxes, .line = position, .run = run, .order = PoseUpdate::Order::After}).text;
 }
 
