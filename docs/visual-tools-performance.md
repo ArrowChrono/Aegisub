@@ -7,6 +7,39 @@ the operating system's dispatch cadence. The posted-message benchmark does not
 hold the operating system's mouse button; foreground native input is a separate
 protocol, not an interchangeable result.
 
+## ASS operation benchmark
+
+Use the single-sign drawing reader in `cd12078c3` as the compatibility baseline.
+Build the same workload against each revision's GTest libraries with MSVC or
+Clang in RelWithDebInfo. Keep instrumentation out of the timed executable.
+Warm both executables, alternate their order for seven pairs and retain each
+batch's elapsed time per operation. Compare medians within one platform.
+
+Start with `m 10 10 l 90 10 90 90 ` and append 80 copies of
+`l 12.5 10 b 30 40 50.25 60 70 80 ` including the trailing spaces. Wrap this
+path in `{\clip(PATH)\frz10\pos(200,120)}ABC` on a 640 by 480 script and canvas.
+For drag, reset a vector controller with one visible selected line, press at
+(90, 10) and release at (100, 20). Require one draft. For sampling, bind once
+for libass and evaluate values at 0 through 90 ms in 10 ms steps.
+
+| Operation | Iterations | Trees / binds | Drawing scans | Prefix / whole double reads | Encodes | Allocations / bytes / peak bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Highlight | 1000 | 0 / 0 | 1 | 646 / 0 | 0 | 748 / 106811 / 45430 |
+| Filled path | 1000 | 0 / 0 | 1 | 646 / 0 | 0 | 20 / 63827 / 30421 |
+| Strict validation | 1000 | 0 / 0 | 0 | 160 / 646 | 0 | 0 / 0 / 0 |
+| Reused Spline decode | 1000 | 0 / 0 | 0 | 322 / 809 | 0 | 0 / 0 / 0 |
+| Affine preparation | 500 | 1 / 2 | 1 | 1292 / 0 | 0 | 815 / 342000 / 101814 |
+| ReadLine | 500 | 1 / 1 | 0 | 163 / 646 | 0 | 43 / 183753 / 101662 |
+| 20 line reads | 50 | 20 / 20 | 0 | 3260 / 12920 | 0 | 860 / 3675060 / 101662 |
+| Drag | 100 | 1 / 1 | 0 | 482 / 1454 | 3 | 153 / 356564 / 164444 |
+| Ten samples | 200 | 0 / 0 | 10 | 6490 / 0 | 0 | 7570 / 1094750 / 45918 |
+
+Counts are per warm operation on Windows. Count ordinary C++ allocations and
+requested bytes, with peak live bytes above the starting level. Whole reads
+can call the prefix reader. Count both entries separately. Affine preparation
+checks two renderer targets. Keep those bindings separate. Drag includes the
+initial encoding used to restore the original bytes.
+
 ## Correlating the preview pipeline
 
 `video_preview_pipeline` records numeric metadata, never subtitle text:
