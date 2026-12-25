@@ -1553,13 +1553,24 @@ ClipSelection SelectClips(SyntaxTree const& tree, std::span<Operation const> ope
 		}
 		if (op.parameters.size() == 4) {
 			result.rectangle = &op;
-			for (auto span : op.parameters) {
-				if (!ParseIntegralClipEdge(tree.Slice(span))) result.exact = false;
+			result.rectangle_edges.emplace();
+			for (size_t i = 0; i < op.parameters.size(); ++i) {
+				auto const edge = ParseIntegralClipEdge(tree.Slice(op.parameters[i]));
+				if (!edge) {
+					result.exact = false;
+					result.rectangle_edges.reset();
+					break;
+				}
+				(*result.rectangle_edges)[i] = static_cast<int>(*edge);
 			}
 		}
 		else if (op.parameters.size() == 1 || op.parameters.size() == 2) {
-			if (op.parameters.size() == 2 && !ParseVectorClipScale(tree.Slice(op.parameters.front()))) result.exact = false;
-			if (!result.path) result.path = &op;
+			auto const scale = ClipScale(tree, op);
+			if (!scale) result.exact = false;
+			if (!result.path) {
+				result.path = &op;
+				if (scale) result.path_scale = *scale;
+			}
 		}
 	}
 	return result;

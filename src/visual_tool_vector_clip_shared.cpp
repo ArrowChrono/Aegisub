@@ -15,15 +15,14 @@
 
 namespace aegisub::visual_vector_clip {
 namespace {
-bool IsIntegerEncodable(Vector2D value) {
-	auto in_range = [](float coordinate) {
-		double const truncated = std::trunc(static_cast<double>(coordinate));
-		return std::isfinite(coordinate) &&
-			   truncated >= std::numeric_limits<int>::min() &&
-			   truncated <= std::numeric_limits<int>::max();
-	};
-	return in_range(value.X()) && in_range(value.Y());
+bool FitsAfterTruncation(double value) {
+	// Truncation toward zero accepts fractions just outside either integer limit.
+	return value > std::numeric_limits<int>::min() - 1.0 && value < std::numeric_limits<int>::max() + 1.0;
 }
+}
+
+bool IsIntegerEncodable(float coordinate) {
+	return FitsAfterTruncation(coordinate);
 }
 
 void AppendFeatures(Spline const& spline, std::size_t curve_index, std::vector<Feature>& features) {
@@ -116,9 +115,7 @@ bool IsEditableDrawing(std::string_view drawing, int scale, Spline* active) {
 		else {
 			double number = 0;
 			if (!command || !agi::util::try_parse(token, &number) ||
-				!std::isfinite(number) || std::trunc(number) < std::numeric_limits<int>::min() ||
-				std::trunc(number) > std::numeric_limits<int>::max() ||
-				!IsIntegerEncodable(Vector2D(static_cast<float>(number), 0.F)))
+				!FitsAfterTruncation(number) || !IsIntegerEncodable(static_cast<float>(number)))
 				return false;
 			if (active) {
 				group[count % group_size] = static_cast<float>(number);
@@ -133,8 +130,9 @@ bool IsEditableDrawing(std::string_view drawing, int scale, Spline* active) {
 
 bool IsEncodable(Spline const& spline) {
 	auto point_encodable = [&spline](Vector2D point) {
-		return std::isfinite(point.X()) && std::isfinite(point.Y()) &&
-			   IsIntegerEncodable(spline.ToScript(point));
+		if (!std::isfinite(point.X()) || !std::isfinite(point.Y())) return false;
+		auto const script = spline.ToScript(point);
+		return IsIntegerEncodable(script.X()) && IsIntegerEncodable(script.Y());
 	};
 	for (auto const& curve : spline) {
 		if (!point_encodable(curve.p1))

@@ -29,7 +29,6 @@
 #include <libaegisub/vfr.h>
 
 #include <algorithm>
-#include <array>
 #include <string_view>
 #include <unordered_map>
 
@@ -37,8 +36,10 @@ namespace aegisub::visual_edit {
 namespace {
 // A rectangle can be converted to an editable path when it is the only mask.
 // If both are present each tool must keep its own coordinates and direction.
-void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelection masks) {
-	auto const [rectangle, path, exact] = masks;
+void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelection const& masks) {
+	auto const *rectangle = masks.rectangle;
+	auto const *path = masks.path;
+	bool const exact = masks.exact;
 	clip.editable = exact;
 	if (rectangle) {
 		auto point = [&](size_t i) {
@@ -50,30 +51,21 @@ void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelecti
 	else if (path) clip.inverse = path->definition->name == "iclip";
 }
 
-std::optional<int> VectorScale(ass::SyntaxTree const& tree, ass::Operation const& path) {
-	if (path.parameters.size() == 1) return 1;
-	return ass::ParseVectorClipScale(tree.Slice(path.parameters.front()));
-}
-
-VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spline* active = nullptr) {
-	auto const [rectangle, path, exact] = masks;
+VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection const& masks, Spline* active = nullptr) {
+	auto const *rectangle = masks.rectangle;
+	auto const *path = masks.path;
+	bool const exact = masks.exact;
 	VectorClip vector;
 	vector.editable = exact;
 	if (path) {
 		vector.inverse = path->definition->name == "iclip";
 		vector.drawing = tree.Slice(path->parameters.back());
-		auto const scale = VectorScale(tree, *path);
-		if (!scale) return vector;
-		vector.scale = *scale;
+		vector.scale = masks.path_scale;
 	}
 	else if (rectangle) {
 		vector.inverse = rectangle->definition->name == "iclip";
-		std::array<int, 4> points{};
-		for (size_t i = 0; i < points.size(); ++i) {
-			auto const edge = ass::ParseIntegralClipEdge(tree.Slice(rectangle->parameters[i]));
-			if (!edge) return vector;
-			points[i] = static_cast<int>(*edge);
-		}
+		if (!masks.rectangle_edges) return vector;
+		auto const& points = *masks.rectangle_edges;
 		auto point = [&](size_t x, size_t y) { return std::to_string(points[x]) + " " + std::to_string(points[y]); };
 		vector.drawing = "m " + point(0, 1) + " l " + point(2, 1) + " " + point(2, 3) + " " + point(0, 3);
 	}
@@ -81,12 +73,14 @@ VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spl
 	return vector;
 }
 
-bool CanEditVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
+bool CanEditVector(ass::SyntaxTree const& tree, ass::ClipSelection const& masks) {
 	if (!masks.exact) return false;
-	// Rectangle conversion must also survive rounding to Spline coordinates.
-	if (!masks.path) return !masks.rectangle || ReadVector(tree, masks).editable;
-	auto const scale = VectorScale(tree, *masks.path);
-	return scale && visual_vector_clip::IsEditableDrawing(tree.Slice(masks.path->parameters.back()), *scale);
+	if (masks.path)
+		return visual_vector_clip::IsEditableDrawing(tree.Slice(masks.path->parameters.back()), masks.path_scale);
+	// An integral edge can round out of range when projected to a Spline.
+	return !masks.rectangle_edges || std::ranges::all_of(*masks.rectangle_edges, [](int edge) {
+		return visual_vector_clip::IsIntegerEncodable(static_cast<float>(edge));
+	});
 }
 
 Placement ProjectPlacement(ass::LinePlacement const& placement, AssDialogue const& dialogue,

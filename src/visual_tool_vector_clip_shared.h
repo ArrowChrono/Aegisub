@@ -70,6 +70,7 @@ void AppendFeatures(Spline const& spline, std::size_t curve_index, std::vector<F
 [[nodiscard]] std::optional<ClosestPoint> FindClosest(Spline const& spline, Vector2D pointer);
 [[nodiscard]] std::string BuildClipValue(std::string_view drawing, int scale);
 [[nodiscard]] std::string BuildClipValue(Spline const& spline);
+[[nodiscard]] bool IsIntegerEncodable(float coordinate);
 [[nodiscard]] bool IsEditableDrawing(std::string_view drawing, int scale, Spline* active = nullptr);
 [[nodiscard]] bool IsEncodable(Spline const& spline);
 bool RemovePoint(Spline& spline, std::size_t curve_index, int point);

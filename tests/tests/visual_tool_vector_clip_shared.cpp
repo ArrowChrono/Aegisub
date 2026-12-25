@@ -124,6 +124,17 @@ TEST(visual_ass_edit, clip_writes_inherit_only_the_corresponding_mask_direction)
 	}
 }
 
+TEST(visual_ass_edit, vector_admission_checks_the_selected_mask_after_float_rounding) {
+	using namespace aegisub::visual_edit;
+	EXPECT_TRUE(CanEditClip(R"({\clip(-2147483648,0,2147483520,1)})", true));
+	EXPECT_FALSE(CanEditClip(R"({\clip(0,0,2147483647,1)})", true));
+	EXPECT_TRUE(CanEditClip(R"({\clip(0,0,2147483647,1)\iclip(1,2,3,4)})", true));
+	EXPECT_FALSE(CanEditClip(R"({\clip(0,0,1.5,1)\iclip(1,2,3,4)})", true));
+	auto const *mixed = R"({\clip(0,0,2147483647,1)\iclip(3,m 0 0 l 8 8)\clip(2,m 0 0 l 4 4)})";
+	EXPECT_TRUE(CanEditClip(mixed, true));
+	EXPECT_EQ(3, ReadVectorClip(mixed).scale);
+}
+
 TEST(visual_ass_edit, active_vector_projection_preserves_preview_and_strict_admission) {
 	Spline active({.video_position = {8, 10}, .video_size = {960, 240}, .script_size = {640, 480}});
 	for (auto const *source : {R"({\clip(3,m 0 0 l 40 10 20 30)}A)", R"({\iclip(m 1 2 b 3 4 5 6 7 8)}B)",
@@ -160,7 +171,8 @@ TEST(visual_tool_vector_clip_shared, decode_resets_partial_and_unsupported_group
 }
 
 TEST(visual_tool_vector_clip_shared, codec_admission_requires_complete_supported_finite_groups) {
-	std::array<char const *, 6> const accepted{
+	std::array<char const *, 7> const accepted{
+		"m -2147483648.75 2147483520",
 		"", "m 0 0", "m -1.5 2.25 l 30 40 50 60",
 		"m 1 2 3 4 l 5 6",
 		"m 0 0 b 10 0 20 10 30 10 40 10 50 0 60 0", "m 0 0 l 10 10 m 50 60 l 70 80"};
@@ -168,7 +180,8 @@ TEST(visual_tool_vector_clip_shared, codec_admission_requires_complete_supported
 		SCOPED_TRACE(index);
 		EXPECT_TRUE(IsEditableDrawing(accepted[index], 1));
 	}
-	std::array<char const *, 19> const rejected{
+	std::array<char const *, 21> const rejected{
+		"m -2147483649 0", "m 2147483647 0",
 		"m", "m 0", "m 0 0 l", "m 0 0 l 2", "m 0 0 b 1 2 3 4 5",
 		"m 0 0 b 1 2 3 4 5 6 7", "m 0 0 n 10 10", "m 0 0 s 10 10 20 20 30 30",
 		"m 0 0 p 10 10", "m 0 0 c", "m 0 0 q 1 2", "m 0 0 garbage",

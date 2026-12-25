@@ -334,6 +334,8 @@ struct ClipSelection {
 	Operation const *rectangle = nullptr;
 	Operation const *path = nullptr;
 	bool exact = true;
+	int path_scale = 1;
+	std::optional<std::array<int, 4>> rectangle_edges;
 };
 [[nodiscard]] ClipSelection SelectClips(SyntaxTree const& tree, std::span<Operation const> operations);
 

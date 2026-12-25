@@ -90,6 +90,59 @@ validation reduced the median from 50.09 to 37.93 µs on Windows and from
 21.32 to 17.82 µs on Linux. Resolving direction during the clip write reduced
 it from 50.49 to 26.98 µs and from 36.90 to 18.32 µs respectively.
 
+### Handle reads and clip admission
+
+Compare against the completed analysis-reuse revision `b0700394a` using the same
+long drawing and build settings above. Alternate order across 14 pairs. For
+handles, query position, motion and origin separately with three full reads
+on the baseline and one placement read on the new build. Use a null style
+and 2,000 iterations per input. Check the X position and the presence of motion
+and origin. Use `Hello`, `{\move(10,20,30,40,10,100)\org(0,10)\frz30}A` and the
+long drawing. This measures data extraction, excluding control creation,
+style lookup and paint.
+
+For vector admission, compare the editable flag of the preview with the
+selection predicate. Check 2,000 rows per batch in groups of 1, 20 or 100.
+Start each group with the long drawing, then cycle through plain text,
+`{\iclip(1,2,3,4)}X` and `{\clip(2,m 0 0 l 1 1)}X` before repeating the four
+inputs. A group of one only measures the long drawing. Count allocations
+separately from elapsed time.
+
+| Operation | Windows µs before → after | Linux µs before → after | Windows / Linux slower pairs |
+| --- | ---: | ---: | ---: |
+| Plain placement | 0.115 → 0.017 | 0.045 → 0.009 | 0 / 0 |
+| Motion and origin | 14.82 → 0.60 | 3.30 → 0.15 | 0 / 0 |
+| Long path placement | 151.15 → 0.30 | 65.27 → 0.09 | 0 / 0 |
+| One long vector check | 42.61 → 42.39 | 17.60 → 15.01 | 6 / 0 |
+| 20 mixed checks | 226.82 → 165.70 | 78.20 → 73.07 | 0 / 1 |
+| 100 mixed checks | 1134.17 → 854.60 | 396.13 → 375.76 | 0 / 5 |
+| Strict validation | 14.19 → 10.89 | 4.34 → 3.23 | 2 / 0 |
+| Full line read | 33.62 → 34.11 | 17.31 → 15.57 | 7 / 1 |
+| 20 full line reads | 661.24 → 677.00 | 335.80 → 319.08 | 7 / 5 |
+
+Admission reuses the last rectangle's integral edges and the first path's
+scale. Every relevant mask still contributes to the exactness check. Both
+the parsed number and its float projection must fit after truncation toward
+zero. The accepted interval is open at `INT_MIN - 1.0` and `INT_MAX + 1.0`.
+
+The placement query reads neither pose nor clip coordinates. For the long
+path it made two allocations (48 bytes) on each platform, down from 129 on
+Windows and 96 on Linux. Checking 100 mixed rows saved 50 allocations on
+each platform with no change in peak bytes.
+
+The table gives batch medians. Median paired changes for 20 full reads
+were −1.2% on Windows and −8.2% on Linux. Windows had seven slower pairs,
+so the small difference in batch medians has no consistent direction.
+For standalone strict validation the paired changes were −21.4% and −25.3%.
+
+A separate eight-pair comparison in the final executable alternated full
+and narrow queries. Reading the transform on the long row reduced median
+time by 32% on Windows and 23% on Linux. Rectangle admission took 11% and
+32% less time than constructing a vector preview. Checking one long vector
+without its preview took 3% and 5% more time respectively. Both paths still
+validate every coordinate. The cross-build improvement on Linux includes
+the faster validation shared by both paths.
+
 ## Correlating the preview pipeline
 
 `video_preview_pipeline` records numeric metadata, never subtitle text:
