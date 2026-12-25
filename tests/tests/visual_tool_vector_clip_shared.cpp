@@ -2,6 +2,7 @@
 
 #include "../../src/video_overlay_draw_context.h"
 #include "../../src/visual_tool_vector_clip_shared.h"
+#include "../../src/visual_ass_edit.h"
 
 #include <array>
 #include <cmath>
@@ -101,6 +102,32 @@ TEST(visual_tool_vector_clip_shared, codec_preserves_scale_subpaths_and_truncate
 	EXPECT_EQ("(3,m -1 -1 l 32 48 64 16 m 80 -8 b 96 -16 112 0 128 16 )", BuildClipValue(original));
 	EXPECT_EQ(1, Spline().GetScale());
 	EXPECT_EQ("()", BuildClipValue(Spline()));
+}
+
+TEST(visual_ass_edit, active_vector_projection_preserves_preview_and_strict_admission) {
+	Spline active({.video_position = {8, 10}, .video_size = {960, 240}, .script_size = {640, 480}});
+	for (auto const *source : {R"({\clip(3,m 0 0 l 40 10 20 30)}A)", R"({\iclip(m 1 2 b 3 4 5 6 7 8)}B)",
+			R"({\clip(31,m 0 0 l 1073741824 0)}C)", R"({\clip(1,2,3,4)}D)", R"({\clip(m 1 2 l 3)}E)",
+			R"({\clip(m 0 0 s 1 2 3 4 5 6 l 9 10)}F)", R"({\clip(2junk,m 1 2 l 3 4)}G)", "No clip"}) {
+		SCOPED_TRACE(source);
+		auto const original = aegisub::visual_edit::ReadVectorClip(source);
+		auto preview = active;
+		preview.SetScale(original.scale);
+		preview.DecodeFromAss(original.drawing);
+		auto const clip = aegisub::visual_edit::ReadVectorClip(source, &active);
+		EXPECT_EQ(original.editable, clip.editable);
+		EXPECT_EQ(original.inverse, clip.inverse);
+		EXPECT_EQ(preview.GetScale(), active.GetScale());
+		EXPECT_EQ(preview.EncodeToAss(), active.EncodeToAss());
+		ASSERT_EQ(preview.size(), active.size());
+		for (size_t i = 0; i < preview.size(); ++i) {
+			EXPECT_EQ(preview[i].type, active[i].type);
+			EXPECT_EQ(preview[i].p1, active[i].p1);
+			EXPECT_EQ(preview[i].p2, active[i].p2);
+			EXPECT_EQ(preview[i].p3, active[i].p3);
+			EXPECT_EQ(preview[i].p4, active[i].p4);
+		}
+	}
 }
 
 TEST(visual_tool_vector_clip_shared, decode_resets_partial_and_unsupported_groups) {

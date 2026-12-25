@@ -123,6 +123,8 @@ std::string EncodeToAss() const;
 
 	/// Decode an ASS vector drawing
 void DecodeFromAss(std::string_view str);
+	/// Append one complete m, l or b group in drawing coordinates.
+void AppendAssGroup(char command, std::span<float const, 6> values);
 
 	/// Set the scale
 	/// @param new_scale Power-of-two to scale coordinates by

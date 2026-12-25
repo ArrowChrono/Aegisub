@@ -316,10 +316,7 @@ void VisualToolVectorClip::DoRefresh() {
 	}
 
 	spline.SetCoordinateSystem({.video_position = video_pos, .video_size = video_res, .script_size = script_res});
-	int scale;
-	std::string vect = GetLineVectorClip(active_line, scale, inverse);
-	spline.SetScale(scale);
-	spline.DecodeFromAss(vect);
+	inverse = aegisub::visual_edit::ReadVectorClip(active_line->Text.get(), &spline).inverse;
 	last_committed_clip = BuildClipValue();
 
 	MakeFeatures();

@@ -50,7 +50,7 @@ void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelecti
 	else if (path) clip.inverse = path->definition->name == "iclip";
 }
 
-VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
+VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks, Spline* active = nullptr) {
 	auto const [rectangle, path, exact] = masks;
 	VectorClip vector;
 	vector.editable = exact;
@@ -74,7 +74,7 @@ VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
 		auto point = [&](size_t x, size_t y) { return std::to_string(points[x]) + " " + std::to_string(points[y]); };
 		vector.drawing = "m " + point(0, 1) + " l " + point(2, 1) + " " + point(2, 3) + " " + point(0, 3);
 	}
-	vector.editable = vector.editable && visual_vector_clip::IsEditableDrawing(vector.drawing, vector.scale);
+	vector.editable = vector.editable && visual_vector_clip::IsEditableDrawing(vector.drawing, vector.scale, active);
 	return vector;
 }
 
@@ -111,11 +111,18 @@ RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
 	return clip;
 }
 
-VectorClip ReadVectorClip(std::string const& source) {
-	if (source.find("clip") == std::string::npos) return {};
-	ass::SyntaxTree const tree(source);
-	auto const operations = ass::Bind(tree, ass::Target::Libass);
-	return ReadVector(tree, ass::SelectClips(tree, operations));
+VectorClip ReadVectorClip(std::string const& source, Spline* active) {
+	VectorClip clip;
+	if (source.find("clip") != std::string::npos) {
+		ass::SyntaxTree const tree(source);
+		auto const operations = ass::Bind(tree, ass::Target::Libass);
+		clip = ReadVector(tree, ass::SelectClips(tree, operations), active);
+	}
+	if (active && (!clip.editable || clip.drawing.empty())) {
+		active->SetScale(clip.scale);
+		active->DecodeFromAss(clip.drawing);
+	}
+	return clip;
 }
 
 Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source) {

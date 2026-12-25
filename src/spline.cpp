@@ -112,44 +112,40 @@ std::string Spline::EncodeToAss() const {
 	return result;
 }
 
+void Spline::AppendAssGroup(char command, std::span<float const, 6> values) {
+	auto point = [&](size_t i) { return FromScript(Vector2D(values[i], values[i + 1])); };
+	if (command == 'm') {
+		push_back(point(0));
+		return;
+	}
+	if (empty()) push_back(Vector2D(0, 0));
+	auto const start = back().EndPoint();
+	if (command == 'l')
+		emplace_back(start, point(0));
+	else
+		emplace_back(start, point(0), point(2), point(4));
+}
+
 void Spline::DecodeFromAss(std::string_view str) {
-	// Clear current
 	clear();
 	std::array<float, 6> stack;
 	size_t count = 0;
-
-	// Prepare
 	char command = 'm';
-	Vector2D pt{0, 0};
-
-	// Tokenize the string
 	for (auto token : std::views::split(str, ' ')) {
-		double n;
-		if (agi::util::try_parse(std::string_view(token.begin(), token.end()), &n)) {
-			if (command != 'm' && command != 'l' && command != 'b') continue;
-			stack[count++] = static_cast<float>(n);
-			if (count < (command == 'b' ? 6u : 2u)) continue;
-			count = 0;
-
-			auto point = [&](size_t i) { return FromScript(Vector2D(stack[i], stack[i + 1])); };
-			if (command == 'm') {
-				pt = point(0);
-				push_back(pt);
-			}
-			else {
-				if (empty()) push_back(pt);
-				if (command == 'l')
-					emplace_back(pt, point(0));
-				else
-					emplace_back(pt, point(0), point(2), point(4));
-				pt = back().EndPoint();
-			}
-		}
-		// Got something else
-		else if (token.size() == 1) {
+		if (token.empty()) continue;
+		// Only a single non-digit resets the permissive decoder's partial group.
+		if (token.size() == 1 && (token[0] < '0' || token[0] > '9')) {
 			command = token[0];
 			count = 0;
+			continue;
 		}
+		if (command != 'm' && command != 'l' && command != 'b') continue;
+		double n;
+		if (!agi::util::try_parse(std::string_view(token.begin(), token.end()), &n)) continue;
+		stack[count++] = static_cast<float>(n);
+		if (count < (command == 'b' ? 6u : 2u)) continue;
+		AppendAssGroup(command, stack);
+		count = 0;
 	}
 }
 

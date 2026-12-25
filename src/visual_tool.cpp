@@ -801,13 +801,6 @@ void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, 
 	inverse = clip.inverse;
 }
 
-std::string VisualToolBase::GetLineVectorClip(AssDialogue *diag, int& scale, bool& inverse) {
-	auto clip = aegisub::visual_edit::ReadVectorClip(diag->Text.get());
-	scale = clip.scale;
-	inverse = clip.inverse;
-	return std::move(clip.drawing);
-}
-
 void VisualToolBase::SetSelectedOverride(std::string const& tag, std::string const& value) {
 	auto core = c->GetCore();
 	for (auto line : core.selectionController->GetSelectedSet())

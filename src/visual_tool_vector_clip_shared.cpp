@@ -7,6 +7,7 @@
 #include <libaegisub/util.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <ranges>
@@ -90,7 +91,12 @@ std::string BuildClipValue(Spline const& spline) {
 	return BuildClipValue(spline.EncodeToAss(), spline.GetScale());
 }
 
-bool IsEditableDrawing(std::string_view drawing, int scale) {
+bool IsEditableDrawing(std::string_view drawing, int scale, Spline* active) {
+	if (active) {
+		active->clear();
+		active->SetScale(scale);
+	}
+	std::array<float, 6> group;
 	if (scale < 1 || scale > 31)
 		return false;
 	char command = 0;
@@ -114,6 +120,11 @@ bool IsEditableDrawing(std::string_view drawing, int scale) {
 				std::trunc(number) > std::numeric_limits<int>::max() ||
 				!IsIntegerEncodable(Vector2D(static_cast<float>(number), 0.F)))
 				return false;
+			if (active) {
+				group[count % group_size] = static_cast<float>(number);
+				if (count % group_size == group_size - 1)
+					active->AppendAssGroup(command, group);
+			}
 			++count;
 		}
 	}
