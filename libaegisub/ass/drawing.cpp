@@ -207,9 +207,9 @@ std::size_t AddPointBatches(char const*& cursor,
 }
 
 std::vector<DrawingToken> TokenizeCompatibleDrawingTokens(std::string_view ass_shape, AssDrawingCompatMode compat_mode) {
-	std::string text(ass_shape);
-	char const* cursor = text.c_str();
-	char const* end = cursor + text.size();
+	if (ass_shape.empty()) return {};
+	char const* cursor = ass_shape.data();
+	char const* end = cursor + ass_shape.size();
 	std::vector<DrawingToken> tokens;
 	tokens.reserve(64);
 
@@ -722,9 +722,9 @@ std::vector<Lexeme> LexDrawing(std::string_view text) {
 	std::vector<Lexeme> lexemes;
 	HighlightState state;
 
-	std::string null_terminated_text(text);
-	char const* cursor = null_terminated_text.c_str();
-	char const* end = cursor + null_terminated_text.size();
+	if (text.empty()) return {};
+	char const* cursor = text.data();
+	char const* end = cursor + text.size();
 
 	while (cursor < end) {
 		if (IsWhitespace(*cursor)) {
