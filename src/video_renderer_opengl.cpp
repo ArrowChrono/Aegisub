@@ -89,7 +89,7 @@ struct OpenGLVideoRenderer::Functions {
 namespace {
 template<typename Proc>
 bool LoadOptionalProc(Proc& proc, char const *name) {
-	proc = reinterpret_cast<Proc>(opengl::GetProcAddress(name));
+	proc = opengl::LoadOptionalProc<Proc>(name);
 	return proc != nullptr;
 }
 

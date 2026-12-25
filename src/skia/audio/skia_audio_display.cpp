@@ -35,6 +35,7 @@
 #endif
 #include <windows.h>
 #include "../../opengl_presenter_d3d11.h"
+#include "../../video_render_opengl_proc_loader.h"
 #endif
 
 #ifdef HAVE_OPENGL_GL_H
@@ -155,12 +156,9 @@ bool DxgiPresentationEnabled() noexcept {
 
 bool ConfigureCurrentSwapInterval(int interval) noexcept {
 #ifdef _WIN32
-	auto const address = wglGetProcAddress("wglSwapIntervalEXT");
-	auto const raw = reinterpret_cast<std::intptr_t>(address);
-	if (!address || raw == 1 || raw == 2 || raw == 3 || raw == -1)
-		return false;
 	using SwapIntervalProc = BOOL (WINAPI *)(int);
-	return reinterpret_cast<SwapIntervalProc>(address)(interval) == TRUE;
+	auto const set_interval = opengl::LoadOptionalProc<SwapIntervalProc>("wglSwapIntervalEXT");
+	return set_interval && set_interval(interval) == TRUE;
 #else
 	(void)interval;
 	return false;

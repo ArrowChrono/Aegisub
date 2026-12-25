@@ -124,16 +124,7 @@ std::string float_to_string(double val) {
 namespace {
 using WglCreateContextAttribsArbProc = HGLRC(WINAPI*)(HDC, HGLRC, int const*);
 
-template <typename Proc>
-Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
-	if (auto *proc = opengl::GetProcAddress(name))
-		return reinterpret_cast<Proc>(proc);
-	if (fallback_name) {
-		if (auto *proc = opengl::GetProcAddress(fallback_name))
-			return reinterpret_cast<Proc>(proc);
-	}
-	return nullptr;
-}
+using opengl::LoadOptionalProc;
 
 struct FramebufferFunctions {
 	PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = nullptr;
@@ -240,8 +231,7 @@ public:
 		if (!wglMakeCurrent(dc, legacy_context))
 			throw std::runtime_error("wglMakeCurrent failed for detached visual tools smoke window.");
 
-		auto create_context_attribs = reinterpret_cast<WglCreateContextAttribsArbProc>(
-			wglGetProcAddress("wglCreateContextAttribsARB"));
+		auto create_context_attribs = opengl::LoadOptionalProc<WglCreateContextAttribsArbProc>("wglCreateContextAttribsARB");
 		if (create_context_attribs) {
 			int const attribs[] = {
 				WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
@@ -487,6 +477,20 @@ std::vector<unsigned char> RenderDragTestPixels(HiddenGLWindow& window, int widt
 	auto pixels = window.ReadBackRgbaTopLeft();
 	RequireSnapshotPixel(glGetError() == GL_NO_ERROR, "render/readback generated a GL error");
 	return pixels;
+}
+
+void ValidateMultiPolygon() {
+	for (bool invert : {false, true}) {
+		HiddenGLWindow window(64, 64);
+		auto pixels = RenderDragTestPixels(window, 64, 64, [invert](OpenGLWrapper& gl) {
+			gl.SetFillColour(wxColour(255, 255, 255));
+			gl.DrawMultiPolygon({8, 8, 24, 8, 24, 24, 8, 24, 40, 40, 56, 40, 56, 56, 40, 56},
+				{0, 4}, {4, 4}, {0, 0}, {64, 64}, invert);
+		});
+		auto filled = [&](int pos) { return pixels[(pos * 64 + pos) * 4] > 127; };
+		if (filled(16) == invert || filled(48) == invert || filled(32) != invert)
+			throw std::runtime_error("Unexpected multi-polygon clip mask");
+	}
 }
 
 std::vector<unsigned char> RenderLegacyDragGlyph(HiddenGLWindow& window, int width, int height,
@@ -3088,6 +3092,7 @@ int main() try {
 
 	auto scenarios = BuildScenarios();
 	bool passed = true;
+	ValidateMultiPolygon();
 	passed = ValidateXYPerspectiveBatchNearPlane() && passed;
 	passed = ValidateXYOwnedPass() && passed;
 	passed = ValidateXYOwnedPassStackBoundaries() && passed;

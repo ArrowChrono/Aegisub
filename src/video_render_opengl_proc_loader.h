@@ -6,9 +6,12 @@
 #include <windows.h>
 #elif !defined(__APPLE__)
 #include <GL/glx.h>
-// Xlib's None macro conflicts with scoped enum values in application headers.
+// Xlib macros conflict with scoped enum names in application headers.
 #ifdef None
 #undef None
+#endif
+#ifdef Status
+#undef Status
 #endif
 #else
 #include <dlfcn.h>
@@ -31,6 +34,15 @@ inline void *GetProcAddress(char const *name) {
 #else
 	return reinterpret_cast<void *>(glXGetProcAddress(reinterpret_cast<unsigned char const *>(name)));
 #endif
+}
+
+template <typename Proc>
+[[nodiscard]] Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
+	auto *proc = GetProcAddress(name);
+	if (!proc && fallback_name) {
+		proc = GetProcAddress(fallback_name);
+	}
+	return reinterpret_cast<Proc>(proc);
 }
 
 }

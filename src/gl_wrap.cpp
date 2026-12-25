@@ -21,11 +21,9 @@
 
 #include "gl_wrap.h"
 
-#include <libaegisub/color.h>
+#include "video_render_opengl_proc_loader.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
+#include <libaegisub/color.h>
 
 #ifdef HAVE_OPENGL_GL_H
 #include <OpenGL/gl.h>
@@ -34,32 +32,8 @@
 #include <GL/gl.h>
 #endif
 
-#ifndef GL_GLEXT_VERSION
-// The following typedef is copied from glext.h
-typedef void (*PFNGLMULTIDRAWARRAYSPROC) (GLenum mode, const GLint* first, const GLsizei* count, GLsizei drawcount);
-#endif
-
 static const float deg2rad = 3.1415926536f / 180.f;
 static const float pi = 3.1415926535897932384626433832795f;
-
-#ifdef _WIN32
-#define glGetProc(a) wglGetProcAddress(a)
-#elif !defined(__APPLE__)
-#include <GL/glx.h>
-#define glGetProc(a) glXGetProcAddress((const GLubyte *)(a))
-#endif
-
-#if defined(__APPLE__)
-// Not required on OS X.
-#define APIENTRY
-#define GL_EXT(type, name)
-#else
-#define GL_EXT(type, name) \
-	static type name = reinterpret_cast<type>(glGetProc(#name)); \
-	if (!name) { \
-	name = reinterpret_cast<type>(& name ## Fallback); \
-	}
-#endif
 
 class VertexArray {
 	std::vector<float> data;
@@ -378,7 +352,15 @@ static void APIENTRY glMultiDrawArraysFallback(GLenum mode, const GLint *first, 
 #endif
 
 void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) {
-	GL_EXT(PFNGLMULTIDRAWARRAYSPROC, glMultiDrawArrays);
+#ifdef __APPLE__
+	auto const multi_draw = glMultiDrawArrays;
+#else
+	// Resolve against the current context, which may change on window detach.
+	auto multi_draw = opengl::LoadOptionalProc<decltype(&glMultiDrawArraysFallback)>("glMultiDrawArrays");
+	if (!multi_draw) {
+		multi_draw = glMultiDrawArraysFallback;
+	}
+#endif
 
 	float real_line_a = line_a;
 	line_a = 0;
@@ -404,12 +386,12 @@ void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vect
 	glCullFace(GL_BACK);
 	glEnableClientState(GL_VERTEX_ARRAY);
 	glVertexPointer(2, GL_FLOAT, 0, &points[0]);
-	glMultiDrawArrays(GL_TRIANGLE_FAN, &start[0], &count[0], start.size());
+	multi_draw(GL_TRIANGLE_FAN, &start[0], &count[0], start.size());
 
 	// Decrement the winding number for each backfacing triangle
 	glStencilOp(GL_DECR, GL_DECR, GL_DECR);
 	glCullFace(GL_FRONT);
-	glMultiDrawArrays(GL_TRIANGLE_FAN, &start[0], &count[0], start.size());
+	multi_draw(GL_TRIANGLE_FAN, &start[0], &count[0], start.size());
 	glDisable(GL_CULL_FACE);
 
 	// Draw the actual rectangle
@@ -427,7 +409,7 @@ void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vect
 	SetModeLine();
 	glEnableClientState(GL_VERTEX_ARRAY);
 	glVertexPointer(2, GL_FLOAT, 0, &points[0]);
-	glMultiDrawArrays(GL_LINE_LOOP, &start[0], &count[0], start.size());
+	multi_draw(GL_LINE_LOOP, &start[0], &count[0], start.size());
 
 	glDisableClientState(GL_VERTEX_ARRAY);
 }

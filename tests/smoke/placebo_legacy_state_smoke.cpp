@@ -13,6 +13,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "../../src/video_render_opengl_proc_loader.h"
 #include <eh.h>
 #ifdef GetMessage
 #undef GetMessage
@@ -139,8 +140,7 @@ public:
 		if (!wglMakeCurrent(dc, legacy_context))
 			throw std::runtime_error("wglMakeCurrent failed for placebo legacy-state smoke window.");
 
-		auto create_context_attribs = reinterpret_cast<WglCreateContextAttribsArbProc>(
-			wglGetProcAddress("wglCreateContextAttribsARB"));
+		auto create_context_attribs = opengl::LoadOptionalProc<WglCreateContextAttribsArbProc>("wglCreateContextAttribsARB");
 		if (create_context_attribs) {
 			int const attribs[] = {
 				WGL_CONTEXT_MAJOR_VERSION_ARB, 3,

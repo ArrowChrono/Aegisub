@@ -30,16 +30,7 @@ namespace legacy_gl {
 
 using ClientActiveTextureProc = void (APIENTRY *)(GLenum);
 
-template <typename Proc>
-inline Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
-	if (auto *proc = opengl::GetProcAddress(name))
-		return reinterpret_cast<Proc>(proc);
-	if (fallback_name) {
-		if (auto *proc = opengl::GetProcAddress(fallback_name))
-			return reinterpret_cast<Proc>(proc);
-	}
-	return nullptr;
-}
+using opengl::LoadOptionalProc;
 
 struct CompatibilityFunctions {
 	PFNGLACTIVETEXTUREPROC ActiveTexture = nullptr;

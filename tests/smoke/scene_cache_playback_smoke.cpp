@@ -6,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "../../src/video_render_opengl_proc_loader.h"
 
 #ifdef HAVE_OPENGL_GL_H
 #include <OpenGL/gl.h>
@@ -118,8 +119,7 @@ public:
 		if (!wglMakeCurrent(dc, legacy_context))
 			throw std::runtime_error("wglMakeCurrent failed for scene cache playback smoke window.");
 
-		auto create_context_attribs = reinterpret_cast<WglCreateContextAttribsArbProc>(
-			wglGetProcAddress("wglCreateContextAttribsARB"));
+		auto create_context_attribs = opengl::LoadOptionalProc<WglCreateContextAttribsArbProc>("wglCreateContextAttribsARB");
 		if (create_context_attribs) {
 			int const attribs[] = {
 				WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
@@ -184,16 +184,7 @@ public:
 	}
 };
 
-template <typename Proc>
-Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
-	if (auto *proc = opengl::GetProcAddress(name))
-		return reinterpret_cast<Proc>(proc);
-	if (fallback_name) {
-		if (auto *proc = opengl::GetProcAddress(fallback_name))
-			return reinterpret_cast<Proc>(proc);
-	}
-	return nullptr;
-}
+using opengl::LoadOptionalProc;
 
 struct FramebufferFunctions {
 	PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = nullptr;
@@ -281,6 +272,14 @@ bool ValidateSceneCachePlayback() {
 		std::cout << "FBO functions unavailable, skipping scene cache playback smoke." << std::endl;
 		return true;
 	}
+
+	constexpr auto missing = "glAegisubMissingProc";
+	if (LoadOptionalProc<PFNGLBINDFRAMEBUFFERPROC>(missing, missing))
+		throw std::runtime_error("Unexpected address for a missing OpenGL function");
+	auto const bind_name = LoadOptionalProc<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")
+		? "glBindFramebuffer" : "glBindFramebufferEXT";
+	if (LoadOptionalProc<PFNGLBINDFRAMEBUFFERPROC>(missing, bind_name) != gl.BindFramebuffer)
+		throw std::runtime_error("OpenGL fallback lookup failed");
 
 	GLuint scene_texture = 0;
 	GLuint scene_framebuffer = 0;

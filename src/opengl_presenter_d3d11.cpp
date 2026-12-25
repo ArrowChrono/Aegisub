@@ -18,13 +18,7 @@
 namespace {
 using Microsoft::WRL::ComPtr;
 
-template <typename Proc>
-Proc LoadProc(char const *name, char const *alternative = nullptr) {
-	auto proc = reinterpret_cast<Proc>(opengl::GetProcAddress(name));
-	if (!proc && alternative)
-		proc = reinterpret_cast<Proc>(opengl::GetProcAddress(alternative));
-	return proc;
-}
+using opengl::LoadOptionalProc;
 
 bool HasExtension(char const *extensions, char const *name) {
 	if (!extensions)
@@ -72,26 +66,26 @@ struct Functions {
 	using ExtensionsARBProc = char const *(WINAPI *)(HDC);
 	using ExtensionsEXTProc = char const *(WINAPI *)();
 
-	OpenDeviceProc OpenDevice = LoadProc<OpenDeviceProc>("wglDXOpenDeviceNV");
-	CloseDeviceProc CloseDevice = LoadProc<CloseDeviceProc>("wglDXCloseDeviceNV");
-	RegisterObjectProc RegisterObject = LoadProc<RegisterObjectProc>("wglDXRegisterObjectNV");
-	UnregisterObjectProc UnregisterObject = LoadProc<UnregisterObjectProc>("wglDXUnregisterObjectNV");
-	LockObjectsProc LockObjects = LoadProc<LockObjectsProc>("wglDXLockObjectsNV");
-	LockObjectsProc UnlockObjects = LoadProc<LockObjectsProc>("wglDXUnlockObjectsNV");
-	PFNGLGENFRAMEBUFFERSPROC GenFramebuffers = LoadProc<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers", "glGenFramebuffersEXT");
-	PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers = LoadProc<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers", "glDeleteFramebuffersEXT");
-	PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = LoadProc<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer", "glBindFramebufferEXT");
-	PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer = LoadProc<PFNGLFRAMEBUFFERRENDERBUFFERPROC>("glFramebufferRenderbuffer", "glFramebufferRenderbufferEXT");
-	PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus = LoadProc<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus", "glCheckFramebufferStatusEXT");
-	PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer = LoadProc<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer", "glBlitFramebufferEXT");
-	PFNGLGENRENDERBUFFERSPROC GenRenderbuffers = LoadProc<PFNGLGENRENDERBUFFERSPROC>("glGenRenderbuffers", "glGenRenderbuffersEXT");
-	PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers = LoadProc<PFNGLDELETERENDERBUFFERSPROC>("glDeleteRenderbuffers", "glDeleteRenderbuffersEXT");
+	OpenDeviceProc OpenDevice = LoadOptionalProc<OpenDeviceProc>("wglDXOpenDeviceNV");
+	CloseDeviceProc CloseDevice = LoadOptionalProc<CloseDeviceProc>("wglDXCloseDeviceNV");
+	RegisterObjectProc RegisterObject = LoadOptionalProc<RegisterObjectProc>("wglDXRegisterObjectNV");
+	UnregisterObjectProc UnregisterObject = LoadOptionalProc<UnregisterObjectProc>("wglDXUnregisterObjectNV");
+	LockObjectsProc LockObjects = LoadOptionalProc<LockObjectsProc>("wglDXLockObjectsNV");
+	LockObjectsProc UnlockObjects = LoadOptionalProc<LockObjectsProc>("wglDXUnlockObjectsNV");
+	PFNGLGENFRAMEBUFFERSPROC GenFramebuffers = LoadOptionalProc<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers", "glGenFramebuffersEXT");
+	PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers = LoadOptionalProc<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers", "glDeleteFramebuffersEXT");
+	PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = LoadOptionalProc<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer", "glBindFramebufferEXT");
+	PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer = LoadOptionalProc<PFNGLFRAMEBUFFERRENDERBUFFERPROC>("glFramebufferRenderbuffer", "glFramebufferRenderbufferEXT");
+	PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus = LoadOptionalProc<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus", "glCheckFramebufferStatusEXT");
+	PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer = LoadOptionalProc<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer", "glBlitFramebufferEXT");
+	PFNGLGENRENDERBUFFERSPROC GenRenderbuffers = LoadOptionalProc<PFNGLGENRENDERBUFFERSPROC>("glGenRenderbuffers", "glGenRenderbuffersEXT");
+	PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers = LoadOptionalProc<PFNGLDELETERENDERBUFFERSPROC>("glDeleteRenderbuffers", "glDeleteRenderbuffersEXT");
 
 	[[nodiscard]] bool Supported() const {
 		if (!wglGetCurrentContext() || !OpenDevice || !CloseDevice || !RegisterObject || !UnregisterObject || !LockObjects || !UnlockObjects || !GenFramebuffers || !DeleteFramebuffers || !BindFramebuffer || !FramebufferRenderbuffer || !CheckFramebufferStatus || !BlitFramebuffer || !GenRenderbuffers || !DeleteRenderbuffers)
 			return false;
-		auto arb = LoadProc<ExtensionsARBProc>("wglGetExtensionsStringARB");
-		auto ext = LoadProc<ExtensionsEXTProc>("wglGetExtensionsStringEXT");
+		auto arb = LoadOptionalProc<ExtensionsARBProc>("wglGetExtensionsStringARB");
+		auto ext = LoadOptionalProc<ExtensionsEXTProc>("wglGetExtensionsStringEXT");
 		auto extensions = arb ? arb(wglGetCurrentDC()) : nullptr;
 		if (!extensions && ext)
 			extensions = ext();

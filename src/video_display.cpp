@@ -165,16 +165,7 @@ catch (...) {
 	// Diagnostic logging must not alter context activation or tool destruction.
 }
 
-template <typename Proc>
-Proc LoadOptionalProc(char const *name, char const *fallback_name = nullptr) {
-	if (auto *proc = opengl::GetProcAddress(name))
-		return reinterpret_cast<Proc>(proc);
-	if (fallback_name) {
-		if (auto *proc = opengl::GetProcAddress(fallback_name))
-			return reinterpret_cast<Proc>(proc);
-	}
-	return nullptr;
-}
+using opengl::LoadOptionalProc;
 
 void TraceVideoPresentationConfiguration(wxWindow *canvas) {
 	// Status: 0=non-WGL, 1=no extension list, 2=extension absent,
