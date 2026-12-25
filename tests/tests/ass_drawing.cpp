@@ -121,6 +121,16 @@ TEST(lagi_ass_drawing, parses_decimal_numbers_without_locale_or_range_hazards) {
 	EXPECT_FALSE(serialized.empty());
 }
 
+TEST(lagi_ass_drawing, signed_coordinates_and_exponents_have_distinct_boundaries) {
+	auto path = ParseAssOpen("m +.5 -.5 l 1-2 1+2 1.2.3 1e-2 1");
+	ASSERT_EQ(5u, path.commands.size());
+	ExpectPoint(path.commands[0].p1, .5, -.5);
+	ExpectPoint(path.commands[1].p1, 1, -2);
+	ExpectPoint(path.commands[2].p1, 1, 2);
+	ExpectPoint(path.commands[3].p1, 76. / 64, 19. / 64);
+	ExpectPoint(path.commands[4].p1, 0, 1);
+}
+
 TEST(lagi_ass_drawing, transforms_path) {
 	auto path = ParseAssOpen("m 1 2 l 3 4");
 	auto transformed = TransformPath(path, {2.0, 0.0, 0.0, 3.0, 5.0, 7.0});

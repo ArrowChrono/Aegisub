@@ -132,6 +132,20 @@ inline constexpr FrameCase OverloadFrames[] = {
 };
 
 inline constexpr FrameCase CommonFrames[] = {
+	{.id = "sign/pos", .input = R"({\an7\pos(+-50,80)}ABC)",
+	 .reference = R"({\an7\pos(0,80)}ABC)", .negative = R"({\an7\pos(-50,80)}ABC)", .ms = 500},
+	{.id = "sign/move", .input = R"({\move(+-80,80,400,80,0,1000)}ABC)",
+	 .reference = R"({\pos(200,80)}ABC)", .negative = R"({\pos(160,80)}ABC)", .ms = 500},
+	{.id = "sign/time", .input = R"({\move(80,80,400,80,+-200,1000)}ABC)",
+	 .reference = R"({\pos(240,80)}ABC)", .negative = R"({\pos(160,80)}ABC)", .ms = 500},
+	{.id = "sign/size", .input = R"({\fs40\fs+-2}ABC)",
+	 .reference = R"({\fs40}ABC)", .negative = R"({\fs32}ABC)", .ms = 500},
+	{.id = "sign/first", .input = R"({\an7\bord0\shad0\p1\pos(160,120)}m +-40 0 l 40 0 40 40 m 100 0 l 140 0 140 40 100 40)",
+	 .reference = R"({\an7\bord0\shad0\p1\pos(160,120)}m 100 0 l 140 0 140 40 100 40)", .negative = R"({\an7\bord0\shad0\p1\pos(160,120)}m -40 0 l 40 0 40 40 m 100 0 l 140 0 140 40 100 40)", .ms = 500},
+	{.id = "sign/middle", .input = R"({\an7\bord0\shad0\p1\pos(160,120)}m 0 0 l 80 0 +-30 20 l 80 40 0 40)",
+	 .reference = R"({\an7\bord0\shad0\p1\pos(160,120)}m 0 0 l 80 0 80 40 0 40)", .negative = R"({\an7\bord0\shad0\p1\pos(160,120)}m 0 0 l 80 0 -30 20 80 40 0 40)", .ms = 500},
+	{.id = "sign/clip", .input = R"({\clip(m 0 0 l 205 0 +-10 180 l 205 360 0 360)\pos(200,150)}ABC)",
+	 .reference = R"({\clip(m 0 0 l 205 0 205 360 0 360)\pos(200,150)}ABC)", .negative = R"({\pos(200,150)}ABC)", .ms = 500},
 	{.id = "J01", .input = R"({\1c&H0000FF&\blur1\alpha&H40&}A{\c&H0000FF&\blur1\1a&H40&}B)", .reference = R"({\1c&H0000FF&\blur1\alpha&H40&}A{}B)", .negative = R"({\1c&H0000FF&\blur1\alpha&H40&}A{\1a&HFF&}B)", .ms = 500},
 	{.id = "H01", .input = R"({\alpha&H80&\fad(1000,0)}A)", .reference = R"({\alpha&HBF&}A)", .negative = R"({\alpha&H80&}A)", .ms = 500},
 	{.id = "H02", .input = R"({\fade(128,0,200,0,500,1000,1500)}A)", .reference = R"({\alpha&H64&}A)", .negative = "A", .ms = 1250},

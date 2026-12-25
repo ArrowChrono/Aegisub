@@ -2812,7 +2812,8 @@ TEST(visual_edit_controller, vector_read_line_uses_first_path_rectangle_conversi
 
 TEST(visual_edit_controller, vector_invalid_selected_or_active_geometry_blocks_the_entire_batch_and_rebind_recovers) {
 	auto active = VectorLine(1, 0, R"({\clip(m 10 10 l 90 10 90 90)}Active)");
-	std::array<char const *, 12> const rejected{
+	std::array<char const *, 13> const rejected{
+		R"({\clip(m 0 0 l +-20 30)}DoubleSign)",
 		R"({\clip(m 0 0 n 20 30)}Unsupported)",
 		R"({\iclip(m 0 0 s 10 10 20 20 30 30)}Spline)",
 		R"({\clip(m 0 0 l 20)}Incomplete)",

@@ -384,6 +384,8 @@ TEST(ass_compat_parse, float_prefix_allows_only_one_leading_sign) {
 		EXPECT_FALSE(AssCompat::ParseFloat(text, value)) << text;
 		EXPECT_EQ(42, value);
 	}
+	ASSERT_TRUE(AssCompat::ParseFloat("1e+-2", value));
+	EXPECT_EQ(1, value);
 	ASSERT_TRUE(AssCompat::ParseFloat(" +5e-1px", value));
 	EXPECT_EQ(0.5, value);
 }
