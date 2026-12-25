@@ -84,6 +84,7 @@ TEST(motion_track_geometry_tags, ambiguous_blocks_and_recovered_parameters_rejec
 								   R"({\org(10,20)\clip(2.0000000000000000001,m 20 40 l 220 40 220 200 20 200)}X)",
 								   R"({\clip(2junk,m 20 40 l 220 40 220 200 20 200)}X)", R"({\clip(10,,10,500,250)}A)",
 								   R"({\iclip(2.5,m 0 0 l 20 0 20 20)}A)", R"({\org(1,,2)}A)", R"({\org}X)", R"({\clip}X)", R"({\org(bad,20)}X)",
+								   R"({\clip(m 0 0 l 80 0 +-30 20 l 80 40 0 40)}X)",
 								   R"({\t(0,500,\clip(1,2,30,40)}X)", R"({\clip(10,10,500,250}X)"}) {
 		SCOPED_TRACE(text);
 		auto const motion = TransformGeometryTags(text, Translation(10, 10));

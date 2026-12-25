@@ -131,6 +131,19 @@ TEST(lagi_ass_drawing, signed_coordinates_and_exponents_have_distinct_boundaries
 	ExpectPoint(path.commands[4].p1, 0, 1);
 }
 
+TEST(lagi_ass_drawing, double_sign_stops_the_group_but_not_the_next_command) {
+	for (auto target : {AssDrawingCompatMode::Libass, AssDrawingCompatMode::VsFilter}) {
+		for (auto text : {"m +-1 2 l 30 40", "m ++1 2 l 30 40", "m -+1 2 l 30 40", "m --1 2 l 30 40"})
+			EXPECT_TRUE(ParseAssOpen(text, target).empty()) << text;
+		auto path = ParseAssOpen("m 0 0 l 80 0 +-30 20 l 80 40 0 40", target);
+		ASSERT_EQ(4u, path.commands.size());
+		ExpectPoint(path.commands[2].p1, 80, 40);
+	}
+	auto tokens = LexDrawing("m +-1 2");
+	ASSERT_GE(tokens.size(), 3u);
+	ExpectLexeme(tokens[2], LexemeType::Error, 3u);
+}
+
 TEST(lagi_ass_drawing, transforms_path) {
 	auto path = ParseAssOpen("m 1 2 l 3 4");
 	auto transformed = TransformPath(path, {2.0, 0.0, 0.0, 3.0, 5.0, 7.0});

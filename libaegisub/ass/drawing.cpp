@@ -103,7 +103,7 @@ bool ReadNumber(char const* cursor, char const* end, char const*& number_end, do
 	char const* parse_start = cursor;
 	if (*parse_start == '+') {
 		++parse_start;
-		if (parse_start == end)
+		if (parse_start == end || *parse_start == '-' || *parse_start == '+')
 			return false;
 	}
 
