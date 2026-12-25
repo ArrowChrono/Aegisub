@@ -18,6 +18,7 @@ void MotionTrackApplySource::Capture(AssFile const& file,
 									 agi::vfr::Framerate const& timecodes, int video_frame_count) {
 	Clear();
 	*snapshot_ = CaptureMotionTrackSource(file, targets, timecodes, video_frame_count);
+	for (auto const& line : snapshot_->lines) binding_ids_.push_back(line.id);
 	for (auto *line : targets) {
 		originals_.push_back(std::make_unique<AssDialogue>(*line));
 		current_lines_.push_back({line});
@@ -96,6 +97,7 @@ std::optional<size_t> MotionTrackApplySource::BoundIndex(AssDialogue const *line
 
 void MotionTrackApplySource::Clear() {
 	*snapshot_ = {};
+	binding_ids_.clear();
 	originals_.clear();
 	current_lines_.clear();
 	applied_ = false;
@@ -146,12 +148,13 @@ AssDialogue *MotionTrackApplySource::PreparedApply::LiveLine(AssDialogue const *
 }
 
 std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::Prepare(
-	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message) {
+	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message, ApplyDiagnostic *failure) {
 	if (!plan.can_publish()) {
+		if (failure) *failure = plan.diagnostic;
 		message = plan.has_mutations() ? plan.publication_error : plan.message;
 		return {};
 	}
-	return Stage(file, plan, timecodes, message);
+	return Stage(file, plan, timecodes, message, failure);
 }
 
 std::unique_ptr<AssFile> MotionTrackApplySource::PreviewCopy(AssFile& file, MotionTrackApplyPlan const& plan,
@@ -168,15 +171,18 @@ std::unique_ptr<AssFile> MotionTrackApplySource::PreviewCopy(AssFile& file, Moti
 }
 
 std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::Stage(
-	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message) {
+	AssFile& file, MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes, std::string& message, ApplyDiagnostic *failure) {
 	if (!MotionTrackSourceIsCurrent(file, *snapshot_, timecodes)) {
+		if (failure) *failure = {.reason = ApplyFailure::StaleSource};
 		message = "The subtitles or timecodes changed; re-run Analyze first.";
 		return {};
 	}
 	if (!plan.has_mutations()) {
+		if (failure) *failure = plan.diagnostic;
 		message = plan.message;
 		return {};
 	}
+	if (failure) *failure = {};
 	auto prepared = std::make_unique<PreparedApply>();
 	auto& state = *prepared->state;
 	state.source = this;
@@ -207,11 +213,13 @@ std::unique_ptr<MotionTrackApplySource::PreparedApply> MotionTrackApplySource::S
 	for (auto const& line : plan.lines) {
 		auto const found = std::ranges::find_if(originals_, [&](auto const& candidate) { return candidate.get() == line.source; });
 		if (found == originals_.end() || (*found)->Id != line.source_id || line.parts.empty()) {
+			if (failure) *failure = {.reason = ApplyFailure::Baseline};
 			message = "The apply plan does not match the captured subtitle baseline.";
 			return {};
 		}
 		auto const index = static_cast<std::size_t>(found - originals_.begin());
 		if (touched[index]) {
+			if (failure) *failure = {.reason = ApplyFailure::Duplicate, .line = index};
 			message = "The apply plan contains a duplicate source line.";
 			return {};
 		}

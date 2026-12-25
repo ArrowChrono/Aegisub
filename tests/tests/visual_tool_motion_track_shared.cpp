@@ -91,6 +91,26 @@ OverlaySnapshot RidingFrame(double center_x) {
 }
 }
 
+TEST(visual_tool_motion_track_shared, small_text_interior_and_path_marker_have_distinct_move_scopes) {
+	using Handle = perspective::PerspectiveQuadHandle;
+	auto frame = Frame();
+	frame.editing_text = true;
+	frame.draft = perspective::MakeQuad({.left = 290, .top = 333, .right = 370, .bottom = 347});
+	auto plan = std::make_shared<PlanPreviewData>();
+	plan->outlines[frame.identity.frame][0] = *frame.draft;
+	frame.plan = plan;
+	frame.active_line = 0;
+	EXPECT_FALSE(HitTextMarker(frame, {315, 358}));
+	EXPECT_TRUE(HitTextMarker(frame, {340, 379}));
+	EXPECT_EQ(Handle::Center, HitTextBox(frame, {315, 358}));
+	EXPECT_EQ(Handle::Center, HitTextBox(frame, {340, 379}));
+	EXPECT_EQ(Handle::EdgeBottom, HitTextBox(frame, {340, 367}));
+	EXPECT_EQ(Handle::TopLeft, HitTextBox(frame, {300, 353}));
+	EXPECT_EQ(Handle::None, HitTextBox(frame, {420, 358}));
+	frame.draft = perspective::MakeQuad({.left = 290, .top = 456, .right = 370, .bottom = 470});
+	EXPECT_EQ(Handle::Center, HitTextBox(frame, {340, 464}));
+}
+
 TEST(visual_tool_motion_track_shared, stationary_center_can_hide_corner_drift) {
 	RoiRideAnchor anchor{.valid = true, .frame = 24, .center_x = 960, .center_y = 540};
 	for (int frame = 0; frame < 97; ++frame) {
@@ -202,6 +222,55 @@ TEST(visual_tool_motion_track_shared, nearby_quad_handles_select_the_closest_cor
 	EXPECT_EQ(109, frame.region->at(1).x);
 	EXPECT_EQ(108, frame.region->at(2).x);
 	EXPECT_EQ(100, frame.region->at(3).x);
+}
+
+TEST(visual_tool_motion_track_shared, rejected_quad_keeps_capture_and_recovers_from_the_original_grip) {
+	auto frame = Frame();
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {110, 100}, true).handled);
+	auto invalid = control.Move(frame, {240, 190});
+	EXPECT_NE(perspective::GeometryError::None, invalid.geometry_error);
+	EXPECT_FALSE(invalid.edit);
+	EXPECT_FALSE(invalid.cancelled);
+	EXPECT_TRUE(control.Active());
+	auto valid = control.Move(frame, {130, 110});
+	EXPECT_EQ(perspective::GeometryError::None, valid.geometry_error);
+	Publish(frame, valid);
+	auto rejected = control.Release(frame, {240, 190});
+	EXPECT_FALSE(rejected.edit);
+	EXPECT_FALSE(control.Active());
+	ASSERT_TRUE(frame.region);
+	EXPECT_EQ(120, frame.region->front().x);
+	EXPECT_EQ(90, frame.region->front().y);
+}
+
+TEST(visual_tool_motion_track_shared, quad_edge_reports_frame_and_size_limits_separately) {
+	auto frame = Frame();
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {110, 140}, true).handled);
+	EXPECT_EQ(RoiLimit::OutsideFrame, control.Move(frame, {0, 140}).limit);
+	control.CaptureLost();
+	ASSERT_TRUE(control.Press(frame, {230, 140}, true).handled);
+	EXPECT_EQ(RoiLimit::TooSmall, control.Move(frame, {116, 140}).limit);
+	EXPECT_EQ(RoiLimit::TooLarge, control.Move(frame, {630, 140}).limit);
+	Publish(frame, control.Release(frame, {250, 140}));
+	ExpectRoi(*frame.roi, 100, 80, 140, 80);
+}
+
+TEST(visual_tool_motion_track_shared, a_projection_pole_rejects_only_the_current_move) {
+	auto frame = Frame();
+	EditPose pose;
+	pose.identity = false;
+	pose.inverse.matrix = {1, 0, 0, 0, 1, 0, -0.002, 0, 1};
+	pose.forward.matrix = {1, 0, 0, 0, 1, 0, 0.002, 0, 1};
+	frame.editing_pose = pose;
+	RoiController control;
+	ASSERT_TRUE(control.Press(frame, {130, 110}).handled);
+	auto rejected = control.Move(frame, {510, 110});
+	EXPECT_EQ(perspective::GeometryError::ProjectionDomain, rejected.geometry_error);
+	EXPECT_FALSE(rejected.edit);
+	EXPECT_TRUE(control.Active());
+	EXPECT_TRUE(control.Release(frame, {150, 110}).edit);
 }
 
 TEST(visual_tool_motion_track_shared, moving_a_quad_preserves_the_mask_and_redrawing_clears_it) {

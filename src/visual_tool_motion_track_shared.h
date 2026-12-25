@@ -76,10 +76,15 @@ struct OverlaySnapshot {
 	std::optional<EditPose> editing_pose;
 	std::optional<size_t> active_line;
 	bool editing_text = false;
+	float ui_scale = 1.f;
+	bool rejected = false;
 	std::optional<motion_track::FrameInterval> repair;
 	EditPose view;
 	std::optional<perspective::Quad> draft;
 };
+
+[[nodiscard]] bool HitTextMarker(OverlaySnapshot const& snapshot, Vector2D point);
+[[nodiscard]] perspective::PerspectiveQuadHandle HitTextBox(OverlaySnapshot const& snapshot, Vector2D point);
 
 enum class RoiGrab : std::uint8_t { None,
 									Move,
@@ -99,10 +104,17 @@ struct RoiEdit {
 	std::optional<perspective::Quad> region;
 };
 
+enum class RoiLimit : std::uint8_t { None,
+									 TooSmall,
+									 TooLarge,
+									 OutsideFrame };
+
 struct InteractionResult {
 	bool handled = false;
 	std::optional<RoiEdit> edit;
 	bool cancelled = false;
+	perspective::GeometryError geometry_error = perspective::GeometryError::None;
+	RoiLimit limit = RoiLimit::None;
 };
 
 [[nodiscard]] EditPose PoseFromAnchorRide(motion_track::TrackSample const& ride,
@@ -129,7 +141,7 @@ class RoiController {
 	Vector2D band_start{0, 0};
 	float fixed_left = 0.f, fixed_top = 0.f, fixed_right = 0.f, fixed_bottom = 0.f;
 
-	[[nodiscard]] std::optional<RoiEdit> Normalize(motion_track::RoiRect roi) const;
+	[[nodiscard]] InteractionResult Normalize(motion_track::RoiRect roi) const;
 	[[nodiscard]] InteractionResult MoveQuad(Vector2D point) const;
 	[[nodiscard]] bool Matches(OverlaySnapshot const& snapshot) const;
 
@@ -155,8 +167,8 @@ struct PerspectiveOverlay {
 	perspective::Quad const *creation;
 	std::optional<perspective::Quad> const& reachable;
 	bool verified;
-	bool editing_text;
 	bool active_line;
+	bool protected_line = false;
 	bool best_fit = false;
 	perspective::PerspectiveEdgeAnchor edge_anchor = perspective::PerspectiveEdgeAnchor::None;
 };

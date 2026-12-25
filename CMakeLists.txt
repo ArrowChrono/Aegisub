@@ -807,6 +807,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/structured_edit.cpp
     src/video_analysis/auto_blur.cpp
     src/video_analysis/gray_convert.cpp
+    src/video_analysis/local_features.cpp
     src/video_analysis/ncc.cpp
     src/video_analysis/visibility.cpp
     src/ass/document_edit.cpp

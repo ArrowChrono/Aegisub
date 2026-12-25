@@ -18,6 +18,18 @@
 namespace aegisub::motion_track {
 using aegisub::VideoProviderLeaseState;
 
+enum class AnalyzeStage : std::uint8_t { None,
+										 Read,
+										 Initialize,
+										 Step };
+
+struct AnalyzeStopDetail {
+	AnalyzeStage stage = AnalyzeStage::None;
+	int frame = -1;
+	std::optional<TrackDirection> direction;
+	TrackFailureReason failure = TrackFailureReason::None;
+};
+
 /// Immutable snapshot published after every committed batch / reset /
 /// invalidation. Deep-copies everything; safe to hold across publishes.
 struct MotionTrackSnapshot {
@@ -40,6 +52,7 @@ struct MotionTrackSnapshot {
 	int failure_count = 0;
 	bool analyze_running = false;
 	AnalyzeStopReason stop_reason = AnalyzeStopReason::None;
+	AnalyzeStopDetail stop_detail;
 	std::uint64_t provider_generation = 0;
 	std::string backend_name;
 	std::string diagnostic_message;
@@ -107,17 +120,10 @@ struct SamplingRegion {
 	std::optional<perspective::Quad> quad;
 };
 
-[[nodiscard]] std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners);
+[[nodiscard]] std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners, perspective::GeometryError *error = nullptr);
+/// Map the region from its anchor, keeping the original if either pose is unavailable.
 [[nodiscard]] SamplingRegion MapRegionToFrame(MotionTrackSnapshot const& snap, int frame,
 	SamplingRegion const& region, RoiRideAnchor const& anchor);
-
-/// Maps an ROI expressed at `anchor`'s frame to storage coordinates at
-/// `frame`, riding the trajectory between the two: the bounding box of the
-/// mapped corners (exact for Translation, inflating slightly for rotated
-/// or projected quads). Returns `roi` unchanged when either end lacks an Ok
-/// sample, so callers fall back to the raw rectangle.
-RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi,
-					  RoiRideAnchor const& anchor);
 
 struct AnalyzeRunHooks {
 	// Also polled on the provider worker during synchronous window reads.
@@ -192,7 +198,7 @@ class MotionTrackSession {
 								 AnalyzeRunHooks hooks);
 
 	/// Clears all samples and re-derives origin from the next successful run.
-	void Invalidate(AnalyzeStopReason reason, std::string message);
+	void Invalidate(AnalyzeStopReason reason, std::string message, AnalyzeStopDetail detail = {});
 
 	AnalyzeStopReason LastStopReason() const { return last_stop_; }
 
@@ -237,6 +243,7 @@ class MotionTrackSession {
 	std::uint64_t revision_ = 0;
 	std::atomic<std::shared_ptr<const MotionTrackSnapshot>> published_;
 	AnalyzeStopReason last_stop_ = AnalyzeStopReason::None;
+	AnalyzeStopDetail stop_detail_;
 	std::string diagnostic_;
 	std::string backend_name_; ///< from TrackerBackend::Name(), set per run
 	/// Lease generation of the run that produced the current samples, taken

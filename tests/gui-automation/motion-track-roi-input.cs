@@ -11,6 +11,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
@@ -74,11 +75,26 @@ try
         Video = new Dictionary<string, object> { ["Open Audio"] = false, ["Scale with DPI"] = false, ["Default Zoom"] = 7,
             ["Renderer"] = new { Backend = "opengl" } },
     }));
+    {
+        File.WriteAllText(Path.Combine(profile, "user", "hotkey.json"), """
+            { "Visual Plane": { "video/tool/motion_track/timeline": ["F9"] } }
+            """);
+        var menus = JsonNode.Parse(File.ReadAllText(Path.Combine("src", "libresrc", "default_menu.json")))!;
+        menus["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "plane-test", ["text"] = "Plane Test" });
+        var commands = new JsonArray();
+        foreach (var action in new[] { "settings", "unbind", "repair", "timeline" })
+            commands.Add(new JsonObject { ["command"] = "video/tool/motion_track/" + action, ["text"] = action });
+        commands.Add(new JsonObject { ["command"] = "subtitle/select/all", ["text"] = "select-all" });
+        commands.Add(new JsonObject { ["command"] = "grid/line/next", ["text"] = "next-line" });
+        menus["plane-test"] = commands;
+        File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menus.ToJsonString());
+    }
     var host = Path.Combine(artifacts, "host");
     Directory.CreateDirectory(host);
     var start = new ProcessStartInfo(executable) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Minimized };
     foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture, "--open", video })
         start.ArgumentList.Add(arg);
+    if (tracking) start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
     if (tracking) start.Environment["AEGISUB_PERF_TRACE"] = "video,plane-editing";
     else start.Environment.Remove("AEGISUB_PERF_TRACE");
     app = Process.Start(start) ?? throw new InvalidOperationException("Could not start Aegisub");
@@ -93,21 +109,33 @@ try
     {
         ActivateTracking(main, app, toolbar, invoke: true);
         var settings = OpenSettings(main, app);
-        RangeValuePattern PositionDigits(AutomationElement dialog)
+        AutomationElement Control(ControlType type, string name) => settings.FindAll(TreeScope.Descendants, Condition.TrueCondition)
+            .Cast<AutomationElement>().Single(e => e.Current.ControlType == type && e.Current.Name == name);
+        RangeValuePattern Spinner(string name) => (RangeValuePattern)Control(ControlType.Spinner, name).GetCurrentPattern(RangeValuePattern.Pattern);
+        TogglePattern Refresh() => (TogglePattern)Control(ControlType.CheckBox, "Template refresh").GetCurrentPattern(TogglePattern.Pattern);
+        if (settings.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().Any(e => e.Current.Name is "Output" or "Position decimals"))
+            throw new InvalidOperationException("Tracking analysis must not contain output options");
+        var initialRefresh = Refresh().Current.ToggleState;
+        var initialRoi = ReadRoi(settings, artifacts);
+        foreach (var action in new[] { "Cancel", "OK" })
         {
-            var spinner = dialog.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
-                .Single(e => e.Current.ControlType == ControlType.Spinner && e.Current.Name == "Position decimals");
-            return (RangeValuePattern)spinner.GetCurrentPattern(RangeValuePattern.Pattern);
+            Spinner("ROI X").SetValue(150);
+            Refresh().Toggle();
+            if (Spinner("ROI X").Current.Value != 150 || Refresh().Current.ToggleState == initialRefresh)
+                throw new InvalidOperationException("Could not edit the tracking draft");
+            CloseSettings(settings, app, action);
+            settings = OpenSettings(main, app);
+            bool accepted = action == "OK";
+            if ((Refresh().Current.ToggleState != initialRefresh) != accepted ||
+                ReadRoi(settings, artifacts) != (accepted ? initialRoi with { X = 150 } : initialRoi))
+                throw new InvalidOperationException($"{action} did not preserve the expected settings and ROI");
         }
-        var digits = PositionDigits(settings);
-        if (digits.Current.Value != 2) throw new InvalidOperationException("Unexpected default tracking precision");
-        digits.SetValue(5);
-        if (digits.Current.Value != 5) throw new InvalidOperationException("Could not edit tracking precision");
-        CloseSettings(settings, app, "Cancel");
-        settings = OpenSettings(main, app);
-        if (PositionDigits(settings).Current.Value != 2) throw new InvalidOperationException("Cancel changed tracking precision");
         CloseSettings(settings, app);
         UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
+        using var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "user", "config.json")));
+        var preferences = saved.RootElement.GetProperty("Tool").GetProperty("Motion Track");
+        if (preferences.GetProperty("Template Refresh").GetBoolean() != (initialRefresh == ToggleState.Off))
+            throw new InvalidOperationException("Accepted tracking settings did not persist");
         File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbarOnly, toolbar, passed = true }));
         return 0;
     }
@@ -115,6 +143,7 @@ try
     if (canvas == 0 || !Native.GetClientRect(canvas, out var rect) || rect.Right != 640 || rect.Bottom != 480)
         throw new InvalidOperationException("This exact-coordinate fixture requires a 640x480 video at 100% zoom");
     var failures = new List<string>();
+    var staticUndo = layoutFirst ? ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo") : 0;
     ActivateTracking(main, app, toolbar, layoutCanvas: layoutFirst ? canvas : 0);
     if (tracking)
     {
@@ -130,6 +159,8 @@ try
             ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tracking-timeout.png"));
             throw new TimeoutException("Missing tracking action " + label);
         }
+        void PlaneCommand(string action) => ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id,
+            ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Plane Test", action));
         void Click(string label) => ObservedWindowsCommand.PostButtonClick(new nint(WaitButton(label).Current.NativeWindowHandle), app.Id);
         void Choose(string current, int key)
         {
@@ -139,50 +170,63 @@ try
             Native.Send(combo, 0x0101, key, 1);
         }
         Drag(canvas, new(200, 60), [new(250, 110)], new(320, 180), true);
+        if (args[4] == "--unbind") PlaneCommand("select-all");
         Click("Start tracking");
+        WaitButton("Apply tracking");
+        if (Native.Send(PlaneControl(mainHwnd, "All frames"), 0x00F0, 0, 0) != 1)
+            throw new InvalidOperationException("Tracking did not enter text layout");
         if (layoutFirst) {
-            WaitButton("...");
-            Drag(canvas, new(350, 345), [], new(350, 345), false);
-            WaitButton("Select region");
-            WaitButton("Reset layout");
-            Choose("Follow track", 0x23); // End
-            WaitButton("Advanced...");
-            LoseFocusDuringDrag(canvas, new(350, 345), new(410, 345));
-            Drag(canvas, new(350, 345), [], new(370, 345), false);
-            Drag(canvas, new(370, 345), [], new(380, 345), false);
-            if (UiaDriver.FindEnabledInvokableButton(main, "Apply") != null)
-                throw new InvalidOperationException("A temporary static draft must not authorize whole-line Apply");
-            if (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
-                throw new InvalidOperationException("Switching to a static draft changed the document");
-            Choose("Static only (whole line)", 0x24); // Home
-            WaitButton("Reset layout");
-            Drag(canvas, new(250, 110), [], new(260, 110), false);
-            WaitButton("Adjust text");
             var textBox = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
                 && Native.ClassName(h).Contains("Edit", StringComparison.OrdinalIgnoreCase)
                 && Native.ReadText(h).Contains("ROI must not edit this line", StringComparison.Ordinal));
             var before = Native.ReadText(textBox);
-            var undoId = ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo");
-            Click("Apply");
-            WaitButton("Apply");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(before, @"\\pos\(350(?:\.0+)?,360(?:\.0+)?\)"))
+                throw new InvalidOperationException("Missing direct static edit: " + before);
+            Drag(canvas, new(350, 345), [], new(360, 345), false);
+            WaitButton("Reset layout");
+            PlaneMode(main, "Static perspective");
+            WaitButton("Redraw");
+            LoseFocusDuringDrag(canvas, new(350, 345), new(410, 345));
+            Drag(canvas, new(350, 345), [], new(370, 345), false);
+            Drag(canvas, new(370, 345), [], new(380, 345), false);
+            if (UiaDriver.FindEnabledInvokableButton(main, "Apply perspective") != null || Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Tracking coverage" or "Apply tracking"))
+                throw new InvalidOperationException("A temporary static draft must not authorize whole-line Apply");
+            if (Native.ReadText(textBox) != before)
+                throw new InvalidOperationException("Switching to a static draft changed the document");
+            PlaneMode(main, "Motion Track");
+            WaitButton("Reset layout");
+            Native.Mouse(canvas, 0x0201, new(250, 110), 1);
+            RequireCapture(canvas, false);
+            Native.Mouse(canvas, 0x0202, new(250, 110), 0);
+            SelectPlaneObject(mainHwnd, "Sample region");
+            Drag(canvas, new(250, 110), [], new(260, 110), false);
+            SelectPlaneObject(mainHwnd, "Text box");
+            WaitButton("Apply tracking");
+            if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Preview changed the active line");
+            Click("Apply tracking");
+            WaitButton("Apply tracking");
             var written = Native.ReadText(textBox);
-            if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(350(?:\.0+)?,360(?:\.0+)?\)"))
+            if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(360(?:\.0+)?,360(?:\.0+)?\)"))
                 throw new InvalidOperationException("Tracked position lost the static translation: " + written);
-            ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, undoId);
+            ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, staticUndo);
             WaitButton("Update layout");
-            if (Native.ReadText(textBox) != before) throw new InvalidOperationException("One Undo must restore the original text");
+            if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Undo tracking must restore the static edit");
+            ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, staticUndo);
+            var deadlineUndo = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+            while (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                if (Stopwatch.GetTimestamp() >= deadlineUndo || app.WaitForExit(50)) throw new TimeoutException("Undo static edit");
+            if (Native.ReadText(textBox) != @"{\pos(320,360)}ROI must not edit this line") throw new InvalidOperationException("Undo static edit must restore the original text");
             UiaDriver.RequestCleanClose(app, TimeSpan.FromSeconds(15));
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, before, written, passed = true }));
             return 0;
         }
-        Click("Adjust text");
-        WaitButton("Select region");
         if (args[4] == "--unbind")
         {
-            WaitButton("Apply");
-            foreach (var answer in new[] { "No", "Yes" })
+            WaitButton("Apply tracking");
+            foreach (var (answer, last) in new[] { ("No", false), ("Yes", false), ("Yes", true) })
             {
-                Click("Unbind...");
+                if (answer == "No") PlaneCommand("unbind");
+                else Click("Unbind...");
                 var dialog = WaitDialog(app, "Motion Track");
                 // Native Yes/No labels use the Windows display language.
                 var id = answer == "No" ? "7" : "6";
@@ -194,10 +238,24 @@ try
                 WaitForDialogClose(handle, app);
                 if (answer == "No")
                 {
-                    WaitButton("Apply");
+                    WaitButton("Apply tracking");
                     WaitButton("Unbind...");
                 }
-                else WaitButton("Add tracking");
+                else
+                {
+                    WaitButton("Start tracking");
+                    PlaneMode(main, "Motion Track", false);
+                    var visible = Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title).ToArray();
+                    if (Native.Send(PlaneControl(mainHwnd, "Sample region"), 0x00F0, 0, 0) != 1 ||
+                        visible.Any(title => title is "Redraw" or "Apply tracking") || visible.Contains("Tracking coverage") == last)
+                        throw new InvalidOperationException("Unbind must return to sampling and retain coverage only for a remaining group");
+                    if (!last)
+                    {
+                        PlaneCommand("next-line");
+                        SelectPlaneObject(mainHwnd, "Text box");
+                        WaitButton("Apply tracking");
+                    }
+                }
                 if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                     throw new InvalidOperationException("Changing track membership edited the subtitle document");
             }
@@ -205,46 +263,133 @@ try
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { toolbar, passed = true }));
             return 0;
         }
-        Click("Repair range");
+        WaitButton("Apply tracking");
+        int expectedDigits = 2;
+        foreach (var action in new[] { "Cancel", "OK", "OK" })
+        {
+            PlaneCommand("settings");
+            var draft = WaitDialog(app, "Output settings");
+            var fields = draft.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
+            if (fields.Any(e => e.Current.Name is "ROI X" or "Template refresh")) throw new InvalidOperationException("Output exposed sampling options");
+            var output = new nint(fields.Single(e => e.Current.ControlType == ControlType.ComboBox).Current.NativeWindowHandle);
+            var deviation = fields.Single(e => e.Current.ControlType == ControlType.Spinner && e.Current.Name != "Position decimals");
+            foreach (var key in new[] { 0x23, 0x24 })
+            {
+                Native.Send(output, 0x0100, key, 1);
+                Native.Send(output, 0x0101, key, 1);
+                if (deviation.Current.IsEnabled != (key == 0x24)) throw new InvalidOperationException("Output mode did not update deviation availability");
+            }
+            var precision = (RangeValuePattern)fields.Single(e => e.Current.ControlType == ControlType.Spinner && e.Current.Name == "Position decimals").GetCurrentPattern(RangeValuePattern.Pattern);
+            if (precision.Current.Value != expectedDigits) throw new InvalidOperationException("Unexpected output precision");
+            var requested = expectedDigits == 2 ? 5 : 2;
+            precision.SetValue(requested);
+            if (precision.Current.Value != requested) throw new InvalidOperationException("Output precision did not change");
+            if (action == "OK") expectedDigits = requested;
+            CloseSettings(draft, app, action);
+            WaitButton("Apply tracking");
+        }
+        foreach (bool save in new[] { false, true })
+        {
+            SelectPlaneObject(mainHwnd, "Sample region");
+            PlaneCommand("settings");
+            var draft = WaitDialog(app, "Tracking settings");
+            var fields = draft.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
+            RangeValuePattern Number(string name) => (RangeValuePattern)fields.Single(e => e.Current.ControlType == ControlType.Spinner && e.Current.Name == name).GetCurrentPattern(RangeValuePattern.Pattern);
+            if (Number("ROI X").Current.Value != 200)
+                throw new InvalidOperationException("Export changed accepted settings");
+            Number("ROI X").SetValue(150);
+            ((TogglePattern)fields.Single(e => e.Current.Name == "Template refresh" && e.Current.ControlType == ControlType.CheckBox).GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+            CloseSettings(draft, app, "Export debug data...");
+            const string title = "Export Motion Track debug data";
+            var confirm = WaitDialog(app, title);
+            var id = save ? "6" : "7";
+            var choice = UiaDriver.FindEnabledInvokableButtonByAutomationId(confirm, "CommandButton_" + id, id)
+                ?? UiaDriver.FindEnabledInvokableButtonByAutomationId(confirm, id, id)
+                ?? throw new InvalidOperationException("Missing export confirmation");
+            var confirmWindow = new nint(confirm.Current.NativeWindowHandle);
+            UiaDriver.Invoke(choice);
+            WaitForDialogClose(confirmWindow, app);
+            if (save)
+            {
+                var picker = WaitDialog(app, title);
+                var pickerWindow = new nint(picker.Current.NativeWindowHandle);
+                var file = Path.Combine(artifacts, "accepted.json");
+                var edit = picker.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))
+                    .Cast<AutomationElement>().Single(e => e.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) && ((ValuePattern)pattern).Current.Value.Contains("motion-track-debug"));
+                var value = (ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
+                value.SetValue(file);
+                if (value.Current.Value != file) throw new InvalidOperationException("File picker did not accept the export path");
+                var saveButton = UiaDriver.FindEnabledInvokableButtonByAutomationId(picker, "1", "Save") ?? throw new InvalidOperationException("Missing save button");
+                ObservedWindowsCommand.PostButtonClick(new nint(saveButton.Current.NativeWindowHandle), app.Id);
+                WaitForDialogClose(pickerWindow, app);
+                WaitButton("Start tracking");
+                using var bundle = JsonDocument.Parse(File.ReadAllText(file));
+                if (bundle.RootElement.GetProperty("input").GetProperty("options").GetProperty("position_decimals").GetInt32() != 2 ||
+                    bundle.RootElement.GetProperty("tracking").GetProperty("roi").GetProperty("x").GetInt32() != 200)
+                    throw new InvalidOperationException("Debug bundle included unconfirmed edits");
+            }
+            SelectPlaneObject(mainHwnd, "Text box");
+            WaitButton("Apply tracking");
+        }
+        PlaneCommand("repair");
         var range = WaitDialog(app, "Repair range");
         var cancel = UiaDriver.FindEnabledInvokableButton(range, "Cancel") ?? throw new InvalidOperationException("Missing range cancellation");
         ObservedWindowsCommand.PostButtonClick(new nint(cancel.Current.NativeWindowHandle), app.Id);
-        WaitButton("Repair range");
+        WaitButton("Range");
         var timeline = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h) && Native.Title(h) == "Tracking coverage");
         if (!Native.GetClientRect(timeline, out var bounds) || bounds.Right < 100)
             throw new InvalidOperationException("Tracking coverage has no usable width");
         var left = new Point(bounds.Right / 4, bounds.Bottom / 2);
         var right = new Point(bounds.Right * 3 / 4, bounds.Bottom / 2);
+        PlaneCommand("timeline");
+        var focusDeadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+        while (Native.Focus(timeline) != timeline)
+            if (Stopwatch.GetTimestamp() >= focusDeadline || app.WaitForExit(50)) throw new TimeoutException("Timeline focus command failed");
+        Native.Mouse(timeline, 0x0201, left, 1);
+        RequireCapture(timeline, true);
+        Native.Send(timeline, 0x0100, 0x1b, 1);
+        RequireCapture(timeline, false);
         LoseFocusDuringDrag(timeline, left, right);
-        WaitButton("Repair range");
+        WaitButton("Range");
         Drag(timeline, right, [], left, false);
-        WaitButton("Whole track");
+        WaitButton("End repair");
+        var token = Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(host, "wx-boundary-request.json"), JsonSerializer.Serialize(new {
+            sequence = 1, token, kind = "plane-timeline-keys", canvas_identity = (long)canvas, x = 0, y = 0
+        }));
+        Native.Send(mainHwnd, 0x0111, 0x7FF6, 0);
+        using var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, "wx-boundary-1.json")));
+        if (receipt.RootElement.GetProperty("status").GetString() != "dispatched" || receipt.RootElement.GetProperty("token").GetString() != token ||
+            receipt.RootElement.GetProperty("assertions").GetArrayLength() != 0)
+            throw new InvalidOperationException(receipt.RootElement.ToString());
+        WaitButton("End repair");
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "repair-range.png"));
         Drag(canvas, new(320, 345), [], new(330, 345), false);
         Click("Undo repair");
-        Click("Whole track");
-        WaitButton("Repair range");
+        Click("End repair");
+        WaitButton("Range");
         if (UiaDriver.FindEnabledInvokableButton(main, "Undo repair") != null || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
             throw new InvalidOperationException("Undo repair must clear the only repair without editing subtitles");
         Click("Lock view");
         WaitButton("Unlock view");
         LoseFocusDuringDrag(canvas, new(320, 360), new(320, 280));
-        WaitButton("Apply");
+        WaitButton("Apply tracking");
         Drag(canvas, new(320, 360), [], new(320, 280), false);
         if (!Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h).Contains("convex", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Inverting the bottom edge must explain why the edit was rejected");
         WaitButton("Unlock view");
-        if (UiaDriver.FindEnabledInvokableButton(main, "Apply") != null)
+        if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
             throw new InvalidOperationException("Invalid outline must disable Apply");
         Drag(canvas, new(320, 280), [], new(320, 370), false);
-        WaitButton("Apply");
+        WaitButton("Apply tracking");
         Drag(canvas, new(320, 345), [new(325, 340)], new(332, 335), false);
         WaitButton("Reset layout");
-        WaitButton("Apply");
+        WaitButton("Apply tracking");
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tracked-outline.png"));
         Click("Reset layout");
-        Click("Select region");
-        WaitButton("Adjust text");
+        SelectPlaneObject(mainHwnd, "Sample region");
+        WaitButton("Start tracking");
+        SelectPlaneObject(mainHwnd, "Text box");
         if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
             throw new InvalidOperationException("Preview changed the subtitle document");
         var editor = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
@@ -257,16 +402,29 @@ try
         var translated = Native.ReadText(editor);
         if (translated != initial + "XYZ")
             throw new InvalidOperationException($"Expected the translation to end with XYZ, got '{translated}'");
-        WaitButton("Apply");
+        WaitButton("Apply tracking");
         if (UiaDriver.FindEnabledInvokableButton(main, "Update layout") != null)
             throw new InvalidOperationException("A text edit must refresh the layout automatically");
-        WaitButton("Adjust text");
-        Choose("Position", 0x23);
+        SelectPlaneObject(mainHwnd, "Sample region");
+        Choose("Both", 0x24);
         WaitButton("Restore last track");
-        if (UiaDriver.FindEnabledInvokableButton(main, "Apply") != null)
-            throw new InvalidOperationException("A different model must disable Apply");
+        SelectPlaneObject(mainHwnd, "Text box");
+        if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
+            throw new InvalidOperationException("A different direction must disable Apply");
+        SelectPlaneObject(mainHwnd, "Sample region");
         Click("Restore last track");
-        WaitButton("Apply");
+        SelectPlaneObject(mainHwnd, "Text box");
+        WaitButton("Apply tracking");
+        SelectPlaneObject(mainHwnd, "Sample region");
+        Choose("Position only", 0x23);
+        WaitButton("Restore last track");
+        SelectPlaneObject(mainHwnd, "Text box");
+        if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
+            throw new InvalidOperationException("A different model must disable Apply");
+        SelectPlaneObject(mainHwnd, "Sample region");
+        Click("Restore last track");
+        SelectPlaneObject(mainHwnd, "Text box");
+        WaitButton("Apply tracking");
         ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, undo);
         WaitButton("Update layout");
         if (Native.ReadText(editor) != initial) throw new InvalidOperationException("Undo did not restore the translation");
@@ -336,6 +494,26 @@ try
     ScreenCapture.SaveWindowPng(cancelDialog, Path.Combine(artifacts, "cancel-dialog.png"));
     CloseSettings(cancelDialog, app);
 
+    bool HasSizeWarning() => Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h)
+        && Native.Title(h).Contains("at least 8 pixels", StringComparison.OrdinalIgnoreCase));
+    Native.Mouse(canvas, 0x0201, new(220, 120), 5); // MK_SHIFT | MK_LBUTTON
+    RequireCapture(canvas, true);
+    Native.Mouse(canvas, 0x0200, new(240, 120), 5);
+    Native.Mouse(canvas, 0x0200, new(105, 120), 5);
+    RequireCapture(canvas, true);
+    if (!HasSizeWarning()) failures.Add("A rejected quad edge must explain the minimum size");
+    Native.Mouse(canvas, 0x0200, new(250, 120), 5);
+    if (HasSizeWarning()) failures.Add("A valid edit must clear the size warning");
+    Native.Mouse(canvas, 0x0200, new(105, 120), 5);
+    Native.Send(canvas, 0x001F, 0, 0);
+    RequireCapture(canvas, false);
+    Native.Mouse(canvas, 0x0202, new(105, 120), 0);
+    if (HasSizeWarning()) failures.Add("Cancellation must clear the size warning");
+    var restored = OpenSettings(main, app);
+    if (ReadRoi(restored, artifacts) != beforeDrag) failures.Add("Cancelling a rejected edit did not restore the ROI");
+    CloseSettings(restored, app);
+    ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo");
+
     app.Refresh();
     if (app.MainWindowTitle.TrimStart().StartsWith("*", StringComparison.Ordinal) || !original.SequenceEqual(File.ReadAllBytes(fixture)))
         failures.Add("ROI input modified subtitles");
@@ -372,6 +550,34 @@ finally
         app.WaitForExit(5000);
     }
     app?.Dispose();
+}
+
+static nint PlaneControl(nint main, string label) => Native.Children(main).Single(h =>
+    Native.IsWindowVisible(h) && Native.ClassName(h) == "Button" && Native.Title(h) == label);
+
+static void PlaneMode(AutomationElement main, string label, bool select = true)
+{
+    var button = main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, label))
+        .Cast<AutomationElement>().Single(e => !e.Current.IsOffscreen && TreeWalker.ControlViewWalker.GetParent(e)?.Current.ControlType == ControlType.ToolBar);
+    var toolbar = new nint(TreeWalker.ControlViewWalker.GetParent(button).Current.NativeWindowHandle);
+    var id = int.Parse(System.Text.RegularExpressions.Regex.Match(button.Current.AutomationId, @"(\d+)$").Value, CultureInfo.InvariantCulture);
+    if (select)
+    {
+        var bounds = button.Current.BoundingRectangle;
+        var point = new Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
+        if (!Native.ScreenToClient(toolbar, ref point)) throw new InvalidOperationException("Invalid subtool rectangle");
+        Native.Mouse(toolbar, 0x0201, point, 1);
+        Native.Mouse(toolbar, 0x0202, point, 0);
+    }
+    if ((Native.Send(toolbar, 0x0412, id, 0) & 1) == 0) throw new InvalidOperationException(label + " is not checked");
+}
+
+static void SelectPlaneObject(nint main, string label)
+{
+    var control = PlaneControl(main, label == "Sample region" ? "Sample" : label);
+    Native.Send(control, 0x00F5, 0, 0);
+    control = PlaneControl(main, label == "Text box" ? "All frames" : label);
+    if (Native.Send(control, 0x00F0, 0, 0) != 1) throw new InvalidOperationException(label + " was not selected");
 }
 
 static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, bool invoke = false, nint layoutCanvas = 0)
@@ -416,13 +622,20 @@ static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAt
     bool added = false;
     while (Stopwatch.GetTimestamp() < deadline)
     {
-        if (!added && UiaDriver.FindEnabledInvokableButton(main, "Add tracking") is { } add) {
+        if (!added && UiaDriver.FindEnabledInvokableButton(main, "Redraw") != null) {
+            var root = new nint(main.Current.NativeWindowHandle);
+            PlaneMode(main, "Static perspective", select: false);
+            if (Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Start tracking" or "Sample region" or "Tracking coverage"))
+                throw new InvalidOperationException("Static entry exposed tracking controls");
             if (layoutCanvas != 0) {
                 Drag(layoutCanvas, new(320, 345), [], new(350, 345), false);
-                if (UiaDriver.FindEnabledInvokableButton(main, "Apply") == null)
+                if (!Native.Title(root).TrimStart().StartsWith('*'))
                     throw new InvalidOperationException("Static layout was not ready before tracking");
             }
-            ObservedWindowsCommand.PostButtonClick(new nint(add.Current.NativeWindowHandle), app.Id);
+            PlaneMode(main, "Motion Track");
+            if (Native.Send(PlaneControl(root, "Sample region"), 0x00F0, 0, 0) != 1 ||
+                Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Apply perspective" or "Apply tracking" or "Redraw"))
+                throw new InvalidOperationException("Sampling exposed unrelated controls");
             added = true;
         }
         if (VisibleDialog() != 0) throw new InvalidOperationException("Tracking activated the retired dialog");
@@ -438,8 +651,11 @@ static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAt
 
 static AutomationElement OpenSettings(AutomationElement main, Process app)
 {
-    var button = UiaDriver.FindEnabledInvokableButton(main, "Settings...") ?? throw new InvalidOperationException("Settings unavailable");
-    ObservedWindowsCommand.PostButtonClick(new nint(button.Current.NativeWindowHandle), app.Id);
+    var hwnd = new nint(main.Current.NativeWindowHandle);
+    if (UiaDriver.FindEnabledInvokableButton(main, "Tracking settings") is { } button)
+        ObservedWindowsCommand.PostButtonClick(new nint(button.Current.NativeWindowHandle), app.Id);
+    else
+        ObservedWindowsCommand.PostMenuCommand(hwnd, app.Id, ObservedWindowsCommand.FindMenuCommand(hwnd, app.Id, "Plane Test", "settings"));
     return WaitDialog(app, "Tracking settings");
 }
 
@@ -448,7 +664,14 @@ static AutomationElement WaitDialog(Process app, string title)
     var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
     while (Stopwatch.GetTimestamp() < deadline) {
         var handle = Native.TopWindows(app.Id).FirstOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == title);
-        if (handle != 0) return AutomationElement.FromHandle(handle);
+        if (handle != 0) {
+            if (title == "Tracking settings") {
+                if (Native.Children(handle).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Try tracking" or "ROI X"))
+                    throw new InvalidOperationException("Unexpected tracking settings control");
+                Native.Send(PlaneControl(handle, "Advanced"), 0x00F5, 0, 0);
+            }
+            return AutomationElement.FromHandle(handle);
+        }
         if (app.WaitForExit(50)) throw new InvalidOperationException("Aegisub exited while opening settings");
     }
     throw new TimeoutException(title + " did not open. Visible windows: " + string.Join(", ", Native.TopWindows(app.Id).Where(Native.IsWindowVisible).Select(Native.Title)));
@@ -536,10 +759,11 @@ sealed record Roi(int X, int Y, int W, int H);
 static class Native
 {
     public static void Mouse(nint window, uint message, Point p, int keys) => Send(window, message, keys, (nint)((p.Y << 16) | (p.X & 0xffff)));
-    public static void Send(nint window, uint message, nint wParam, nint lParam)
+    public static nint Send(nint window, uint message, nint wParam, nint lParam)
     {
-        if (SendMessageTimeout(window, message, wParam, lParam, 3, 3000, out _) == 0)
+        if (SendMessageTimeout(window, message, wParam, lParam, 3, 3000, out var result) == 0)
             throw new TimeoutException($"Native input timed out: {message:X}");
+        return result;
     }
     public static string ClassName(nint window)
     {
@@ -574,12 +798,14 @@ static class Native
         GetWindowText(window, text, text.Capacity);
         return text.ToString();
     }
-    public static nint Capture(nint canvas)
+    public static nint Capture(nint canvas) => State(canvas).Capture;
+    public static nint Focus(nint canvas) => State(canvas).Focus;
+    static GuiThreadInfo State(nint canvas)
     {
         var state = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
         if (!GetGUIThreadInfo(GetWindowThreadProcessId(canvas, out _), ref state))
             throw new InvalidOperationException("Could not read GUI capture");
-        return state.Capture;
+        return state;
     }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo { public uint Size, Flags; public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret; public Rect CaretRect; }

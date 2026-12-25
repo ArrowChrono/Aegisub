@@ -25,9 +25,8 @@ create and edit a convex target with corners `(140,150)`, `(510,180)`, `(465,325
 `(180,285)` in a 640×480 video canvas.
 
 - Entering the plane editor reuses the active outline. An empty-space drag leaves it unchanged. Switching to Measure and back preserves the edited target.
-- Cancelling a tag policy change preserves the previous selection when the panel reopens.
-- The context bar reflects Preferences changes. Switching the tag policy from
-  shear and rotation to Best Fit survives restart and preserves the saved tolerance.
+- Escape cancels a creation drag. Invalid geometry leaves the last valid edit intact. One undo restores a drag or a burst of nudges.
+- The context bar reflects Preferences changes. Switching from In-plane only to Best fit refits the retained corners in its own undo step. The policy survives restart and preserves the saved tolerance.
 - Best Fit produces different tags from the restricted mode. Its output
   contains exactly one of each `pos`, `fscx`, `fscy`, `fax`, `fay`, `frx`, `fry`,
   and `frz`, including zero-valued fields. At least one generated numeric field
@@ -36,7 +35,7 @@ create and edit a convex target with corners `(140,150)`, `(510,180)`, `(465,325
   change output for the same source and target.
 - Fit Text off preserves both original scales.
 - Two decimal places limits every generated geometry tag; zero decimal places
-  still permits Apply and writes only integer geometry. The zero-decimal source
+  writes only integer geometry on release. The zero-decimal source
   uses `fax0`, since the multiline source shear is a preserved semantic constraint
   rather than a freely generated value.
 - A vertical `@Microsoft YaHei` source with a long Chinese string, inherited
@@ -49,12 +48,8 @@ create and edit a convex target with corners `(140,150)`, `(510,180)`, `(465,325
 ## Evidence and limits
 
 `result.json` contains every behavioral assertion and the drawn target.
-`gestures.ndjson` records each actual mouse gesture, native button IDs/states,
-and live help text; every gesture must leave a valid, applicable target before
-the next gesture begins. Native controls with negative wx IDs are queried through
-public toolbar/tooltip control messages because Windows UIA omits their names. Each
-output mode has a saved ASS file and window screenshots, including the target
-before Apply. `input.ass` is the untouched input; private-desktop identity records
+`gestures.ndjson` records the mouse coordinates and document modification state.
+Each output mode has a saved ASS file and window screenshots. `input.ass` is the untouched input; private-desktop identity records
 and the driver log make process ownership and execution reproducible. Profile and
 host logs are generated runtime evidence and may contain machine-local paths;
 they are not source fixtures and should not be committed.

@@ -28,6 +28,7 @@ public:
 	bool IsLocalCommitInProgress() const noexcept { return local_commit_depth > 0; }
 	bool ShouldObserveLocalCommit() const noexcept { return current_feedback == LocalCommitFeedback::ObserveSelf; }
 	int GetCommitId() const noexcept { return commit_id; }
+	void RememberCommitId(int id) noexcept { commit_id = id; }
 	void ResetCommitId() noexcept { commit_id = -1; }
 
 	[[nodiscard]] auto BeginLocalCommit(LocalCommitFeedback feedback) {

@@ -1,6 +1,7 @@
 #include <main.h>
 
 #include "../../src/video_overlay_helpers.h"
+#include "../../src/visual_tool_motion_track_shared.h"
 
 #include <utility>
 #include <vector>
@@ -33,7 +34,9 @@ public:
 				Vector2D(points[offset + 2], points[offset + 3]));
 		}
 	}
-	void DrawLineStrip(Vector2D const *, size_t) override { }
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i) lines.emplace_back(points[i - 1], points[i]);
+	}
 	void DrawRectangle(Vector2D, Vector2D) override { }
 	void DrawPolygon(Vector2D const *, size_t) override { }
 	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override { }
@@ -207,4 +210,82 @@ TEST(video_overlay_helpers, dashed_line_skips_empty_or_invalid_ranges) {
 	EXPECT_EQ(0u, context.draw_line_calls);
 	EXPECT_EQ(0u, context.draw_lines_calls);
 	EXPECT_TRUE(context.lines.empty());
+}
+
+TEST(video_overlay_helpers, text_layout_draws_both_sides_of_the_tracking_path_in_locked_view) {
+	using namespace aegisub::visual_motion_track;
+	using namespace aegisub::motion_track;
+	auto track = std::make_shared<MotionTrackSnapshot>();
+	for (int frame = 0; frame < 3; ++frame)
+		track->samples.push_back({.frame = frame, .status = TrackStatus::Ok, .center_x = 100.0 + frame * 10, .center_y = 80});
+	OverlaySnapshot overlay;
+	overlay.viewport = {.origin = {10, 20}, .extent = {640, 480}, .storage_width = 640, .storage_height = 480};
+	overlay.identity.frame = 1;
+	overlay.track = track;
+	overlay.editing_text = true;
+	overlay.view.identity = false;
+	overlay.view.inverse.matrix = {1, 0, -10, 0, 1, 0, 0, 0, 1};
+	CaptureOverlayContext draw;
+	DrawOverlay(draw, overlay, {});
+	ASSERT_EQ(2u, draw.lines.size());
+	ExpectVectorNear(draw.lines[0].first, {100, 100});
+	ExpectVectorNear(draw.lines[0].second, {106, 100});
+	ExpectVectorNear(draw.lines[1].first, {110, 100});
+	ExpectVectorNear(draw.lines[1].second, {116, 100});
+}
+
+TEST(video_overlay_helpers, measured_text_shows_its_own_motion_below_the_box_without_bridging_gaps) {
+	using namespace aegisub::visual_motion_track;
+	using namespace aegisub::motion_track;
+	auto track = std::make_shared<MotionTrackSnapshot>();
+	auto plan = std::make_shared<PlanPreviewData>();
+	for (int frame = 0; frame < 5; ++frame) {
+		track->samples.push_back({.frame = frame, .status = TrackStatus::Ok, .center_x = 80, .center_y = 40});
+		if (frame == 3) continue;
+		double const x = 200 + frame * 10;
+		plan->outlines[frame][1] = perspective::MakeQuad({.left = x, .top = 200, .right = x + 100, .bottom = 220});
+	}
+	OverlaySnapshot overlay;
+	overlay.viewport = {.origin = {0, 0}, .extent = {640, 480}, .storage_width = 640, .storage_height = 480};
+	overlay.identity.frame = 1;
+	overlay.track = track;
+	overlay.plan = plan;
+	overlay.active_line = 1;
+	overlay.editing_text = true;
+	overlay.draft = plan->outlines.at(1).at(1);
+	CaptureOverlayContext draw;
+	DrawOverlay(draw, overlay, {});
+	bool past = false, future = false;
+	for (auto const& [a, b] : draw.lines) {
+		if (a.Y() <= 220) continue;
+		past |= a.X() == 250 && b.X() == 256;
+		future |= a.X() == 260 && b.X() == 266;
+		EXPECT_LE(std::abs(b.X() - a.X()), 6);
+	}
+	EXPECT_TRUE(past);
+	EXPECT_TRUE(future);
+}
+
+TEST(video_overlay_helpers, tracking_dashes_keep_phase_across_short_steps_and_restart_after_loss) {
+	using namespace aegisub::visual_motion_track;
+	using namespace aegisub::motion_track;
+	auto track = std::make_shared<MotionTrackSnapshot>();
+	for (int frame = 0; frame < 9; ++frame)
+		track->samples.push_back({.frame = frame, .status = frame == 6 ? TrackStatus::Failed : TrackStatus::Ok,
+			.center_x = 100.0 + frame * 2, .center_y = 80});
+	OverlaySnapshot overlay;
+	overlay.viewport = {.origin = {0, 0}, .extent = {640, 480}, .storage_width = 640, .storage_height = 480};
+	overlay.track = track;
+	for (int current : {0, 4, 8}) {
+		overlay.identity.frame = current;
+		CaptureOverlayContext draw;
+		DrawOverlay(draw, overlay, {});
+		float ink = 0;
+		for (auto const& [a, b] : draw.lines) {
+			if (a.Y() != 80 || b.Y() != 80) continue;
+			EXPECT_TRUE(b.X() <= 106 || a.X() >= 114);
+			ink += b.X() - a.X();
+		}
+		EXPECT_FLOAT_EQ(8, ink);
+	}
 }

@@ -287,7 +287,8 @@ RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, RoiRect roi, double 
 }
 
 void MotionTrackSession::Invalidate(AnalyzeStopReason reason,
-									std::string message) {
+									std::string message, AnalyzeStopDetail detail) {
+	stop_detail_ = detail;
 	samples_.clear();
 	// With the samples gone there is no trajectory left to measure a reseed
 	// base against; the next run re-derives everything from a fresh seed.
@@ -370,6 +371,7 @@ void MotionTrackSession::Publish(bool running) {
 	snapshot->fade_interval = fade_interval_;
 	snapshot->analyze_running = running;
 	snapshot->stop_reason = last_stop_;
+	snapshot->stop_detail = stop_detail_;
 	snapshot->diagnostic_message = diagnostic_;
 	snapshot->storage_width = domains_.storage_width;
 	snapshot->storage_height = domains_.storage_height;
@@ -395,6 +397,9 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 	// would then block until the dialog closed.
 	auto release_lease =
 		agi::make_scope_exit([&] { lease_handle.Release(); });
+	last_stop_ = AnalyzeStopReason::None;
+	stop_detail_ = {};
+	diagnostic_.clear();
 	provider_generation_ = lease_handle.Generation();
 	using Clock = std::chrono::steady_clock;
 	auto start_timer = [&] { return hooks.observe_duration ? Clock::now() : Clock::time_point{}; };
@@ -430,13 +435,13 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 		auto read = reader.FetchGray(backend_seed_frame_, roi_, patch);
 		if (read.status != FrameReadStatus::Ok) {
 			auto const reason = StopReasonFromFrameRead(read.status);
-			Invalidate(reason, read.message);
+			Invalidate(reason, read.message, {.stage = AnalyzeStage::Read, .frame = backend_seed_frame_});
 			return reason;
 		}
 		if (backend.Reset(TrackerSeed{
 				.model = model_, .roi = roi_, .template_gray = patch.View(),
 				.seed_frame = backend_seed_frame_, .region = seed_region_}) != TrackStatus::Ok) {
-			Invalidate(AnalyzeStopReason::Error, "backend reset failed");
+			Invalidate(AnalyzeStopReason::Error, "backend reset failed", {.stage = AnalyzeStage::Initialize, .frame = backend_seed_frame_});
 			return AnalyzeStopReason::Error;
 		}
 		WriteSeedSample();
@@ -458,7 +463,6 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 		arms.push_back({true, -1, backend_seed_frame_ - 1,
 						domains_.direction_domain.first, &back_});
 
-	last_stop_ = AnalyzeStopReason::None;
 	Publish(true);
 
 	// The backward arm counts down (first > last), so use the absolute span:
@@ -472,7 +476,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 	// Hard stops abort the remaining arm; soft stops (Completed,
 	// ConsecutiveFailures) only end the arm that produced them.
 	AnalyzeStopReason hard_stop = AnalyzeStopReason::None;
-	bool any_consecutive_failures = false;
+	AnalyzeStopDetail failed_arm;
 
 	for (auto& arm : arms) {
 		if (hard_stop != AnalyzeStopReason::None)
@@ -494,6 +498,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			report("motion.batch_publish", start);
 		};
 
+		auto const direction = arm.step > 0 ? TrackDirection::Forward : TrackDirection::Backward;
 		int cursor_frame = arm.first;
 		int frames_since_commit = 0;
 		std::vector<DecodedFrame> window;
@@ -589,6 +594,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				diagnostic_ = read.message.empty() ? "frame fetch failed"
 												   : read.message;
 				hard_stop = StopReasonFromFrameRead(read.status);
+				stop_detail_ = {.stage = AnalyzeStage::Read, .frame = cursor_frame, .direction = direction};
 				break;
 			}
 
@@ -667,7 +673,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				++arm.state->consecutive_failures;
 				cursor_frame += arm.step;
 				if (arm.state->consecutive_failures >= kMaxConsecutiveFailures) {
-					any_consecutive_failures = true;
+					failed_arm = {.stage = AnalyzeStage::Step, .frame = sample.frame, .direction = direction, .failure = step.failure};
 					break;
 				}
 				continue;
@@ -675,6 +681,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 
 			// InvalidInput etc.: hard stop for this direction.
 			commit();
+			stop_detail_ = {.stage = AnalyzeStage::Step, .frame = cursor_frame, .direction = direction};
 			diagnostic_ = "backend rejected the step";
 			hard_stop = AnalyzeStopReason::Error;
 			break;
@@ -690,8 +697,10 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 
 	if (hard_stop != AnalyzeStopReason::None)
 		last_stop_ = hard_stop;
-	else if (any_consecutive_failures)
+	else if (failed_arm.direction) {
 		last_stop_ = AnalyzeStopReason::ConsecutiveFailures;
+		stop_detail_ = failed_arm;
+	}
 	else
 		last_stop_ = AnalyzeStopReason::Completed;
 
@@ -786,8 +795,10 @@ std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int 
 	return TrackTransform{.matrix = (*reference * after.value.Matrix() * *inverse).Values()};
 }
 
-std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners) {
-	if (!perspective::ValidateQuad(corners)) {
+std::optional<SamplingRegion> QuadRegion(perspective::Quad const& corners, perspective::GeometryError *error) {
+	auto const validation = perspective::ValidateQuad(corners);
+	if (error) *error = validation.error;
+	if (!validation) {
 		return {};
 	}
 	auto const [left, right] = std::ranges::minmax(corners, {}, &perspective::Vec2::x);
@@ -831,10 +842,6 @@ SamplingRegion MapRegionToFrame(MotionTrackSnapshot const& snap, int frame,
 		mapped->quad.reset();
 	}
 	return *mapped;
-}
-
-RoiRect MapRoiToFrame(MotionTrackSnapshot const& snap, int frame, RoiRect roi, RoiRideAnchor const& anchor) {
-	return MapRegionToFrame(snap, frame, {.bounds = roi}, anchor).bounds;
 }
 
 RoiRideAnchor ReseedRoiAnchor(MotionTrackSnapshot const& snap, int frame,

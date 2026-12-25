@@ -23,8 +23,9 @@ namespace aegisub::motion_track {
 namespace {
 using namespace perspective;
 
-MotionTrackApplyPlan Failure(std::string message) {
+MotionTrackApplyPlan Failure(ApplyDiagnostic diagnostic, std::string message) {
 	MotionTrackApplyPlan result;
+	result.diagnostic = diagnostic;
 	result.status = ApplyPlanStatus::InvalidInput;
 	result.message = std::move(message);
 	return result;
@@ -106,9 +107,13 @@ ass::EventSnapshot ProjectionEvent(ass::EventCapture& definitions, AssDialogue c
 
 // Even the full pose can miss an interior sample after VSFilter truncates
 // the interpolated position. Verify the serialized span before accepting it.
-std::string ProjectionFailure(ass::EventCapture& definitions, AssDialogue const& candidate,
-	std::span<GeometryFrame const> frames, ForwardInput const& source,
-	OutputCoordinateMapping mapping, ApplyPlanInput const& input) {
+double OutputBudget(ApplyPlanInput const& input) {
+	return input.options.mode == ApplyMode::Exact ? 0.05 : input.options.compact_epsilon;
+}
+
+ApplyDiagnostic ProjectionFailure(ass::EventCapture& definitions, AssDialogue const& candidate,
+								  std::span<GeometryFrame const> frames, ForwardInput const& source,
+								  OutputCoordinateMapping mapping, ApplyPlanInput const& input) {
 	auto const tree = ass::ParseDialogueText(candidate.Text.get());
 	ForwardInput check = source;
 	for (auto target : {ass::Target::Libass, ass::Target::VSFilter}) {
@@ -117,18 +122,18 @@ std::string ProjectionFailure(ass::EventCapture& definitions, AssDialogue const&
 		if (frames.size() > 1) {
 			bound.emplace(event.tree, target);
 		}
-		double const budget = input.options.mode == ApplyMode::Exact ? 0.05 : input.options.compact_epsilon;
+		double const budget = OutputBudget(input);
 		for (auto const& frame : frames) {
 			auto const pose = ReadLanguageTransform(event, frame.time, bound ? &*bound : nullptr);
 			if (pose) {
 				check.state = *pose;
 				auto const measured = MeasurePerspectiveResidual(check, target == ass::Target::VSFilter ? frame.vsfilter_target : frame.target, mapping);
-				if (measured && measured.max_error <= budget) {
-					continue;
-				}
+				if (measured && measured.max_error <= budget) continue;
+				if (measured)
+					return {.reason = ApplyFailure::Budget, .frame = frame.frame, .target = target, .error = measured.max_error, .budget = budget};
+				return {.reason = ApplyFailure::Readback, .frame = frame.frame, .target = target, .detail = measured.error};
 			}
-			return std::string(target == ass::Target::VSFilter ? "VSFilter" : "libass") +
-				" at frame " + std::to_string(frame.frame) + (pose ? ": geometry exceeds the pixel error budget" : ": unresolved geometry");
+			return {.reason = ApplyFailure::Readback, .frame = frame.frame, .target = target};
 		}
 	}
 	return {};
@@ -237,6 +242,186 @@ std::string AnimatedText(std::span<GeometryFrame const> frames, EvaluatedTransfo
 		.line = position, .run = animated, .order = ass::PoseUpdate::Order::After}).text;
 }
 
+void FitCompactParts(AssFile const& file, ApplyPlanInput const& input, ass::EventCapture& definitions,
+					 ForwardInput const& source, OutputCoordinateMapping mapping, EffectiveAssState const& original,
+					 RepairKeys const *repair, PlannedLine& planned, std::span<GeometryFrame> frames, auto const& within_budget) {
+	auto const *line = planned.source;
+	auto& parts = planned.parts;
+	double const output_error = OutputBudget(input);
+	struct Span {
+		size_t first, last;
+	};
+	std::vector<Span> pending;
+	for (size_t i = parts.size(); i > 0;) {
+		size_t const last = --i;
+		while (i > 0 && parts[last].covered && parts[i - 1].covered &&
+			   frames[i - 1].held == frames[last].held &&
+			   (!repair || !repair->contains(input.timecodes.FrameAtTime(parts[i].start_ms, agi::vfr::START))))
+			--i;
+		pending.push_back({.first = i, .last = last});
+	}
+	std::vector<PlannedLinePart> compact;
+	std::vector<Quad> candidate_outlines;
+	while (!pending.empty()) {
+		auto const span = pending.back();
+		pending.pop_back();
+		auto part = parts[span.first];
+		if (span.first == span.last || !part.covered) {
+			compact.push_back(std::move(part));
+			continue;
+		}
+		part.end_ms = parts[span.last].end_ms;
+		bool origins_match = true;
+		for (size_t i = span.first + 1; i <= span.last; ++i)
+			origins_match = origins_match && SameOrigin(frames[span.first].state, frames[i].state);
+		auto const& first = frames[span.first];
+		auto const& last = frames[span.last];
+		auto const endpoints = SpanEndpoints(first.state, last.state);
+		size_t worst = (span.first + span.last) / 2;
+		bool accepted = false;
+		auto const segment = std::span(frames).subspan(span.first, span.last - span.first + 1);
+		for (size_t n = 0; origins_match && n <= endpoints.size(); ++n) {
+			bool const ramps = n == endpoints.size();
+			auto const& end = ramps ? last.state : endpoints[n];
+			bool const full = n + 1 >= endpoints.size();
+			if (!full) {
+				if (std::ranges::all_of(pose_channels, [&](auto field) { return end.*field == endpoints[n + 1].*field; }))
+					continue;
+				// A cheap endpoint rejection cannot authorize a span. The full
+				// candidate always runs to find the worst frame for splitting.
+				auto const projected = ForwardQuad(source, end);
+				if (!projected || !std::ranges::equal(projected.quad, last.target, within_budget))
+					continue;
+			}
+			PoseError projected_error;
+			if (ramps) {
+				// More pose knots cannot bend the single move between anchors.
+				if (segment.size() < 3 || !std::ranges::all_of(segment, [&](auto const& frame) {
+						double const u = static_cast<double>(frame.time - first.time) / (last.time - first.time);
+						return within_budget(first.state.position * (1 - u) + last.state.position * u, frame.state.position);
+					})) {
+					break;
+				}
+				projected_error = [&](size_t i, PoseValues const& values) {
+					return RampError(segment, i, values, source, mapping) / output_error;
+				};
+			}
+			auto text = AnimatedText(segment, end, static_cast<int>(agi::Time(part.start_ms)), input.options.position_decimals, projected_error);
+			if (ramps && text == part.text) {
+				break;
+			}
+			part.text = std::move(text);
+			auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
+			PerspectiveEvent const prepared(file, candidate, source.play_resolution);
+			double worst_error = 0.0;
+			candidate_outlines.clear();
+			for (size_t i = span.first; i <= span.last; ++i) {
+				auto const state = prepared.At(frames[i].time);
+				double error = output_error + 1.0;
+				if (state && CheckAssPoseBounds(source.bounds, original, state.value) == AssBoundsError::None) {
+					ForwardInput check = source;
+					check.state = state.value.transform;
+					auto const measured = MeasurePerspectiveResidual(check, frames[i].target, mapping);
+					if (measured) {
+						error = measured.max_error;
+						candidate_outlines.push_back(measured.projected);
+					}
+				}
+				if (error > worst_error) {
+					worst_error = error;
+					if (!ramps) {
+						worst = i;
+					}
+				}
+				if (!full && error > output_error) break;
+			}
+			auto const count = span.last - span.first + 1;
+			if (worst_error > output_error || candidate_outlines.size() != count) continue;
+			if (ProjectionFailure(definitions, candidate, segment, source, mapping, input).reason != ApplyFailure::None) {
+				// Preview errors do not localize a renderer-specific failure.
+				// Bisect to keep repeated checks bounded on long spans.
+				worst = (span.first + span.last) / 2;
+				continue;
+			}
+			// A consumed span will never seed another fit. Retain its exact
+			// serialized text and clock for the final coverage pass.
+			segment.front().text = part.text;
+			segment.front().checked_frames = count;
+			segment.front().checked_start = candidate.Start.GetMillisecond();
+			segment.front().checked_end = candidate.End.GetMillisecond();
+			accepted = true;
+			break;
+		}
+		if (accepted) {
+			for (size_t i = span.first; i <= span.last; ++i)
+				frames[i].projected = candidate_outlines[i - span.first];
+			part.x1 = last.state.position.x;
+			part.y1 = last.state.position.y;
+			compact.push_back(std::move(part));
+		}
+		else {
+			worst = std::clamp(worst, span.first, span.last - 1);
+			pending.push_back({.first = worst + 1, .last = span.last});
+			pending.push_back({.first = span.first, .last = worst});
+		}
+	}
+	parts = std::move(compact);
+}
+
+void VerifyMergedParts(MotionTrackApplyPlan& result, ApplyPlanInput const& input, ass::EventCapture& definitions,
+					   ForwardInput const& source, OutputCoordinateMapping mapping, std::vector<GeometryFrame>& frames) {
+	auto const *line = result.lines.front().source;
+	auto const& parts = result.lines.front().parts;
+	// Use the serialized clock after all splits and merges, including static
+	// singletons which never entered the span fitter.
+	std::erase_if(frames, [](auto const& frame) { return frame.frame < 0; });
+	auto remaining = std::span<GeometryFrame const>(frames);
+	for (auto const& part : parts) {
+		if (!part.covered) {
+			continue;
+		}
+		auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
+		int const first = std::max(0, input.timecodes.FrameAtTime(candidate.Start.GetMillisecond(), agi::vfr::START));
+		int const last = std::min(input.video_frame_count - 1, input.timecodes.FrameAtTime(candidate.End.GetMillisecond(), agi::vfr::END));
+		if (first > last) {
+			result.diagnostic = {.reason = ApplyFailure::CoverageMismatch, .frame = first};
+			result.publication_error = "libass/VSFilter at frame " + std::to_string(first) +
+									   ": serialized event covers no video frames";
+			break;
+		}
+		size_t count = 0;
+		for (int frame = first; frame <= last; ++frame) {
+			if (count == remaining.size() || remaining[count].frame != frame) {
+				result.diagnostic = {.reason = ApplyFailure::CoverageMismatch, .frame = frame};
+				result.publication_error = "libass/VSFilter at frame " + std::to_string(frame) +
+										   ": serialized coverage differs from the tracked interval";
+				break;
+			}
+			++count;
+		}
+		if (result.diagnostic.reason != ApplyFailure::None) {
+			break;
+		}
+		auto const& checked = remaining.front();
+		if (checked.checked_frames != count || checked.checked_start != candidate.Start.GetMillisecond() ||
+			checked.checked_end != candidate.End.GetMillisecond() || checked.text != part.text) {
+			result.diagnostic = ProjectionFailure(definitions, candidate, remaining.first(count), source, mapping, input);
+			if (result.diagnostic.reason != ApplyFailure::None) {
+				auto const& failure = result.diagnostic;
+				result.publication_error = std::string(failure.target == ass::Target::VSFilter ? "VSFilter" : "libass") +
+										   " at frame " + std::to_string(failure.frame) + (failure.reason == ApplyFailure::Budget ? ": geometry exceeds the pixel error budget" : ": unresolved geometry");
+				break;
+			}
+		}
+		remaining = remaining.subspan(count);
+	}
+	if (result.diagnostic.reason == ApplyFailure::None && !remaining.empty()) {
+		result.diagnostic = {.reason = ApplyFailure::CoverageMismatch, .frame = remaining.front().frame};
+		result.publication_error = "libass/VSFilter at frame " + std::to_string(remaining.front().frame) +
+								   ": serialized output omits tracked frames";
+	}
+}
+
 } // namespace
 
 AssDialogue StageSeedPosition(AssFile const& file, AssDialogue const& line, ApplyPlanInput const& input) {
@@ -270,15 +455,15 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 	std::span<ResolvedPoint const> points, perspective::Vec2 seed_anchor, ass::Snapshot const& authored_placement,
 	ass::EventCapture& definitions, MotionTrackApplyPlan result) {
 	if (input.options.mode == ApplyMode::Compact && input.options.compact_epsilon <= 0)
-		return Failure("full geometry Compact requires a positive pixel error budget");
+		return Failure({.reason = ApplyFailure::InvalidInput}, "full geometry Compact requires a positive pixel error budget");
 	bool const similarity = input.model == TrackModel::Similarity;
 	if (input.model != TrackModel::Translation && input.options.smooth_frames > 0)
-		return Failure("smoothing requires translation tracking");
+		return Failure({.reason = ApplyFailure::Unsupported}, "smoothing requires translation tracking");
 	if (input.model != TrackModel::Translation && !similarity && input.options.stabilization.enable)
-		return Failure("stabilization requires translation or similarity tracking");
+		return Failure({.reason = ApplyFailure::Unsupported}, "stabilization requires translation or similarity tracking");
 	if ((!similarity || input.options.mode != ApplyMode::Exact) &&
 		(input.options.scale_border || input.options.scale_shadow || input.options.scale_blur))
-		return Failure("border/shadow/blur scaling requires Exact similarity tracking");
+		return Failure({.reason = ApplyFailure::Unsupported}, "border/shadow/blur scaling requires Exact similarity tracking");
 	auto const *line = result.lines.front().source;
 	auto const seed_position = "\\pos" + FormatAssPoint(seed_anchor, 6);
 	auto const frozen = StageSeedPosition(file, *line, input);
@@ -288,7 +473,8 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 										line->Start.GetMillisecond(), line->End.GetMillisecond() - 1);
 	auto const evaluated = PerspectiveEvent(file, frozen, {.width = static_cast<double>(input.script_width), .height = static_cast<double>(input.script_height)}).At(capture_time);
 	if (!evaluated.CanApply()) {
-		auto rejected = Failure(evaluated ? DescribeAssApplyBlocker(evaluated.apply_blocker) : DescribeAssStateError(evaluated.error));
+		auto rejected = evaluated ? Failure({.reason = ApplyFailure::Perspective, .detail = evaluated.apply_blocker}, DescribeAssApplyBlocker(evaluated.apply_blocker))
+								  : Failure({.reason = ApplyFailure::Perspective, .detail = evaluated.error}, DescribeAssStateError(evaluated.error));
 		if (evaluated.geometry_issue) {
 			// Staging can move or resize the position tag. Only publish offsets in the original event.
 			rejected.geometry_issue = frozen.Text.get() == line->Text.get()
@@ -306,16 +492,16 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		source.layout_resolution = Resolution{.width = static_cast<double>(layout_x), .height = static_cast<double>(layout_y)};
 	auto const layout_aspect = ResolvePerspectiveLayoutAspect(source);
 	if (!layout_aspect)
-		return Failure("invalid script-to-layout coordinate mapping");
+		return Failure({.reason = ApplyFailure::InvalidInput}, "invalid script-to-layout coordinate mapping");
 	auto const bounds = EvaluateAssBaseBounds({.line = &frozen, .state = &evaluated.value, .text_extents = input.text_extents, .layout_aspect = *layout_aspect});
 	if (!bounds)
-		return Failure(DescribeAssBoundsError(bounds.error));
+		return Failure({.reason = ApplyFailure::Perspective, .detail = bounds.error}, DescribeAssBoundsError(bounds.error));
 	source.bounds = bounds.value;
 	source.state = evaluated.value.transform;
 	source.state.position = seed_anchor;
 	auto const base = ForwardQuad(source);
 	if (!base)
-		return Failure(DescribeForwardError(base.error));
+		return Failure({.reason = ApplyFailure::Perspective, .detail = base.error}, DescribeForwardError(base.error));
 	OutputCoordinateMapping const mapping{.scale_x = static_cast<double>(input.storage_width) / input.script_width,
 										  .scale_y = static_cast<double>(input.storage_height) / input.script_height};
 	// VSFilter truncates the original endpoints before interpolation. Sampling
@@ -325,7 +511,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		auto const event = ProjectionEvent(definitions, *line, authored_placement, ass::Target::VSFilter, input);
 		auto const sampled = event.At(input.seed_time_ms, ass::EvaluateMode::ValuesOnly);
 		if (!sampled.position) {
-			return Failure("VSFilter could not resolve the original seed position");
+			return Failure({.reason = ApplyFailure::Position, .target = ass::Target::VSFilter}, "VSFilter could not resolve the original seed position");
 		}
 		grid_pose.position = {.x = sampled.position->x, .y = sampled.position->y};
 	}
@@ -337,7 +523,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 	auto const grid_position = grid_pose.position;
 	auto const grid_base = ForwardQuad(source, grid_pose);
 	if (!grid_base) {
-		return Failure(DescribeForwardError(grid_base.error));
+		return Failure({.reason = ApplyFailure::Perspective, .detail = grid_base.error}, DescribeForwardError(grid_base.error));
 	}
 	bool const clip = InspectGeometryTags(line->Text.get()).has_clip;
 	std::vector<GeometryFrame> frames;
@@ -348,9 +534,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 	PerspectiveTagRewriter cost_writer(frozen.Text.get(), evaluated.value.transform,
 											 evaluated.value.event_style_transform);
 	double const position_factor = std::pow(10.0, input.options.position_decimals);
-	double const output_error = input.options.mode == ApplyMode::Exact
-									? 0.05
-									: input.options.compact_epsilon;
+	double const output_error = OutputBudget(input);
 	// Composing the script transform can round a corner differently from
 	// applying the storage matrix about its anchor. Avoid spending the last
 	// few bits on optional simplifications. Final readback uses the full budget.
@@ -383,37 +567,37 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			sample.transform.matrix = {a, -b, 0, b, a, 0, 0, 0, 1};
 		}
 		auto const mapped = ScriptTransform(sample, input, index);
-		if (!mapped) return Failure("invalid motion projection");
+		if (!mapped) return Failure({.reason = ApplyFailure::Projection, .frame = frame}, "invalid motion projection");
 		auto matrix = *mapped;
 		Homography const transform(matrix);
 		Quad target;
 		for (size_t i = 0; i < target.size(); ++i) {
 			auto const point = transform.Map(base.quad[i]);
 			if (!point)
-				return Failure("tracked geometry crosses the perspective projection plane");
+				return Failure({.reason = ApplyFailure::Projection, .frame = frame}, "tracked geometry crosses the perspective projection plane");
 			target[i] = *point;
 		}
 		if (repair != input.repairs.end() && frame >= repair->second.begin()->first && frame <= repair->second.rbegin()->first) {
 			auto const delta = RepairOffset(repair->second, frame, input.timecodes);
 			auto pose = RelativeStorageTransform(sample, {.valid = true, .center_x = input.origin_center_x,
 				.center_y = input.origin_center_y}, input.model);
-			if (!pose) return Failure("invalid repair pose");
+			if (!pose) return Failure({.reason = ApplyFailure::InvalidRepair, .frame = frame}, "invalid repair pose");
 			Homography const h(Matrix3(pose->matrix));
 			auto inverse = h.Inverse();
-			if (!inverse) return Failure("singular repair pose");
+			if (!inverse) return Failure({.reason = ApplyFailure::InvalidRepair, .frame = frame}, "singular repair pose");
 			for (size_t i = 0; i < target.size(); ++i) {
 				auto point = inverse->Map({.x = target[i].x * mapping.scale_x, .y = target[i].y * mapping.scale_y});
-				if (!point) return Failure("invalid repair reference");
+				if (!point) return Failure({.reason = ApplyFailure::InvalidRepair, .frame = frame}, "invalid repair reference");
 				auto mapped_point = h.Map(*point + delta[i]);
-				if (!mapped_point) return Failure("invalid repaired corner");
+				if (!mapped_point) return Failure({.reason = ApplyFailure::InvalidRepair, .frame = frame}, "invalid repaired corner");
 				target[i] = {.x = mapped_point->x / mapping.scale_x, .y = mapped_point->y / mapping.scale_y};
 			}
 			Rect const unit{.left = 0, .top = 0, .right = 1, .bottom = 1};
 			auto const before = MakeHomography(unit, base.quad);
 			auto const after = MakeHomography(unit, target);
-			if (!before || !after) return Failure("repair requires a convex outline");
+			if (!before || !after) return Failure({.reason = ApplyFailure::InvalidRepair, .frame = frame}, "repair requires a convex outline");
 			auto const from_base = before.value.Matrix().Inverse();
-			if (!from_base) return Failure("singular source outline");
+			if (!from_base) return Failure({.reason = ApplyFailure::Projection, .frame = frame}, "singular source outline");
 			matrix = after.value.Matrix() * *from_base;
 		}
 		auto grid_target = target;
@@ -422,7 +606,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			for (size_t i = 0; i < grid_target.size(); ++i) {
 				auto const point = adjusted.Map(grid_base.quad[i]);
 				if (!point) {
-					return Failure("VSFilter source crosses the perspective projection plane");
+					return Failure({.reason = ApplyFailure::Projection, .frame = frame, .target = ass::Target::VSFilter}, "VSFilter source crosses the perspective projection plane");
 				}
 				grid_target[i] = *point;
 			}
@@ -435,7 +619,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			// final readback. They expand residual samples, not the seed quad.
 			auto const event = ass::StageDialogue(*line, positioned, std::pair{part.start_ms, part.end_ms});
 			auto const effects = PerspectiveEvent(file, event, source.play_resolution).At(input.timecodes.TimeAtFrame(frame));
-			if (!effects) return Failure(DescribeAssStateError(effects.error));
+			if (!effects) return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = effects.error}, DescribeAssStateError(effects.error));
 			auto const& pose = effects.value.transform;
 			solve.source.state.outline_x = pose.outline_x;
 			solve.source.state.outline_y = pose.outline_y;
@@ -510,32 +694,39 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		}
 		auto const solved = SolvePerspectiveTags(solve, seed ? &*seed : nullptr);
 		if (!solved && solved.forward_error != ForwardError::None)
-			return Failure(std::string(DescribeForwardError(solved.forward_error)) + " at frame " + std::to_string(frame));
-		if (!solved)
-			return Failure(std::string(DescribeSolverError(solved.error)) +
-						   "; increase Position decimals or Compact error if the output precision is insufficient");
+			return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = solved.forward_error}, std::string(DescribeForwardError(solved.forward_error)) + " at frame " + std::to_string(frame));
+		if (!solved) {
+			ApplyDiagnostic failure{.reason = ApplyFailure::Perspective, .frame = frame, .detail = solved.error};
+			if (auto const& metrics = solved.no_feasible_metrics) {
+				failure.reason = ApplyFailure::Budget;
+				failure.error = metrics->best_error;
+				failure.budget = metrics->budget;
+			}
+			return Failure(failure, std::string(DescribeSolverError(solved.error)) +
+										"; increase Position decimals or Compact error if the output precision is insufficient");
+		}
 		if (solved.candidate->max_error > solve.max_error)
-			return Failure("tracked geometry cannot be represented by ASS within the pixel error budget");
+			return Failure({.reason = ApplyFailure::Budget, .frame = frame, .error = solved.candidate->max_error, .budget = solve.max_error}, "tracked geometry cannot be represented by ASS within the pixel error budget");
 		// Keep the temporal planner's per-part fade tags, then compose all
 		// absolute script geometry before replacing the glyph transform.
 		auto const tags = TransformGeometryTags(positioned, matrix, solve.max_error / std::max(mapping.scale_x, mapping.scale_y));
 		if (!tags.success)
-			return Failure(tags.error);
+			return Failure({.reason = ApplyFailure::Attachments, .frame = frame}, tags.error);
 		if (tags.has_animated_clip)
-			return Failure("animated clips must be made static before applying motion tracking");
+			return Failure({.reason = ApplyFailure::AnimatedClip, .frame = frame}, "animated clips must be made static before applying motion tracking");
 		// Retiming touches only color and opacity. Of the seed pose channels,
 		// only the serialized origin can change during attachment projection.
 		auto staged_pose = solve.source.state;
 		if (staged_pose.origin) {
 			auto const placement = ass::ReadSourcePlacement(tags.text);
 			if (!placement.origin || placement.invalid_number || placement.invalid_arity)
-				return Failure(DescribeAssStateError(AssStateError::InvalidGeometryParameter));
+				return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = AssStateError::InvalidGeometryParameter}, DescribeAssStateError(AssStateError::InvalidGeometryParameter));
 			staged_pose.origin = Vec2{.x = placement.origin->x, .y = placement.origin->y};
 		}
 		auto const rewritten = RewritePerspectiveTags(tags.text, staged_pose,
 													  evaluated.value.event_style_transform, *solved.candidate);
 		if (!rewritten)
-			return Failure(DescribeRewriteError(rewritten.error));
+			return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = rewritten.error}, DescribeRewriteError(rewritten.error));
 		// The solver chooses precision for the pose channels independently.
 		// Apply the user's position precision only to the final output, so it
 		// cannot alter the reference geometry or be bypassed by a no-op rewrite.
@@ -544,22 +735,27 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 		auto const staged = ass::StageDialogue(*line, final_text, std::pair{part.start_ms, part.end_ms});
 		auto const written_state = PerspectiveEvent(file, staged, source.play_resolution).At(input.timecodes.TimeAtFrame(frame));
 		if (!written_state)
-			return Failure(DescribeAssStateError(written_state.error));
+			return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = written_state.error}, DescribeAssStateError(written_state.error));
 		// Only pose, attachments and timing changed. Keep the original metrics,
 		// but check the actual serialized scale and layout on every frame.
 		auto const error = CheckAssPoseBounds(source.bounds, evaluated.value, written_state.value);
-		if (error != AssBoundsError::None) return Failure(DescribeAssBoundsError(error));
+		if (error != AssBoundsError::None) return Failure({.reason = ApplyFailure::Perspective, .frame = frame, .detail = error}, DescribeAssBoundsError(error));
 		ForwardInput written = source;
 		written.state = written_state.value.transform;
 		auto const residual = MeasurePerspectiveResidual(written, target, mapping);
 		if (!residual) {
 			auto const reason = residual.forward_error != ForwardError::None
 				? DescribeForwardError(residual.forward_error) : DescribeResidualError(residual.error);
-			return Failure(std::string(reason) + " at frame " + std::to_string(frame));
+			ApplyDiagnostic failure{.reason = ApplyFailure::Perspective, .frame = frame};
+			if (residual.forward_error != ForwardError::None)
+				failure.detail = residual.forward_error;
+			else
+				failure.detail = residual.error;
+			return Failure(failure, std::string(reason) + " at frame " + std::to_string(frame));
 		}
 		if (residual.max_error > output_error)
-			return Failure("written ASS geometry exceeds the pixel error budget at frame " + std::to_string(frame) +
-				" (" + std::to_string(residual.max_error) + " px); increase Position decimals or Compact error");
+			return Failure({.reason = ApplyFailure::Budget, .frame = frame, .error = residual.max_error, .budget = output_error}, "written ASS geometry exceeds the pixel error budget at frame " + std::to_string(frame) +
+																																	  " (" + std::to_string(residual.max_error) + " px); increase Position decimals or Compact error");
 		part.text = staged.Text.get();
 		part.x0 = part.x1 = written_state.value.transform.position.x;
 		part.y0 = part.y1 = written_state.value.transform.position.y;
@@ -571,126 +767,9 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 	// interpolation is nonlinear in screen space, so scalar-channel error
 	// alone cannot certify a segment. Clip paths and origins have no general
 	// ASS animation; those frames remain static and identical parts merge.
-	if (input.options.mode == ApplyMode::Compact && !clip && !input.options.apply_fad) {
-		struct Span {
-			size_t first, last;
-		};
-		std::vector<Span> pending;
-		for (size_t i = parts.size(); i > 0;) {
-			size_t const last = --i;
-			while (i > 0 && parts[last].covered && parts[i - 1].covered &&
-				   frames[i - 1].held == frames[last].held &&
-				   (repair == input.repairs.end() || !repair->second.contains(input.timecodes.FrameAtTime(parts[i].start_ms, agi::vfr::START))))
-				--i;
-			pending.push_back({.first = i, .last = last});
-		}
-		std::vector<PlannedLinePart> compact;
-		std::vector<Quad> candidate_outlines;
-		while (!pending.empty()) {
-			auto const span = pending.back();
-			pending.pop_back();
-			auto part = parts[span.first];
-			if (span.first == span.last || !part.covered) {
-				compact.push_back(std::move(part));
-				continue;
-			}
-			part.end_ms = parts[span.last].end_ms;
-			bool origins_match = true;
-			for (size_t i = span.first + 1; i <= span.last; ++i)
-				origins_match = origins_match && SameOrigin(frames[span.first].state, frames[i].state);
-			auto const& first = frames[span.first];
-			auto const& last = frames[span.last];
-			auto const endpoints = SpanEndpoints(first.state, last.state);
-			size_t worst = (span.first + span.last) / 2;
-			bool accepted = false;
-			auto const segment = std::span(frames).subspan(span.first, span.last - span.first + 1);
-			for (size_t n = 0; origins_match && n <= endpoints.size(); ++n) {
-				bool const ramps = n == endpoints.size();
-				auto const& end = ramps ? last.state : endpoints[n];
-				bool const full = n + 1 >= endpoints.size();
-				if (!full) {
-					if (std::ranges::all_of(pose_channels, [&](auto field) { return end.*field == endpoints[n + 1].*field; }))
-						continue;
-					// A cheap endpoint rejection cannot authorize a span. The full
-					// candidate always runs to find the worst frame for splitting.
-					auto const projected = ForwardQuad(source, end);
-					if (!projected || !std::ranges::equal(projected.quad, last.target, within_budget))
-						continue;
-				}
-				PoseError projected_error;
-				if (ramps) {
-					// More pose knots cannot bend the single move between anchors.
-					if (segment.size() < 3 || !std::ranges::all_of(segment, [&](auto const& frame) {
-						double const u = static_cast<double>(frame.time - first.time) / (last.time - first.time);
-						return within_budget(first.state.position * (1 - u) + last.state.position * u, frame.state.position);
-					})) {
-						break;
-					}
-					projected_error = [&](size_t i, PoseValues const& values) {
-						return RampError(segment, i, values, source, mapping) / output_error;
-					};
-				}
-				auto text = AnimatedText(segment, end, static_cast<int>(agi::Time(part.start_ms)), input.options.position_decimals, projected_error);
-				if (ramps && text == part.text) {
-					break;
-				}
-				part.text = std::move(text);
-				auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
-				PerspectiveEvent const prepared(file, candidate, source.play_resolution);
-				double worst_error = 0.0;
-				candidate_outlines.clear();
-				for (size_t i = span.first; i <= span.last; ++i) {
-					auto const state = prepared.At(frames[i].time);
-					double error = output_error + 1.0;
-					if (state && CheckAssPoseBounds(source.bounds, evaluated.value, state.value) == AssBoundsError::None) {
-						ForwardInput check = source;
-						check.state = state.value.transform;
-						auto const measured = MeasurePerspectiveResidual(check, frames[i].target, mapping);
-						if (measured) {
-							error = measured.max_error;
-							candidate_outlines.push_back(measured.projected);
-						}
-					}
-					if (error > worst_error) {
-						worst_error = error;
-						if (!ramps) {
-							worst = i;
-						}
-					}
-					if (!full && error > output_error) break;
-				}
-				auto const count = span.last - span.first + 1;
-				if (worst_error > output_error || candidate_outlines.size() != count) continue;
-				if (!ProjectionFailure(definitions, candidate, segment, source, mapping, input).empty()) {
-					// Preview errors do not localize a renderer-specific failure.
-					// Bisect to keep repeated checks bounded on long spans.
-					worst = (span.first + span.last) / 2;
-					continue;
-				}
-				// A consumed span will never seed another fit. Retain its exact
-				// serialized text and clock for the final coverage pass.
-				segment.front().text = part.text;
-				segment.front().checked_frames = count;
-				segment.front().checked_start = candidate.Start.GetMillisecond();
-				segment.front().checked_end = candidate.End.GetMillisecond();
-				accepted = true;
-				break;
-			}
-			if (accepted) {
-				for (size_t i = span.first; i <= span.last; ++i)
-					frames[i].projected = candidate_outlines[i - span.first];
-				part.x1 = last.state.position.x;
-				part.y1 = last.state.position.y;
-				compact.push_back(std::move(part));
-			}
-			else {
-				worst = std::clamp(worst, span.first, span.last - 1);
-				pending.push_back({.first = worst + 1, .last = span.last});
-				pending.push_back({.first = span.first, .last = worst});
-			}
-		}
-		parts = std::move(compact);
-	}
+	if (input.options.mode == ApplyMode::Compact && !clip && !input.options.apply_fad)
+		FitCompactParts(file, input, definitions, source, mapping, evaluated.value,
+						repair == input.repairs.end() ? nullptr : &repair->second, result.lines.front(), frames, within_budget);
 	for (auto const& frame : frames) {
 		if (frame.frame >= 0) outlines.emplace_back(frame.frame, frame.projected);
 	}
@@ -706,48 +785,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			merged.push_back(std::move(part));
 	}
 	parts = std::move(merged);
-	// Use the serialized clock after all splits and merges, including static
-	// singletons which never entered the span fitter.
-	std::erase_if(frames, [](auto const& frame) { return frame.frame < 0; });
-	auto remaining = std::span<GeometryFrame const>(frames);
-	for (auto const& part : parts) {
-		if (!part.covered) {
-			continue;
-		}
-		auto const candidate = ass::StageDialogue(*line, part.text, std::pair{part.start_ms, part.end_ms});
-		int const first = std::max(0, input.timecodes.FrameAtTime(candidate.Start.GetMillisecond(), agi::vfr::START));
-		int const last = std::min(input.video_frame_count - 1, input.timecodes.FrameAtTime(candidate.End.GetMillisecond(), agi::vfr::END));
-		if (first > last) {
-			result.publication_error = "libass/VSFilter at frame " + std::to_string(first) +
-				": serialized event covers no video frames";
-			break;
-		}
-		size_t count = 0;
-		for (int frame = first; frame <= last; ++frame) {
-			if (count == remaining.size() || remaining[count].frame != frame) {
-				result.publication_error = "libass/VSFilter at frame " + std::to_string(frame) +
-					": serialized coverage differs from the tracked interval";
-				break;
-			}
-			++count;
-		}
-		if (!result.publication_error.empty()) {
-			break;
-		}
-		auto const& checked = remaining.front();
-		if (checked.checked_frames != count || checked.checked_start != candidate.Start.GetMillisecond() ||
-			checked.checked_end != candidate.End.GetMillisecond() || checked.text != part.text) {
-			result.publication_error = ProjectionFailure(definitions, candidate, remaining.first(count), source, mapping, input);
-			if (!result.publication_error.empty()) {
-				break;
-			}
-		}
-		remaining = remaining.subspan(count);
-	}
-	if (result.publication_error.empty() && !remaining.empty()) {
-		result.publication_error = "libass/VSFilter at frame " + std::to_string(remaining.front().frame) +
-			": serialized output omits tracked frames";
-	}
+	VerifyMergedParts(result, input, definitions, source, mapping, frames);
 	result.status = ApplyPlanStatus::Ok;
 	return result;
 }

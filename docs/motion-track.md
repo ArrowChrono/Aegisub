@@ -1,73 +1,106 @@
 # Motion tracking
 
-Choose **Plane editing (Perspective and Motion Track)** to adjust a single subtitle. The current outline
-is selected on entry. Use **Redraw** to replace it or **Reset outline** to restore
+Choose **Plane editing (Perspective and Motion Track)**. The two buttons below the
+visual tools switch between **Static perspective** (blue quadrilateral) and
+**Motion Track** (green path). Switching leaves the subtitles and undo history
+unchanged. Only an explicit tracking action starts analysis.
+
+## Static perspective
+
+The blue outline with square handles belongs to the active line.
+Use **Redraw** to replace it or **Reset outline** to restore
 it. Tab and Shift+Tab cycle handles. The arrow keys move the selection, Alt uses
 the large step, and Shift moves by 0.1 video pixels. Hold Z to magnify or H to
-hide guides. **Advanced** controls the tag policy, precision and held edge.
-Apply uses the verified outline from the generated tags.
+hide guides. Dragging previews the subtitle. Release to write a verified result to
+just the active line, or press Escape to cancel. Each drag is one undo step.
+Repeated arrow presses share a step until a short pause. Invalid shapes stay editable.
 
-Choose **Add tracking** to sample motion without moving the subtitle. Pause within
+Choose **Fit text** or **Keep font size** and a tag policy on the strip. Changing
+these options recalculates the edited target. **Automatic** simplifies tags within
+tolerance. **In-plane only** preserves the perspective angles and allows position,
+scale, shear and rotation changes. **Best fit** skips simplification and edge holds.
+Set precision and shape tolerance in **Preferences → Visual Tools**. The requested
+corners stay editable even when the rendered subtitle can only approximate them.
+
+Drag a subtitle edge near a strong line or a corner near the intersection of two
+edges. A ring marks a snap. Hold Alt after starting the drag to bypass snapping.
+Shift axis locking and Ctrl (Command on macOS) symmetric dragging also bypass it.
+Alt-click an edge to keep its two endpoints aligned during fitting. For example,
+hold a sign’s top edge so the bottom absorbs the fitting error. You can still drag
+the held edge. Repeat Alt-click to release it. Snapping uses the presented
+subtitle-free BGRA image. Native, cropped, rotated or subtitle-baked frames
+retain manual dragging.
+
+## Motion Track
+
+Choose **Sample region** to edit the dashed green region with round handles. Pause within
 the selected lines, draw a rectangle over textured detail and select **Start tracking**.
 To follow a tilted plane, hold Shift and drag a corner or edge handle of the
 sampling rectangle. Once reshaped, drag its handles directly. The region must
 stay convex. Drag inside to move it, or draw a new rectangle to clear the mask.
-Changing the ROI fields in Settings also selects a rectangle. Tracking samples
+Changing the ROI fields in **Tracking settings** also selects a rectangle. Tracking samples
 only the selected region. Editing it leaves subtitles and document undo unchanged.
-The first track uses the edited text corners as its layout. Click the text or sampling
-rectangle to switch objects. Use **Adjust text** or **Select region** when they overlap.
-The video canvas accepts Enter to apply the verified result. If an outline cannot
+Analysis selects **All frames**. A dashed path follows the active subtitle from
+start to finish. The white dot marks the current frame beside the measured box.
+A stationary line has only a dot. Switch to **Sample** to see the tracked
+feature’s path instead.
+When the plan is ready, the video renders a copy of the tracked subtitles. Seek to
+inspect the movement. Releasing a layout drag updates the preview across the track.
+The original lines stay intact until **Apply tracking**.
+Choose the editing object on the strip. Clicking the other outline leaves the selection unchanged.
+In **Text box**, Enter applies the verified track to the group. If an outline cannot
 be written, drag its corners back or press Escape to discard the rejected edit.
 Changing the layout reuses the track. Cancelling a new analysis keeps the accepted track.
-Use **Suggest region from text** in Settings to start from the visible outline
+Use **Suggest region from text** in **Tracking settings** to start from the visible outline
 when its bounding box fits inside the frame and the sampling size limits.
 Choose textured detail on the same plane and adjust the rectangle as needed.
 Changing the model or direction disables Apply. Choose **Restore last track**
 to restore both settings without analyzing again. Adjusting the sampling
 rectangle leaves the previous results available.
 
-Before applying a track, choose **Follow track → Static only (whole line)**
-to use the current tracked outline as a static draft for the active line.
-Choose a visible frame with a valid pose. Static write restrictions still
-apply to moving or animated subtitles. Switch back to **Follow track** to
-recover the tracked layout without writing either draft. Only one line can
-have a static draft at a time. Return that line to **Follow track** before
-applying the group. Once the group has been published, its output rows stay
-bound to the original track.
+Switch to **Static perspective** on a tracked frame to try a temporary outline
+at the current pose. Bound rows have a red outline and accept draft changes only.
+Returning to **Motion Track** restores the tracked layout and discards that temporary draft.
+Use **Unbind** in **Text box** to explicitly remove a line before publishing the group.
+Unbinding returns to sampling in Motion Track. Removing the last line clears the track.
+Published output rows stay bound to the original track.
 
-Open **Settings** for precise coordinates at the displayed frame, output mode,
-precision, smoothing and debug export. The track belongs to the project window
-and survives closing settings and switching tools. Edits to the original text or style
+**Tracking settings** controls smoothing and jitter reduction. Expand **Advanced**
+for the sample coordinates, template refresh and debug export.
+**Output settings** controls compact or exact output,
+precision, effects and fades. Changing output settings rebuilds the subtitle plan
+without analyzing the video again. **Apply tracking** writes the tracked group.
+The track belongs to the project window and survives closing settings and switching tools.
+Edits to the original text or style
 refresh the layout automatically. If binding fails, select the original lines
 and choose **Update layout**. Select a bound line to apply the group.
 Changed endpoints must stay inside the tracked range. On a one-way track,
 the untouched prefix or suffix can remain outside that range.
-Before editing, select **... → Fit new text to the previous outline** to
+Before editing, select **More actions → Fit new text to the previous outline** to
 retain the previous box when both versions can be measured. Leave it unchecked
 to use the new text metrics. Review the resulting outline before applying.
 Replacing the video or changing the timecode mapping clears the track.
 
-Use **Try tracking** in Settings for a short test of the selected region. It
-samples up to 12 frames on either side of the displayed frame, stopping at
-fixed frames and scene boundaries without replacing the accepted track. The trial checks the selected model and suggests changes
-when the seed has too little contrast, edges run mostly in one direction, or too few samples remain visible.
-It never changes the model automatically. Loaded keyframes serve as conservative
-scene boundaries for trials and repairs. Check the keyframe list first if it
-includes encoding keyframes within a shot.
-
-After tracking, **...** opens Settings and the actions that did not fit in the
-strip. **Previous issue** and **Next issue** seek to holds and coverage gaps.
+**More actions** (or **More** on a narrow strip) includes actions that do not fit.
+**Previous issue** and **Next issue** seek to holds and coverage gaps.
 An interior loss can hold the preceding pose only when tracking succeeds again.
 Uncovered endpoints prevent Apply.
 
-**Adjust text** edits the active bound line. The blue outline shows the editable
-target in the displayed frame. Dragging it changes the reference layout across
-the track. A rejected target remains editable and disables Apply. Escape restores
+**Text box** edits the active bound line. The blue outline shows the editable
+target in the displayed frame. Pause on a tracked frame and choose the scope of the edit.
+
+- **All frames** moves or reshapes the line across the track when you drag the box.
+  Drag its white dot for a one-frame correction without switching scope.
+- **Frame** confines box, corner and dot drags to the displayed frame.
+  Adjacent frames keep their positions, including previous corrections.
+- **Range** interpolates edits between fixed frames. The white dot also
+  follows the range while it is selected.
+
+Drag the border or corners to reshape the box. A rejected target remains editable and disables Apply. Escape restores
 the last accepted layout.
-**... → Use this frame as the line reference** places
+**More actions → Use this frame as the line reference** places
 the original layout at the current pose for that line. Hold H to hide guides.
-**Select region** returns to sampling without moving
-the text. **Reset layout** clears the active line’s reference layout edit. A line without a
+**Sample** shows the original subtitles while retaining the layout. Choose **Text box** to return. **Reset layout** clears the active line’s reference layout edit. A line without a
 measurable outline can only show a position preview.
 
 **Lock view** is available for paused OpenGL video when the composited scene
@@ -78,15 +111,19 @@ handles also return to ordinary view if the projection crosses the camera
 plane anywhere on the canvas, including the black bars. Locking the view
 does not change the sampled pixels or the ASS output.
 
-Choose **Repair range** and set two fixed frames. Drag an orange handle on an
-interior frame. Offsets interpolate in the reference plane by frame timestamp.
+To correct just part of the motion, drag across the tracking timeline or choose
+**Range** and set two fixed frames. On an interior frame, drag the white
+dot to move the line or an orange diamond to adjust a corner. Offsets interpolate
+in the reference plane by frame timestamp and leave both endpoints fixed.
+Loaded keyframes act as scene boundaries for range edits and retracking.
+Use Exact output to avoid compact fitting error.
 Hold C to compare against the uncorrected track. On frames where comparison
 is unavailable the regular guides remain visible. The range must stay visible
 without holds. **Undo repair** discards the last
-repair independently of document Undo. Each line supports one fixed range with
-multiple interior keys. Choose **Whole track** to leave repair mode.
+repair independently of document Undo. Each line retains its previous keys when you select another range.
+The new endpoints keep their existing offsets. Choose **End repair** to leave repair mode.
 
-For a shared plane choose **... → Retrack range** after setting the range.
+For a shared plane choose **More actions → Retrack range** after setting the range.
 Both endpoints seed independent analyses. The tool compares their predictions
 at the bound corners and rejects excessive disagreement (default 1.00 px).
 It offers the entire direction with smaller closure error, preferring forward

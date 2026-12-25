@@ -334,6 +334,12 @@ TEST(motion_track_geometry_apply, insufficient_position_precision_rejects_all_ta
 	EXPECT_TRUE(rejected.lines.empty());
 	EXPECT_EQ(0u, rejected.event_count);
 	EXPECT_NE(std::string::npos, rejected.message.find("Position decimals"));
+	EXPECT_EQ(ApplyFailure::Budget, rejected.diagnostic.reason);
+	EXPECT_EQ(1u, rejected.diagnostic.line);
+	EXPECT_GE(rejected.diagnostic.frame, 0);
+	ASSERT_TRUE(rejected.diagnostic.error);
+	ASSERT_TRUE(rejected.diagnostic.budget);
+	EXPECT_GT(*rejected.diagnostic.error, *rejected.diagnostic.budget);
 	EXPECT_EQ(first_original, fixture.line->Text.get());
 	EXPECT_EQ(second_original, second->Text.get());
 

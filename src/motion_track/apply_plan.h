@@ -36,7 +36,16 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
+
+namespace perspective {
+enum class AssStateError;
+enum class AssApplyBlocker;
+enum class SolverError;
+enum class RewriteError;
+enum class ResidualError;
+}
 
 class AssDialogue;
 class AssFile;
@@ -240,7 +249,43 @@ struct LineUncovered {
 	std::vector<UncoveredRange> ranges;
 };
 
+enum class ApplyFailure : std::uint8_t {
+	None,
+	InvalidInput,
+	Unsupported,
+	InvalidRepair,
+	HeldRepair,
+	Clock,
+	SourceGeometry,
+	Position,
+	MissingFrames,
+	Range,
+	CoverageMismatch,
+	Budget,
+	Projection,
+	Attachments,
+	AnimatedClip,
+	Readback,
+	StaleSource,
+	Baseline,
+	Duplicate,
+	Perspective
+};
+
+struct ApplyDiagnostic {
+	ApplyFailure reason = ApplyFailure::None;
+	std::optional<size_t> line; // Index in the captured target order, including skipped lines.
+	int frame = -1;
+	std::optional<ass::Target> target;
+	std::optional<double> error, budget;
+	std::variant<std::monostate, perspective::AssStateError, perspective::AssApplyBlocker,
+				 perspective::AssBoundsError, perspective::ForwardError, perspective::SolverError,
+				 perspective::RewriteError, perspective::ResidualError>
+		detail;
+};
+
 struct MotionTrackApplyPlan {
+	ApplyDiagnostic diagnostic;
 	ApplyPlanStatus status = ApplyPlanStatus::InvalidInput;
 	std::string message;
 	std::optional<ass::GeometryIssue> geometry_issue;
@@ -260,7 +305,7 @@ struct MotionTrackApplyPlan {
 		return status == ApplyPlanStatus::NeedsConfirmation;
 	}
 	[[nodiscard]] bool can_publish() const {
-		return has_mutations() && publication_error.empty();
+		return has_mutations() && diagnostic.reason == ApplyFailure::None;
 	}
 	bool has_mutations() const {
 		return (status == ApplyPlanStatus::Ok || status == ApplyPlanStatus::NeedsConfirmation) && !lines.empty();

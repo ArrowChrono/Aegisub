@@ -45,6 +45,8 @@
 #include "visual_guide_overlay.h"
 #include "visual_tool.h"
 #include "visual_tool_drag.h"
+#include "visual_tool_motion_track.h"
+#include "plane_tracking_timeline.h"
 
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/cajun/writer.h>
@@ -432,8 +434,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		});
 		PlaneEditingSession editor(&context);
 		editor.Analyze();
-		editor.Trial(std::nullopt);
-		if (dialogs.warnings != 2 || status->shown || !editor.diagnostic.empty())
+		if (dialogs.warnings != 1 || status->shown || !editor.diagnostic.empty() || !editor.plan_diagnostic.empty())
 			throw std::runtime_error("Unavailable provider lease produced tracking advice");
 	}
 
@@ -474,7 +475,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			throw std::runtime_error("Bound line accepted static Apply");
 		if (!editor.apply_source_.Unbind(file, targets.front()->Id, core.project->Timecodes()))
 			throw std::runtime_error("Failed to unbind static Apply target");
-		editor.edits.Bind({targets.back()->Id});
+		editor.edits.Bind(editor.apply_source_.BindingIds());
 		if (!editor.TargetAt(0, 0)) throw std::runtime_error("Unbinding lost remaining outline");
 
 		bool injected = false, notified = false;
@@ -1381,6 +1382,30 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						frame.Move(*saved_position);
 						saved_position.reset();
 					}
+					else if (kind == "plane-timeline-keys") {
+						auto *tool = dynamic_cast<VisualToolMotionTrack *>(display->tool.get());
+						if (!tool || !tool->interval) throw std::runtime_error("Expected a selected repair range");
+						display->SetFocus();
+						wxKeyEvent shortcut(wxEVT_CHAR_HOOK);
+						shortcut.m_keyCode = WXK_F9;
+						shortcut.SetEventObject(display);
+						display->ProcessWindowEvent(shortcut);
+						if (!tool->timeline->HasFocus()) throw std::runtime_error("Plane shortcut did not focus the timeline");
+						auto const original = *tool->interval;
+						auto adjust = [&](int key, bool shift, int first, int last) {
+							wxKeyEvent event(wxEVT_KEY_DOWN);
+							event.m_keyCode = key;
+							event.SetShiftDown(shift);
+							event.SetEventObject(tool->timeline);
+							tool->timeline->ProcessWindowEvent(event);
+							if (!tool->interval || tool->interval->first != first || tool->interval->last != last)
+								throw std::runtime_error("Timeline keys changed the wrong endpoint");
+						};
+						adjust(WXK_RIGHT, false, original.first + 1, original.last);
+						adjust(WXK_LEFT, true, original.first + 1, original.last - 1);
+						adjust(WXK_LEFT, false, original.first, original.last - 1);
+						adjust(WXK_RIGHT, true, original.first, original.last);
+					}
 					else if (kind == "motion-analysis-timecodes") {
 						CheckUnavailableLease(context);
 						PlaneEditingSession editor(&context);
@@ -1401,16 +1426,18 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						// The completion notification may itself start work on a new timeline.
 						bool finished = false;
 						bool reset = false;
-						agi::signal::Connection binding = editor.binding_reset.Connect([&] { reset = true; });
+						agi::signal::Connection binding = editor.binding_reset.Connect([&](PlaneEditingSession::BindingReset reason) {
+							reset = reason == PlaneEditingSession::BindingReset::SourceChanged;
+						});
 						agi::signal::Connection complete = editor.changed.Connect([&] {
 							if (editor.analyze_running_ || finished) return;
 							finished = true;
 							core.project->LoadTimecodes(artifacts / "25fps.txt");
 							core.project->CloseTimecodes();
 						});
-						editor.Trial(std::nullopt);
-						if (!finished || reset || editor.diagnostic.empty())
-							throw std::runtime_error("Completed trial still observed timecode changes");
+						editor.Analyze();
+						if (!finished || !reset || editor.session || editor.plan || editor.pending_session_clear_)
+							throw std::runtime_error("Completed analysis survived a changed timeline");
 					}
 					else if (kind == "static-apply-early" || kind == "static-apply-late") {
 						reply["static_apply"] = StaticApplyFault(context, kind == "static-apply-late");

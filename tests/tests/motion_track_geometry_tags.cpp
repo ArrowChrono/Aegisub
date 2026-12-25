@@ -396,6 +396,40 @@ TEST(motion_track_geometry_tags, rejects_invalid_tolerance_and_unrepresentable_o
 	EXPECT_FALSE(TransformGeometryTags(R"({\clip(m 0 0 s 1e100 0 10 10 20 20)})", Translation(5, 3)).success);
 }
 
+TEST(motion_track_geometry_tags, equivalent_homographies_preserve_rectangles) {
+	for (double k : {1., -1., 2., -2.}) {
+		SCOPED_TRACE(k);
+		Matrix3 const translate({k, 0, 5 * k, 0, k, -3 * k, 0, 0, k});
+		for (auto const& [input, expected] : {
+				 std::pair{R"({\clip(0,0,50,50)})", R"({\clip(5,-3,55,47)})"},
+				 std::pair{R"({\iclip(0,0,50,50)})", R"({\iclip(5,-3,55,47)})"},
+				 std::pair{R"({\clip(0,0,50,50)\clip(10,10,20,20)})", R"({\clip(5,-3,55,47)\clip(15,7,25,17)})"},
+				 std::pair{R"({\clip(0,0,50,50)\t(0,500,\clip(30,20,10,5))})", R"({\clip(5,-3,55,47)\t(0,500,\clip(35,17,15,2))})"}}) {
+			auto const result = TransformGeometryTags(input, translate);
+			EXPECT_TRUE(result.success) << result.error;
+			EXPECT_EQ(expected, result.text);
+		}
+		Matrix3 const scale({2 * k, 0, 0, 0, 3 * k, 0, 0, 0, k});
+		EXPECT_EQ(R"({\clip(2,6,6,12)})", TransformGeometryTags(R"({\clip(1,2,3,4)})", scale).text);
+	}
+}
+
+TEST(motion_track_geometry_tags, reflected_rectangles_require_safe_vector_conversion) {
+	for (double k : {1., -1.}) {
+		for (auto const& [x, y] : {std::pair{-k, k}, std::pair{k, -k}, std::pair{-k, -k}}) {
+			Matrix3 const reflect({x, 0, 0, 0, y, 0, 0, 0, k});
+			auto const result = TransformGeometryTags(R"({\clip(0,0,50,50)})", reflect);
+			EXPECT_TRUE(result.success) << result.error;
+			EXPECT_NE(std::string::npos, result.text.find("m "));
+			for (auto text : {R"({\clip(0,0,50,50)\clip(10,10,20,20)})", R"({\clip(0,0,50,50)\t(0,500,\clip(30,20,10,5))})"}) {
+				auto const rejected = TransformGeometryTags(text, reflect);
+				EXPECT_FALSE(rejected.success);
+				EXPECT_EQ(text, rejected.text);
+			}
+		}
+	}
+}
+
 TEST(motion_track_geometry_tags, rejects_rectangle_conversion_that_changes_clip_precedence) {
 	std::string const text = R"({\clip(0,0,50,50)\clip(10,10,20,20)})";
 	Matrix3 transform({0, -1, 50, 1, 0, 3, 0, 0, 1});

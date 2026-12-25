@@ -1,5 +1,6 @@
 #include "session.h"
 #include "../geometry/perspective_quad_geometry.h"
+#include "../video_analysis/local_features.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -80,15 +81,70 @@ void PlaneEditSession::EndTemporary() {
 PerspectiveQuadEditError PlaneEditSession::BeginDrag(GestureContext context, PerspectiveQuadHandle handle,
 	Vec2 point, std::optional<Quad> const& projected) {
 	auto error = projected ? quad_editor.BeginProjectedGesture(handle, point, *projected) : quad_editor.BeginGesture(handle, point);
-	if (error == PerspectiveQuadEditError::None) drag_context = context;
+	if (error == PerspectiveQuadEditError::None) {
+		drag_context = context;
+		snapped = false;
+	}
 	return error;
 }
 
-std::optional<Quad> PlaneEditSession::FinishTrackedDrag(GestureContext context, Vec2 point, PerspectiveQuadGestureModifiers modifiers) {
+std::optional<Vec2> PlaneEditSession::SnapPoint() const {
+	return snapped && quad_editor.IsGestureActive() ? quad_editor.SelectedPoint() : std::nullopt;
+}
+
+bool PlaneEditSession::TrySnap(SnapFrame const& frame) {
+	auto const& image = frame.image;
+	if (frame.frame != drag_context.frame || image.data == nullptr || frame.width <= 0 || frame.height <= 0 || image.width <= 0 || image.height <= 0) {
+		return false;
+	}
+	double const sx = image.width / frame.width;
+	double const sy = image.height / frame.height;
+	auto candidate = *quad_editor.Target();
+	auto pixel = [&](size_t i) {
+		return video_analysis::ImagePoint{.x = candidate[i].x * sx, .y = candidate[i].y * sy};
+	};
+	auto convert = [&](video_analysis::ImagePoint p) { return Vec2{.x = p.x / sx, .y = p.y / sy}; };
+	if (auto corner = quad_editor.ActiveCorner()) {
+		auto const i = *corner;
+		auto hit = FindLocalCorner(image, pixel(i), pixel((i + 3) % 4), pixel((i + 1) % 4));
+		if (!hit || hit->confidence < .75) {
+			return false;
+		}
+		candidate[i] = convert(hit->point);
+	}
+	else if (auto edge = quad_editor.ActiveEdge()) {
+		auto const [first, second] = *edge;
+		auto hit = FindLocalEdge(image, pixel(first), pixel(second));
+		if (!hit || hit->confidence < .75) {
+			return false;
+		}
+		candidate[first] = convert(hit->first);
+		candidate[second] = convert(hit->second);
+	}
+	else {
+		return false;
+	}
+	return quad_editor.RefineGesture(candidate);
+}
+
+PerspectiveQuadEditError PlaneEditSession::UpdateDrag(GestureContext context, Vec2 point,
+	PerspectiveQuadGestureModifiers modifiers, SnapFrame const& frame) {
+	if (!DragMatches(context)) {
+		return PerspectiveQuadEditError::NoGesture;
+	}
+	auto const error = quad_editor.UpdateGesture(point, modifiers);
+	snapped = error == PerspectiveQuadEditError::None && !modifiers.axis_locked && !modifiers.symmetric
+		&& quad_editor.GestureChanged() && TrySnap(frame);
+	return error;
+}
+
+std::optional<Quad> PlaneEditSession::FinishTrackedDrag(GestureContext context, Vec2 point,
+	PerspectiveQuadGestureModifiers modifiers, SnapFrame const& frame) {
 	if (!quad_editor.IsProjectedGesture()) return {};
 	std::optional<Quad> candidate;
-	if (DragMatches(context) && quad_editor.UpdateGesture(point, modifiers) == PerspectiveQuadEditError::None && quad_editor.GestureChanged())
+	if (UpdateDrag(context, point, modifiers, frame) == PerspectiveQuadEditError::None && quad_editor.GestureChanged()) {
 		candidate = quad_editor.Target();
+	}
 	// The tracking plan accepts or rejects this projection. Keep the static edit parked.
 	(void)quad_editor.FinishGesture();
 	return candidate;
@@ -188,16 +244,23 @@ EditResult PlaneEditSession::StageEdit(ApplyPlanInput& input, size_t index, Moti
 		input.layouts[index].matrix = (*inverse * after.value.Matrix() * *from_before * h * Matrix3(base.matrix)).Values();
 		return EditResult::Ready;
 	}
-	for (int cut : cuts)
-		if (cut > interval->first && cut <= interval->last) return EditResult::SceneBoundary;
-	if (frame <= interval->first || frame >= interval->last) return EditResult::OutsideAnchors;
-	for (int i = interval->first; i <= interval->last; ++i)
-		if (!TargetAt(index, track, i, input.timecodes)) return EditResult::Gap;
-	auto keys = lines.at(index).repairs;
-	if (!keys.empty() && (keys.begin()->first != interval->first || keys.rbegin()->first != interval->last)) return EditResult::DifferentAnchors;
-	keys[interval->first] = {};
-	keys[interval->last] = {};
-	auto delta = RepairOffset(keys, frame, input.timecodes);
+	bool const single = interval->first == frame && interval->last == frame;
+	if (!single) {
+		for (int cut : cuts)
+			if (cut > interval->first && cut <= interval->last) return EditResult::SceneBoundary;
+		if (frame <= interval->first || frame >= interval->last) return EditResult::OutsideAnchors;
+		for (int i = interval->first; i <= interval->last; ++i)
+			if (!TargetAt(index, track, i, input.timecodes)) return EditResult::Gap;
+	}
+	// Freeze the existing curve at both boundaries before changing any key.
+	// For a single frame even an adjacent, previously edited frame must stay put.
+	auto const& previous = lines.at(index).repairs;
+	auto keys = previous;
+	int const first = single ? std::max(0, frame - 1) : interval->first;
+	int const last = single ? std::min(input.video_frame_count - 1, frame + 1) : interval->last;
+	for (int anchor : {first, last})
+		keys[anchor] = RepairOffset(previous, anchor, input.timecodes);
+	auto delta = RepairOffset(previous, frame, input.timecodes);
 	Homography const reference(*inverse);
 	for (size_t i = 0; i < target.size(); ++i) {
 		auto const p = reference.Map((*current)[i]);
@@ -210,7 +273,9 @@ EditResult PlaneEditSession::StageEdit(ApplyPlanInput& input, size_t index, Moti
 	return EditResult::Ready;
 }
 
-void PlaneEditSession::FillEdits(ApplyPlanInput& input) const {
+void PlaneEditSession::FillEdits(ApplyPlanInput& input, std::vector<int> const& ids) const {
+	if (!std::ranges::equal(lines, ids, {}, &Line::id))
+		throw std::logic_error("Plane edits do not match the captured target order");
 	input.layouts.clear();
 	input.repairs.clear();
 	for (size_t i = 0; i < lines.size(); ++i) {

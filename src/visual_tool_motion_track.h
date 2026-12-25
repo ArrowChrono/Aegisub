@@ -18,22 +18,46 @@ class wxButton;
 class wxPanel;
 class wxStaticText;
 class wxComboBox;
+class wxToggleButton;
+
+enum class PlaneAction { Settings,
+						 Unbind,
+						 Repair,
+						 Timeline,
+						 Undo,
+						 Lock,
+						 Previous,
+						 Next,
+						 Reset,
+						 Analyze };
 
 class VisualToolMotionTrack final : public VisualToolBase {
+	friend class GuiTestWxBoundary;
 	agi::Context *context;
 	PlaneEditingSession *editor;
 	wxPanel *bar = nullptr;
-	wxComboBox *binding = nullptr;
+	enum class Mode { Perspective, Sample, Layout };
+	Mode mode = Mode::Perspective;
+	bool StaticMode() const { return mode == Mode::Perspective; }
+	void SelectMode(Mode next);
+	wxToolBar *subtoolbar = nullptr;
+	// Native Windows toolbar accessibility needs positive command IDs.
+	enum { perspective_id = 1400, tracking_id };
+	void OnSubTool(wxCommandEvent& event);
+	wxToggleButton *sample = nullptr;
+	wxToggleButton *layout_mode = nullptr;
+	wxToggleButton *whole = nullptr;
+	wxToggleButton *current_frame = nullptr;
+	bool frame_only = false;
+	bool drag_frame_only = false;
+	wxButton *settings = nullptr;
 	wxButton *unbind = nullptr;
 	wxButton *restore = nullptr;
-	bool StaticMode() const;
-	void ChangeBinding();
 	void RestoreTracking();
 	wxComboBox *model = nullptr;
 	wxComboBox *direction = nullptr;
 	wxButton *analyze = nullptr;
 	wxButton *apply = nullptr;
-	wxButton *mode = nullptr;
 	wxButton *previous = nullptr;
 	wxButton *next = nullptr;
 	wxButton *reset = nullptr;
@@ -49,8 +73,6 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxButton *lock = nullptr;
 	bool locked = false;
 	aegisub::visual_motion_track::EditPose view;
-	bool editing_text = true;
-	void SelectText(bool text);
 	void ResetLayout();
 	void UndoRepair();
 	void ToggleLock();
@@ -62,6 +84,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	};
 
 	using GestureContext = aegisub::plane_edit::PlaneEditSession::GestureContext;
+	using SnapFrame = aegisub::plane_edit::PlaneEditSession::SnapFrame;
 	[[nodiscard]] GestureContext CurrentGestureContext(int frame) const;
 	[[nodiscard]] bool GestureMatches(int frame) const;
 	// Keep both coordinate spaces for the click threshold and the outline preview.
@@ -73,7 +96,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	};
 	std::optional<PerspectiveCreationGesture> perspective_creation;
 	std::string perspective_diagnostic;
-	bool perspective_diagnostic_depends_on_solver_options = false;
+	std::string solver_diagnostic;
 	bool fit_text_to_target;
 	bool best_fit;
 	bool fax_frz_only;
@@ -110,7 +133,13 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void UpdateMagnifier();
 	wxButton *redraw = nullptr;
 	wxButton *reset_outline = nullptr;
-	wxButton *fit = nullptr;
+	wxComboBox *fit = nullptr;
+	wxComboBox *policy = nullptr;
+	std::unique_ptr<AssFile> preview_subtitles;
+	std::optional<unsigned long long> previewed_plan;
+	void ShowSubtitlePreview(std::unique_ptr<AssFile> subtitles);
+	void RefreshTrackingPreview();
+	void CommitPerspective(bool nudge = false);
 	void ResetOutline(bool use_current);
 	const agi::OptionValue *invalid_line_color_opt;
 	const agi::OptionValue *invalid_handle_color_opt;
@@ -124,7 +153,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	bool NudgeFine(perspective::Vec2 direction);
 	bool NudgePerspective(perspective::Vec2 delta);
 	void BeginPerspectiveInteraction(perspective::PerspectiveQuadHandle handle, int frame);
-	void UpdatePerspectiveInteraction(bool release);
+	void UpdatePerspectiveInteraction(bool release, SnapFrame const& frame);
 	void FinishPerspectiveInteraction();
 	void CancelPerspectiveInteraction(bool render = true);
 	[[nodiscard]] bool IsPerspectiveInteractionActive() const noexcept;
@@ -139,8 +168,9 @@ class VisualToolMotionTrack final : public VisualToolBase {
 		bool announce_diagnostic = false);
 	void RefreshAfterSolverOptionChange();
 	// Coalesce estimates during a gesture. Only an idle, read-back plan can be applied.
-	void UpdatePerspectivePreview();
+	void UpdatePerspectivePreview(bool refit = false);
 	void ClearPerspectivePreview();
+	void FinishPerspectivePreview(unsigned long long revision, perspective::PerspectivePreview const& solved);
 	/// Why the target cannot be reached, phrased from the solver's own
 	/// classification of the stage every candidate died at, so the user knows
 	/// which option to relax instead of being handed a guess.
@@ -164,9 +194,13 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	aegisub::visual_motion_track::RoiController roi_controller;
 
 	[[nodiscard]] aegisub::visual_motion_track::OverlaySnapshot CaptureOverlay(int frame) const;
-	bool roi_changed_before_drag = false;
-	std::optional<aegisub::motion_track::SamplingRegion> roi_before_drag;
-	aegisub::motion_track::RoiRideAnchor anchor_before_drag;
+	struct RoiCheckpoint {
+		aegisub::motion_track::SamplingRegion region;
+		aegisub::motion_track::RoiRideAnchor anchor;
+		bool changed;
+	};
+	std::optional<RoiCheckpoint> roi_before_drag;
+	std::string roi_warning;
 	void EndRoiDrag();
 	void OnMouseCaptureLost(wxMouseCaptureLostEvent& event) override;
 
@@ -179,6 +213,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	};
 	void ResetView();
 	std::optional<PlaneView> PrepareView(int frame);
+	bool CanRun(PlaneAction action) const;
+	void Run(PlaneAction action);
 	bool CanApply() const;
 	void Apply();
 	bool SupportsNudge() const override;

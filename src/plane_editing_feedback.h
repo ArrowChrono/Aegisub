@@ -3,7 +3,15 @@
 #include "perspective_apply_plan.h"
 #include "geometry/perspective_quad_edit_state.h"
 
+namespace aegisub::motion_track {
+struct MotionTrackSnapshot;
+struct ApplyDiagnostic;
+}
+
 namespace aegisub::plane_edit {
+
+[[nodiscard]] std::string DescribeApplyFailure(motion_track::ApplyDiagnostic const& diagnostic, ass::GeometryIssue const *issue = nullptr);
+[[nodiscard]] std::string DescribeTrackingStop(motion_track::MotionTrackSnapshot const& run);
 
 [[nodiscard]] std::string LocalizedGeometryError(perspective::GeometryError error);
 [[nodiscard]] std::string LocalizedAssApplyBlocker(perspective::AssApplyBlocker blocker);

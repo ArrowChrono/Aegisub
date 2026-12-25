@@ -74,6 +74,7 @@ class VideoOverlayDrawContext;
 struct VisualGuideHit;
 class VisualToolBase;
 class UiDeadlineTimer;
+enum class PlaneAction;
 enum class VisualScaleAxis;
 using VisualShearAxis = aegisub::visual_shear::Axis;
 enum class VisualNudgeMagnitude;
@@ -463,6 +464,8 @@ public:
 	bool NormalizeScaleTool(VisualScaleAxis axis);
 	bool CanResetShearTool(VisualShearAxis axis) const;
 	bool ResetShearTool(VisualShearAxis axis);
+	bool CanRunPlaneAction(PlaneAction action) const;
+	void RunPlaneAction(PlaneAction action);
 	bool CanApplyPlane() const;
 	void ApplyPlane();
 	/// Whether the Measure tool has a selected guide it can remove.

@@ -479,6 +479,24 @@ PerspectiveQuadEditError PerspectiveQuadEditState::UpdateGesture(
 	return PerspectiveQuadEditError::None;
 }
 
+std::optional<std::size_t> PerspectiveQuadEditState::ActiveCorner() const {
+	return CornerIndex(active_handle);
+}
+
+std::optional<std::array<std::size_t, 2>> PerspectiveQuadEditState::ActiveEdge() const {
+	return EdgeCornerIndices(active_handle);
+}
+
+bool PerspectiveQuadEditState::RefineGesture(Quad const& candidate) {
+	auto const result = ValidateQuad(candidate);
+	if (!IsGestureActive() || !result) {
+		return false;
+	}
+	target = candidate;
+	validation = result;
+	return true;
+}
+
 PerspectiveQuadEditError PerspectiveQuadEditState::FinishGesture() {
 	if (!IsGestureActive())
 		return PerspectiveQuadEditError::NoGesture;

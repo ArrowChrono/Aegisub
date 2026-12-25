@@ -420,16 +420,48 @@ TEST(host_boundary_policy, ass_consumers_use_the_core_scanner_and_text_projectio
 	EXPECT_FALSE(video.contains(src / "ass" / "workspace.h"));
 }
 
-TEST(host_boundary_policy, tracking_sources_do_not_import_plane_edit) {
+namespace {
+std::set<std::string> ModuleSources(std::string_view module) {
 	auto const root = ProjectRoot();
-	auto const src = root / "src";
 	std::set<std::string> sources;
-	for (auto const& file : std::filesystem::recursive_directory_iterator(src / "motion_track")) {
+	for (auto const& file : std::filesystem::recursive_directory_iterator(root / "src" / module)) {
 		auto const extension = file.path().extension();
 		if (extension == ".h" || extension == ".cpp") {
 			sources.insert(file.path().lexically_relative(root).generic_string());
 		}
 	}
+	return sources;
+}
+}
+
+TEST(host_boundary_policy, plane_edit_enters_tracking_through_session_and_types) {
+	auto const root = ProjectRoot();
+	auto const sources = ModuleSources("plane_edit");
+	for (auto const& source : sources) {
+		auto const path = root / source;
+		EXPECT_TRUE(FindWxMarkers(path).empty()) << source;
+		for (auto const& include : ReadLocalIncludes(path)) {
+			auto const name = ResolveSrcLocalInclude(root, path, include).lexically_relative(root / "src").generic_string();
+			if (name.starts_with("motion_track/"))
+				EXPECT_TRUE(name == "motion_track/session.h" || name == "motion_track/types.h") << source << " includes " << name;
+		}
+	}
+	auto const closure = BuildSrcLocalIncludeClosure(root, sources);
+	ASSERT_TRUE(closure.contains(root / "src/motion_track/apply_plan.h"));
+	for (auto const& path : closure) {
+		auto const name = path.lexically_relative(root / "src").generic_string();
+		EXPECT_NE(name, "motion_track/apply_source.h");
+		EXPECT_NE(name, "motion_track/debug_bundle.h");
+		EXPECT_TRUE(FindWxMarkers(path).empty()) << name;
+	}
+}
+
+TEST(host_boundary_policy, tracking_sources_do_not_import_plane_edit) {
+	auto const root = ProjectRoot();
+	auto const src = root / "src";
+	auto const sources = ModuleSources("motion_track");
+	for (auto const& source : sources)
+		EXPECT_TRUE(FindWxMarkers(root / source).empty()) << source;
 	auto const closure = BuildSrcLocalIncludeClosure(root, sources);
 	ASSERT_TRUE(closure.contains(src / "motion_track/session.cpp"));
 	for (auto const& path : closure) {
@@ -440,9 +472,9 @@ TEST(host_boundary_policy, tracking_sources_do_not_import_plane_edit) {
 
 TEST(host_boundary_policy, video_analysis_does_not_depend_on_tracking_or_subtitle_editing) {
 	auto const root = ProjectRoot();
-	std::set<std::string> const primitives{
-		"src/video_analysis/frame.h", "src/video_analysis/gray_convert.cpp",
-		"src/video_analysis/ncc.cpp", "src/video_analysis/structure_tensor.h", "src/video_analysis/visibility.cpp"};
+	auto primitives = ModuleSources("video_analysis");
+	primitives.erase("src/video_analysis/auto_blur.h");
+	primitives.erase("src/video_analysis/auto_blur.cpp");
 	auto const images = BuildSrcLocalIncludeClosure(root, primitives);
 	for (auto const& file : primitives)
 		EXPECT_TRUE(images.contains(root / file)) << file;
@@ -450,6 +482,7 @@ TEST(host_boundary_policy, video_analysis_does_not_depend_on_tracking_or_subtitl
 		auto const name = path.lexically_relative(root / "src").generic_string();
 		EXPECT_TRUE(name.starts_with("video_analysis/") || name.starts_with("simd/")) << name;
 		EXPECT_NE(name, "video_analysis/auto_blur.h");
+		EXPECT_NE(name, "video_analysis/auto_blur.cpp");
 	}
 	std::set<std::string> const consumers{
 		"src/async_video_provider.cpp", "src/align_video/scan.cpp", "src/dialog_auto_blur.cpp",
@@ -637,9 +670,7 @@ TEST(host_boundary_policy, perspective_uses_channels_for_sampling_and_rewrite) {
 
 TEST(host_boundary_policy, geometry_and_attachment_edits_are_independent_of_tracking) {
 	auto const root = ProjectRoot();
-	std::set<std::string> const geometry{
-		"src/geometry/perspective_quad_geometry.cpp", "src/geometry/perspective_forward.cpp",
-		"src/geometry/perspective_quad_edit_state.cpp", "src/geometry/path_transform.cpp"};
+	auto const geometry = ModuleSources("geometry");
 	auto const primitives = BuildSrcLocalIncludeClosure(root, geometry);
 	for (auto const& file : geometry)
 		EXPECT_TRUE(primitives.contains(root / file)) << file;
@@ -647,7 +678,7 @@ TEST(host_boundary_policy, geometry_and_attachment_edits_are_independent_of_trac
 		auto const name = path.lexically_relative(root / "src").generic_string();
 		EXPECT_TRUE(name.starts_with("geometry/")) << name;
 	}
-	for (auto const *file : {"src/visual_geometry_link.cpp", "src/ass/geometry_edit.cpp"}) {
+	for (auto const *file : {"src/visual_geometry_link.cpp", "src/ass/geometry_edit.cpp", "src/ass/geometry_source.cpp", "src/ass/font_geometry.cpp"}) {
 		auto const dependencies = BuildSrcLocalIncludeClosure(root, {file});
 		EXPECT_TRUE(dependencies.contains(root / file)) << file;
 		for (auto const& path : dependencies) {

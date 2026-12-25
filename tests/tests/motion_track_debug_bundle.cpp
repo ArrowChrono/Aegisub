@@ -339,7 +339,11 @@ TEST_F(motion_track_debug_bundle, repair_is_local_interpolates_in_time_and_rejec
 	auto bundle = Read(Export(plan));
 	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
 	input.samples[17].status = TrackStatus::Failed;
-	EXPECT_FALSE(BuildApplyPlan(file, source.Targets(), input).has_mutations());
+	auto rejected = BuildApplyPlan(file, source.Targets(), input);
+	EXPECT_FALSE(rejected.has_mutations());
+	EXPECT_EQ(ApplyFailure::HeldRepair, rejected.diagnostic.reason);
+	EXPECT_EQ(input.samples[17].frame, rejected.diagnostic.frame);
+	EXPECT_TRUE(rejected.held.empty());
 }
 
 TEST_F(motion_track_debug_bundle, incomplete_coverage_diagnostics_replay_with_owned_source_references) {

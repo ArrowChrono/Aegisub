@@ -10462,20 +10462,20 @@ msgid "unknown Perspective ASS state error"
 msgstr "未知透视 ASS 状态错误"
 
 #: ../src/visual_tool_measure.cpp:151
-msgid "Perspective Apply does not support \\move"
-msgstr "透视应用不支持 \\move"
+msgid "Static perspective does not support \\move"
+msgstr "静态透视不支持 \\move"
 
 #: ../src/visual_tool_measure.cpp:153
-msgid "Perspective Apply does not support animated geometry"
-msgstr "透视应用不支持动画几何"
+msgid "Static perspective does not support animated geometry"
+msgstr "静态透视不支持动画几何"
 
 #: ../src/visual_tool_measure.cpp:155
-msgid "Perspective Apply does not support named style resets"
-msgstr "透视应用不支持命名样式重置"
+msgid "Static perspective does not support named style resets"
+msgstr "静态透视不支持命名样式重置"
 
 #: ../src/visual_tool_measure.cpp:157
-msgid "unknown Perspective Apply blocker"
-msgstr "未知透视应用阻碍"
+msgid "Unknown static perspective restriction"
+msgstr "未知的静态透视限制"
 
 #: ../src/visual_tool_measure.cpp:167
 msgid "Perspective ASS bounds input is incomplete"
@@ -10767,8 +10767,8 @@ msgid "Perspective source state could not be evaluated"
 msgstr "无法求值透视源状态"
 
 #: ../src/visual_tool_measure.cpp:378
-msgid "Perspective Apply is blocked for this source"
-msgstr "此源已阻止透视应用"
+msgid "This line cannot be edited in static perspective"
+msgstr "此行无法进行静态透视编辑"
 
 #: ../src/visual_tool_measure.cpp:380
 msgid "Perspective source bounds could not be evaluated"
@@ -13153,17 +13153,13 @@ msgstr "在视频上调整透视和跟踪运动"
 msgid "Measure with temporary guides"
 msgstr "使用临时参考线测量"
 
-#: ../src/command/vis_tool.cpp:274
-msgid "Apply plane edits"
-msgstr "应用平面贴字"
+#: ../src/visual_tool_motion_track.cpp
+msgid "Alt+click edge to toggle hold"
+msgstr "Alt+单击边缘固定／取消"
 
 #: ../src/command/vis_tool.cpp:276
-msgid "Apply the verified perspective or motion to subtitles"
-msgstr "将已验证的透视或运动应用到字幕"
-
-#: ../src/visual_tool_motion_track.cpp:180
-msgid "Add tracking"
-msgstr "添加跟踪"
+msgid "Write the tracked group to subtitles"
+msgstr "将跟踪结果写入整组字幕"
 
 #: ../src/visual_tool_motion_track.cpp:181
 msgid "Redraw"
@@ -13209,25 +13205,9 @@ msgstr "开始跟踪"
 msgid "Update layout"
 msgstr "更新排版"
 
-#: ../src/visual_tool_motion_track.cpp:197
-msgid "Advanced..."
-msgstr "高级…"
-
-#: ../src/visual_tool_motion_track.cpp:300
-msgid "Whole track"
-msgstr "整段轨迹"
-
 #: ../src/visual_tool_motion_track.cpp:304
 msgid "Unlock view"
 msgstr "解锁视角"
-
-#: ../src/visual_tool_motion_track.cpp:306
-msgid "Adjust text"
-msgstr "调整字框"
-
-#: ../src/visual_tool_motion_track.cpp:306
-msgid "Select region"
-msgstr "选择取样区"
 
 #: ../src/visual_tool_motion_track.cpp:321
 msgid "Keep font size"
@@ -13243,14 +13223,6 @@ msgstr "大小为目标的 %.1f%%，偏差 %.2f 像素"
 msgid "Ready to apply (deviation %.2f px)"
 msgstr "可应用（偏差 %.2f 像素）"
 
-#: ../src/visual_tool_motion_track.cpp:334
-msgid "Drag to draw an outline"
-msgstr "拖动以绘制字框"
-
-#: ../src/visual_tool_motion_track.cpp:335
-msgid "Tab selects a handle. Shift + arrows nudges by 0.1 px. Hold Z to magnify or H to hide guides."
-msgstr "Tab 选择手柄，Shift 加方向键微调 0.1 像素，按住 Z 放大或 H 隐藏辅助线。"
-
 #: ../src/visual_tool_motion_track.cpp:352
 #, c-format
 msgid "Line %d held on frames %d–%d"
@@ -13260,10 +13232,6 @@ msgstr "第 %d 行在第 %d 至 %d 帧保持上一位置"
 #, c-format
 msgid "Line %d missing frames %d–%d"
 msgstr "第 %d 行缺少第 %d 至 %d 帧"
-
-#: ../src/visual_tool_motion_track.cpp:357
-msgid "Select a textured area that moves with the text."
-msgstr "选择与字幕一起运动且纹理清晰的区域。"
 
 #: ../src/visual_tool_motion_track.cpp:358
 msgid "Subtitles changed. Update the layout to keep the track."
@@ -13285,9 +13253,29 @@ msgstr "可应用"
 msgid "Choose a larger textured region and try again."
 msgstr "请选择更大的纹理区域后重试。"
 
-#: ../src/visual_tool_motion_track.cpp:382
-msgid "Try tracking"
-msgstr "试跟"
+#: ../src/visual_tool_motion_track.cpp
+msgid "All frames"
+msgstr "整段"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Frame"
+msgstr "当前帧"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Range"
+msgstr "选区"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Sample"
+msgstr "取样区"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Drag the box to move the whole line. Drag the white dot to adjust only this frame."
+msgstr "拖动字框移动整段字幕，拖动白点只调整当前帧。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Adjust the box on this frame without moving neighboring frames."
+msgstr "只调整当前帧的字框，保持相邻帧不变。"
 
 #: ../src/visual_tool_motion_track.cpp:383
 msgid "Retrack range..."
@@ -13305,21 +13293,25 @@ msgstr "将新文字适配到原字框"
 msgid "Tracking settings"
 msgstr "跟踪设置"
 
-#: ../src/visual_tool_motion_track.cpp:1568
-msgid "Perspective settings"
-msgstr "透视设置"
+#: ../src/plane_editing_feedback.cpp
+msgid "In-plane only cannot match this shape. Choose Automatic."
+msgstr "固定透视无法匹配此形状，请选择自动精简。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."
+msgstr "固定透视保留已有的透视角度，允许调整位置、缩放、剪切和旋转。"
 
 #: ../src/visual_tool_motion_track.cpp:1576
-msgid "Automatic reduction"
+msgid "Automatic"
 msgstr "自动精简"
 
 #: ../src/visual_tool_motion_track.cpp:1577
-msgid "Shear and rotation only"
-msgstr "仅剪切和旋转"
+msgid "In-plane only"
+msgstr "固定透视"
 
 #: ../src/visual_tool_motion_track.cpp:1578
-msgid "Best fit (no reduction)"
-msgstr "最佳拟合（不精简）"
+msgid "Best fit"
+msgstr "最佳拟合"
 
 #: ../src/visual_tool_motion_track.cpp:1580
 msgid "Tag policy"
@@ -13329,17 +13321,194 @@ msgstr "标签策略"
 msgid "Shape tolerance (px)"
 msgstr "形状容差（像素）"
 
-#: ../src/visual_tool_motion_track.cpp:1591
-msgid "Clear held edge"
-msgstr "取消锁边"
-
 #: ../src/plane_editing_session.cpp:311
 msgid "Correct the outline or press Escape before tracking again."
 msgstr "请修正字框或按 Esc，再重新跟踪。"
 
-#: ../src/plane_editing_session.cpp:362
-msgid "Tracking failed. Choose another textured area and try again."
-msgstr "跟踪失败，请改选纹理区域后重试。"
+#: ../src/plane_editing_feedback.cpp
+msgid "The video frame is unavailable."
+msgstr "视频帧不可用。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The video frame could not be decoded."
+msgstr "无法解码视频帧。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The video frame could not be read."
+msgstr "无法读取视频帧。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The tracker could not initialize the selected region."
+msgstr "跟踪器无法初始化所选区域。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The tracker rejected the motion estimate."
+msgstr "跟踪器拒绝了本次运动估计。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The match was too weak."
+msgstr "匹配度过低。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The alignment error was too large."
+msgstr "配准误差过大。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The region moved outside the video."
+msgstr "跟踪区域移出了画面。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The motion between frames was too large."
+msgstr "帧间运动幅度过大。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Several regions matched equally well."
+msgstr "有多个区域的匹配度相近。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Too many consecutive matches failed."
+msgstr "连续匹配失败次数过多。"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Forward tracking stopped at frame %d. %s"
+msgstr "正向跟踪在第 %d 帧停止。%s"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Backward tracking stopped at frame %d. %s"
+msgstr "反向跟踪在第 %d 帧停止。%s"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Tracking stopped at frame %d. %s"
+msgstr "跟踪在第 %d 帧停止。%s"
+
+#: ../src/plane_editing_session.cpp
+msgid "The original track was kept."
+msgstr "已保留原轨迹。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Export uses the accepted track and settings. Unsaved changes are ignored."
+msgstr "导出使用已确认的轨迹和设置，忽略尚未确认的更改。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Tracking could not start. Check the video and selected region."
+msgstr "无法开始跟踪，请检查视频和所选区域。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Check the video, resolution and tracking settings."
+msgstr "请检查视频、分辨率和跟踪设置。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "These settings are incompatible with the tracking model or output mode."
+msgstr "这些设置与当前跟踪模型或输出模式不兼容。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Check the repair interval, fixed frames and corner offsets."
+msgstr "请检查修段区间、固定帧和角点偏移。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Split the repair interval at held frames."
+msgstr "请在保持帧处分割修段区间。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Compact output requires increasing frame times."
+msgstr "紧凑输出需要严格递增的帧时间。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The original ASS geometry cannot be edited safely."
+msgstr "无法安全编辑原始 ASS 几何参数。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The subtitle position cannot be resolved."
+msgstr "无法确定字幕位置。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The track does not cover the required frames."
+msgstr "轨迹未覆盖所需帧。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The edited position, rotation or scale is out of range."
+msgstr "编辑后的位置、旋转或缩放超出范围。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "ASS rounding changed the frames covered by the output."
+msgstr "ASS 时间舍入改变了输出覆盖的帧。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The output exceeds the pixel error budget. Increase position precision or adjust the Compact tolerance."
+msgstr "输出超出像素误差预算。请提高位置精度或调整紧凑模式容差。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The tracked outline cannot be projected onto this frame."
+msgstr "无法将跟踪轮廓投影到此帧。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The clip or rotation origin cannot be transformed safely."
+msgstr "无法安全变换遮罩或旋转原点。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "Make animated clips static before applying the track."
+msgstr "应用轨迹前请先将动画遮罩改为静态遮罩。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The written geometry could not be read back."
+msgstr "无法回读写出的几何参数。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The subtitles or timecodes changed. Track again."
+msgstr "字幕或时间码已更改，请重新跟踪。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The output no longer matches the tracked lines. Rebuild the preview."
+msgstr "输出与跟踪行不再匹配，请重新生成预览。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "The output contains the same source line twice."
+msgstr "输出重复使用了同一原稿行。"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Target line %d. %s"
+msgstr "目标行 %d。%s"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Frame %d. %s"
+msgstr "第 %d 帧。%s"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "Error %.4f px, limit %.4f px."
+msgstr "误差 %.4f px，限值 %.4f px。"
+
+#: ../src/plane_editing_feedback.cpp
+#, c-format
+msgid "%s %s at bytes [%d, %d). %s"
+msgstr "%s %s 位于字节范围 [%d, %d)。%s"
+
+#: ../src/plane_editing_session.cpp
+msgid "Could not save tracking data. Check the destination and try again."
+msgstr "无法保存跟踪数据，请检查目标路径后重试。"
+
+#: ../src/plane_editing_feedback.cpp
+msgid "There are no tracking changes to apply."
+msgstr "没有可应用的跟踪更改。"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "The region must be at least %d pixels wide and high."
+msgstr "区域宽高至少为 %d 像素。"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "The region cannot exceed %d pixels on either side."
+msgstr "区域宽高不能超过 %d 像素。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Keep the region inside the video frame."
+msgstr "请将区域保持在画面内。"
 
 #: ../src/plane_editing_session.cpp:402
 msgid "Correct the subtitle corners before applying."
@@ -13359,33 +13528,240 @@ msgid "Keep the outline convex and its corners in order within the visible plane
 msgstr "请保持字框凸出，四角按顺序排列在可见平面内。"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Line motion"
-msgstr "字幕运动"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Follow track"
-msgstr "跟随轨迹"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Static only (whole line)"
-msgstr "仅静态贴字（整行）"
-
-#: ../src/visual_tool_motion_track.cpp
 msgid "Restore last track"
 msgstr "恢复上次跟踪"
-
-#: ../src/visual_tool_motion_track.cpp
-msgid "Select a tracked frame with a visible subtitle outline."
-msgstr "请选择有跟踪结果且字幕框可见的帧。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Region changed. Preview still uses the last track."
 msgstr "取样区已更改，预览仍使用上次轨迹。"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Return to the static line and choose Follow track before applying the group."
-msgstr "请回到静态贴字行并选择“跟随轨迹”，再应用整组。"
-
-#: ../src/visual_tool_motion_track.cpp
 msgid "Select a line in the tracked group to apply the result."
 msgstr "请选择跟踪组内的字幕行再应用结果。"
+
+#: ../src/command/vis_tool.cpp
+msgid "Plane editing settings"
+msgstr "平面编辑设置"
+
+#: ../src/command/vis_tool.cpp
+msgid "Open tracking or output settings"
+msgstr "打开跟踪或输出设置"
+
+#: ../src/command/vis_tool.cpp
+msgid "Unbind tracked line"
+msgstr "解绑跟踪行"
+
+#: ../src/command/vis_tool.cpp
+msgid "Remove the active line from the tracked group"
+msgstr "从跟踪组移除当前行"
+
+#: ../src/command/vis_tool.cpp
+msgid "Toggle repair range"
+msgstr "切换修复区间"
+
+#: ../src/command/vis_tool.cpp
+msgid "Choose a repair range or return to the whole track"
+msgstr "选择修复区间或返回整条轨迹"
+
+#: ../src/command/vis_tool.cpp
+msgid "Focus tracking timeline"
+msgstr "聚焦跟踪时间轴"
+
+#: ../src/command/vis_tool.cpp
+msgid "Move keyboard focus to tracking coverage"
+msgstr "将键盘焦点移到跟踪覆盖范围"
+
+#: ../src/plane_tracking_timeline.cpp
+msgid "Tracked"
+msgstr "已跟踪"
+
+#: ../src/plane_tracking_timeline.cpp
+msgid "Held"
+msgstr "保持"
+
+#: ../src/plane_tracking_timeline.cpp
+msgid "Missing"
+msgstr "缺失"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Static perspective"
+msgstr "静态透视"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Sample region"
+msgstr "取样区"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Text box"
+msgstr "字框"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Text fitting"
+msgstr "字框适配"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Output settings"
+msgstr "输出设置"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Apply tracking"
+msgstr "应用跟踪"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "More actions"
+msgstr "更多操作"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "More"
+msgstr "更多"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "End repair"
+msgstr "结束修正"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Tracked line - draft only"
+msgstr "已绑定 · 仅草稿"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Active line"
+msgstr "当前行"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Repair %d-%d: %s"
+msgstr "修正 %d-%d 帧 · %s"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Current output: %d lines"
+msgstr "当前预计输出 %d 行"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Both"
+msgstr "双向"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Affine"
+msgstr "仿射"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Similarity"
+msgstr "相似变换"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Allowed deviation (px)"
+msgstr "允许偏差（像素）"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Choose a smaller textured area inside the video on the same plane as the text."
+msgstr "请在视频画面内选择与文字同平面、范围较小且纹理清晰的区域。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Choose two tracked frames with at least one frame between them."
+msgstr "请选两个已跟踪的帧，中间至少留一帧。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "First fixed frame"
+msgstr "起始固定帧"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Last fixed frame"
+msgstr "结束固定帧"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Maximum disagreement (px)"
+msgstr "最大分歧（像素）"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Output"
+msgstr "输出方式"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Preview only. Requires paused OpenGL video with combined subtitles."
+msgstr "仅用于预览。请暂停视频，使用 OpenGL 并合成字幕。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Reduce trajectory jitter"
+msgstr "降低轨迹抖动"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Scale border, shadow and blur"
+msgstr "缩放描边、阴影和模糊"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Smooth frames"
+msgstr "平滑帧数"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Suggest region from text"
+msgstr "根据字框推荐取样区"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "Tracked lines %s - %s"
+msgstr "跟踪行 %s · %s"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Unbind..."
+msgstr "解绑…"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Write fade tags"
+msgstr "写入淡入淡出标签"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "#%d F%d delta (px) %s"
+msgstr "第 %d 行 第 %d 帧 偏差（像素）%s"
+
+#: ../src/visual_tool_motion_track.cpp
+#, c-format
+msgid "%s N/A"
+msgstr "%s 不可用"
+
+#: ../src/plane_tracking_timeline.cpp
+msgid "Tracking coverage"
+msgstr "跟踪覆盖范围"
+
+#: ../src/plane_tracking_timeline.cpp
+msgid "Green: tracked. Amber: held. Red: missing. Gray: outside tracking. Drag between fixed frames to repair the current line or choose Retrack range. Use arrows for the start and Shift+arrows for the end."
+msgstr "绿色表示已跟踪，黄色表示保持，红色表示缺失，灰色表示范围外。在字框模式下拖选两个固定帧之间的区间来修正当前行，或选择重新跟踪区间。方向键调整起点，Shift 加方向键调整终点。"
+
+#: ../src/plane_editing_session.cpp
+msgid "A bound line has no measurable outline."
+msgstr "有绑定行无法测量字框。"
+
+#: ../src/plane_editing_session.cpp
+msgid "Choose a continuous visible interval without tracking loss."
+msgstr "请选择连续可见且跟踪未中断的区间。"
+
+#: ../src/plane_editing_session.cpp
+#, c-format
+msgid "Remove line %d from the tracked group? Its layout and repairs will be discarded. The subtitle text will stay unchanged."
+msgstr "将第 %d 行移出跟踪组吗？该行的排版和修正将被丢弃，字幕文本保持不变。"
+
+#: ../src/plane_editing_session.cpp
+msgid "Select the original clean lines before updating the layout."
+msgstr "请选中原始字幕行后再更新排版。"
+
+#: ../src/plane_editing_session.cpp
+msgid "Split the interval at the scene boundary first."
+msgstr "请先在场景边界处分割区间。"
+
+#: ../src/plane_editing_session.cpp
+msgid "The two tracks disagree or coverage is incomplete. The original track was kept."
+msgstr "两条轨迹不一致或覆盖不完整，已保留原轨迹。"
+
+#: ../src/plane_editing_session.cpp
+msgid "This is the last line. Tracking will end."
+msgstr "这是组内最后一行，解绑后将结束跟踪。"
+
+#: ../src/plane_editing_session.cpp
+#, c-format
+msgid "Track frames %d–%d again for bound lines %s? Both endpoints stay fixed."
+msgstr "重新跟踪第 %d 至 %d 帧吗？涉及绑定行 %s，两个端点保持固定。"
+
+#: ../src/plane_editing_session.cpp
+msgid "Unbind the line before applying a static outline."
+msgstr "请先解绑当前行，再应用静态透视。"

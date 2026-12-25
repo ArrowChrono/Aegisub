@@ -370,13 +370,18 @@ PerspectivePreview SolvePerspectivePreview(
 	input.representation_policy = options.representation_policy;
 	input.edge_anchor = options.edge_anchor;
 	input.maximum_decimals = options.decimal_places;
-	PreparePerspectiveSolverInput(source, input);
+	auto const rewriter = PreparePerspectiveSolverInput(source, input);
 	auto const solved = SolvePerspectiveTags(input);
 	PerspectivePreview result{.error = solved.error, .no_feasible_reason = solved.no_feasible_reason, .no_feasible_metrics = solved.no_feasible_metrics};
 	if (solved) {
 		auto const forward = ForwardQuad(source.forward_input, solved.candidate->state);
-		if (forward)
+		if (forward) {
 			result.reachable = forward.quad;
+			auto rewrite = rewriter.Rewrite(solved.candidate->state, solved.candidate->serialized,
+				input.scale_policy, input.representation_policy, input.best_fit,
+				input.best_fit && input.locked_rotation_z.has_value());
+			if (rewrite && rewrite.changed) result.text = std::move(rewrite.text);
+		}
 	}
 	return result;
 }

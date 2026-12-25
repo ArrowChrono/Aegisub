@@ -2,6 +2,7 @@
 
 #include "../geometry/perspective_quad_edit_state.h"
 #include "../motion_track/session.h"
+#include "../video_analysis/frame.h"
 
 #include <cstdint>
 #include <optional>
@@ -13,8 +14,7 @@ enum class EditResult : std::uint8_t { Ready,
 									   InvalidOutline,
 									   SceneBoundary,
 									   OutsideAnchors,
-									   Gap,
-									   DifferentAnchors };
+									   Gap };
 
 struct TrackingSettings {
 	bool translation;
@@ -35,6 +35,12 @@ class PlaneEditSession {
 		int frame;
 		std::optional<std::uint64_t> generation;
 		bool operator==(GestureContext const&) const = default;
+	};
+	// The caller owns the presented pixels for one synchronous drag update.
+	struct SnapFrame {
+		int frame = -1;
+		video_analysis::BgraView image;
+		double width = 0, height = 0; // coordinate space of the edited quad
 	};
 	struct Measurement {
 		perspective::Quad outline;
@@ -64,6 +70,8 @@ class PlaneEditSession {
 	std::optional<int> temporary_line;
 	perspective::PerspectiveQuadEditState quad_editor;
 	GestureContext drag_context{};
+	bool snapped = false;
+	bool TrySnap(SnapFrame const& frame);
 
 	public:
 	// Ordinals correspond to the original targets, never to the split output events.
@@ -84,8 +92,11 @@ class PlaneEditSession {
 	[[nodiscard]] perspective::PerspectiveQuadEditError BeginDrag(GestureContext context, perspective::PerspectiveQuadHandle handle,
 		perspective::Vec2 point, std::optional<perspective::Quad> const& projected = {});
 	[[nodiscard]] bool DragMatches(GestureContext context) const { return quad_editor.IsGestureActive() && drag_context == context; }
+	[[nodiscard]] std::optional<perspective::Vec2> SnapPoint() const;
+	[[nodiscard]] perspective::PerspectiveQuadEditError UpdateDrag(GestureContext context, perspective::Vec2 point,
+		perspective::PerspectiveQuadGestureModifiers modifiers, SnapFrame const& frame);
 	[[nodiscard]] std::optional<perspective::Quad> FinishTrackedDrag(GestureContext context, perspective::Vec2 point,
-		perspective::PerspectiveQuadGestureModifiers modifiers);
+		perspective::PerspectiveQuadGestureModifiers modifiers, SnapFrame const& frame);
 	void InvalidateMeasurement(size_t index) { lines.at(index).reference.reset(); }
 	void Measure(size_t index, perspective::Quad const& outline, motion_track::FrameInterval frames, bool fit);
 	bool BindFrame(size_t index, motion_track::MotionTrackSnapshot const& track, int frame);
@@ -95,9 +106,11 @@ class PlaneEditSession {
 	bool UndoRepair();
 	[[nodiscard]] std::optional<perspective::Quad> TargetAt(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair = true) const;
 	// Stage only the candidate. The host accepts it after checking the output plan.
+	// No interval edits the whole line. A singleton edits only that frame.
+	// Longer intervals interpolate between fixed endpoints and existing keys.
 	[[nodiscard]] EditResult StageEdit(motion_track::ApplyPlanInput& input, size_t index,
 									   motion_track::MotionTrackSnapshot const& track, int frame, perspective::Quad const& target,
 									   std::optional<motion_track::FrameInterval> interval, std::span<int const> cuts) const;
-	void FillEdits(motion_track::ApplyPlanInput& input) const;
+	void FillEdits(motion_track::ApplyPlanInput& input, std::vector<int> const& ids) const;
 };
 }

@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <cmath>
 #include <ranges>
-#include <string>
 
 namespace aegisub::visual_motion_track {
 using namespace motion_track;
@@ -187,18 +186,18 @@ bool RoiController::Matches(OverlaySnapshot const& snapshot) const {
 	return identity.source_id == snapshot.identity.source_id && identity.generation == snapshot.identity.generation && storage_width == snapshot.viewport.storage_width && storage_height == snapshot.viewport.storage_height;
 }
 
-std::optional<RoiEdit> RoiController::Normalize(RoiRect roi) const {
+InteractionResult RoiController::Normalize(RoiRect roi) const {
 	if (storage_width < RoiMinSide || storage_height < RoiMinSide)
-		return std::nullopt;
+		return {.handled = true, .limit = RoiLimit::TooSmall};
 	if (!pose.identity) {
 		roi.w = std::clamp(roi.w, RoiMinSide, RoiMaxSide);
 		roi.h = std::clamp(roi.h, RoiMinSide, RoiMaxSide);
 		if (!PoseSupportsRoi(pose, roi))
-			return std::nullopt;
+			return {.handled = true, .geometry_error = perspective::GeometryError::ProjectionDomain};
 	}
 	else
 		roi = *ClampSeedRoi(roi, storage_width, storage_height);
-	return RoiEdit{.roi = roi, .reanchor = pose.identity};
+	return {.handled = true, .edit = RoiEdit{.roi = roi, .reanchor = pose.identity}};
 }
 
 namespace {
@@ -278,7 +277,7 @@ InteractionResult RoiController::Press(OverlaySnapshot const& snapshot, Vector2D
 		grab = RoiGrab::Band;
 		pose = {};
 		band_start = *storage;
-		return {.handled = true, .edit = Normalize({.x = static_cast<int>(std::lround(storage->X())), .y = static_cast<int>(std::lround(storage->Y())), .w = 0, .h = 0})};
+		return Normalize({.x = static_cast<int>(std::lround(storage->X())), .y = static_cast<int>(std::lround(storage->Y())), .w = 0, .h = 0});
 	}
 	return {.handled = Active(), .edit = std::nullopt};
 }
@@ -298,15 +297,16 @@ InteractionResult RoiController::MoveQuad(Vector2D point) const {
 		corners[first] = (*original_quad)[first] + delta;
 		corners[last] = (*original_quad)[last] + delta;
 	}
-	auto const region = QuadRegion(corners);
-	if (!region || !PoseSupportsRoi(pose, region->bounds)) {
-		return {.handled = true};
-	}
+	perspective::GeometryError error;
+	auto const region = QuadRegion(corners, &error);
+	if (!region) return {.handled = true, .geometry_error = error};
 	auto const box = region->bounds;
-	if (std::min(box.w, box.h) < RoiMinSide || std::max(box.w, box.h) > RoiMaxSide ||
-		(pose.identity && (box.x < 0 || box.y < 0 || box.x + box.w > storage_width || box.y + box.h > storage_height))) {
-		return {.handled = true};
-	}
+	if (!PoseSupportsRoi(pose, box))
+		return {.handled = true, .geometry_error = perspective::GeometryError::ProjectionDomain};
+	if (std::min(box.w, box.h) < RoiMinSide) return {.handled = true, .limit = RoiLimit::TooSmall};
+	if (std::max(box.w, box.h) > RoiMaxSide) return {.handled = true, .limit = RoiLimit::TooLarge};
+	if (pose.identity && (box.x < 0 || box.y < 0 || box.x + box.w > storage_width || box.y + box.h > storage_height))
+		return {.handled = true, .limit = RoiLimit::OutsideFrame};
 	return {.handled = true, .edit = RoiEdit{.roi = box, .reanchor = pose.identity, .region = corners}};
 }
 
@@ -326,18 +326,18 @@ InteractionResult RoiController::Move(OverlaySnapshot const& snapshot, Vector2D 
 		auto const y0 = static_cast<int>(std::lround(std::min(a.Y(), b.Y())));
 		auto const x1 = static_cast<int>(std::lround(std::max(a.X(), b.X())));
 		auto const y1 = static_cast<int>(std::lround(std::max(a.Y(), b.Y())));
-		return {.handled = true, .edit = Normalize({.x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0})};
+		return Normalize({.x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0});
 	}
 	auto const anchor_point = PoseToAnchor(pose, *storage);
 	if (!anchor_point)
-		return {.handled = true, .edit = std::nullopt};
+		return {.handled = true, .geometry_error = perspective::GeometryError::ProjectionDomain};
 	if (original_quad) {
 		return MoveQuad(*anchor_point);
 	}
 	if (grab == RoiGrab::Move) {
 		if (!snapshot.roi)
 			return {.handled = true, .edit = std::nullopt};
-		return {.handled = true, .edit = Normalize({.x = static_cast<int>(std::lround(anchor_point->X() - drag_offset.X())), .y = static_cast<int>(std::lround(anchor_point->Y() - drag_offset.Y())), .w = snapshot.roi->w, .h = snapshot.roi->h})};
+		return Normalize({.x = static_cast<int>(std::lround(anchor_point->X() - drag_offset.X())), .y = static_cast<int>(std::lround(anchor_point->Y() - drag_offset.Y())), .w = snapshot.roi->w, .h = snapshot.roi->h});
 	}
 	bool const follow_left = grab == RoiGrab::Nw || grab == RoiGrab::W || grab == RoiGrab::Sw;
 	bool const follow_right = grab == RoiGrab::Ne || grab == RoiGrab::E || grab == RoiGrab::Se;
@@ -351,7 +351,7 @@ InteractionResult RoiController::Move(OverlaySnapshot const& snapshot, Vector2D 
 	auto const y0 = static_cast<int>(std::lround(std::min(top, bottom)));
 	auto const x1 = static_cast<int>(std::lround(std::max(left, right)));
 	auto const y1 = static_cast<int>(std::lround(std::max(top, bottom)));
-	return {.handled = true, .edit = Normalize({.x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0})};
+	return Normalize({.x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0});
 }
 
 InteractionResult RoiController::Release(OverlaySnapshot const& snapshot, Vector2D point) {
@@ -396,6 +396,113 @@ std::shared_ptr<PlanPreviewData> BuildPlanPreview(
 	return data;
 }
 
+namespace {
+std::optional<Vector2D> ToCanvas(OverlaySnapshot const& snapshot, perspective::Vec2 point) {
+	auto const& viewport = snapshot.viewport;
+	auto mapped = PoseToAnchor(snapshot.view, {static_cast<float>(point.x), static_cast<float>(point.y)});
+	if (!mapped || viewport.storage_width <= 0 || viewport.storage_height <= 0) return {};
+	return viewport.origin + Vector2D(mapped->X() * viewport.extent.X() / viewport.storage_width,
+		mapped->Y() * viewport.extent.Y() / viewport.storage_height);
+}
+
+// Pick one side for the whole trail. Switching sides per sample would draw
+// spurious vertical jumps when the text approaches the bottom of the video.
+bool MarkerAbove(OverlaySnapshot const& snapshot) {
+	auto const& box = *snapshot.draft;
+	auto mid = ToCanvas(snapshot, (box[2] + box[3]) * 0.5);
+	return mid && mid->Y() + 18 * snapshot.ui_scale > snapshot.viewport.origin.Y() + snapshot.viewport.extent.Y();
+}
+
+std::optional<Vector2D> TextMarker(OverlaySnapshot const& snapshot, perspective::Quad const& quad, bool above) {
+	auto mid = ToCanvas(snapshot, above ? (quad[0] + quad[1]) * 0.5 : (quad[2] + quad[3]) * 0.5);
+	if (!mid) return {};
+	return *mid + Vector2D(0.F, (above ? -12.F : 12.F) * snapshot.ui_scale);
+}
+
+// Carry the dash phase over frame boundaries, including subpixel motion.
+// Restart at gaps so missing samples never turn into invented movement.
+void DrawTrail(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
+	std::vector<Vector2D> const& points, agi::Color const& colour) {
+	if (points.size() < 2) return;
+	auto const& viewport = snapshot.viewport;
+	auto const end = viewport.origin + viewport.extent;
+	perspective::Rect const visible{.left = viewport.origin.X(), .top = viewport.origin.Y(), .right = end.X(), .bottom = end.Y()};
+	double const dash = 6 * snapshot.ui_scale;
+	double const period = 10 * snapshot.ui_scale;
+	double phase = 0;
+	std::vector<float> segments;
+	for (size_t i = 1; i < points.size(); ++i) {
+		auto const a = points[i - 1], b = points[i];
+		auto const delta = b - a;
+		double const length = std::hypot(delta.X(), delta.Y());
+		if (!std::isfinite(length) || length <= 0) continue;
+		auto const range = perspective::ClipSegmentRange({.x = a.X(), .y = a.Y()}, {.x = b.X(), .y = b.Y()}, visible);
+		if (range) {
+			double const start = (*range)[0] * length;
+			double const span = ((*range)[1] - (*range)[0]) * length;
+			for (double at = -std::fmod(phase + start, period); at < span; at += period) {
+				if (at + dash <= 0) continue;
+				auto const from = a + delta * static_cast<float>((start + std::max(at, 0.0)) / length);
+				auto const to = a + delta * static_cast<float>((start + std::min(at + dash, span)) / length);
+				segments.insert(segments.end(), {from.X(), from.Y(), to.X(), to.Y()});
+			}
+		}
+		phase = std::fmod(phase + length, period);
+	}
+	if (segments.empty()) return;
+	draw.SetLineColour(colour, 1.F, 2);
+	draw.DrawLines(2, segments.data(), segments.size() / 2);
+}
+
+void DrawTextPath(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot) {
+	bool const above = MarkerAbove(snapshot);
+	agi::Color const colour(76, 216, 255);
+	std::vector<Vector2D> points;
+	int previous = -1;
+	for (auto const& [frame, lines] : snapshot.plan->outlines) {
+		auto const it = lines.find(*snapshot.active_line);
+		if (it == lines.end()) continue;
+		auto point = TextMarker(snapshot, it->second, above);
+		if (!point) continue;
+		if (frame != previous + 1) {
+			DrawTrail(draw, snapshot, points, colour);
+			points.clear();
+		}
+		points.push_back(*point);
+		previous = frame;
+	}
+	DrawTrail(draw, snapshot, points, colour);
+	if (auto point = TextMarker(snapshot, *snapshot.draft, above)) {
+		draw.SetLineColour(agi::Color(12, 24, 38), 1.F, 2);
+		draw.SetFillColour(agi::Color(255, 255, 255), 1.F);
+		draw.DrawCircle(*point, 4 * snapshot.ui_scale);
+	}
+}
+}
+
+bool HitTextMarker(OverlaySnapshot const& snapshot, Vector2D point) {
+	if (!snapshot.draft || !snapshot.plan || !snapshot.active_line || snapshot.plan->outlines.empty()) return false;
+	auto marker = TextMarker(snapshot, *snapshot.draft, MarkerAbove(snapshot));
+	return marker && (*marker - point).Len() <= 6 * snapshot.ui_scale;
+}
+
+perspective::PerspectiveQuadHandle HitTextBox(OverlaySnapshot const& snapshot, Vector2D point) {
+	using namespace perspective;
+	if (!snapshot.draft) return PerspectiveQuadHandle::None;
+	if (HitTextMarker(snapshot, point)) return PerspectiveQuadHandle::Center;
+	auto canvas = *snapshot.draft;
+	for (auto& corner : canvas) {
+		auto mapped = ToCanvas(snapshot, corner);
+		if (!mapped) return PerspectiveQuadHandle::None;
+		corner = {.x = mapped->X(), .y = mapped->Y()};
+	}
+	// The normal eight-pixel edge tolerance can consume an entire small subtitle.
+	// Keep the larger grab area outside the box, where it cannot steal a move.
+	Vec2 const cursor{.x = point.X(), .y = point.Y()};
+	auto hit = HitTestPerspectiveQuad(canvas, cursor, 2 * snapshot.ui_scale);
+	return hit == PerspectiveQuadHandle::None ? HitTestPerspectiveQuad(canvas, cursor, 8 * snapshot.ui_scale) : hit;
+}
+
 void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot, OverlayStyle const& style) {
 	int const sw = snapshot.viewport.storage_width;
 	int const sh = snapshot.viewport.storage_height;
@@ -423,22 +530,26 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 		auto draw_outline = [&](perspective::Quad const& target, bool active) {
 			Vector2D points[4];
 			for (size_t i = 0; i < 4; ++i) {
-				auto const point = PoseToAnchor(snapshot.view, {static_cast<float>(target[i].x), static_cast<float>(target[i].y)});
+				auto const point = ToCanvas(snapshot, target[i]);
 				if (!point) return;
-				points[i] = Vector2D(static_cast<float>(video_pos.X() + point->X() * scale_x), static_cast<float>(video_pos.Y() + point->Y() * scale_y));
+				points[i] = *point;
 			}
-			agi::Color const blue = active && snapshot.repair ? agi::Color(255, 145, 32) : agi::Color(42, 152, 255);
-			draw.SetLineColour(blue, active && snapshot.editing_text ? 1.f : 0.4f, 2);
-			draw.SetFillColour(blue, 0.f);
+			agi::Color const colour = active && snapshot.rejected ? agi::Color(238, 50, 50)
+				: active && snapshot.repair ? agi::Color(255, 145, 32) : agi::Color(42, 152, 255);
+			draw.SetLineColour(colour, active && snapshot.editing_text ? 1.f : 0.4f, 2);
+			draw.SetFillColour(colour, 0.f);
 			draw.DrawPolygon(points, 4);
 			if (active && snapshot.editing_text) {
-				draw.SetFillColour(blue, 1.f);
-				for (auto const& point : points) draw.DrawCircle(point, 3.f);
-				if (snapshot.repair) {
-					auto const range = *snapshot.repair;
-					draw.DrawText(std::to_string(range.first) + "–" + std::to_string(range.last),
-						static_cast<int>(points[0].X()) + 6, static_cast<int>(points[0].Y()) + 6, {.colour = blue});
+				draw.SetFillColour(colour, 1.f);
+				for (auto const& point : points) {
+					if (snapshot.repair) {
+						Vector2D const diamond[]{point + Vector2D(0, -5), point + Vector2D(5, 0), point + Vector2D(0, 5), point + Vector2D(-5, 0)};
+						draw.DrawPolygon(diamond, 4);
+					}
+					else draw.DrawRectangle(point - Vector2D(3, 3), point + Vector2D(3, 3));
 				}
+				if (snapshot.rejected)
+					draw.DrawText("!", static_cast<int>(points[0].X()) + 6, static_cast<int>(points[0].Y()) + 6, {.colour = colour});
 			}
 		};
 		if (plan && plan->outlines.contains(current_frame)) {
@@ -448,27 +559,6 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 		}
 		if (snapshot.draft) draw_outline(*snapshot.draft, true);
 		draw.SetLineColour(line, 1.f, 2);
-	}
-	else if (plan && plan->outlines.empty() && !plan->paths.empty()) {
-		{
-			agi::Color const& ghost = style.secondary;
-			draw.SetLineColour(ghost, 0.8f, 1);
-			draw.SetFillColour(ghost, 0.8f);
-			for (auto const& path : plan->paths) {
-				std::vector<Vector2D> pts;
-				pts.reserve(path.size());
-				for (auto const& p : path)
-					pts.emplace_back(
-						static_cast<float>(video_pos.X() + p.x * scale_x),
-						static_cast<float>(video_pos.Y() + p.y * scale_y));
-				if (pts.size() >= 2)
-					draw.DrawLineStrip(pts.data(), pts.size());
-				for (auto const& p : pts)
-					draw.DrawRectangle(
-						Vector2D(p.X() - 2, p.Y() - 2),
-						Vector2D(p.X() + 2, p.Y() + 2));
-			}
-		}
 	}
 
 	if (snapshot.roi && snapshot.view.identity) {
@@ -494,9 +584,9 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 			for (int i = 0; i < 8; ++i)
 				pts[i] = Vector2D(static_cast<float>(video_pos.X() + storage_pts[i].X() * scale_x),
 					static_cast<float>(video_pos.Y() + storage_pts[i].Y() * scale_y));
-			agi::Color const yellow(255, 211, 40);
-			draw.SetLineColour(yellow, snapshot.editing_text ? 0.5f : 1.f, 1);
-			draw.SetFillColour(yellow, 1.f);
+			agi::Color const green(42, 210, 105);
+			draw.SetLineColour(green, snapshot.editing_text ? 0.35f : 1.f, 2);
+			draw.SetFillColour(green, 1.f);
 			for (int i = 0; i < 8; i += 2) {
 				auto const a = pts[i], b = pts[(i + 2) % 8];
 				float const dx = b.X() - a.X(), dy = b.Y() - a.Y();
@@ -508,39 +598,57 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 					draw.DrawLine(at(d / length), at(std::min(1.f, (d + spacing * 0.6f) / length)));
 			}
 			if (!snapshot.editing_text) for (auto const& point : pts)
-				draw.DrawRectangle({point.X() - HandleHalfSize, point.Y() - HandleHalfSize},
-					{point.X() + HandleHalfSize, point.Y() + HandleHalfSize});
+				draw.DrawCircle(point, HandleHalfSize);
 			draw.SetLineColour(line, 1.f, 2);
 		}
 	}
 
-	if (snapshot.editing_text || !snap || snap->samples.empty() || !in_range)
-		return;
-
-	std::vector<Vector2D> past;
-	std::vector<Vector2D> future;
-	for (auto const& s : snap->samples) {
-		if (s.status != TrackStatus::Ok)
-			continue;
-		Vector2D const pt(static_cast<float>(video_pos.X() + s.center_x * scale_x),
-						  static_cast<float>(video_pos.Y() + s.center_y * scale_y));
-		(s.frame <= current_frame ? past : future).push_back(pt);
+	// Show one trajectory for the object being edited.
+	if (snapshot.editing_text && plan && snapshot.active_line && snapshot.draft && !plan->outlines.empty()) {
+		DrawTextPath(draw, snapshot);
 	}
-	if (past.size() == 1 && !future.empty())
-		past.push_back(future.front());
-	if (past.size() >= 2)
-		draw.DrawLineStrip(past.data(), past.size());
-	if (future.size() >= 2) {
-		draw.SetLineColour(line, 0.3f, 2);
-		draw.DrawLineStrip(future.data(), future.size());
-		draw.SetLineColour(line, 1.0f, 2);
+	else if (snapshot.editing_text && plan && plan->outlines.empty() && !plan->paths.empty()) {
+		for (auto const& path : plan->paths) {
+			std::vector<Vector2D> points;
+			for (auto const& p : path) {
+				if (auto point = ToCanvas(snapshot, {.x = p.x, .y = p.y})) points.push_back(*point);
+				else {
+					DrawTrail(draw, snapshot, points, style.secondary);
+					points.clear();
+				}
+			}
+			DrawTrail(draw, snapshot, points, style.secondary);
+		}
 	}
-
+	else if (snap && in_range) {
+		std::vector<Vector2D> points;
+		int previous = -1;
+		for (auto const& sample : snap->samples) {
+			if (sample.status != TrackStatus::Ok) continue;
+			auto point = ToCanvas(snapshot, {.x = sample.center_x, .y = sample.center_y});
+			if (!point) continue;
+			if (sample.frame != previous + 1) {
+				DrawTrail(draw, snapshot, points, line);
+				points.clear();
+			}
+			points.push_back(*point);
+			previous = sample.frame;
+			if (sample.frame == current_frame) {
+				draw.SetFillColour(line, 1.F);
+				draw.DrawCircle(*point, 4 * snapshot.ui_scale);
+			}
+		}
+		DrawTrail(draw, snapshot, points, line);
+	}
+	if (!snap || !in_range) return;
+	draw.SetLineColour(line, 1.F, 2);
 	for (auto const& s : snap->samples) {
 		if (s.status != TrackStatus::Failed)
 			continue;
-		auto const cx = static_cast<float>(video_pos.X() + s.center_x * scale_x);
-		auto const cy = static_cast<float>(video_pos.Y() + s.center_y * scale_y);
+		auto point = PoseToAnchor(snapshot.view, {static_cast<float>(s.center_x), static_cast<float>(s.center_y)});
+		if (!point) continue;
+		auto const cx = static_cast<float>(video_pos.X() + point->X() * scale_x);
+		auto const cy = static_cast<float>(video_pos.Y() + point->Y() * scale_y);
 		constexpr float r = 5.f;
 		draw.DrawLine(Vector2D(cx - r, cy - r), Vector2D(cx + r, cy + r));
 		draw.DrawLine(Vector2D(cx - r, cy + r), Vector2D(cx + r, cy - r));
@@ -621,7 +729,7 @@ void DrawOutline(VideoOverlayDrawContext& context, VisualGuideViewport const& vi
 	auto const ui_scale = static_cast<float>(style.ui_scale);
 
 	if (auto const& current = editor.Current();
-		current && ((overlay.editing_text && editor.IsEditable()) || !target)) {
+		current && (editor.IsEditable() || !target)) {
 		bool const differs = !target || editor.IsModified();
 		if (differs) {
 			std::array<Vector2D, 5> current_outline;
@@ -644,10 +752,11 @@ void DrawOutline(VideoOverlayDrawContext& context, VisualGuideViewport const& vi
 
 	bool const valid = overlay.creation ? static_cast<bool>(perspective::ValidateQuad(*target))
 		: editor.Validation() && static_cast<bool>(*editor.Validation());
-	bool const draw_editable = (overlay.editing_text && editor.IsEditable()) && (!editor.IsBound() || overlay.active_line);
-	auto const line_colour = !valid ? style.invalid_line : draw_editable ? style.line_primary
+	bool const draw_editable = editor.IsEditable() && (!editor.IsBound() || overlay.active_line);
+	bool const blocked = !valid || overlay.protected_line || !editor.IsEditable();
+	auto const line_colour = blocked ? style.invalid_line : draw_editable ? style.line_primary
 																		 : style.line_secondary;
-	auto const handle_colour = !valid ? style.invalid_handle : draw_editable ? style.highlight_primary
+	auto const handle_colour = blocked ? style.invalid_handle : draw_editable ? style.highlight_primary
 																			 : style.highlight_secondary;
 	agi::Color const handle_outline{20, 20, 20};
 
@@ -685,6 +794,7 @@ void DrawOutline(VideoOverlayDrawContext& context, VisualGuideViewport const& vi
 	if (!overlay.creation && overlay.reachable)
 		DrawPerspectivePreview(context, viewport, canvas_size, overlay, style);
 
+	if (blocked) context.DrawText("!", static_cast<int>(outline[0].X()) + 7, static_cast<int>(outline[0].Y()) + 7, {.colour = line_colour});
 	if (!draw_editable)
 		return;
 
@@ -702,10 +812,10 @@ void DrawOutline(VideoOverlayDrawContext& context, VisualGuideViewport const& vi
 								 : handle_radius;
 		context.SetLineColour(handle_outline, 0.95f, 2);
 		context.SetFillColour(handle_outline, 0.85f);
-		context.DrawCircle(outline[index], radius + 1.0f);
+		context.DrawRectangle(outline[index] - Vector2D(radius + 1.0f, radius + 1.0f), outline[index] + Vector2D(radius + 1.0f, radius + 1.0f));
 		context.SetLineColour(handle_colour, 1.0f, 1);
 		context.SetFillColour(handle_colour, 0.9f);
-		context.DrawCircle(outline[index], radius);
+		context.DrawRectangle(outline[index] - Vector2D(radius, radius), outline[index] + Vector2D(radius, radius));
 	}
 
 	for (std::size_t index = 0; index < target->size(); ++index) {
@@ -717,10 +827,10 @@ void DrawOutline(VideoOverlayDrawContext& context, VisualGuideViewport const& vi
 								 : handle_radius - 1.0f;
 		context.SetLineColour(handle_outline, 0.95f, 2);
 		context.SetFillColour(handle_outline, 0.85f);
-		context.DrawCircle(midpoint, radius + 1.0f);
+		context.DrawRectangle(midpoint - Vector2D(radius + 1.0f, radius + 1.0f), midpoint + Vector2D(radius + 1.0f, radius + 1.0f));
 		context.SetLineColour(handle_colour, 1.0f, 1);
 		context.SetFillColour(handle_colour, 0.75f);
-		context.DrawCircle(midpoint, radius);
+		context.DrawRectangle(midpoint - Vector2D(radius, radius), midpoint + Vector2D(radius, radius));
 	}
 
 	if (auto const center = perspective::PerspectiveQuadArithmeticCenter(*target)) {

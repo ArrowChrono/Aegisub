@@ -78,12 +78,20 @@ sealed class Scenario
             File.WriteAllText(Path.Combine(artifacts, "input.ass"), source, new UTF8Encoding(false));
             Profile(); Start();
             if (inspect) { Dump(main, "tool-probe-uia"); ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tool-probe.png")); Close(); File.WriteAllText(Path.Combine(artifacts, "probe.json"), JsonSerializer.Serialize(new { passed = true, scope = "tool-selection-only", checks }, Json)); return 0; }
-            Require(Bar("Redraw").Current.IsEnabled && !Bar("Apply").Current.IsEnabled, "Entry reuses the original outline without creating an edit");
+            Require(Bar("Redraw").Current.IsEnabled && !Modified(), "Entry reuses the original outline without creating an edit");
             Drag(5, 5, 35, 35, false);
-            Require(!Bar("Apply").Current.IsEnabled, "Empty-space drag preserves current outline");
-            var reduced = Apply("reduced"); Undo();
-            CheckPolicy(1, 0, cancel: true);
+            Require(!Modified(), "Empty-space drag preserves current outline");
+            CheckDirectEditing();
+            var reduced = Apply("reduced");
             CheckPolicy(1, 2);
+            Wait(Modified, "Changing policy refits the retained target");
+            var refitted = Save("refitted");
+            Require(Tag(refitted, "frx") != 0 || Tag(refitted, "fry") != 0, "Best fit uses the drawn corners after in-plane editing");
+            Command("Undo");
+            Require(Save("undo-refit") == reduced, "Refitting has its own undo step");
+            Undo();
+            CheckPolicy(2, 0);
+            CheckPolicy(0, 2);
             PreferencesRoundTrip();
             var best = Apply("best-fit");
             Require(best != reduced, "Best Fit changes generated ASS compared with constrained reduction");
@@ -91,11 +99,10 @@ sealed class Scenario
                 Require(Regex.Matches(best, @"\\" + tag + @"(?:\(|[-+\d])").Count == 1, "Unreduced output includes exactly one " + tag + " tag, including zero values");
             Require(Geometry.Matches(best).Any(m => Regex.IsMatch(m.Value, @"\.\d{4}(?!\d)")), "Best Fit uses the requested four-digit geometry precision without shortening");
             Require(Tag(best, "frx") != 0 || Tag(best, "fry") != 0, "Best Fit can use perspective axes after switching from restricted tags");
-            Undo(); PressBar("Fit text");
-            Require(Bar("Keep font size").Current.IsEnabled, "Fit Text toggles off");
+            Undo(); ChooseFit(false);
             var preserve = Apply("preserve-scale");
             Require(Tag(preserve, "fscx") == 125 && Tag(preserve, "fscy") == 85, "Fit Text off preserves both source scales");
-            Undo(); PressBar("Keep font size"); Save("reset"); Close();
+            Undo(); ChooseFit(true); Save("reset"); Close();
             var config = ReadConfig();
             var perspective = config["Tool"]!["Visual"]!["Perspective"]!;
             Require(perspective["Tag Policy"]!.GetValue<int>() == 2, "Best Fit persists on clean shutdown");
@@ -151,7 +158,7 @@ sealed class Scenario
         var menu = JsonNode.Parse(File.ReadAllText(Path.Combine("src", "libresrc", "default_menu.json")))!;
         menu["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "best-fit-test", ["text"] = "Best Fit Test" });
         var commands = new JsonArray();
-        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("video/tool/motion_track", "Plane"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
+        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("video/tool/motion_track", "Plane"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("video/tool/nudge/right", "Nudge"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
             commands.Add(new JsonObject { ["command"] = command, ["text"] = label });
         menu["best-fit-test"] = commands;
         File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menu.ToJsonString());
@@ -227,19 +234,55 @@ sealed class Scenario
         isolation.VerifyWindow(hwnd, app!);
         Native.PostMessage(hwnd, 0x00F5, 0, 0);
     }
-    void CheckPolicy(int expected, int requested, bool cancel = false)
+    void ChooseFit(bool fit)
     {
-        PressBar("Advanced...");
-        nint dialog = 0;
-        Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => Native.IsWindowVisible(h) && PrivateDesktop.Text(h) == "Perspective settings"); return dialog != 0; }, "Advanced settings");
-        var choice = new nint(Elements(dialog).Single(e => e.Current.ControlType == ControlType.ComboBox).Current.NativeWindowHandle);
+        var combo = Elements(main).Single(e => e.Current.ControlType == ControlType.ComboBox && !e.Current.IsOffscreen &&
+            e.Current.Name == (fit ? "Keep font size" : "Fit text"));
+        var hwnd = new nint(combo.Current.NativeWindowHandle);
+        isolation.VerifyWindow(hwnd, app!);
+        var key = fit ? 0x24 : 0x23;
+        Native.Send(hwnd, 0x0100, key, 1);
+        Native.Send(hwnd, 0x0101, key, 1);
+        Require(Native.Send(hwnd, 0x0147, 0, 0) == (fit ? 0 : 1), "Fitting selection changed");
+    }
+    void CheckDirectEditing()
+    {
+        PressBar("Redraw");
+        Wait(() => !Bar("Redraw").Current.IsEnabled, "Ready for cancelled drag");
+        Native.Mouse(canvas, 0x0201, 150, 140, 1);
+        Native.Mouse(canvas, 0x0200, 500, 320, 1);
+        Require(!Modified(), "Preview leaves the document unchanged");
+        Native.Send(canvas, 0x0100, 0x1b, 1);
+        Native.Send(canvas, 0x0101, 0x1b, 1);
+        Native.Mouse(canvas, 0x0202, 500, 320, 0);
+        Require(!Modified() && !Bar("Redraw").Current.IsEnabled, "Escape cancels creation before late release");
+        Drag(150, 140, 500, 320);
+        var first = Save("first-drag");
+        Drag(150, 140, 520, 340, false);
+        Require(Save("invalid") == first, "Invalid geometry cannot overwrite a valid edit");
+        Command("Undo");
+        Require(Save("undo-drag") == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "One drag is one undo step");
+        var nudge = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Best Fit Test", "Nudge");
+        for (int i = 0; i < 3; i++) ObservedWindowsCommand.PostMenuCommand(main, app.Id, nudge);
+        Wait(Modified, "Arrow micro-adjustment");
+        var nudged = Save("nudged");
+        Require(nudged != source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "Nudges edit the original line");
+        Command("Undo");
+        Require(Save("undo-nudges") == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "One undo restores the full nudge sequence");
+    }
+    bool Modified() => isolation.ReadText(main, app!).TrimStart().StartsWith("*", StringComparison.Ordinal);
+    void CheckPolicy(int expected, int requested)
+    {
+        string[] names = ["Automatic", "In-plane only", "Best fit"];
+        var choice = new nint(Elements(main).Single(e => e.Current.ControlType == ControlType.ComboBox &&
+            !e.Current.IsOffscreen && e.Current.Name == names[expected]).Current.NativeWindowHandle);
         isolation.VerifyWindow(choice, app!);
         Require(Native.Send(choice, 0x0147, 0, 0) == expected, "Selected policy is " + expected);
-        Require(Native.Send(choice, 0x014E, requested, 0) == requested, "Choose policy " + requested);
-        var action = cancel ? "Cancel" : "OK";
-        var button = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), action) ?? throw new InvalidOperationException($"Settings {action} absent");
-        Native.PostMessage(new nint(button.Current.NativeWindowHandle), 0x00F5, 0, 0);
-        Wait(() => Native.IsWindowEnabled(main), "Settings closed");
+        var key = requested == 0 ? 0x24 : 0x23;
+        Native.Send(choice, 0x0100, key, 1);
+        Native.Send(choice, 0x0101, key, 1);
+        Require(Native.Send(choice, 0x0147, 0, 0) == requested, "Choose policy " + requested);
+        Require(!Elements(main).Any(e => !e.Current.IsOffscreen && e.Current.Name is "Perspective settings" or "Apply perspective"), "Static controls use direct editing");
     }
     void SelectTool(string tooltip) => ClickToolbar(tooltip);
     void ClickToolbar(string tooltip)
@@ -257,30 +300,28 @@ sealed class Scenario
     {
         isolation.VerifyWindow(hwnd, app!); Native.Mouse(hwnd, 0x0200, x, y, 0); Native.Mouse(hwnd, 0x0201, x, y, 1); Native.Mouse(hwnd, 0x0202, x, y, 0);
     }
-    void Drag(int x1, int y1, int x2, int y2, bool applicable = true)
+    void Drag(int x1, int y1, int x2, int y2, bool expectModified = true)
     {
         isolation.VerifyWindow(canvas, app!);
         Native.Mouse(canvas, 0x0200, x1, y1, 0); Native.Mouse(canvas, 0x0201, x1, y1, 1);
         Native.Mouse(canvas, 0x0200, (x1 + x2) / 2, (y1 + y2) / 2, 1); Native.Mouse(canvas, 0x0200, x2, y2, 1); Native.Mouse(canvas, 0x0202, x2, y2, 0);
-        var enabled = Bar("Apply").Current.IsEnabled;
-        File.AppendAllText(Path.Combine(artifacts, "gestures.ndjson"), JsonSerializer.Serialize(new { launch, x1, y1, x2, y2, enabled }) + Environment.NewLine);
-        Require(enabled == applicable, $"Gesture ({x1},{y1}) to ({x2},{y2}) expects Apply enabled={applicable}");
+        var modified = Modified();
+        File.AppendAllText(Path.Combine(artifacts, "gestures.ndjson"), JsonSerializer.Serialize(new { launch, x1, y1, x2, y2, modified }) + Environment.NewLine);
+        Require(modified == expectModified, $"Gesture ({x1},{y1}) to ({x2},{y2}) expects modified document={expectModified}");
     }
     string Apply(string label)
     {
         if (Bar("Redraw").Current.IsEnabled) PressBar("Redraw");
         Wait(() => !Bar("Redraw").Current.IsEnabled, "Ready to draw");
         Drag(150, 140, 500, 320); Drag(150, 140, 140, 150); Drag(500, 140, 510, 180); Drag(500, 320, 465, 325); Drag(150, 320, 180, 285);
-        Wait(() => Bar("Apply").Current.IsEnabled, label + " Apply enabled");
+        Wait(Modified, label + " edited on release");
         if (label == "reduced") {
             SelectTool("Measure with temporary guides");
             Require(!Elements(main).Any(e => e.Current.Name == "Redraw" && !e.Current.IsOffscreen), "Measure has no perspective controls");
             SelectTool("Edit perspective and track motion");
-            Wait(() => Bar("Apply").Current.IsEnabled, "Edited outline survives switching tools");
+            Wait(() => Bar("Redraw").Current.IsEnabled && Modified(), "Edited outline survives switching tools");
         }
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, label + "-target.png"));
-        PressBar("Apply");
-        Wait(() => isolation.ReadText(main, app!).TrimStart().StartsWith("*", StringComparison.Ordinal), label + " modified subtitles");
         var text = Save(label);
         if (label is "best-fit" or "vertical-zero-decimals") ExportFrame(label);
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, label + ".png"));
@@ -324,7 +365,8 @@ sealed class Scenario
     }
     void Undo()
     {
-        Command("Undo"); var text = Save("undo-" + checks.Count);
+        for (int i = 0; i < 5; i++) Command("Undo");
+        var text = Save("undo-" + checks.Count);
         Require(text == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "Undo restores original active dialogue");
     }
     static double Tag(string text, string name)
@@ -372,8 +414,8 @@ sealed class Scenario
         Wait(() => CheckedRows(grid, "preferences-grid-off").Length == 0, "Fit Text toggled off in Preferences");
         var ok = UiaDriver.FindEnabledInvokableButton(AutomationElement.FromHandle(dialog), "OK") ?? throw new InvalidOperationException("Preferences OK absent"); var okHandle = new nint(ok.Current.NativeWindowHandle); isolation.VerifyWindow(okHandle, app!); Native.PostMessage(okHandle, 0x00F5, 0, 0);
         Wait(() => Native.IsWindowEnabled(main), "Preferences closed");
-        Require(Bar("Keep font size").Current.IsEnabled, "Preferences changes synchronize back to context bar");
-        PressBar("Keep font size");
+        Require(Elements(main).Any(e => e.Current.ControlType == ControlType.ComboBox && e.Current.Name == "Keep font size" && e.Current.IsEnabled && !e.Current.IsOffscreen), "Preferences changes synchronize back to context bar");
+        ChooseFit(true);
         CheckPolicy(2, 2);
     }
 }

@@ -38,8 +38,11 @@ ass::GeometryTagResult TransformGeometryTags(std::string_view text, perspective:
 		return {.success = false, .text = std::string(text), .error = "Geometry transform or curve tolerance is invalid."};
 	auto const& m = transform.Values();
 	bool const aligned = m[6] == 0 && m[7] == 0 && m[8] != 0 && m[1] == 0 && m[3] == 0;
+	auto const positive_scale = [&](double diagonal) {
+		return diagonal != 0 && std::signbit(diagonal) == std::signbit(m[8]);
+	};
 	return ass::RewriteGeometry(text, {.identity = aligned && m[0] == m[8] && m[4] == m[8] && m[2] == 0 && m[5] == 0,
-									   .preserves_rectangles = aligned && m[0] > 0 && m[4] > 0,
+									   .preserves_rectangles = aligned && positive_scale(m[0]) && positive_scale(m[4]),
 									   .point = [&](auto& point, double limit) { return DescribeProjectionError(perspective::ProjectPoint(transform, point, limit)); },
 									   .path = [&](auto& path, double limit, double grid) { return DescribeProjectionError(perspective::ProjectPath(transform, path, {.max_coordinate = limit, .grid = grid, .tolerance = curve_tolerance})); }});
 }

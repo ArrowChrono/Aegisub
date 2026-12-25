@@ -14,6 +14,7 @@
 #include "perspective_apply_plan.h"
 #include "perspective_ass_state.h"
 #include "video_provider_manager.h"
+#include "video_analysis/local_features.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
@@ -26,11 +27,15 @@
 #undef GetMessage
 
 #include <algorithm>
+#include <array>
+#include <optional>
+#include <vector>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string_view>
 
@@ -75,6 +80,104 @@ struct Fixture {
 		context.video_storage_resolution = context.play_resolution;
 	}
 };
+
+void FeatureQueries(aegisub::video_analysis::BgraView const& image, std::string_view name,
+					double left, double top, bool corner) {
+	using namespace aegisub::video_analysis;
+	bool const negative = name == "flat" || name == "stripes";
+	std::array<double, 512> times{};
+	double max_error = 0;
+	int hits = 0;
+	int misses = 0;
+	int wrong = 0;
+	for (size_t i = 0; i < times.size(); ++i) {
+		double const x = left + (i * 3 % 17) - 8;
+		double const y = top + (i * 7 % 17) - 8;
+		ImagePoint const origin{.x = x, .y = y};
+		ImagePoint const right{.x = x + 300, .y = y};
+		ImagePoint const bottom{.x = x, .y = y + 180};
+		std::optional<double> error;
+		auto const start = Clock::now();
+		if (corner) {
+			auto result = FindLocalCorner(image, origin, bottom, right);
+			times[i] = Milliseconds(start) * 1000;
+			if (result) {
+				error = std::hypot(result->point.x - left, result->point.y - top);
+			}
+		}
+		else {
+			auto result = FindLocalEdge(image, origin, right);
+			times[i] = Milliseconds(start) * 1000;
+			if (result) {
+				error = std::max(std::abs(result->first.y - top), std::abs(result->second.y - top));
+			}
+		}
+		if (!error) {
+			if (!negative) {
+				++misses;
+			}
+			continue;
+		}
+		max_error = std::max(*error, max_error);
+		if (negative || *error > .25) {
+			++wrong;
+		}
+		else {
+			++hits;
+		}
+	}
+	std::ranges::sort(times);
+	std::cout << image.height << ',' << name << ',' << (corner ? "corner" : "edge") << ','
+			  << hits << ',' << misses << ',' << wrong << ',' << max_error << ','
+			  << (times[255] + times[256]) / 2 << ',' << times[486] << ',' << times.back() << '\n';
+}
+
+unsigned char FeaturePixel(std::string_view name, int x, int y, double left, double top, std::mt19937& rng) {
+	double const u = x + .5 - left;
+	double const v = y + .5 - top;
+	double d = std::min(u, v);
+	if (name == "round" && u < 10 && v < 10) {
+		d = 10 - std::hypot(u - 10, v - 10);
+	}
+	double a = name == "blur" ? .5 + (.5 * std::erf(d / 2.)) : std::clamp(d + .5, 0., 1.);
+	if (name == "occluded" && u > 120 && u < 178) {
+		a = v > 6 ? 1. : 0.;
+	}
+	if (name == "flat") {
+		a = .25;
+	}
+	if (name == "stripes") {
+		a = (y / 4) % 2;
+	}
+	auto value = std::lround(24 + (200 * a));
+	if (name == "noise") {
+		value += static_cast<int>(rng() % 13) - 6 + (((x / 8) + (y / 8)) % 2 != 0 ? 3 : -3);
+	}
+	return static_cast<unsigned char>(value);
+}
+
+void Features() {
+	std::cout << "height,fixture,kind,hits,misses,false,max_px,median_us,p95_us,max_us\n";
+	for (int h : {1080, 2160}) {
+		int const w = h * 16 / 9;
+		std::vector<unsigned char> pixels(w * h * 4, 24);
+		aegisub::video_analysis::BgraView const image{.data = pixels.data(), .stride = 4 * w, .width = w, .height = h};
+		for (std::string_view name : {"clean", "antialias", "blur", "round", "occluded", "noise", "flat", "stripes"}) {
+			std::mt19937 rng(23122026);
+			double const left = (w / 2.) + (name == "clean" ? 0 : .32);
+			double const top = (h / 2.) + (name == "clean" ? 0 : .74);
+			for (int y = (h / 2) - 64; y < (h / 2) + 230; ++y) {
+				for (int x = (w / 2) - 64; x < (w / 2) + 360; ++x) {
+					auto const value = FeaturePixel(name, x, y, left, top, rng);
+					std::fill_n(&pixels[((y * w) + x) * 4], 3, value);
+				}
+			}
+			for (bool corner : {false, true}) {
+				FeatureQueries(image, name, left, top, corner);
+			}
+		}
+	}
+}
 
 void Static() {
 	Fixture fixture;
@@ -339,6 +442,9 @@ int main(int argc, char **argv) {
 		std::string_view command = argc > 1 ? argv[1] : "";
 		if (command == "static" && argc == 2)
 			Static();
+		else if (command == "features" && argc == 2) {
+			Features();
+		}
 		else if (command == "plan" && argc == 2)
 			Plan();
 		else if (command == "output" && argc == 3)
@@ -359,7 +465,7 @@ int main(int argc, char **argv) {
 				throw std::invalid_argument("Unknown motion model");
 		}
 		else
-			throw std::invalid_argument("Usage: plane-benchmark static|plan|output DIRECTORY|track VIDEO MODEL FRAMES X Y");
+			throw std::invalid_argument("Usage: plane-benchmark static|plan|features|output DIRECTORY|track VIDEO MODEL FRAMES X Y");
 		std::cout.flush();
 		if (!std::cout) throw std::runtime_error("Could not write benchmark output");
 		return 0;

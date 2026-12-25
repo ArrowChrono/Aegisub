@@ -320,6 +320,9 @@ TEST(motion_track_apply_plan, leading_and_trailing_gaps_block_apply) {
 		input.samples = LinearSamples(4, 29, 0, 0, 1.0, 0.0); // leading Missing
 		auto plan = BuildApplyPlan(fx.file, {line}, input);
 		EXPECT_EQ(ApplyPlanStatus::IncompleteCoverage, plan.status);
+		EXPECT_EQ(ApplyFailure::MissingFrames, plan.diagnostic.reason);
+		EXPECT_EQ(0, plan.diagnostic.frame);
+		EXPECT_EQ(0u, plan.diagnostic.line);
 		EXPECT_TRUE(plan.lines.empty());
 		ASSERT_EQ(1u, plan.uncovered.size());
 		ASSERT_FALSE(plan.uncovered[0].ranges.empty());
@@ -2111,6 +2114,28 @@ TEST(motion_track_apply_plan, translation_edits_preserve_filtered_motion_and_fix
 	EXPECT_FALSE(BuildApplyPlan(fx.file, {base, edited}, input).has_mutations());
 }
 
+TEST(motion_track_apply_plan, independent_frame_edits_allow_video_edges_and_an_unedited_hold) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 19, 0, 0, 0, 0);
+	input.video_frame_count = 20;
+	input.direction_domain = input.decode_interval = {.first = 0, .last = 19};
+	MarkFailed(input.samples, 8, 8);
+	auto& keys = input.repairs[0];
+	keys[0].fill({.x = 5, .y = 0});
+	keys[1] = {};
+	keys[18] = {};
+	keys[19].fill({.x = 9, .y = 0});
+	auto plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.has_mutations()) << plan.message;
+	for (int f = 0; f < 20; ++f) {
+		double x, y;
+		ASSERT_TRUE(PositionAtFrame(plan.lines.front().parts, input.timecodes, f, x, y));
+		EXPECT_NEAR(f == 0 ? 55 : f == 19 ? 59 : 50, x, 0.01) << f;
+	}
+}
+
 TEST(motion_track_apply_plan, compact_repair_does_not_fit_through_its_fixed_anchors) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, R"({\pos(50,60)}slide)");
@@ -2507,6 +2532,27 @@ TEST(motion_track_apply_plan, timecode_fingerprint_covers_final_end_boundary) {
 	auto snap = CaptureMotionTrackSource(fx.file, {line}, fast_fps, 7);
 	EXPECT_TRUE(MotionTrackTimecodesMatch(snap, fast_fps));
 	EXPECT_FALSE(MotionTrackTimecodesMatch(snap, slow_fps));
+}
+
+TEST(motion_track_apply_plan, video_limits_preserve_crossing_lines_and_skip_disjoint_ones) {
+	Fixture fx;
+	auto *before = fx.AddLine(-500, -100, "before");
+	auto *first = fx.AddLine(-100, 200, "first");
+	auto *last = fx.AddLine(2800, 3200, "last");
+	auto *after = fx.AddLine(3200, 3400, "after");
+	auto input = BaseInput();
+	input.samples = LinearSamples(0, 29, 0, 0, 1.0, 0.0);
+	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {
+		input.options.mode = mode;
+		auto plan = BuildApplyPlan(fx.file, {before, first, last, after}, input);
+		ASSERT_TRUE(plan.can_publish()) << plan.message;
+		ASSERT_EQ(2u, plan.lines.size());
+		EXPECT_EQ(first, plan.lines.front().source);
+		EXPECT_EQ(last, plan.lines.back().source);
+		EXPECT_EQ(0, plan.lines.front().parts.front().start_ms);
+		EXPECT_FALSE(plan.lines.back().parts.back().covered);
+		EXPECT_EQ(3200, plan.lines.back().parts.back().end_ms);
+	}
 }
 
 TEST(motion_track_apply_plan, disjoint_target_outside_domain_is_not_ok) {

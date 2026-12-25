@@ -2877,6 +2877,15 @@ bool VideoDisplay::ResetShearTool(VisualShearAxis axis) {
 	return shear_tool && shear_tool->Reset(axis);
 }
 
+bool VideoDisplay::CanRunPlaneAction(PlaneAction action) const {
+	auto *plane = dynamic_cast<VisualToolMotionTrack const *>(tool.get());
+	return plane && plane->SubtitleRowsReady() && plane->CanRun(action);
+}
+
+void VideoDisplay::RunPlaneAction(PlaneAction action) {
+	if (CanRunPlaneAction(action)) static_cast<VisualToolMotionTrack *>(tool.get())->Run(action);
+}
+
 bool VideoDisplay::CanApplyPlane() const {
 	auto *plane = dynamic_cast<VisualToolMotionTrack const *>(tool.get());
 	return plane && plane->SubtitleRowsReady() && plane->CanApply();

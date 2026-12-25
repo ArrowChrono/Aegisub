@@ -1067,8 +1067,23 @@ bool RequiresShapeEdit(ApplyPlanInput const& input, size_t index) {
 	return false;
 }
 
-MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, ApplyPlanInput const& input,
-	size_t index, bool geometry, ass::EventCapture *definitions) {
+struct LineTiming {
+	int start, end;
+	FrameInterval frames;
+};
+
+LineTiming ResolveLineTiming(AssDialogue const& line, ApplyPlanInput const& input) {
+	auto const [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding);
+	LineTiming timing{.start = start, .end = end};
+	if (end > start) {
+		timing.frames.first = input.timecodes.FrameAtTime(start, agi::vfr::Time::START);
+		timing.frames.last = input.timecodes.FrameAtTime(end, agi::vfr::Time::END);
+	}
+	return timing;
+}
+
+MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, ApplyPlanInput const& input, LineTiming timing,
+								   size_t index, bool geometry, ass::EventCapture *definitions) {
 	MotionTrackApplyPlan plan;
 	bool const similarity = input.model == TrackModel::Similarity;
 	double const scale_x =
@@ -1115,14 +1130,11 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		}
 	}
 
-	auto const [line_start, line_end] = GetAssDialogueTimesForOutput(line->Start, line->End, AssTimeOutputMode::LegacyRounding);
+	auto const [line_start, line_end, frames] = timing;
 	if (line_end > line_start) {
-		int const lf = std::clamp(
-			input.timecodes.FrameAtTime(line_start, agi::vfr::Time::START),
-			0, input.video_frame_count - 1);
-		int const ll = std::clamp(
-			input.timecodes.FrameAtTime(line_end, agi::vfr::Time::END),
-			0, input.video_frame_count - 1);
+		// Endpoints clamp independently. The clock preflight only checks the intersection.
+		int const lf = std::clamp(frames.first, 0, input.video_frame_count - 1);
+		int const ll = std::clamp(frames.last, 0, input.video_frame_count - 1);
 
 		FrameInterval domain;
 		domain.first = std::max(lf, input.direction_domain.first);
@@ -1150,6 +1162,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		// Diagnose the authored bytes before rebasing can shift or replace them.
 		auto const pose = ass::BindPose(source, ass::field::Position | axes);
 		if (pose.issue) {
+			plan.diagnostic.reason = ApplyFailure::SourceGeometry;
 			plan.geometry_issue = pose.issue;
 			plan.message = pose.issue->Describe();
 			return plan;
@@ -1173,6 +1186,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 				throw std::logic_error("missing similarity style index");
 			}
 			if (auto issue = ResolveSimilarityBase(*line, source, axes, *definitions, base, written)) {
+				plan.diagnostic.reason = ApplyFailure::SourceGeometry;
 				plan.geometry_issue = issue;
 				plan.message = issue->Describe();
 				return plan;
@@ -1191,6 +1205,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 			// a per-line rejection path: if it ever fires, bail loudly
 			// instead of applying from a defaulted origin.
 			plan.status = ApplyPlanStatus::InvalidInput;
+			plan.diagnostic.reason = ApplyFailure::Position;
 			plan.message = "line position could not be resolved";
 			return plan;
 		}
@@ -1295,6 +1310,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		if (!held.empty()) plan.held.push_back({.source = line, .ranges = std::move(held)});
 		if (!uncovered.empty()) {
 			plan.status = ApplyPlanStatus::IncompleteCoverage;
+			plan.diagnostic = {.reason = ApplyFailure::MissingFrames, .frame = uncovered.front().first};
 			plan.uncovered.push_back({.source = line, .ranges = std::move(uncovered)});
 			return plan;
 		}
@@ -1386,6 +1402,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 				return !std::ranges::all_of(pose_channels, [&](auto channel) { return WithinGeometryRange(point.*channel); });
 			})) {
 			plan.status = ApplyPlanStatus::InvalidInput;
+			plan.diagnostic.reason = ApplyFailure::Range;
 			plan.message = "Similarity exceeds the supported rotation or scale range";
 			return plan;
 		}
@@ -1396,8 +1413,12 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		if (repair != input.repairs.end()) {
 			auto const& keys = repair->second;
 			for (auto const& point : points)
-				if (point.held && point.frame >= keys.begin()->first && point.frame <= keys.rbegin()->first)
-					throw std::invalid_argument("split the repair interval at held frames");
+				if (point.held && std::ranges::any_of(RepairOffset(keys, point.frame, input.timecodes),
+						[](auto const& offset) { return offset.x != 0 || offset.y != 0; })) {
+					plan.diagnostic = {.reason = ApplyFailure::HeldRepair, .frame = point.frame};
+					plan.message = "split the repair interval at held frames";
+					return plan;
+				}
 		}
 		if (!geometry && edited) {
 			for (auto& point : points) {
@@ -1411,8 +1432,11 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 					point.x += delta.x * scale_x;
 					point.y += delta.y * scale_y;
 				}
-				if (!WithinGeometryRange(point.x) || !WithinGeometryRange(point.y))
-					throw std::invalid_argument("edited position exceeds the supported range");
+				if (!WithinGeometryRange(point.x) || !WithinGeometryRange(point.y)) {
+					plan.diagnostic = {.reason = ApplyFailure::Range, .frame = point.frame};
+					plan.message = "edited position exceeds the supported range";
+					return plan;
+				}
 			}
 		}
 
@@ -1891,6 +1915,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 				if (part_index >= pl.parts.size() || !pl.parts[part_index].covered ||
 					time < CentisecondRounded(pl.parts[part_index].start_ms)) {
 					plan.status = ApplyPlanStatus::InvalidInput;
+					plan.diagnostic = {.reason = ApplyFailure::CoverageMismatch, .frame = point.frame};
 					plan.message = "Event timing cannot cover every tracked frame after ASS rounding";
 					return plan;
 				}
@@ -1908,6 +1933,11 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 												(y - point.y) * inv_scale_y);
 				if (!resolved || !std::isfinite(error) || error > budget) {
 					plan.status = ApplyPlanStatus::InvalidInput;
+					plan.diagnostic = {.reason = resolved ? ApplyFailure::Budget : ApplyFailure::Position, .frame = point.frame};
+					if (resolved) {
+						plan.diagnostic.error = error;
+						plan.diagnostic.budget = budget;
+					}
 					plan.message = exact ? "Exact output exceeds the pixel error budget; increase Position decimals"
 						: "Compact output exceeds the pixel error budget; increase Position decimals or Compact error";
 					return plan;
@@ -1937,9 +1967,10 @@ ass::LinePlacement PlannedLinePart::PreviewPlacement(int decimals) const {
 
 MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 									std::vector<AssDialogue *> const& targets, ApplyPlanInput const& input) {
-	auto invalid = [](std::string message) {
+	auto invalid = [](ApplyFailure reason, std::string message, std::optional<size_t> line = {}, int frame = -1) {
 		MotionTrackApplyPlan result;
 		result.status = ApplyPlanStatus::InvalidInput;
+		result.diagnostic = {.reason = reason, .line = line, .frame = frame};
 		result.message = std::move(message);
 		return result;
 	};
@@ -1947,52 +1978,57 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 		input.model != TrackModel::Affine && input.model != TrackModel::Homography) {
 		MotionTrackApplyPlan result;
 		result.status = ApplyPlanStatus::UnsupportedModel;
+		result.diagnostic.reason = ApplyFailure::Unsupported;
 		result.message = "unknown motion tracking model";
 		return result;
 	}
 	if (input.video_frame_count <= 0 || !input.timecodes.IsLoaded())
-		return invalid("motion tracking requires video frames and loaded timecodes");
+		return invalid(ApplyFailure::InvalidInput, "motion tracking requires video frames and loaded timecodes");
 	if (input.storage_width <= 0 || input.storage_height <= 0 ||
 		input.script_width <= 0 || input.script_height <= 0)
-		return invalid("missing resolution information");
+		return invalid(ApplyFailure::InvalidInput, "missing resolution information");
 	if (!std::isfinite(input.origin_center_x) || !std::isfinite(input.origin_center_y))
-		return invalid("motion tracking origin must be finite");
+		return invalid(ApplyFailure::InvalidInput, "motion tracking origin must be finite");
 	if (input.options.mode != ApplyMode::Compact && input.options.mode != ApplyMode::Exact)
-		return invalid("unknown motion tracking apply mode");
+		return invalid(ApplyFailure::Unsupported, "unknown motion tracking apply mode");
 	if (input.options.position_decimals < 0 || input.options.position_decimals > 6)
-		return invalid("position precision must be between zero and six decimal places");
+		return invalid(ApplyFailure::InvalidInput, "position precision must be between zero and six decimal places");
 	if (input.options.mode == ApplyMode::Compact &&
 		(!std::isfinite(input.options.compact_epsilon) || input.options.compact_epsilon < 0))
-		return invalid("Compact error must be finite and non-negative");
+		return invalid(ApplyFailure::InvalidInput, "Compact error must be finite and non-negative");
 	MotionTrackApplyPlan result;
 	result.status = ApplyPlanStatus::Ok;
 	std::optional<ass::EventCapture> definitions;
 	for (auto const& [index, keys] : input.repairs) {
-		if (index >= targets.size() || keys.size() < 3 || keys.begin()->first < 0 || keys.rbegin()->first >= input.video_frame_count)
-			return invalid("invalid repair interval");
+		if (index >= targets.size() || keys.empty() || keys.begin()->first < 0 || keys.rbegin()->first >= input.video_frame_count)
+			return invalid(ApplyFailure::InvalidRepair, "invalid repair interval", index);
+		// A frame edit at the video boundary has no outside neighbor to pin.
+		bool const pin_first = keys.begin()->first > 0;
+		bool const pin_last = keys.rbegin()->first + 1 < input.video_frame_count;
+		if (keys.size() <= static_cast<size_t>(pin_first + pin_last))
+			return invalid(ApplyFailure::InvalidRepair, "missing repair key", index);
 		for (auto const& [frame, quad] : keys) {
 			for (auto const& point : quad) {
-				if (!std::isfinite(point.x) || !std::isfinite(point.y)) return invalid("invalid repair offset");
-				if ((frame == keys.begin()->first || frame == keys.rbegin()->first) && (point.x || point.y))
-					return invalid("repair endpoints must be fixed");
+				if (!std::isfinite(point.x) || !std::isfinite(point.y)) return invalid(ApplyFailure::InvalidRepair, "invalid repair offset", index, frame);
+				if (((pin_first && frame == keys.begin()->first) || (pin_last && frame == keys.rbegin()->first)) && (point.x || point.y))
+					return invalid(ApplyFailure::InvalidRepair, "repair endpoints must be fixed", index, frame);
 			}
 		}
 	}
 	if (!input.layouts.empty() && input.layouts.rbegin()->first >= targets.size())
-		return invalid("layout refers to a missing target");
+		return invalid(ApplyFailure::InvalidRepair, "layout refers to a missing target", input.layouts.rbegin()->first);
 	for (size_t index = 0; index < targets.size(); ++index) {
 		auto *line = targets[index];
 		if (!line || line->Comment)
 			continue;
-		auto const [line_start, line_end] = GetAssDialogueTimesForOutput(line->Start, line->End, AssTimeOutputMode::LegacyRounding);
-		if (input.options.mode == ApplyMode::Compact && line_end > line_start) {
-			int const first = std::max({0, input.direction_domain.first,
-										input.timecodes.FrameAtTime(line_start, agi::vfr::Time::START)});
-			int const last = std::min({input.video_frame_count - 1, input.direction_domain.last,
-									   input.timecodes.FrameAtTime(line_end, agi::vfr::Time::END)});
+		auto const timing = ResolveLineTiming(*line, input);
+		if (input.options.mode == ApplyMode::Compact && timing.end > timing.start) {
+			int const first = std::max({0, input.direction_domain.first, timing.frames.first});
+			int const last = std::min({input.video_frame_count - 1, input.direction_domain.last, timing.frames.last});
 			for (int frame = first; frame < last; ++frame) {
-				if (input.timecodes.TimeAtFrame(frame + 1) <= input.timecodes.TimeAtFrame(frame))
-					return invalid("Compact requires strictly increasing frame times in the applied range");
+				if (input.timecodes.TimeAtFrame(frame + 1) <= input.timecodes.TimeAtFrame(frame)) {
+					return invalid(ApplyFailure::Clock, "Compact requires strictly increasing frame times in the applied range", index, frame + 1);
+				}
 			}
 		}
 		bool const geometry = NeedsGeometryApply(*line, input.model) || RequiresShapeEdit(input, index);
@@ -2001,18 +2037,24 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 		}
 		MotionTrackApplyPlan part;
 		try {
-			part = BuildLinePlan(file, line, input, index, geometry, definitions ? &*definitions : nullptr);
+			part = BuildLinePlan(file, line, input, timing, index, geometry, definitions ? &*definitions : nullptr);
 		}
 		catch (std::invalid_argument const& error) {
-			return invalid(error.what());
+			part = invalid(ApplyFailure::SourceGeometry, error.what());
 		}
 		result.held.insert(result.held.end(), part.held.begin(), part.held.end());
+		if (part.diagnostic.reason != ApplyFailure::None) part.diagnostic.line = index;
 		if (part.status == ApplyPlanStatus::IncompleteCoverage) {
+			if (result.uncovered.empty()) result.diagnostic = part.diagnostic;
 			result.uncovered.insert(result.uncovered.end(), part.uncovered.begin(), part.uncovered.end());
 			continue;
 		}
-		if (part.status != ApplyPlanStatus::Ok) return part;
-		if (result.publication_error.empty()) {
+		if (part.status != ApplyPlanStatus::Ok) {
+			part.held.clear();
+			return part;
+		}
+		if (result.diagnostic.reason == ApplyFailure::None && part.diagnostic.reason != ApplyFailure::None) {
+			result.diagnostic = part.diagnostic;
 			result.publication_error = std::move(part.publication_error);
 		}
 		for (auto& planned : part.lines) {

@@ -339,12 +339,12 @@ if(GTEST_FOUND)
         tests/tests/motion_track_debug_bundle.cpp
         tests/tests/motion_track_compact.cpp
         tests/tests/motion_track_compact_pixel.cpp
-        tests/tests/motion_track_dialog_options.cpp
         tests/tests/motion_track_geometry_apply.cpp
         tests/tests/motion_track_geometry_tags.cpp
         tests/tests/motion_track_planar.cpp
         tests/tests/motion_track_backend.cpp
         tests/tests/motion_track_gray_ncc.cpp
+        tests/tests/video_analysis_features.cpp
         tests/tests/motion_track_backend_real.cpp
         tests/tests/motion_track_fade.cpp
         tests/tests/motion_track_occlusion.cpp

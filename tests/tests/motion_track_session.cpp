@@ -94,6 +94,7 @@ double SampleRotation(TrackSample const& s) {
 class ScriptedSimilarityBackend final : public TrackerBackend {
 	public:
 	double step_rotation = 0.0; // radians per stepped frame
+	bool fail_backward = false;
 
 	TrackModel Model() const override { return TrackModel::Similarity; }
 	std::string_view Name() const noexcept override {
@@ -108,6 +109,8 @@ class ScriptedSimilarityBackend final : public TrackerBackend {
 	}
 
 	TrackStepResult Step(TrackStepRequest const& request) override {
+		if (fail_backward && request.frame < reset_frame_)
+			return {.frame = request.frame, .status = TrackStatus::Failed, .failure = TrackFailureReason::AmbiguousPeak};
 		TrackStepResult result;
 		result.frame = request.frame;
 		result.status = TrackStatus::Ok;
@@ -263,6 +266,30 @@ TEST(motion_track_session,
 	ASSERT_NE(nullptr, next);
 	EXPECT_NEAR(seed_sample->center_x - prev->center_x, 5.0, 0.25);
 	EXPECT_NEAR(next->center_x - seed_sample->center_x, 5.0, 0.25);
+}
+
+TEST(motion_track_session, stop_detail_follows_the_failed_arm_and_resets_on_retry) {
+	FlatReader reader;
+	ScriptedSimilarityBackend backend;
+	auto lease = FreshLease();
+	for (auto direction : {TrackDirection::Backward, TrackDirection::Bidirectional}) {
+		MotionTrackSession session(Domains(0, 10), kObject, direction, TrackModel::Similarity);
+		auto run = [&] {
+			session.SetBackendSeed(5, kObject, CenterX(5), CenterY());
+			auto handle = lease->Acquire();
+			return session.RunAnalyze(reader, backend, handle, {});
+		};
+		backend.fail_backward = true;
+		ASSERT_EQ(AnalyzeStopReason::ConsecutiveFailures, run());
+		auto const failed = session.Capture();
+		EXPECT_EQ(2, failed->stop_detail.frame);
+		EXPECT_EQ(TrackDirection::Backward, failed->stop_detail.direction);
+		EXPECT_EQ(TrackFailureReason::AmbiguousPeak, failed->stop_detail.failure);
+		backend.fail_backward = false;
+		ASSERT_EQ(AnalyzeStopReason::Completed, run());
+		EXPECT_EQ(-1, session.Capture()->stop_detail.frame);
+		EXPECT_EQ(TrackFailureReason::None, session.Capture()->stop_detail.failure);
+	}
 }
 
 TEST(motion_track_session, consecutive_flat_frames_stop_the_direction) {
@@ -444,8 +471,10 @@ TEST(motion_track_session, decode_error_keeps_committed_prefix) {
 	auto stop = session.RunAnalyze(reader, backend, handle, {});
 	EXPECT_EQ(AnalyzeStopReason::DecodeError, stop);
 
-	session.Capture(); // sanity: publishable
 	auto snap = session.Capture();
+	EXPECT_EQ(30, snap->stop_detail.frame);
+	EXPECT_EQ(TrackDirection::Forward, snap->stop_detail.direction);
+	EXPECT_EQ(AnalyzeStage::Read, snap->stop_detail.stage);
 	// The committed prefix survives; only the failing frame onward is missing.
 	auto const *s10 = FindSample(snap->samples, 10);
 	ASSERT_NE(nullptr, s10);
@@ -640,7 +669,9 @@ TEST(plane_edit_session, edits_follow_original_ids_and_never_bridge_missing_fram
 	EXPECT_FALSE(session.TargetAt(0, track, 1, fps));
 	EXPECT_FALSE(session.TargetAt(0, track, 3, fps));
 	ApplyPlanInput input;
-	session.FillEdits(input);
+	EXPECT_THROW(session.FillEdits(input, {17, 42}), std::logic_error);
+	EXPECT_TRUE(input.layouts.empty());
+	session.FillEdits(input, {42, 17});
 	ASSERT_EQ(1u, input.layouts.size());
 	EXPECT_NEAR(-10, input.layouts.at(0).matrix[2], 1e-8);
 }
@@ -695,18 +726,115 @@ TEST(plane_edit_session, tracked_drag_uses_final_pointer_and_preserves_parked_st
 					   Session::GestureContext{.line_id = 42, .frame = 3, .generation = 8}}) {
 		ASSERT_EQ(PerspectiveQuadEditError::None, begin());
 		ASSERT_EQ(PerspectiveQuadEditError::None, quad.UpdateGesture({.x = 68, .y = 40}));
-		EXPECT_FALSE(session.FinishTrackedDrag(stale, {.x = 90, .y = 40}, {}));
+		EXPECT_FALSE(session.FinishTrackedDrag(stale, {.x = 90, .y = 40}, {}, {}));
 		EXPECT_FALSE(quad.IsGestureActive());
 		ASSERT_TRUE(quad.Target());
 		EXPECT_DOUBLE_EQ(35, quad.Target()->front().x);
 	}
 	ASSERT_EQ(PerspectiveQuadEditError::None, begin());
-	auto result = session.FinishTrackedDrag(start, {.x = 90, .y = 40}, {});
+	auto result = session.FinishTrackedDrag(start, {.x = 90, .y = 40}, {}, {});
 	ASSERT_TRUE(result);
 	EXPECT_DOUBLE_EQ(40, result->front().x);
 	EXPECT_DOUBLE_EQ(35, quad.Target()->front().x);
 	ASSERT_EQ(PerspectiveQuadEditError::None, begin());
-	EXPECT_FALSE(session.FinishTrackedDrag(start, {.x = 60, .y = 40}, {}));
+	EXPECT_FALSE(session.FinishTrackedDrag(start, {.x = 60, .y = 40}, {}, {}));
+}
+
+struct plane_edit_snap : testing::Test {
+	using Session = aegisub::plane_edit::PlaneEditSession;
+	Session session;
+	Session::GestureContext const current{.line_id = 42, .frame = 3, .generation = std::nullopt};
+	std::vector<unsigned char> pixels = std::vector<unsigned char>(128 * 128 * 4, 0);
+	Session::SnapFrame frame{.frame = 3, .image = {.data = pixels.data(), .stride = 512, .width = 128, .height = 128}, .width = 64, .height = 64};
+
+	void Begin(double right_y = 14) {
+		using namespace perspective;
+		Quad const source{{{.x = 12, .y = 12}, {.x = 55, .y = right_y}, {.x = 55, .y = 50}, {.x = 12, .y = 50}}};
+		for (int y = 36; y < 128; ++y) {
+			std::fill_n(&pixels[((128 * y) + 32) * 4], (128 - 32) * 4, 255);
+		}
+		ASSERT_EQ(PerspectiveQuadEditError::None, session.QuadEditor().Bind(source, true, true));
+		ASSERT_EQ(PerspectiveQuadEditError::None, session.BeginDrag(current, PerspectiveQuadHandle::TopLeft, source.front()));
+	}
+
+	void Update(Session::SnapFrame const& image, perspective::PerspectiveQuadGestureModifiers modifiers = {}) {
+		ASSERT_EQ(perspective::PerspectiveQuadEditError::None, session.UpdateDrag(current, {.x = 15, .y = 16}, modifiers, image));
+	}
+
+	std::optional<perspective::Quad> DragTrackedEdge(double bottom) {
+		using namespace perspective;
+		Session::GestureContext const tracked{.line_id = 42, .frame = 3, .generation = 7};
+		std::fill(pixels.begin() + (36 * 512), pixels.end(), 255);
+		frame.width = frame.height = 128;
+		Quad const source{{{.x = 10, .y = 25}, {.x = 110, .y = 25}, {.x = 110, .y = bottom}, {.x = 10, .y = bottom}}};
+		EXPECT_EQ(PerspectiveQuadEditError::None, session.BeginDrag(tracked, PerspectiveQuadHandle::EdgeTop, {.x = 60, .y = 25}, source));
+		return session.FinishTrackedDrag(tracked, {.x = 60, .y = 32}, {}, frame);
+	}
+};
+
+TEST_F(plane_edit_snap, maps_the_intersection_back_to_script_coordinates) {
+	Begin();
+	Update(frame);
+	ASSERT_TRUE(session.SnapPoint());
+	auto const& quad = session.QuadEditor();
+	EXPECT_NEAR(16, quad.Target()->front().x, .125);
+	EXPECT_NEAR(18, quad.Target()->front().y, .125);
+}
+
+TEST_F(plane_edit_snap, disabling_snap_restores_the_unmodified_pointer) {
+	Begin();
+	Update(frame);
+	auto const& quad = session.QuadEditor();
+	Update({});
+	EXPECT_FALSE(session.SnapPoint());
+	EXPECT_DOUBLE_EQ(15, quad.Target()->front().x);
+	EXPECT_DOUBLE_EQ(16, quad.Target()->front().y);
+}
+
+TEST_F(plane_edit_snap, far_end_outside_the_normal_band_keeps_the_pointer) {
+	// A vertical gap of 12 pixels here needs 12.06 along the sloped edge normal.
+	Begin(12);
+	Update(frame);
+	EXPECT_FALSE(session.SnapPoint());
+	EXPECT_DOUBLE_EQ(15, session.QuadEditor().Target()->front().x);
+	EXPECT_DOUBLE_EQ(16, session.QuadEditor().Target()->front().y);
+}
+
+TEST_F(plane_edit_snap, modifiers_recompute_from_the_drag_start) {
+	Begin();
+	Update(frame);
+	auto const& quad = session.QuadEditor();
+	Update(frame, {.axis_locked = true});
+	EXPECT_DOUBLE_EQ(12, quad.Target()->front().x);
+	EXPECT_DOUBLE_EQ(16, quad.Target()->front().y);
+	Update(frame, {.symmetric = true});
+	EXPECT_DOUBLE_EQ(52, (*quad.Target())[2].x);
+	EXPECT_DOUBLE_EQ(46, (*quad.Target())[2].y);
+}
+
+TEST_F(plane_edit_snap, stale_frame_drops_snap_and_cancel_restores_the_original) {
+	Begin();
+	Update(frame);
+	frame.frame = 4;
+	Update(frame);
+	EXPECT_FALSE(session.SnapPoint());
+	auto& quad = session.QuadEditor();
+	EXPECT_DOUBLE_EQ(15, quad.Target()->front().x);
+	ASSERT_EQ(perspective::PerspectiveQuadEditError::None, quad.CancelGesture());
+	EXPECT_DOUBLE_EQ(12, quad.Target()->front().x);
+}
+TEST_F(plane_edit_snap, tracked_edge_snaps_on_release) {
+	auto result = DragTrackedEdge(80);
+	ASSERT_TRUE(result);
+	EXPECT_NEAR(36, (*result)[0].y, .25);
+	EXPECT_NEAR(36, (*result)[1].y, .25);
+	EXPECT_FALSE(session.QuadEditor().Target());
+}
+
+TEST_F(plane_edit_snap, collapsing_candidate_keeps_the_raw_edge) {
+	auto result = DragTrackedEdge(36);
+	ASSERT_TRUE(result);
+	EXPECT_DOUBLE_EQ(32, result->front().y);
 }
 
 TEST(plane_edit_session, whole_track_drags_start_from_the_accepted_layout) {
@@ -769,6 +897,38 @@ TEST(plane_edit_session, range_selection_requires_tracked_anchors_but_allows_ret
 	track.direction_domain = {.first = 0, .last = 6};
 	EXPECT_FALSE(track.CanRepair({4, 8}));
 	EXPECT_TRUE(track.CanRepair({4, 6}));
+}
+
+TEST(plane_edit_session, frame_edits_preserve_neighbors_and_range_interpolation) {
+	using namespace aegisub::plane_edit;
+	auto track = SnapshotWithSamples(TrackModel::Translation,
+		{OkSample(0, 0, 0), OkSample(1, 0, 0), OkSample(2, 0, 0), OkSample(3, 0, 0), OkSample(4, 0, 0)});
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	PlaneEditSession session;
+	session.Bind({17});
+	FrameInterval const span{.first = 0, .last = 4};
+	session.Measure(0, source, span, false);
+	ApplyPlanInput input;
+	input.video_frame_count = 5;
+	input.timecodes = agi::vfr::Framerate(25.0);
+	auto edit = [&](int frame, double offset, FrameInterval range) {
+		auto target = source;
+		for (auto& p : target) p.y += offset;
+		ASSERT_EQ(EditResult::Ready, session.StageEdit(input, 0, track, frame, target, range, {}));
+		session.SetRepair(0, std::move(input.repairs.at(0)));
+	};
+	edit(2, 10, span);
+	for (int frame : {1, 2, 0, 4}) edit(frame, 20 + frame, {.first = frame, .last = frame});
+	auto check = [&](std::array<double, 5> expected) {
+		for (int i = 0; i < 5; ++i) {
+			auto target = session.TargetAt(0, track, i, input.timecodes);
+			ASSERT_TRUE(target);
+			EXPECT_NEAR(expected[i], (*target)[0].y, 1e-8) << i;
+		}
+	};
+	check({40, 41, 42, 25, 44});
+	ASSERT_TRUE(session.UndoRepair());
+	check({40, 41, 42, 25, 20});
 }
 
 TEST(plane_edit_session, repair_keeps_endpoints_and_undo_follows_remaining_line) {
@@ -853,7 +1013,7 @@ TEST(motion_track_session, map_roi_to_frame_rides_translation) {
 	// A box edited at the anchor frame rides the trajectory: the offset the
 	// tracked center accumulated by frame 10 carries the rectangle along.
 	RoiRect const roi{88, 92, 24, 16};
-	RoiRect const mapped = MapRoiToFrame(snap, 10, roi, anchor);
+	RoiRect const mapped = MapRegionToFrame(snap, 10, {.bounds = roi}, anchor).bounds;
 	EXPECT_EQ(188, mapped.x);
 	EXPECT_EQ(142, mapped.y);
 	EXPECT_EQ(24, mapped.w);
@@ -861,11 +1021,11 @@ TEST(motion_track_session, map_roi_to_frame_rides_translation) {
 
 	// Without a ride at either end the rectangle passes through unchanged:
 	// that is the raw-storage fallback Analyze seeds with.
-	EXPECT_EQ(roi.x, MapRoiToFrame(snap, 5, roi, anchor).x);
-	EXPECT_EQ(roi.y, MapRoiToFrame(snap, 5, roi, anchor).y);
+	EXPECT_EQ(roi.x, MapRegionToFrame(snap, 5, {.bounds = roi}, anchor).bounds.x);
+	EXPECT_EQ(roi.y, MapRegionToFrame(snap, 5, {.bounds = roi}, anchor).bounds.y);
 	RoiRideAnchor invalid;
-	EXPECT_EQ(roi.x, MapRoiToFrame(snap, 10, roi, invalid).x);
-	EXPECT_EQ(roi.y, MapRoiToFrame(snap, 10, roi, invalid).y);
+	EXPECT_EQ(roi.x, MapRegionToFrame(snap, 10, {.bounds = roi}, invalid).bounds.x);
+	EXPECT_EQ(roi.y, MapRegionToFrame(snap, 10, {.bounds = roi}, invalid).bounds.y);
 }
 
 TEST(motion_track_session, map_roi_to_frame_rotates_similarity_bbox) {
@@ -880,7 +1040,7 @@ TEST(motion_track_session, map_roi_to_frame_rotates_similarity_bbox) {
 
 	// 24x16 at the anchor becomes the bounding box of the rotated quad:
 	// 16 wide, 24 tall, centered on the frame-5 sample.
-	RoiRect const mapped = MapRoiToFrame(snap, 5, RoiRect{88, 92, 24, 16}, anchor);
+	RoiRect const mapped = MapRegionToFrame(snap, 5, {.bounds = {.x = 88, .y = 92, .w = 24, .h = 16}}, anchor).bounds;
 	EXPECT_EQ(142, mapped.x);
 	EXPECT_EQ(108, mapped.y);
 	EXPECT_EQ(16, mapped.w);
@@ -898,7 +1058,7 @@ TEST(motion_track_session, map_roi_to_frame_encloses_fractional_corners) {
 
 	// Corners at 90 and 110 map to 89.5 and 110.5. Nearest rounding of both
 	// extrema would shrink to [90, 110); floor/ceil keeps every source pixel.
-	RoiRect const mapped = MapRoiToFrame(snap, 5, RoiRect{90, 90, 20, 20}, anchor);
+	RoiRect const mapped = MapRegionToFrame(snap, 5, {.bounds = {.x = 90, .y = 90, .w = 20, .h = 20}}, anchor).bounds;
 	EXPECT_EQ(89, mapped.x);
 	EXPECT_EQ(89, mapped.y);
 	EXPECT_EQ(22, mapped.w);
@@ -913,7 +1073,7 @@ TEST(motion_track_session, homography_roi_ride_divides_by_projective_denominator
 									{OkSample(0, 100, 100), projected});
 	snap.origin_center_x = snap.origin_center_y = 100;
 	auto const anchor = RideAnchorAtFrame(snap, 0);
-	auto const mapped = MapRoiToFrame(snap, 1, {.x = 90, .y = 90, .w = 20, .h = 20}, anchor);
+	auto const mapped = MapRegionToFrame(snap, 1, {.bounds = {.x = 90, .y = 90, .w = 20, .h = 20}}, anchor).bounds;
 	EXPECT_EQ(108, mapped.x);
 	EXPECT_EQ(78, mapped.y);
 	EXPECT_EQ(22, mapped.w);
@@ -922,7 +1082,7 @@ TEST(motion_track_session, homography_roi_ride_divides_by_projective_denominator
 	EXPECT_DOUBLE_EQ(0.01, projective_anchor.p);
 	EXPECT_NEAR(1, projective_anchor.m00, 1e-12);
 	// The same-frame ride includes K^-1 and must preserve the rectangle.
-	auto const unchanged = MapRoiToFrame(snap, 1, mapped, projective_anchor);
+	auto const unchanged = MapRegionToFrame(snap, 1, {.bounds = mapped}, projective_anchor).bounds;
 	EXPECT_EQ(mapped.x, unchanged.x);
 	EXPECT_EQ(mapped.y, unchanged.y);
 	EXPECT_EQ(mapped.w, unchanged.w);
@@ -936,7 +1096,7 @@ TEST(motion_track_session, roi_crossing_projective_horizon_is_not_mapped) {
 									{OkSample(0, 100, 100), projected});
 	snap.origin_center_x = snap.origin_center_y = 100;
 	RoiRect const roi{.x = 80, .y = 90, .w = 40, .h = 20};
-	auto const mapped = MapRoiToFrame(snap, 1, roi, RideAnchorAtFrame(snap, 0));
+	auto const mapped = MapRegionToFrame(snap, 1, {.bounds = roi}, RideAnchorAtFrame(snap, 0)).bounds;
 	EXPECT_EQ(roi.x, mapped.x);
 	EXPECT_EQ(roi.y, mapped.y);
 	EXPECT_EQ(roi.w, mapped.w);
@@ -964,14 +1124,14 @@ TEST(motion_track_session, reseed_roi_anchor_uses_accumulated_linear_part) {
 	// The Continue seed rectangle is already storage at the seed frame. An
 	// identity linear part would rotate it again; the reseed pose must not.
 	RoiRect const roi{142, 108, 16, 24};
-	RoiRect const mapped = MapRoiToFrame(snap, 5, roi, anchor);
+	RoiRect const mapped = MapRegionToFrame(snap, 5, {.bounds = roi}, anchor).bounds;
 	EXPECT_EQ(roi.x, mapped.x);
 	EXPECT_EQ(roi.y, mapped.y);
 	EXPECT_EQ(roi.w, mapped.w);
 	EXPECT_EQ(roi.h, mapped.h);
 
 	RoiRideAnchor identity{true, 5, 150.0, 120.0, 1.0, 0.0, 0.0, 1.0};
-	RoiRect const doubled = MapRoiToFrame(snap, 5, roi, identity);
+	RoiRect const doubled = MapRegionToFrame(snap, 5, {.bounds = roi}, identity).bounds;
 	EXPECT_NE(roi.x, doubled.x);
 	EXPECT_NE(roi.y, doubled.y);
 }
@@ -1225,7 +1385,7 @@ TEST(motion_track_session, rebuilt_seed_anchor_drops_previous_projective_shape) 
 	ASSERT_EQ(AnalyzeStopReason::Completed, rebuilt.RunAnalyze(reader, backend, handle, {}));
 	auto const snapshot = rebuilt.Capture();
 	EXPECT_EQ(4, snapshot->origin_seed_frame);
-	auto const mapped = MapRoiToFrame(*snapshot, 4, current_roi, anchor);
+	auto const mapped = MapRegionToFrame(*snapshot, 4, {.bounds = current_roi}, anchor).bounds;
 	EXPECT_EQ(current_roi.x, mapped.x);
 	EXPECT_EQ(current_roi.y, mapped.y);
 	EXPECT_EQ(current_roi.w, mapped.w);
@@ -1269,7 +1429,7 @@ TEST(motion_track_session, continued_seed_anchor_matches_published_projective_sh
 	EXPECT_DOUBLE_EQ(anchor.m11, published.m11);
 	EXPECT_DOUBLE_EQ(anchor.p, published.p);
 	EXPECT_DOUBLE_EQ(anchor.q, published.q);
-	auto const mapped = MapRoiToFrame(*snapshot, 2, reseeded_roi, anchor);
+	auto const mapped = MapRegionToFrame(*snapshot, 2, {.bounds = reseeded_roi}, anchor).bounds;
 	EXPECT_EQ(reseeded_roi.x, mapped.x);
 	EXPECT_EQ(reseeded_roi.y, mapped.y);
 	EXPECT_EQ(reseeded_roi.w, mapped.w);

@@ -80,6 +80,7 @@ struct PerspectivePreview {
 	NoFeasibleReason no_feasible_reason = NoFeasibleReason::None;
 	std::optional<NoFeasibleMetrics> no_feasible_metrics;
 	std::optional<Quad> reachable;
+	std::optional<std::string> text;
 };
 
 [[nodiscard]] PerspectivePreview SolvePerspectivePreview(

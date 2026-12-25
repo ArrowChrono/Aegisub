@@ -1,13 +1,50 @@
 #include "plane_editing_feedback.h"
 
+#include "motion_track/session.h"
 #include "translation_service.h"
 
 #include <libaegisub/format.h>
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace aegisub::plane_edit {
+
+std::string DescribeTrackingStop(motion_track::MotionTrackSnapshot const& run) {
+	using namespace motion_track;
+	auto const& detail = run.stop_detail;
+	auto describe = [&]() -> std::string {
+		switch (run.stop_reason) {
+			case AnalyzeStopReason::FrameUnavailable: return _("The video frame is unavailable.");
+			case AnalyzeStopReason::DecodeError: return _("The video frame could not be decoded.");
+			case AnalyzeStopReason::Error:
+				if (detail.stage == AnalyzeStage::Read) return _("The video frame could not be read.");
+				if (detail.stage == AnalyzeStage::Initialize) return _("The tracker could not initialize the selected region.");
+				if (detail.stage == AnalyzeStage::Step) return _("The tracker rejected the motion estimate.");
+				return _("Tracking could not start. Check the video and selected region.");
+			case AnalyzeStopReason::ConsecutiveFailures:
+				switch (detail.failure) {
+					case TrackFailureReason::NccLow: return _("The match was too weak.");
+					case TrackFailureReason::ResidualHigh: return _("The alignment error was too large.");
+					case TrackFailureReason::Offscreen: return _("The region moved outside the video.");
+					case TrackFailureReason::JumpTooLarge: return _("The motion between frames was too large.");
+					case TrackFailureReason::AmbiguousPeak: return _("Several regions matched equally well.");
+					case TrackFailureReason::None: return _("Too many consecutive matches failed.");
+				}
+				break;
+			default: break;
+		}
+		return {};
+	};
+	auto reason = describe();
+	if (reason.empty() || detail.frame < 0) return reason;
+	if (detail.direction == TrackDirection::Forward)
+		return agi::format(_("Forward tracking stopped at frame %d. %s").c_str(), detail.frame, reason);
+	if (detail.direction == TrackDirection::Backward)
+		return agi::format(_("Backward tracking stopped at frame %d. %s").c_str(), detail.frame, reason);
+	return agi::format(_("Tracking stopped at frame %d. %s").c_str(), detail.frame, reason);
+}
 
 std::string LocalizedGeometryError(perspective::GeometryError error) {
 	using perspective::GeometryError;
@@ -68,15 +105,15 @@ std::string LocalizedAssApplyBlocker(perspective::AssApplyBlocker blocker) {
 	switch (blocker) {
 		case AssApplyBlocker::None: return {};
 		case AssApplyBlocker::UnsupportedMove:
-			return _("Perspective Apply does not support \\move");
+			return _("Static perspective does not support \\move");
 		case AssApplyBlocker::UnsupportedGeometryAnimation:
-			return _("Perspective Apply does not support animated geometry");
+			return _("Static perspective does not support animated geometry");
 		case AssApplyBlocker::RecoveredGeometry:
 			return _("Normalize noncanonical geometry parameters before applying Perspective.");
 		case AssApplyBlocker::UnsupportedNamedReset:
-			return _("Perspective Apply does not support named style resets");
+			return _("Static perspective does not support named style resets");
 	}
-	return _("unknown Perspective Apply blocker");
+	return _("Unknown static perspective restriction");
 }
 
 std::string LocalizedAssBoundsError(
@@ -205,6 +242,55 @@ std::string LocalizedResidualError(perspective::ResidualError error) {
 	return _("unknown Perspective residual error");
 }
 
+std::string DescribeApplyFailure(motion_track::ApplyDiagnostic const& diagnostic, ass::GeometryIssue const *issue) {
+	using namespace motion_track;
+	auto reason = [&]() -> std::string {
+		switch (diagnostic.reason) {
+			case ApplyFailure::InvalidInput: return _("Check the video, resolution and tracking settings.");
+			case ApplyFailure::Unsupported: return _("These settings are incompatible with the tracking model or output mode.");
+			case ApplyFailure::InvalidRepair: return _("Check the repair interval, fixed frames and corner offsets.");
+			case ApplyFailure::HeldRepair: return _("Split the repair interval at held frames.");
+			case ApplyFailure::Clock: return _("Compact output requires increasing frame times.");
+			case ApplyFailure::SourceGeometry: return _("The original ASS geometry cannot be edited safely.");
+			case ApplyFailure::Position: return _("The subtitle position cannot be resolved.");
+			case ApplyFailure::MissingFrames: return _("The track does not cover the required frames.");
+			case ApplyFailure::Range: return _("The edited position, rotation or scale is out of range.");
+			case ApplyFailure::CoverageMismatch: return _("ASS rounding changed the frames covered by the output.");
+			case ApplyFailure::Budget: return _("The output exceeds the pixel error budget. Increase position precision or adjust the Compact tolerance.");
+			case ApplyFailure::Projection: return _("The tracked outline cannot be projected onto this frame.");
+			case ApplyFailure::Attachments: return _("The clip or rotation origin cannot be transformed safely.");
+			case ApplyFailure::AnimatedClip: return _("Make animated clips static before applying the track.");
+			case ApplyFailure::Readback: return _("The written geometry could not be read back.");
+			case ApplyFailure::StaleSource: return _("The subtitles or timecodes changed. Track again.");
+			case ApplyFailure::Baseline: return _("The output no longer matches the tracked lines. Rebuild the preview.");
+			case ApplyFailure::Duplicate: return _("The output contains the same source line twice.");
+			case ApplyFailure::None: return _("There are no tracking changes to apply.");
+			case ApplyFailure::Perspective: break;
+		}
+		if (auto const *detail = std::get_if<perspective::AssStateError>(&diagnostic.detail)) return LocalizedAssStateError(*detail);
+		if (auto const *detail = std::get_if<perspective::AssApplyBlocker>(&diagnostic.detail)) return LocalizedAssApplyBlocker(*detail);
+		if (auto const *detail = std::get_if<perspective::AssBoundsError>(&diagnostic.detail)) return LocalizedAssBoundsError(*detail);
+		if (auto const *detail = std::get_if<perspective::ForwardError>(&diagnostic.detail)) return LocalizedForwardError(*detail);
+		if (auto const *detail = std::get_if<perspective::SolverError>(&diagnostic.detail)) return LocalizedSolverError(*detail);
+		if (auto const *detail = std::get_if<perspective::RewriteError>(&diagnostic.detail)) return LocalizedRewriteError(*detail);
+		if (auto const *detail = std::get_if<perspective::ResidualError>(&diagnostic.detail)) return LocalizedResidualError(*detail);
+		throw std::logic_error("missing perspective failure detail");
+	};
+	auto message = reason();
+	if (diagnostic.error && diagnostic.budget)
+		message += " " + agi::format(_("Error %.4f px, limit %.4f px.").c_str(), *diagnostic.error, *diagnostic.budget);
+	auto renderer = [](ass::Target target) { return target == ass::Target::Libass ? "libass" : "VSFilter"; };
+	if (issue)
+		message = agi::format(_("%s %s at bytes [%d, %d). %s").c_str(), renderer(issue->target), issue->command, issue->span.start, issue->span.End(), message);
+	else if (diagnostic.target)
+		message = renderer(*diagnostic.target) + std::string(" ") + message;
+	if (diagnostic.frame >= 0)
+		message = agi::format(_("Frame %d. %s").c_str(), diagnostic.frame, message);
+	if (diagnostic.line)
+		message = agi::format(_("Target line %d. %s").c_str(), *diagnostic.line + 1, message);
+	return message;
+}
+
 std::string LocalizedQuadEditError(perspective::PerspectiveQuadEditError error) {
 	using perspective::PerspectiveQuadEditError;
 	switch (error) {
@@ -290,7 +376,7 @@ std::string LocalizedPlanError(perspective::PerspectivePlanError error) {
 		case PerspectivePlanError::StateEvaluationFailed:
 			return _("Perspective source state could not be evaluated");
 		case PerspectivePlanError::ApplyBlocked:
-			return _("Perspective Apply is blocked for this source");
+			return _("This line cannot be edited in static perspective");
 		case PerspectivePlanError::BoundsEvaluationFailed:
 			return _("Perspective source bounds could not be evaluated");
 		case PerspectivePlanError::ForwardEvaluationFailed:
@@ -380,7 +466,7 @@ std::string UnreachableTargetDiagnostic(
 	bool const quotable = metrics && metrics->best_error > metrics->budget;
 	switch (reason) {
 		case perspective::NoFeasibleReason::RepresentationPolicy:
-			return _("Shear and rotation alone cannot reach this target. Choose Automatic reduction under Tag policy.");
+			return _("In-plane only cannot match this shape. Choose Automatic.");
 		case perspective::NoFeasibleReason::EdgeAnchor:
 			return _("No candidate can hold the anchored edge where it was drawn "
 					 "while reaching this target. Alt+click the anchored edge again "

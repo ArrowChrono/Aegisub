@@ -52,7 +52,7 @@ void PlaneTrackingTimeline::CancelDrag() {
 PlaneTrackingTimeline::PlaneTrackingTimeline(VideoBox& owner, std::function<void(int, int)> select)
 	: wxPanel(&owner, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxWANTS_CHARS), box(owner), select_range(std::move(select)) {
 	Hide();
-	SetMinSize(wxSize(1, FromDIP(20)));
+	SetMinSize(wxSize(1, FromDIP(26) + GetCharHeight()));
 	SetLabel(_("Tracking coverage"));
 	SetToolTip(_("Green: tracked. Amber: held. Red: missing. Gray: outside tracking. Drag between fixed frames to repair the current line or choose Retrack range. Use arrows for the start and Shift+arrows for the end."));
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -85,13 +85,21 @@ PlaneTrackingTimeline::PlaneTrackingTimeline(VideoBox& owner, std::function<void
 		select_range(std::min(first, last), std::max(first, last));
 	});
 	Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { CancelDrag(); });
+	Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) {
+		Refresh();
+		event.Skip();
+	});
 	Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
 		CancelDrag();
+		Refresh();
 		event.Skip();
 	});
 	Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
 		int const key = event.GetKeyCode();
-		if (key == WXK_ESCAPE && range_drag) return CancelDrag();
+		if (key == WXK_ESCAPE) {
+			if (range_drag) return CancelDrag();
+			return box.SetFocus();
+		}
 		if (!interval || range_drag || (key != WXK_LEFT && key != WXK_RIGHT)) return event.Skip();
 		int const step = key == WXK_LEFT ? -1 : 1;
 		if (event.ShiftDown())
@@ -113,27 +121,51 @@ void PlaneTrackingTimeline::Paint() {
 		return static_cast<int>(static_cast<double>(frame - span.first) * size.x / (span.last - span.first + 1));
 	};
 	dc.SetPen(*wxTRANSPARENT_PEN);
-	auto band = [&](int first, int last, wxColour const& colour) {
-		dc.SetBrush(wxBrush(colour));
-		dc.DrawRectangle(x(first), 0, std::max(1, x(last + 1) - x(first)), size.y);
+	int const height = std::max(1, size.y - GetCharHeight() - FromDIP(4));
+	wxBrush const tracked(wxColour(22, 130, 99)), held(wxColour(215, 146, 38)), missing(wxColour(193, 59, 65));
+	auto paint = [&](wxRect rect, wxBrush const& brush, wxBrushStyle pattern) {
+		dc.SetBrush(brush);
+		dc.DrawRectangle(rect);
+		if (pattern != wxBRUSHSTYLE_SOLID) {
+			dc.SetBrush(wxBrush(*wxBLACK, pattern));
+			dc.DrawRectangle(rect);
+		}
+	};
+	int offset = FromDIP(4);
+	dc.SetTextForeground(*wxWHITE);
+	auto legend = [&](wxString const& text, wxBrush const& brush, wxBrushStyle pattern) {
+		paint(wxRect(offset, height + FromDIP(3), FromDIP(16), GetCharHeight() - 2), brush, pattern);
+		offset += FromDIP(20);
+		dc.DrawText(text, offset, height + FromDIP(2));
+		offset += dc.GetTextExtent(text).x + FromDIP(12);
+	};
+	legend(_("Tracked"), tracked, wxBRUSHSTYLE_SOLID);
+	legend(_("Held"), held, wxBRUSHSTYLE_FDIAGONAL_HATCH);
+	legend(_("Missing"), missing, wxBRUSHSTYLE_CROSSDIAG_HATCH);
+	auto band = [&](int first, int last, wxBrush const& brush, wxBrushStyle pattern) {
+		paint(wxRect(x(first), 0, std::max(1, x(last + 1) - x(first)), height), brush, pattern);
 	};
 	auto const domain = snapshot->direction_domain;
-	wxColour const missing(193, 59, 65);
-	band(domain.first, domain.last, missing);
+	band(domain.first, domain.last, missing, wxBRUSHSTYLE_CROSSDIAG_HATCH);
 	for (auto const& run : bands)
-		band(run.frames.first, run.frames.last, run.held ? wxColour(215, 146, 38) : wxColour(22, 130, 99));
+		band(run.frames.first, run.frames.last, run.held ? held : tracked, run.held ? wxBRUSHSTYLE_FDIAGONAL_HATCH : wxBRUSHSTYLE_SOLID);
+	if (HasFocus()) {
+		dc.SetPen(wxPen(*wxWHITE, 1, wxPENSTYLE_DOT));
+		dc.SetBrush(*wxTRANSPARENT_BRUSH);
+		dc.DrawRectangle(0, 0, size.x, height);
+	}
 	dc.SetPen(*wxWHITE_PEN);
-	if (presented >= span.first && presented <= span.last) dc.DrawLine(x(presented), 0, x(presented), size.y);
+	if (presented >= span.first && presented <= span.last) dc.DrawLine(x(presented), 0, x(presented), height);
 	if (auto selected = range_drag ? range_drag : interval) {
 		auto const [first, last] = std::minmax(selected->first, selected->last);
 		dc.SetBrush(*wxTRANSPARENT_BRUSH);
 		dc.SetPen(wxPen(*wxWHITE, FromDIP(2)));
-		dc.DrawRectangle(x(first), 0, std::max(1, x(last + 1) - x(first)), size.y);
+		dc.DrawRectangle(x(first), 0, std::max(1, x(last + 1) - x(first)), height);
 		auto const label = wxString::Format(wxS("%d – %d"), first, last);
 		dc.SetTextForeground(*wxWHITE);
 		dc.SetTextBackground(*wxBLACK);
 		dc.SetBackgroundMode(wxSOLID);
 		auto const extent = dc.GetTextExtent(label);
-		dc.DrawText(label, std::clamp(x(first) + 3, 0, std::max(0, size.x - extent.x)), (size.y - extent.y) / 2);
+		dc.DrawText(label, std::clamp(x(first) + 3, 0, std::max(0, size.x - extent.x)), (height - extent.y) / 2);
 	}
 }

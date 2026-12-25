@@ -153,6 +153,10 @@ public:
 	[[nodiscard]] PerspectiveQuadEditError UpdateGesture(
 		Vec2 point,
 		PerspectiveQuadGestureModifiers modifiers = {});
+	[[nodiscard]] std::optional<std::size_t> ActiveCorner() const;
+	[[nodiscard]] std::optional<std::array<std::size_t, 2>> ActiveEdge() const;
+	// A rejected refinement leaves the raw pointer edit intact.
+	[[nodiscard]] bool RefineGesture(Quad const& candidate);
 	[[nodiscard]] PerspectiveQuadEditError FinishGesture();
 	[[nodiscard]] PerspectiveQuadEditError CancelGesture();
 	[[nodiscard]] PerspectiveQuadEditError UseCurrent();

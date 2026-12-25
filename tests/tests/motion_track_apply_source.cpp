@@ -1073,10 +1073,16 @@ TEST_F(motion_track_geometry_preview, serialized_end_cannot_extend_tracking_into
 	}
 	source.Capture(file, selection, input.timecodes, input.video_frame_count);
 	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
-		auto const plan = Plan(mode);
+		auto plan = Plan(mode);
 		ASSERT_TRUE(plan.has_mutations()) << plan.message;
 		EXPECT_FALSE(plan.can_publish());
 		EXPECT_NE(std::string::npos, plan.publication_error.find("frame 2")) << plan.publication_error;
+		EXPECT_EQ(ApplyFailure::CoverageMismatch, plan.diagnostic.reason);
+		EXPECT_EQ(2, plan.diagnostic.frame);
+		plan.publication_error.clear();
+		EXPECT_FALSE(plan.can_publish());
+		std::string message;
+		EXPECT_FALSE(source.Prepare(file, plan, input.timecodes, message));
 	}
 }
 
@@ -1091,7 +1097,9 @@ TEST_F(motion_track_geometry_preview, rejects_stale_raw_times_before_and_after_a
 		EXPECT_FALSE(source.ContinueTargetsMatch(selection));
 		EXPECT_TRUE(preview().verified.empty());
 		std::string message;
-		EXPECT_FALSE(source.Prepare(file, plan, input.timecodes, message));
+		ApplyDiagnostic failure;
+		EXPECT_FALSE(source.Prepare(file, plan, input.timecodes, message, &failure));
+		EXPECT_EQ(ApplyFailure::StaleSource, failure.reason);
 		EXPECT_EQ(original + 4, time->GetMillisecond());
 		*time = original;
 	}

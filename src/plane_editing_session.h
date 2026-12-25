@@ -18,7 +18,6 @@
 #include <vector>
 
 namespace aegisub { class SubtitleCommandSession; }
-namespace aegisub::plane_edit { enum class SeedTexture : std::uint8_t; }
 class AssDialogue;
 namespace agi {
 struct Context;
@@ -33,7 +32,8 @@ class PlaneEditingSession final {
 	agi::signal::Connection static_invalidated;
 	agi::signal::Connection file_changed;
 	agi::signal::Signal<> changed;
-	agi::signal::Signal<> binding_reset;
+	enum class BindingReset { SourceChanged, Unbound };
+	agi::signal::Signal<BindingReset> binding_reset;
 	std::unique_ptr<aegisub::motion_track::MotionTrackSession> session;
 	aegisub::motion_track::MotionTrackApplySource apply_source_;
 	RawVideoIdentity last_identity{};
@@ -48,6 +48,7 @@ class PlaneEditingSession final {
 	std::shared_ptr<const PlanPreviewData> plan_preview_;
 	std::shared_ptr<const aegisub::motion_track::MotionTrackApplyPlan> plan;
 	std::string diagnostic;
+	std::string plan_diagnostic;
 	aegisub::plane_edit::PlaneEditSession edits;
 	struct Issue {
 		size_t line;
@@ -57,7 +58,6 @@ class PlaneEditingSession final {
 	std::vector<Issue> issues;
 	std::optional<size_t> issue;
 	void JumpIssue(bool previous);
-	bool region_visible = false;
 	std::optional<perspective::PerspectiveSourceSnapshot> static_source;
 	std::optional<perspective::Quad> static_checkpoint;
 	struct SavedOutline {
@@ -84,6 +84,7 @@ class PlaneEditingSession final {
 	std::atomic<bool> pending_session_clear_{false};
 	unsigned long long analysis_generation = 0;
 	unsigned long long plan_generation = 0;
+	std::optional<unsigned long long> applied_generation;
 
 	struct AnalyzeRequest {
 		agi::signal::Connection initial_timecodes;
@@ -99,7 +100,14 @@ class PlaneEditingSession final {
 		aegisub::motion_track::RangeCheck range =
 			aegisub::motion_track::RangeCheck::Ok;
 	};
-	bool PrepareAnalyzeRequest(AnalyzeRequest& request);
+	struct TrackingDraft {
+		aegisub::motion_track::SamplingRegion region;
+		aegisub::motion_track::RoiRideAnchor anchor;
+		aegisub::motion_track::ApplyPlanOptions options;
+		bool template_refresh;
+	};
+	TrackingDraft CurrentDraft() const { return {.region = roi_draft, .anchor = roi_anchor_, .options = options, .template_refresh = template_refresh}; }
+	bool PrepareAnalyzeRequest(AnalyzeRequest& request, TrackingDraft const& draft);
 	std::unique_ptr<aegisub::motion_track::MotionTrackSession>
 	ContinueOrRebuild(aegisub::motion_track::SessionDomains const& domains,
 					  aegisub::motion_track::RoiRect roi,
@@ -107,26 +115,28 @@ class PlaneEditingSession final {
 					  aegisub::motion_track::TrackModel model,
 					  std::vector<AssDialogue *> const& targets);
 
-	void ClearSessionState();
+	void ClearSessionState(BindingReset reason = BindingReset::SourceChanged);
 	/// Drops the session immediately, or after the in-flight Analyze returns
 	/// if `RunAnalyze` is on the progress-task thread. CloseVideo can fire
 	/// from a paint path while DialogProgress::Run is pumping events.
 	void RequestClearSession();
-	void FinishAnalyze();
+	enum class Completion : std::uint8_t { Notify,
+										   Analyze,
+										   Rebuild };
+	void FinishAnalyze(Completion completion);
 	void OnVideoOpen(AsyncVideoProvider *new_provider);
 	void OnTimecodesChanged(agi::vfr::Framerate const& fps);
 	void InvalidatePlanPreview();
 	void RebuildPlan(aegisub::motion_track::ApplyPlanInput& input, std::vector<AssDialogue *> const& targets);
-	void RefreshPlan();
+	void RefreshPlan(bool preserve_feedback = false);
 	void RefreshVideoDisplay();
 	void ReanchorRoiToPresentedFrame();
 	bool BuildApplyInput(aegisub::motion_track::ApplyPlanInput& input, std::vector<AssDialogue *>& targets);
 	bool InstallApplyPlan(aegisub::motion_track::MotionTrackApplyPlan const& output, std::string& message);
 	void Analyze();
-	void Trial(std::optional<aegisub::motion_track::FrameInterval> fixed);
 	void Retrack(aegisub::motion_track::FrameInterval range, double limit);
 	aegisub::motion_track::AnalyzeStopReason RunTracking(aegisub::motion_track::MotionTrackSession& run,
-		aegisub::plane_edit::SeedTexture *texture = nullptr);
+														 aegisub::plane_edit::TrackingSettings const& settings);
 	bool CanApplyTrack() const;
 	bool ConfirmBindingChange(wxString const& question, long icon) const;
 	void UnbindActiveLine();

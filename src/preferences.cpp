@@ -742,7 +742,7 @@ void BuildVisualToolsPage(OptionPage *p) {
 	auto *fit_text = binder->AddBool(_("Fit Text"), "Tool/Visual/Perspective/Fit Text");
 	fit_text->SetHelpString(_(
 		"Scale text to fit the target quadrilateral"));
-	wxString const policies[] = {_("Automatic reduction"), _("Shear and rotation only"), _("Best fit (no reduction)")};
+	wxString const policies[] = {_("Automatic"), _("In-plane only"), _("Best fit")};
 	auto *tag_policy = binder->AddChoice(_("Tag policy"), wxArrayString(3, policies),
 		"Tool/Visual/Perspective/Tag Policy");
 	auto *perspective_decimals = binder->AddInt(

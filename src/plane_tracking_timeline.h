@@ -29,6 +29,7 @@ class PlaneTrackingTimeline final : public wxPanel {
 	void CancelDrag();
 
 	public:
+	bool AcceptsFocus() const override { return true; }
 	PlaneTrackingTimeline(VideoBox& box, std::function<void(int, int)> select);
 	void SetTrack(std::shared_ptr<Snapshot const> track,
 				  std::optional<Range> selection, int frame, bool editable);

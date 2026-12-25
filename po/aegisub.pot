@@ -12527,8 +12527,28 @@ msgstr ""
 msgid "Choose a larger textured region and try again."
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:382
-msgid "Try tracking"
+#: ../src/visual_tool_motion_track.cpp
+msgid "All frames"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Frame"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Range"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Sample"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Drag the box to move the whole line. Drag the white dot to adjust only this frame."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Adjust the box on this frame without moving neighboring frames."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:383

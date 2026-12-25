@@ -10,7 +10,7 @@ namespace aegisub::ass {
 	std::optional<std::pair<int, int>> output_ms = {});
 
 // The history owner assigns revision on installation, before notifying observers.
-void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision);
+void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision, int amend_id = -1);
 
 struct StyleReference {
 	int id, line;

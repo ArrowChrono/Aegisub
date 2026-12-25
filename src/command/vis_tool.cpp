@@ -25,6 +25,7 @@
 #include "../visual_tool_cross.h"
 #include "../visual_tool_drag.h"
 #include "../visual_tool_measure.h"
+#include "../visual_tool_motion_track.h"
 #include "../visual_tool_rotatexy.h"
 #include "../visual_tool_rotatez.h"
 #include "../visual_tool_scale.h"
@@ -268,12 +269,51 @@ namespace {
 		STR_HELP("Nudge the current visual tool value down by a large step")
 	};
 
+	template <PlaneAction Action>
+	struct plane_action : Command {
+		CMD_TYPE(COMMAND_VALIDATE)
+		bool Validate(const agi::Context *c) override {
+			return c->GetUI().videoDisplay->CanRunPlaneAction(Action);
+		}
+		void operator()(agi::Context *c) override {
+			c->GetUI().videoDisplay->RunPlaneAction(Action);
+		}
+	};
+
+	struct plane_settings final : plane_action<PlaneAction::Settings> {
+		CMD_NAME("video/tool/motion_track/settings")
+		STR_MENU("Plane editing settings")
+		STR_DISP("Plane editing settings")
+		STR_HELP("Open tracking or output settings")
+	};
+
+	struct plane_unbind final : plane_action<PlaneAction::Unbind> {
+		CMD_NAME("video/tool/motion_track/unbind")
+		STR_MENU("Unbind tracked line")
+		STR_DISP("Unbind tracked line")
+		STR_HELP("Remove the active line from the tracked group")
+	};
+
+	struct plane_repair final : plane_action<PlaneAction::Repair> {
+		CMD_NAME("video/tool/motion_track/repair")
+		STR_MENU("Toggle repair range")
+		STR_DISP("Toggle repair range")
+		STR_HELP("Choose a repair range or return to the whole track")
+	};
+
+	struct plane_timeline final : plane_action<PlaneAction::Timeline> {
+		CMD_NAME("video/tool/motion_track/timeline")
+		STR_MENU("Focus tracking timeline")
+		STR_DISP("Focus tracking timeline")
+		STR_HELP("Move keyboard focus to tracking coverage")
+	};
+
 	struct plane_apply final : public Command {
 		CMD_NAME("video/tool/motion_track/apply")
 		CMD_ICON(button_audio_commit)
-		STR_MENU("Apply plane edits")
-		STR_DISP("Apply plane edits")
-		STR_HELP("Apply the verified perspective or motion to subtitles")
+		STR_MENU("Apply tracking")
+		STR_DISP("Apply tracking")
+		STR_HELP("Write the tracked group to subtitles")
 		CMD_TYPE(COMMAND_VALIDATE)
 
 		bool Validate(const agi::Context *c) override {
@@ -403,6 +443,10 @@ namespace cmd {
 		reg(agi::make_unique<visual_shear_reset_x>());
 		reg(agi::make_unique<visual_shear_reset_y>());
 		reg(agi::make_unique<visual_mode_measure>());
+		reg(agi::make_unique<plane_settings>());
+		reg(agi::make_unique<plane_unbind>());
+		reg(agi::make_unique<plane_repair>());
+		reg(agi::make_unique<plane_timeline>());
 		reg(agi::make_unique<plane_apply>());
 		reg(agi::make_unique<measure_guide_delete>());
 

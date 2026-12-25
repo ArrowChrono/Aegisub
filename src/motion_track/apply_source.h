@@ -17,6 +17,8 @@ namespace aegisub::motion_track {
 /// options never compounds the previously written motion or splits.
 class MotionTrackApplySource {
 	std::unique_ptr<MotionTrackSourceSnapshot> snapshot_ = std::make_unique<MotionTrackSourceSnapshot>();
+	// Publishing replaces the live snapshot with split rows. Edits keep the original IDs.
+	std::vector<int> binding_ids_;
 	std::vector<std::unique_ptr<AssDialogue>> originals_;
 	std::vector<std::vector<AssDialogue *>> current_lines_;
 	bool applied_ = false;
@@ -34,6 +36,7 @@ class MotionTrackApplySource {
 	void Clear();
 	[[nodiscard]] std::optional<size_t> BoundIndex(AssDialogue const *line) const;
 	[[nodiscard]] MotionTrackSourceSnapshot const& Snapshot() const { return *snapshot_; }
+	[[nodiscard]] std::vector<int> const& BindingIds() const { return binding_ids_; }
 	[[nodiscard]] std::vector<AssDialogue *> Targets() const;
 	[[nodiscard]] bool ContinueTargetsMatch(std::vector<AssDialogue *> const& targets) const;
 
@@ -53,14 +56,14 @@ class MotionTrackApplySource {
 	};
 	private:
 	std::unique_ptr<PreparedApply> Stage(AssFile& file, MotionTrackApplyPlan const& plan,
-		agi::vfr::Framerate const& timecodes, std::string& message);
+										 agi::vfr::Framerate const& timecodes, std::string& message, ApplyDiagnostic *failure = nullptr);
 
 	public:
 	// Detached target comparisons do not grant permission to install a plan.
 	std::unique_ptr<AssFile> PreviewCopy(AssFile& file, MotionTrackApplyPlan const& plan,
 		agi::vfr::Framerate const& timecodes, std::vector<AssDialogue *>& outputs);
 	std::unique_ptr<PreparedApply> Prepare(AssFile& file, MotionTrackApplyPlan const& plan,
-										   agi::vfr::Framerate const& timecodes, std::string& message);
+										   agi::vfr::Framerate const& timecodes, std::string& message, ApplyDiagnostic *failure = nullptr);
 
 	bool Apply(AssFile& file, MotionTrackApplyPlan const& plan,
 			   agi::vfr::Framerate const& timecodes,
