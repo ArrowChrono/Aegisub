@@ -748,30 +748,14 @@ void VisualTool<FeatureType>::RemoveSelection(FeatureType *feat) {
 
 //////// PARSERS
 
-Vector2D VisualToolBase::GetLinePosition(AssDialogue const *diag) {
-	return aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).position;
+aegisub::visual_edit::Line VisualToolBase::GetLinePlacement(AssDialogue const *diag) const {
+	return aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
 }
 
-Vector2D VisualToolBase::GetLineOrigin(AssDialogue const *diag) {
-	return aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).origin.value_or(Vector2D{});
-}
-
-bool VisualToolBase::GetLineMove(AssDialogue *diag, Vector2D& p1, Vector2D& p2, int& t1, int& t2) {
-	auto move = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).move;
-	if (!move)
-		return false;
-	p1 = move->start;
-	p2 = move->end;
-	t1 = move->start_ms;
-	t2 = move->end_ms;
-	return true;
-}
-
-void VisualToolBase::GetLineRotation(AssDialogue *diag, float& rx, float& ry, float& rz) {
-	auto const line = aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
-	rx = line.rotation_x;
-	ry = line.rotation_y;
-	rz = line.rotation_z;
+Vector2D VisualToolBase::GetLineOriginOrPosition(AssDialogue const *diag) const {
+	auto const line = GetLinePlacement(diag);
+	auto const origin = line.origin.value_or(Vector2D{});
+	return origin ? origin : line.position;
 }
 
 void VisualToolBase::GetLineShear(AssDialogue *diag, float& fax, float& fay) {

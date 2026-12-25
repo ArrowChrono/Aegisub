@@ -145,17 +145,13 @@ void VisualToolRotateXY::UpdateHold() {
 }
 
 void VisualToolRotateXY::UpdateDrag(Feature *feature) {
-	auto org = GetLineOrigin(GeometrySource(active_line));
-	if (!org)
-		org = GetLinePosition(GeometrySource(active_line));
+	auto const org = GetLineOriginOrPosition(GeometrySource(active_line));
 	auto d = ToScriptCoords(feature->pos) - org;
 
 	auto core = c->GetCore();
 	for (auto line : core.selectionController->GetSelectedSet()) {
-		org = GetLineOrigin(GeometrySource(line));
-		if (!org)
-			org = GetLinePosition(GeometrySource(line));
-		QueueGeometryOverride(line, "\\org", (d + org).PStr());
+		auto const line_org = line == active_line ? org : GetLineOriginOrPosition(GeometrySource(line));
+		QueueGeometryOverride(line, "\\org", (d + line_org).PStr());
 	}
 }
 

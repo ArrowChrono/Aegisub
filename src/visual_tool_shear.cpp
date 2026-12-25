@@ -6,6 +6,7 @@
 #include "options.h"
 #include "selection_controller.h"
 #include "video_display.h"
+#include "visual_ass_edit.h"
 #include "visual_tool_shear_policy.h"
 
 #include <libaegisub/scope_exit.h>
@@ -58,10 +59,9 @@ void VisualToolShear::DoRefresh() {
 		fax_handle = fay_handle = nullptr;
 		return;
 	}
-	float fax, fay;
-	GetLineShear(active_line, fax, fay);
-	shear = Vector2D(fax, fay);
-	auto const geometry = aegisub::visual_shear::CalculateGeometry(FromScriptCoords(GetLinePosition(active_line)), video_pos, video_res, shear);
+	auto const line = GetLinePlacement(active_line);
+	shear = Vector2D(line.fax, line.fay);
+	auto const geometry = aegisub::visual_shear::CalculateGeometry(FromScriptCoords(line.position), video_pos, video_res, shear);
 	center = geometry.center;
 	if (!fax_handle) {
 		fax_handle = new VisualDraggableFeature;

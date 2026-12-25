@@ -35,6 +35,7 @@
 #include "video_display.h"
 #include "video_overlay_draw_context.h"
 #include "video_overlay_helpers.h"
+#include "visual_ass_edit.h"
 #include "visual_tool_drag_snapshot.h"
 
 #include <libaegisub/format.h>
@@ -101,12 +102,7 @@ void VisualToolDrag::SetToolbar(wxToolBar *tb) {
 void VisualToolDrag::UpdateToggleButtons() {
 	if (!toolbar) return;
 
-	bool to_move = true;
-	if (active_line) {
-		Vector2D p1, p2;
-		int t1, t2;
-		to_move = !GetLineMove(active_line, p1, p2, t1, t2);
-	}
+	bool const to_move = !active_line || !GetLinePlacement(active_line).move;
 
 	if (to_move != button_is_move) {
 		const int icon_size = GetVideoUiIconSize(toolbar, OPT_GET("App/Toolbar Icon Size")->GetInt());
@@ -127,15 +123,11 @@ void VisualToolDrag::OnSubTool(wxCommandEvent &) {
 	auto core = c->GetCore();
 	VideoController *vc = core.videoController.get();
 	for (auto line : selection) {
-		Vector2D p1, p2;
-		int t1, t2;
-
-		bool has_move = GetLineMove(line, p1, p2, t1, t2);
-
-		if (has_move)
-			SetOverride(line, "\\pos", p1.PStr());
+		auto const placement = GetLinePlacement(line);
+		if (placement.move)
+			SetOverride(line, "\\pos", placement.move->start.PStr());
 		else {
-			p1 = GetLinePosition(line);
+			auto const p1 = placement.position;
 			// Round the start and end times to exact frames
 			int start = vc->TimeAtFrame(vc->FrameAtTime(line->Start, agi::vfr::START)) - line->Start;
 			int end = vc->TimeAtFrame(vc->FrameAtTime(line->Start, agi::vfr::END)) - line->Start;
@@ -334,12 +326,12 @@ void VisualToolDrag::MakeFeatures(AssDialogue *diag) {
 }
 
 void VisualToolDrag::MakeFeatures(AssDialogue *diag, feature_list::iterator pos) {
-	Vector2D p1 = FromScriptCoords(GetLinePosition(diag));
+	auto const placement = GetLinePlacement(diag);
 
 	// Create \pos feature
 	auto feat = agi::make_unique<Feature>();
 	auto parent = feat.get();
-	feat->pos = p1;
+	feat->pos = FromScriptCoords(placement.position);
 	feat->type = DRAG_START;
 	feat->line = diag;
 
@@ -347,27 +339,24 @@ void VisualToolDrag::MakeFeatures(AssDialogue *diag, feature_list::iterator pos)
 		sel_features.insert(feat.get());
 	features.insert(pos, *feat.release());
 
-	Vector2D p2;
-	int t1, t2;
-
 	// Create move destination feature
-	if (GetLineMove(diag, p1, p2, t1, t2)) {
+	if (auto const& move = placement.move) {
 		feat = agi::make_unique<Feature>();
-		feat->pos = FromScriptCoords(p2);
+		feat->pos = FromScriptCoords(move->end);
 		feat->layer = 1;
 		feat->type = DRAG_END;
-		feat->time = t2;
+		feat->time = move->end_ms;
 		feat->line = diag;
 		feat->parent = parent;
 
-		parent->time = t1;
+		parent->time = move->start_ms;
 		parent->parent = feat.get();
 
 		features.insert(pos, *feat.release());
 	}
 
 	// Create org feature
-	if (Vector2D org = GetLineOrigin(diag)) {
+	if (Vector2D org = placement.origin.value_or(Vector2D{})) {
 		feat = agi::make_unique<Feature>();
 		feat->pos = FromScriptCoords(org);
 		feat->layer = -1;
@@ -412,7 +401,7 @@ void VisualToolDrag::UpdateDrag(Feature *feature) {
 		else if (feature->parent)
 			SetGeometryEditKind(GeometryEditKind::Endpoint);
 		else
-			SetGeometryEditKind(GeometryEditKind::Translation, ToScriptCoords(feature->pos) - GetLinePosition(GeometrySource(feature->line)));
+			SetGeometryEditKind(GeometryEditKind::Translation, ToScriptCoords(feature->pos) - GetLinePlacement(GeometrySource(feature->line)).position);
 	}
 	if (feature->type == DRAG_ORIGIN) {
 		QueueGeometryOverride(feature->line, "\\org", ToScriptCoords(feature->pos).PStr());
@@ -432,23 +421,24 @@ void VisualToolDrag::UpdateDrag(Feature *feature) {
 void VisualToolDrag::OnDoubleClick() {
 	RestoreDoubleClickSelection();
 	BeginGeometryGesture();
-	Vector2D d = ToScriptCoords(mouse_pos) - (primary ? ToScriptCoords(primary->pos) : GetLinePosition(active_line));
+	auto const active = primary ? std::nullopt : std::optional{GetLinePlacement(active_line)};
+	Vector2D d = ToScriptCoords(mouse_pos) - (primary ? ToScriptCoords(primary->pos) : active->position);
 
 	SetGeometryEditKind(GeometryEditKind::Translation, d);
 	auto core = c->GetCore();
 	for (auto line : core.selectionController->GetSelectedSet()) {
-		Vector2D p1, p2;
-		int t1, t2;
-		if (GetLineMove(line, p1, p2, t1, t2)) {
+		auto const& placement = active && line == active_line ? *active : GetLinePlacement(line);
+		if (placement.move) {
+			auto const& [p1, p2, t1, t2] = *placement.move;
 			if (t1 > 0 || t2 > 0)
 				QueueGeometryOverride(line, "\\move", agi::format("(%s,%s,%d,%d)", (p1 + d).Str(), (p2 + d).Str(), t1, t2));
 			else
 				QueueGeometryOverride(line, "\\move", agi::format("(%s,%s)", (p1 + d).Str(), (p2 + d).Str()));
 		}
 		else
-			QueueGeometryOverride(line, "\\pos", (GetLinePosition(line) + d).PStr());
+			QueueGeometryOverride(line, "\\pos", (placement.position + d).PStr());
 
-		if (Vector2D org = GetLineOrigin(line))
+		if (Vector2D org = placement.origin.value_or(Vector2D{}))
 			QueueGeometryOverride(line, "\\org", (org + d).PStr());
 	}
 

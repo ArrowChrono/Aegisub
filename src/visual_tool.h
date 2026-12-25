@@ -41,6 +41,10 @@
 #include <wx/gdicmn.h>
 #include <wx/timer.h>
 
+namespace aegisub::visual_edit {
+struct Line;
+}
+
 class AssDialogue;
 class AssStyle;
 class VideoDisplay;
@@ -205,12 +209,8 @@ void CommitNudge(wxString message = wxString());
 	char const *large_option,
 	VisualNudgeMagnitude magnitude);
 
-	/// Get the line's position if it's set, or it's default based on style if not
-Vector2D GetLinePosition(AssDialogue const *diag);
-	/// Get the line's origin if it's set, or Vector2D::Bad() if not
-Vector2D GetLineOrigin(AssDialogue const *diag);
-bool GetLineMove(AssDialogue *diag, Vector2D& p1, Vector2D& p2, int& t1, int& t2);
-void GetLineRotation(AssDialogue *diag, float& rx, float& ry, float& rz);
+aegisub::visual_edit::Line GetLinePlacement(AssDialogue const *diag) const;
+Vector2D GetLineOriginOrPosition(AssDialogue const *diag) const;
 void GetLineShear(AssDialogue *diag, float& fax, float& fay);
 void GetLineScale(AssDialogue *diag, Vector2D& scale);
 bool CanEditSelectedClips(bool vector) const;
