@@ -6,7 +6,6 @@
 #include <charconv>
 #include <cctype>
 #include <cstddef>
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -184,19 +183,6 @@ inline typename std::enable_if<std::is_integral<Integer>::value, bool>::type par
 	auto last = value.data() + value.size();
 	auto result = std::from_chars(first, last, out);
 	return result.ec == std::errc() && result.ptr == last;
-}
-
-template<typename Floating>
-inline typename std::enable_if<std::is_floating_point<Floating>::value, bool>::type parse_decimal(view value, Floating& out) {
-	std::string copy(value);
-	char* end = nullptr;
-	if constexpr (std::is_same<Floating, float>::value)
-		out = std::strtof(copy.c_str(), &end);
-	else if constexpr (std::is_same<Floating, long double>::value)
-		out = std::strtold(copy.c_str(), &end);
-	else
-		out = std::strtod(copy.c_str(), &end);
-	return end == copy.c_str() + copy.size();
 }
 
 template<typename Func>
