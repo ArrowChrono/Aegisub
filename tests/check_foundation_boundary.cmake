@@ -1,0 +1,23 @@
+# Check raw usage requirements before generator expressions are evaluated.
+function(check_foundation_boundary target)
+    set(properties INTERFACE_COMPILE_DEFINITIONS INTERFACE_COMPILE_OPTIONS
+        INTERFACE_LINK_LIBRARIES INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+    if(NOT target STREQUAL "libaegisub")
+        list(APPEND properties COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES INCLUDE_DIRECTORIES)
+    endif()
+    foreach(property IN LISTS properties)
+        get_target_property(entries ${target} ${property})
+        foreach(entry IN LISTS entries)
+            string(TOLOWER "${entry}" value)
+            # A common include root may contain StringZilla alongside unrelated packages.
+            if(property MATCHES "INCLUDE_DIRECTORIES$")
+                if(NOT value MATCHES "(^|[/=:])stringzilla([/>]|$)")
+                    continue()
+                endif()
+            elseif(NOT value MATCHES "stringzilla|(^|[^a-z0-9_])sz_")
+                continue()
+            endif()
+            message(FATAL_ERROR "${target} exposes StringZilla via ${property}: ${entry}")
+        endforeach()
+    endforeach()
+endfunction()

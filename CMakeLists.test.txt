@@ -815,6 +815,15 @@ else()
         VERBATIM
     )
 endif()
+
+include(tests/check_foundation_boundary.cmake)
+foreach(target IN ITEMS Aegisub aegisub_features ${AEGISUB_CORE_API_SHARED_EXPORT_TARGETS}
+        ${AEGISUB_CORE_API_STATIC_EXPORT_TARGETS} gtest-run aegisub_test_production_objects)
+    if(TARGET ${target})
+        check_foundation_boundary(${target})
+    endif()
+endforeach()
+
 # Aggregate target shared with smoke when both options are enabled.
 if(NOT TARGET test-aegisub-all)
     add_custom_target(test-aegisub-all)

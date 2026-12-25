@@ -1758,15 +1758,35 @@ TEST(host_boundary_policy, display_renderer_implementations_stay_out_of_aegisub_
 
 TEST(host_boundary_policy, stringzilla_is_private_to_foundation) {
 	auto const root = ProjectRoot();
-	auto const header = root / "libaegisub/include/libaegisub/string_utils.h";
-	for (auto token : {"stringzilla/", "AEGISUB_USE_STRINGZILLA", "sz_"})
-		EXPECT_TRUE(FindLiteralHits(header, token).empty()) << token;
-	EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.test.txt", "STRINGZILLA").empty());
-	for (auto target : {"Aegisub", "aegisub_core"}) {
-		auto const prefix = std::string(target) + " PRIVATE ";
-		EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.txt", prefix + "AEGISUB_USE_STRINGZILLA").empty());
-		EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.txt", prefix + "${STRINGZILLA_INCLUDE_DIRS}").empty());
+	auto const headers = root / "libaegisub/include/libaegisub";
+	std::regex const backend(R"(stringzilla|\bsz_|\bsz\s*::)", std::regex::icase);
+	auto check_file = [&](std::filesystem::path const& path) {
+		std::ifstream input(path);
+		ASSERT_TRUE(input) << path;
+		std::string line;
+		for (int n = 1; std::getline(input, line); ++n) {
+			auto const code = line.substr(0, line.find("//"));
+			EXPECT_FALSE(std::regex_search(code, backend)) << path << ":" << n << ": " << line;
+		}
+	};
+	for (auto const& entry : std::filesystem::recursive_directory_iterator(headers)) {
+		if (entry.is_regular_file()) {
+			check_file(entry.path());
+		}
 	}
+	check_file(root / "cmake/AegisubCoreCAPIConfig.cmake.in");
+	check_file(root / "CMakeLists.test.txt");
+}
+
+TEST(host_boundary_policy, stringzilla_include_variable_is_private_to_foundation) {
+	// Once expanded, this variable can be indistinguishable from the shared vcpkg include root.
+	std::ifstream input(ProjectRoot() / "CMakeLists.txt");
+	ASSERT_TRUE(input);
+	std::string const cmake(std::istreambuf_iterator<char>(input), {});
+	std::regex const private_include(
+		R"cmake(target_include_directories\s*\(\s*libaegisub\s+PRIVATE\s+"?\$\{STRINGZILLA_INCLUDE_DIRS\}"?\s*\))cmake");
+	auto const remaining = std::regex_replace(cmake, private_include, "");
+	EXPECT_EQ(remaining.find("${STRINGZILLA_INCLUDE_DIRS}"), std::string::npos);
 }
 
 TEST(host_boundary_policy, core_links_core_feature_target_not_gui_feature_facade) {
