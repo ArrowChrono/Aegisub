@@ -59,9 +59,9 @@ void VisualToolShear::DoRefresh() {
 		fax_handle = fay_handle = nullptr;
 		return;
 	}
-	auto const line = GetLinePlacement(active_line);
+	auto const line = GetLineTransform(active_line);
 	shear = Vector2D(line.fax, line.fay);
-	auto const geometry = aegisub::visual_shear::CalculateGeometry(FromScriptCoords(line.position), video_pos, video_res, shear);
+	auto const geometry = aegisub::visual_shear::CalculateGeometry(FromScriptCoords(line.placement.position), video_pos, video_res, shear);
 	center = geometry.center;
 	if (!fax_handle) {
 		fax_handle = new VisualDraggableFeature;

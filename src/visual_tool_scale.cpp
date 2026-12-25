@@ -242,12 +242,12 @@ void VisualToolScale::DoRefresh() {
 		return;
 	}
 
-	auto const line = aegisub::visual_edit::ReadLine(*active_line, c->GetCore().ass->GetStyle(active_line->Style), script_res);
+	auto const line = GetLineTransform(active_line);
 	scale = line.scale;
 	rx = line.rotation_x;
 	ry = line.rotation_y;
 	rz = line.rotation_z;
-	pos = FromScriptCoords(line.position);
+	pos = FromScriptCoords(line.placement.position);
 	UpdateToolbarState();
 }
 

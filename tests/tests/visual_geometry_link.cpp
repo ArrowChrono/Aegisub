@@ -29,6 +29,42 @@ Edit ScaleX(std::string value) {
 }
 }
 
+TEST(visual_ass_edit, handle_queries_match_full_line_across_placement_and_pose_recovery) {
+	using namespace aegisub::visual_edit;
+	AssStyle style;
+	style.alignment = 9;
+	style.Margin = {11, 22, 33};
+	style.angle = 17;
+	style.scalex = 140;
+	AssDialogue dialogue{AssDialogueBase{}};
+	dialogue.Margin = {0, 40, 0};
+	for (auto const *text : {"Plain", R"({\a5\an2\frx3\fax-.2}A{\org(0,0)\frz55}B)",
+			R"({\clip(m 0 0 l 3)\pos(1)\move(10,20,30,40,900,100)\fscy80}A)",
+			R"({\t(\pos(2,3)\frz60)\move(1,2,3,4)\org(5,6)}A)", R"({\anbad\iclip(1,2,3,4)}A)"}) {
+		SCOPED_TRACE(text);
+		dialogue.Text = text;
+		auto const full = ReadLine(dialogue, &style, {640, 480});
+		auto const transform = ReadTransform(dialogue, &style, {640, 480});
+		for (auto const& p : {ReadPlacement(dialogue, &style, {640, 480}), transform.placement}) {
+			EXPECT_EQ(full.position, p.position);
+			EXPECT_EQ(full.origin, p.origin);
+			ASSERT_EQ(full.move.has_value(), p.move.has_value());
+			if (p.move) {
+				EXPECT_EQ(full.move->start, p.move->start);
+				EXPECT_EQ(full.move->end, p.move->end);
+				EXPECT_EQ(full.move->start_ms, p.move->start_ms);
+				EXPECT_EQ(full.move->end_ms, p.move->end_ms);
+			}
+		}
+		EXPECT_EQ(full.scale, transform.scale);
+		EXPECT_EQ(full.rotation_x, transform.rotation_x);
+		EXPECT_EQ(full.rotation_y, transform.rotation_y);
+		EXPECT_EQ(full.rotation_z, transform.rotation_z);
+		EXPECT_EQ(full.fax, transform.fax);
+		EXPECT_EQ(full.fay, transform.fay);
+	}
+}
+
 TEST(visual_geometry_link, scrolling_effects_protect_geometry_even_when_the_arguments_fail) {
 	AssStyle style;
 	auto line = Dialogue(R"({\pos(100,100)\clip(0,0,20,20)}Text)");

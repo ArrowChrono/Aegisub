@@ -89,8 +89,9 @@ bool CanEditVector(ass::SyntaxTree const& tree, ass::ClipSelection masks) {
 	return scale && visual_vector_clip::IsEditableDrawing(tree.Slice(masks.path->parameters.back()), *scale);
 }
 
-void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue const& dialogue,
-				   AssStyle const *style, Vector2D script_size) {
+Placement ProjectPlacement(ass::LinePlacement const& placement, AssDialogue const& dialogue,
+						   AssStyle const *style, Vector2D script_size) {
+	Placement line;
 	auto vector = [](ass::LinePlacement::Point p) { return Vector2D(static_cast<float>(p.x), static_cast<float>(p.y)); };
 	if (placement.start) {
 		line.position = vector(*placement.start);
@@ -110,6 +111,7 @@ void ReadPlacement(Line& line, ass::LinePlacement const& placement, AssDialogue 
 	if (placement.origin) {
 		line.origin = vector(*placement.origin);
 	}
+	return line;
 }
 }
 
@@ -144,22 +146,24 @@ VectorClip ReadVectorClip(std::string const& source, Spline* active) {
 	return clip;
 }
 
-Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source) {
-	Line line;
-	line.id = dialogue.Id;
-	line.row = dialogue.Row;
-	line.text = dialogue.Text.get();
-	line.start_ms = dialogue.Start;
-	std::string_view remaining = line.text;
+Placement ReadPlacement(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size) {
+	return ProjectPlacement(ass::ReadSourcePlacement(dialogue.Text.get()), dialogue, style, script_size);
+}
+
+namespace {
+Transform ReadGeometry(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size,
+					   ass::GeometrySource *source, Line *full) {
+	auto const& text = dialogue.Text.get();
+	std::string_view remaining = text;
 	ass::ShearSource shear;
 	ass::LinePlacement placement;
-	bool const clips = line.text.find("clip") != std::string::npos;
+	bool const clips = full && text.find("clip") != std::string::npos;
 	bool pose_tags = false;
 	if (source != nullptr) {
 		*source = {};
 	}
 	while (!remaining.empty()) {
-		bool const initial = remaining.size() == line.text.size();
+		bool const initial = remaining.size() == text.size();
 		auto [kind, body] = ass::TakeSourceBlock(remaining);
 		if (kind != ass::BlockKind::Override) {
 			if (source != nullptr && kind == ass::BlockKind::Text) {
@@ -167,37 +171,57 @@ Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D scrip
 			}
 			continue;
 		}
-		ass::ReadGeometryBlock(body, initial, shear, source);
+		if (full || source) ass::ReadGeometryBlock(body, initial, shear, source);
 		placement.Consume(body);
 		pose_tags |= body.find('f') != std::string::npos;
 	}
-	line.static_shear = visual_shear::IsStatic(shear);
-	ReadPlacement(line, placement, dialogue, style, script_size);
+	if (full) full->static_shear = visual_shear::IsStatic(shear);
 	ass::StaticPose pose;
 	if (style != nullptr) {
 		pose.angle_z = style->angle;
 		pose.scale_x = style->scalex;
 		pose.scale_y = style->scaley;
 	}
-	line.clip = {.first = {0, 0}, .second = script_size - 1};
+	if (full) full->clip = {.first = {0, 0}, .second = script_size - 1};
 	if (clips || pose_tags) {
-		ass::SyntaxTree const tree(line.text);
+		ass::SyntaxTree const tree(text);
 		auto operations = ass::Bind(tree, ass::Target::Libass);
 		if (clips) {
 			auto const masks = ass::SelectClips(tree, operations);
-			ReadRectangle(line.clip, tree, masks);
-			line.vector_clip = ReadVector(tree, masks);
+			ReadRectangle(full->clip, tree, masks);
+			full->vector_clip = ReadVector(tree, masks);
 		}
 		if (pose_tags) {
 			pose = ass::LeadingPose(tree, std::move(operations), pose);
 		}
 	}
-	line.rotation_x = static_cast<float>(pose.angle_x);
-	line.rotation_y = static_cast<float>(pose.angle_y);
-	line.rotation_z = static_cast<float>(pose.angle_z);
-	line.scale = Vector2D(static_cast<float>(pose.scale_x), static_cast<float>(pose.scale_y));
-	line.fax = static_cast<float>(pose.shear_x);
-	line.fay = static_cast<float>(pose.shear_y);
+	return {.placement = ProjectPlacement(placement, dialogue, style, script_size),
+		.scale = Vector2D(static_cast<float>(pose.scale_x), static_cast<float>(pose.scale_y)),
+		.rotation_x = static_cast<float>(pose.angle_x), .rotation_y = static_cast<float>(pose.angle_y),
+		.rotation_z = static_cast<float>(pose.angle_z), .fax = static_cast<float>(pose.shear_x), .fay = static_cast<float>(pose.shear_y)};
+}
+}
+
+Transform ReadTransform(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source) {
+	return ReadGeometry(dialogue, style, script_size, source, nullptr);
+}
+
+Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size) {
+	Line line;
+	line.id = dialogue.Id;
+	line.row = dialogue.Row;
+	line.text = dialogue.Text.get();
+	line.start_ms = dialogue.Start;
+	auto const transform = ReadGeometry(dialogue, style, script_size, nullptr, &line);
+	line.position = transform.placement.position;
+	line.move = transform.placement.move;
+	line.origin = transform.placement.origin;
+	line.scale = transform.scale;
+	line.rotation_x = transform.rotation_x;
+	line.rotation_y = transform.rotation_y;
+	line.rotation_z = transform.rotation_z;
+	line.fax = transform.fax;
+	line.fay = transform.fay;
 	return line;
 }
 

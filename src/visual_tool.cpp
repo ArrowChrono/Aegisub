@@ -748,8 +748,12 @@ void VisualTool<FeatureType>::RemoveSelection(FeatureType *feat) {
 
 //////// PARSERS
 
-aegisub::visual_edit::Line VisualToolBase::GetLinePlacement(AssDialogue const *diag) const {
-	return aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
+aegisub::visual_edit::Placement VisualToolBase::GetLinePlacement(AssDialogue const *diag) const {
+	return aegisub::visual_edit::ReadPlacement(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
+}
+
+aegisub::visual_edit::Transform VisualToolBase::GetLineTransform(AssDialogue const *diag) const {
+	return aegisub::visual_edit::ReadTransform(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
 }
 
 Vector2D VisualToolBase::GetLineOriginOrPosition(AssDialogue const *diag) const {
@@ -759,13 +763,13 @@ Vector2D VisualToolBase::GetLineOriginOrPosition(AssDialogue const *diag) const 
 }
 
 void VisualToolBase::GetLineShear(AssDialogue *diag, float& fax, float& fay) {
-	auto const line = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res);
+	auto const line = aegisub::visual_edit::ReadTransform(*diag, nullptr, script_res);
 	fax = line.fax;
 	fay = line.fay;
 }
 
 void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
-	scale = aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).scale;
+	scale = GetLineTransform(diag).scale;
 }
 
 bool VisualToolBase::CanEditSelectedClips(bool vector) const {

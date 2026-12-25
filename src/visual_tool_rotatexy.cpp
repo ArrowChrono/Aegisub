@@ -158,8 +158,8 @@ void VisualToolRotateXY::UpdateDrag(Feature *feature) {
 void VisualToolRotateXY::DoRefresh() {
 	if (!active_line) return;
 
-	auto const line = aegisub::visual_edit::ReadLine(*active_line, c->GetCore().ass->GetStyle(active_line->Style), script_res);
-	org->pos = FromScriptCoords(line.origin.value_or(line.position));
+	auto const line = GetLineTransform(active_line);
+	org->pos = FromScriptCoords(line.placement.origin.value_or(line.placement.position));
 	angle_x = line.rotation_x;
 	angle_y = line.rotation_y;
 	angle_z = line.rotation_z;

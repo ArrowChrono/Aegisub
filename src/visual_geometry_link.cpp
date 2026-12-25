@@ -110,9 +110,9 @@ Snapshot::Impl::Impl(AssDialogue const& line, AssStyle const *style, Vector2D sc
 	source.Id = line.Id;
 	source.Row = line.Row;
 	ass::GeometrySource facts;
-	auto const parsed = visual_edit::ReadLine(line, style, script_size, &facts);
-	moving = parsed.move.has_value();
-	state = {.position = parsed.position, .origin = parsed.origin.value_or(parsed.position), .scale = parsed.scale, .rx = parsed.rotation_x, .ry = parsed.rotation_y, .rz = parsed.rotation_z, .fax = parsed.fax, .fay = parsed.fay};
+	auto const parsed = visual_edit::ReadTransform(line, style, script_size, &facts);
+	moving = parsed.placement.move.has_value();
+	state = {.position = parsed.placement.position, .origin = parsed.placement.origin.value_or(parsed.placement.position), .scale = parsed.scale, .rx = parsed.rotation_x, .ry = parsed.rotation_y, .rz = parsed.rotation_z, .fax = parsed.fax, .fay = parsed.fay};
 	validation_error = SourceError(facts, line, style, script_size, state.position);
 	translation_allowed = validation_error.empty();
 	if (translation_allowed) {

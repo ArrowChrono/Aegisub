@@ -42,7 +42,8 @@
 #include <wx/timer.h>
 
 namespace aegisub::visual_edit {
-struct Line;
+struct Placement;
+struct Transform;
 }
 
 class AssDialogue;
@@ -209,7 +210,8 @@ void CommitNudge(wxString message = wxString());
 	char const *large_option,
 	VisualNudgeMagnitude magnitude);
 
-aegisub::visual_edit::Line GetLinePlacement(AssDialogue const *diag) const;
+aegisub::visual_edit::Transform GetLineTransform(AssDialogue const *diag) const;
+aegisub::visual_edit::Placement GetLinePlacement(AssDialogue const *diag) const;
 Vector2D GetLineOriginOrPosition(AssDialogue const *diag) const;
 void GetLineShear(AssDialogue *diag, float& fax, float& fay);
 void GetLineScale(AssDialogue *diag, Vector2D& scale);

@@ -20,7 +20,21 @@ namespace aegisub::visual_edit {
 // A preview can recover partial paths. Only editable authorizes a write.
 [[nodiscard]] VectorClip ReadVectorClip(std::string const& source, Spline* active = nullptr);
 
-Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, ass::GeometrySource *source = nullptr);
+struct Placement {
+	Vector2D position;
+	std::optional<Move> move;
+	std::optional<Vector2D> origin;
+};
+struct Transform {
+	Placement placement;
+	Vector2D scale;
+	float rotation_x, rotation_y, rotation_z, fax, fay;
+};
+
+[[nodiscard]] Placement ReadPlacement(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size);
+[[nodiscard]] Transform ReadTransform(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size,
+									  ass::GeometrySource *source = nullptr);
+Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size);
 Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D script_size, agi::vfr::Framerate const& timecodes);
 void RefreshGeometryFromText(Line& line, Vector2D script_size);
 std::vector<Line> BuildLines(AssFile const& file, agi::vfr::Framerate const& timecodes, Vector2D script_size);
