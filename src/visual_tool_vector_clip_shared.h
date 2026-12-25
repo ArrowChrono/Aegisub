@@ -68,6 +68,7 @@ void AppendFeatures(Spline const& spline, std::size_t curve_index, std::vector<F
 [[nodiscard]] std::optional<std::size_t> HitTest(std::span<Feature const> features, Vector2D pointer);
 [[nodiscard]] bool InBox(Vector2D first, Vector2D second, Vector2D point);
 [[nodiscard]] std::optional<ClosestPoint> FindClosest(Spline const& spline, Vector2D pointer);
+[[nodiscard]] std::string BuildClipValue(std::string_view drawing, int scale);
 [[nodiscard]] std::string BuildClipValue(Spline const& spline);
 [[nodiscard]] bool IsEditableDrawing(std::string_view drawing, int scale);
 [[nodiscard]] bool IsEncodable(Spline const& spline);

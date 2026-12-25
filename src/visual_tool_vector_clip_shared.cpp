@@ -76,12 +76,18 @@ std::optional<ClosestPoint> FindClosest(Spline const& spline, Vector2D pointer) 
 	return result;
 }
 
-std::string BuildClipValue(Spline const& spline) {
+std::string BuildClipValue(std::string_view drawing, int scale) {
 	std::string result = "(";
-	if (spline.GetScale() != 1)
-		result += std::to_string(spline.GetScale()) + ",";
-	result += spline.EncodeToAss() + ")";
+	if (scale != 1)
+		result += std::to_string(scale) + ",";
+	result.reserve(result.size() + drawing.size() + 1);
+	result += drawing;
+	result += ')';
 	return result;
+}
+
+std::string BuildClipValue(Spline const& spline) {
+	return BuildClipValue(spline.EncodeToAss(), spline.GetScale());
 }
 
 bool IsEditableDrawing(std::string_view drawing, int scale) {

@@ -431,9 +431,9 @@ struct Controller::Impl {
 		if (!visual_vector_clip::IsEncodable(candidate))
 			return false;
 		bool const geometry_changed = !SameVectorPath(vector_path, candidate);
-		auto const value = visual_vector_clip::BuildClipValue(candidate);
+		auto const drawing = candidate.EncodeToAss();
+		auto const value = visual_vector_clip::BuildClipValue(drawing, candidate.GetScale());
 		bool const original = value == vector_original_value;
-		std::string const drawing = original ? std::string{} : candidate.EncodeToAss();
 		std::vector<Line> replacements;
 		replacements.reserve(selected.size());
 		for (int id : selected) {
