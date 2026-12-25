@@ -18,6 +18,43 @@
 #include <util.h>
 
 #include <libaegisub/character_count.h>
+#include <libaegisub/unicode.h>
+
+TEST(lagi_character_count, grapheme_views_and_indices_share_byte_boundaries) {
+	std::string cluster = "e";
+	for (int i = 0; i < 1024; ++i) cluster += "\xcc\x81";
+	for (size_t prefix : {127u, 128u, 129u}) {
+		std::string text(prefix, 'x');
+		std::vector<std::string> tail = {cluster, "👩🏽‍💻", "🇨🇳", "🇯🇵", "\r\n", std::string(1, '\0'), "字"};
+		for (auto const& part : tail) text += part;
+		auto views = agi::unicode::graphemes(text);
+		ASSERT_EQ(prefix + tail.size(), views.size());
+		EXPECT_EQ(views.size(), agi::CharacterCount(text, agi::IGNORE_NONE));
+		size_t offset = prefix;
+		for (size_t i = 0; i < tail.size(); ++i) {
+			EXPECT_EQ(tail[i], views[prefix + i]);
+			EXPECT_EQ(text.data() + offset, views[prefix + i].data());
+			EXPECT_EQ(offset, agi::IndexOfCharacter(text, prefix + i));
+			offset += tail[i].size();
+		}
+		EXPECT_EQ(text.size(), agi::IndexOfCharacter(text, views.size() + 1));
+	}
+}
+
+TEST(lagi_character_count, malformed_utf8_keeps_icu_replacement_boundaries) {
+	std::string text = "a\x80\x80" "b\xe2\x82";
+	EXPECT_EQ(5u, agi::CharacterCount(text, agi::IGNORE_NONE));
+	EXPECT_EQ(4u, agi::IndexOfCharacter(text, 4));
+	EXPECT_EQ((std::vector<std::string_view>{"a", "\x80", "\x80", "b", "\xe2\x82"}), agi::unicode::graphemes(text));
+}
+
+TEST(lagi_character_count, filtered_graphemes_across_ass_breaks) {
+	std::string text = std::string(128, 'a') + "\\h{\\i1}👩🏽‍💻， e\xcc\x81\\N🇨🇳";
+	int mask = agi::IGNORE_WHITESPACE | agi::IGNORE_PUNCTUATION;
+	EXPECT_EQ(131u, agi::CharacterCount(text, mask | agi::IGNORE_BLOCKS));
+	EXPECT_EQ(131u, agi::RenderedTextCharacterCount(text, mask));
+	EXPECT_EQ(130u, agi::MaxLineLength(text, mask));
+}
 
 TEST(lagi_character_count, basic) {
 	EXPECT_EQ(5, agi::CharacterCount("hello", agi::IGNORE_NONE));

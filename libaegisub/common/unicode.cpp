@@ -1,6 +1,12 @@
 #include <libaegisub/unicode.h>
 #include <libaegisub/break_iterator.h>
 
+#ifdef AEGISUB_USE_STRINGZILLA
+#include <stringzilla/stringzilla.h>
+#endif
+
+#include <algorithm>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -117,14 +123,89 @@ BreakIterator::BreakIterator(std::string_view text, UBreakIteratorType type) : c
 	ubrk_setUText(cursor.get(), input.get(), &err);
 	check(err);
 }
+
+namespace {
+#ifdef AEGISUB_USE_STRINGZILLA
+// StringZilla 5.1.2's scalar lookup linearly searches 348 supplementary
+// ranges. Use the same sorted tables until upstream speeds up emoji lookup.
+sz_u8_t grapheme_property(UChar32 cp) {
+	if (cp < 0x10000) {
+		return sz_rune_grapheme_break_property(cp < 0 ? 0xfffd : cp);
+	}
+	auto const& ends = sz_utf8_grapheme_break_astral_hi_;
+	auto rune = static_cast<sz_u32_t>(cp);
+	auto i = std::ranges::lower_bound(ends, rune) - std::begin(ends);
+	if (i == sz_utf8_grapheme_break_astral_count_k || rune < sz_utf8_grapheme_break_astral_lo_[i]) {
+		return 0;
+	}
+	return sz_utf8_grapheme_break_id_to_desc_[sz_utf8_grapheme_break_astral_id_[i]];
+}
+#endif
+
+template<class Visit>
+GraphemePosition scan_graphemes(std::string_view text, size_t limit, Visit const& visit) {
+	GraphemePosition pos{};
+	if (text.empty() || limit == 0) {
+		return pos;
+	}
+	auto emit = [&](size_t end) {
+		visit(pos.offset, end - pos.offset);
+		pos.offset = end;
+		++pos.count;
+	};
+#ifdef AEGISUB_USE_STRINGZILLA
+	// Only emit an ASCII prefix up to a known boundary. The last byte may
+	// combine with a following mark, and CR may start a CRLF pair.
+	while (pos.offset + 1 < text.size() && text[pos.offset] != '\r' &&
+	       static_cast<unsigned char>(text[pos.offset]) < 128 && static_cast<unsigned char>(text[pos.offset + 1]) < 128) {
+		emit(pos.offset + 1);
+		if (pos.count == limit) {
+			return pos;
+		}
+	}
+
+	// Use the scalar state machine directly so indexing can stop at a boundary
+	// and ICU's checked UTF-8 decoder can preserve malformed byte spans.
+	sz_grapheme_serial_state_t state{};
+	size_t offset = pos.offset;
+	sz_grapheme_serial_advance_(&state, grapheme_property(next(text, offset)));
+	while (offset < text.size()) {
+		auto start = offset;
+		auto property = grapheme_property(next(text, offset));
+		if (sz_grapheme_serial_boundary_(&state, property)) {
+			emit(start);
+			if (pos.count == limit) {
+				return pos;
+			}
+		}
+		sz_grapheme_serial_advance_(&state, property);
+	}
+	emit(text.size());
+#else
+	BreakIterator cursor(text, UBRK_CHARACTER);
+	while (pos.count < limit) {
+		auto end = cursor.next();
+		if (end == UBRK_DONE) break;
+		emit(end);
+	}
+#endif
+	return pos;
+}
+}
+
+GraphemePosition advance_graphemes(std::string_view text, size_t limit) {
+	return scan_graphemes(text, limit, [](size_t, size_t) {});
+}
+
+void for_each_grapheme(std::string_view text, std::function<void(size_t, size_t)> const& visit) {
+	scan_graphemes(text, std::string_view::npos, visit);
+}
+
 std::vector<std::string_view> graphemes(std::string_view text) {
 	std::vector<std::string_view> result;
-	BreakIterator cursor(text, UBRK_CHARACTER);
-	int32_t start = 0;
-	for (auto end = cursor.next(); end != UBRK_DONE; end = cursor.next()) {
-		result.emplace_back(text.substr(start, end - start));
-		start = end;
-	}
+	scan_graphemes(text, std::string_view::npos, [&](size_t start, size_t size) {
+		result.emplace_back(text.substr(start, size));
+	});
 	return result;
 }
 }

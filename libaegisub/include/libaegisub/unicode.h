@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,14 @@ enum class Strength : std::uint8_t {
 	Identical
 };
 int compare(std::string_view left, std::string_view right, Strength strength);
+struct GraphemePosition {
+	size_t offset;
+	size_t count;
+};
+// Return the byte offset and actual count after at most limit graphemes.
+GraphemePosition advance_graphemes(std::string_view text, size_t limit = std::string_view::npos);
+// Visit each original UTF-8 byte range (offset, length).
+void for_each_grapheme(std::string_view text, std::function<void(size_t, size_t)> const& visit);
 // Views borrow the original UTF-8 bytes.
 std::vector<std::string_view> graphemes(std::string_view text);
 }

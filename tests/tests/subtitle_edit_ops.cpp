@@ -457,6 +457,16 @@ TEST(subtitle_edit_ops, cross_line_style_toggle_targets_text_after_a_drawing) {
 	EXPECT_EQ(R"({\p1}m 0 0 l 20 0 20 20{\p0}A{\i1}B)", line.Text.get());
 }
 
+TEST(subtitle_edit_ops, caret_round_trips_graphemes_across_overrides) {
+	using namespace aegisub::subtitle_edit_ops;
+	AssDialogue line;
+	line.Text = "e\xcc\x81{\\b1}👩🏽‍💻{\\i1}字";
+	for (auto [ordinal, raw] : {std::pair{1u, 8}, std::pair{2u, 28}, std::pair{3u, 31}}) {
+		EXPECT_EQ(ordinal, CharacterPos(line.Text, raw));
+		EXPECT_EQ(raw, RemapPosForLine(&line, ordinal).raw);
+	}
+}
+
 TEST(subtitle_edit_ops, escape_highlighting_does_not_split_a_caret_grapheme) {
 	using namespace aegisub::subtitle_edit_ops;
 	AssDialogue line;

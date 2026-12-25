@@ -9,9 +9,9 @@
 
 #include <libaegisub/ass/command.h>
 #include <libaegisub/ass/text.h>
-#include <libaegisub/break_iterator.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/string_utils.h>
+#include <libaegisub/unicode.h>
 
 #include <libaegisub/icu.h>
 
@@ -1409,7 +1409,7 @@ size_t CharacterPos(std::string const& text, int pos) {
 	size_t count = 0;
 	VisitCaretText(text, [&](size_t start, size_t length) {
 		if (start < end) {
-			count += agi::CharacterCount(text.begin() + start, text.begin() + std::min(end, start + length), agi::IGNORE_NONE);
+			count += agi::unicode::advance_graphemes(std::string_view(text).substr(start, std::min(end - start, length))).count;
 		}
 		return start + length < end;
 	});
@@ -1423,15 +1423,11 @@ SelectionPos RemapPosForLine(AssDialogue *line, size_t chars) {
 	auto const& text = line->Text.get();
 	int raw = static_cast<int>(text.size());
 	VisitCaretText(text, [&](size_t start, size_t length) {
-		agi::unicode::BreakIterator graphemes(std::string_view(text).substr(start, length), UBRK_CHARACTER);
-		for (int offset = 0; offset != UBRK_DONE && std::cmp_less(offset, length); offset = graphemes.next()) {
-			if (chars == 0) {
-				raw = static_cast<int>(start) + offset;
-				return false;
-			}
-			--chars;
-		}
-		return true;
+		auto pos = agi::unicode::advance_graphemes(std::string_view(text).substr(start, length), chars);
+		chars -= pos.count;
+		if (pos.offset == length) return true;
+		raw = static_cast<int>(start + pos.offset);
+		return false;
 	});
 	return {.raw = raw, .plain = NormalizePos(text, raw)};
 }
