@@ -103,6 +103,15 @@ TEST(visual_tool_vector_clip_shared, codec_preserves_scale_subpaths_and_truncate
 	EXPECT_EQ("()", BuildClipValue(Spline()));
 }
 
+TEST(visual_tool_vector_clip_shared, decode_resets_partial_and_unsupported_groups) {
+	Spline path;
+	path.DecodeFromAss("m -.5 +1.25 b 1 2 3 s 1 2 3 4 5 6 7 8 l 3e1 4.5 5 6");
+	ASSERT_EQ(3u, path.size());
+	EXPECT_EQ(Vector2D(-.5f, 1.25f), path[0].p1);
+	EXPECT_EQ(Vector2D(30.f, 4.5f), path[1].p2);
+	EXPECT_EQ(Vector2D(5, 6), path[2].p2);
+}
+
 TEST(visual_tool_vector_clip_shared, codec_admission_requires_complete_supported_finite_groups) {
 	std::array<char const *, 6> const accepted{
 		"", "m 0 0", "m -1.5 2.25 l 30 40 50 60",

@@ -36,6 +36,7 @@
 
 #include <libaegisub/util.h>
 
+#include <array>
 #include <ranges>
 
 Spline::Spline(CoordinateSystem coordinates) : coordinates(coordinates) {}
@@ -100,7 +101,8 @@ std::string Spline::EncodeToAss() const {
 void Spline::DecodeFromAss(std::string_view str) {
 	// Clear current
 	clear();
-	std::vector<float> stack;
+	std::array<float, 6> stack;
+	size_t count = 0;
 
 	// Prepare
 	char command = 'm';
@@ -110,45 +112,29 @@ void Spline::DecodeFromAss(std::string_view str) {
 	for (auto token : std::views::split(str, ' ')) {
 		double n;
 		if (agi::util::try_parse(std::string_view(token.begin(), token.end()), &n)) {
-			stack.push_back(n);
+			if (command != 'm' && command != 'l' && command != 'b') continue;
+			stack[count++] = static_cast<float>(n);
+			if (count < (command == 'b' ? 6u : 2u)) continue;
+			count = 0;
 
-			// Move
-			if (stack.size() == 2 && command == 'm') {
-				pt = FromScript(Vector2D(stack[0], stack[1]));
-				stack.clear();
-
+			auto point = [&](size_t i) { return FromScript(Vector2D(stack[i], stack[i + 1])); };
+			if (command == 'm') {
+				pt = point(0);
 				push_back(pt);
 			}
-
-			// Line
-			if (stack.size() == 2 && command == 'l') {
+			else {
 				if (empty()) push_back(pt);
-
-				SplineCurve curve(pt, FromScript(Vector2D(stack[0], stack[1])));
-				push_back(curve);
-
-				pt = curve.p2;
-				stack.clear();
-			}
-
-			// Bicubic
-			else if (stack.size() == 6 && command == 'b') {
-				if (empty()) push_back(pt);
-
-				SplineCurve curve(pt,
-					FromScript(Vector2D(stack[0], stack[1])),
-					FromScript(Vector2D(stack[2], stack[3])),
-					FromScript(Vector2D(stack[4], stack[5])));
-				push_back(curve);
-
-				pt = curve.p4;
-				stack.clear();
+				if (command == 'l')
+					emplace_back(pt, point(0));
+				else
+					emplace_back(pt, point(0), point(2), point(4));
+				pt = back().EndPoint();
 			}
 		}
 		// Got something else
 		else if (token.size() == 1) {
 			command = token[0];
-			stack.clear();
+			count = 0;
 		}
 	}
 }
