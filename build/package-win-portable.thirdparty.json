@@ -8,7 +8,8 @@
         {
           "source": "ffms2-5.0-msvc/include/*",
           "target": "include/ffms2/*"
-        }
+        },
+        { "source": "ffms2-5.0-msvc/x64/ffms2.dll", "target": "runtimes/ffms2.dll" }
       ]
     },
     {
@@ -19,7 +20,8 @@
         {
           "source": "include/libplacebo/*",
           "target": "include/libplacebo/*"
-        }
+        },
+        { "source": "bin/libplacebo.dll", "target": "runtimes/libplacebo.dll" }
       ]
     },
     {
@@ -36,6 +38,30 @@
           "target": "runtimes/ass.dll",
           "required": true
         }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "lsmasnative",
+      "url": "https://github.com/ArrowChrono/LsmasSharp/releases/download/202612/lsmasnative-win64-akarinvs_202612.zip",
+      "path": [
+        { "source": "lsmasnative.dll", "target": "runtimes/lsmasnative.dll" }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "scenechange_wwxd",
+      "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_wwxd-v0.1.0-win-x64.zip",
+      "path": [
+        { "source": "scenechange_wwxd.dll", "target": "runtimes/scenechange_wwxd.dll" }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "scenechange_xvid",
+      "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_xvid-v0.1.0-win-x64.zip",
+      "path": [
+        { "source": "scenechange_xvid.dll", "target": "runtimes/scenechange_xvid.dll" }
       ]
     },
     {
@@ -235,7 +261,6 @@
     {
       "sourceType": "archive",
       "name": "lsmasnative",
-      "url": "https://github.com/ArrowChrono/LsmasSharp/releases/download/202612/lsmasnative-win64-akarinvs_202612.zip",
       "path": [
         { "source": "libdovi-LICENSE.txt", "target": "licenses/lsmasnative-libdovi.txt", "required": true },
         {
@@ -247,7 +272,6 @@
     {
       "sourceType": "archive",
       "name": "scenechange_wwxd",
-      "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_wwxd-v0.1.0-win-x64.zip",
       "path": [
         { "source": "LICENSE", "target": "licenses/GPL-2.0.txt", "required": true },
         {
@@ -259,7 +283,6 @@
     {
       "sourceType": "archive",
       "name": "scenechange_xvid",
-      "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_xvid-v0.1.0-win-x64.zip",
       "path": [
         {
           "source": "scenechange_xvid.dll",

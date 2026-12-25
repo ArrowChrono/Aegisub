@@ -18,7 +18,12 @@ existing directory's configuration when rebuilding.
 - [CMakePresets.json](CMakePresets.json) and [cmake](cmake): build presets and Windows vcpkg triplets.
 - [build/package-win-portable.cs](build/package-win-portable.cs) and
   [its dependency manifest](build/package-win-portable.thirdparty.json): preparation
-  of external headers and runtimes not supplied by vcpkg.
+  of external headers and runtimes not supplied by vcpkg. On Windows,
+  `prepare-dependency` populates `runtimes/`. Building a consumer stages its
+  enabled DLLs in the output's `runtimes/` directory. Missing DLLs are skipped
+  and existing output copies are preserved. With CMake 3.19 or newer, rebuilding
+  also syncs changed DLLs without relinking. Use `ass_RUNTIME_LIBRARY` or
+  `LibPlacebo_RUNTIME_LIBRARY` to select a custom DLL.
 - [CI workflow](.github/workflows/gha-ci.yml): toolchain setup, build, test and packaging commands.
 
 Building the GUI or `gtest-run` requires the .NET 11 SDK and the

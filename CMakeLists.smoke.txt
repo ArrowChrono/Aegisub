@@ -125,7 +125,7 @@ if(WIN32)
         User32
         Gdi32
     )
-    aegisub_stage_libass_runtime(gdi-font-resolver-smoke)
+    aegisub_stage_runtime(gdi-font-resolver-smoke ass)
     if(BUILD_TESTING)
         add_test(
             NAME gdi_font_resolver_smoke
@@ -187,7 +187,7 @@ if(WIN32)
         dwrite
         Version
     )
-    aegisub_stage_libass_runtime(font-family-ab-compare)
+    aegisub_stage_runtime(font-family-ab-compare ass)
     add_custom_target(run-font-family-ab-compare
         COMMAND font-family-ab-compare
             --out-dir "${PROJECT_BINARY_DIR}/font-family-ab/$<CONFIG>"
@@ -208,7 +208,7 @@ if(WIN32)
         "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(font-family-gdi-vertical-report PRIVATE
         aegisub_core libaegisub luajit User32 Gdi32 Usp10 dwrite Version)
-    aegisub_stage_libass_runtime(font-family-gdi-vertical-report)
+    aegisub_stage_runtime(font-family-gdi-vertical-report ass)
 
     add_executable(font-family-obs-lock-smoke EXCLUDE_FROM_ALL
         tests/smoke/font_family_obs_lock_smoke.cpp
@@ -228,7 +228,7 @@ if(WIN32)
         dwrite
         Version
     )
-    aegisub_stage_libass_runtime(font-family-obs-lock-smoke)
+    aegisub_stage_runtime(font-family-obs-lock-smoke ass)
     add_custom_target(run-font-family-obs-lock-smoke
         COMMAND font-family-obs-lock-smoke
             --work-dir "${PROJECT_BINARY_DIR}/font-family-obs-lock-smoke/$<CONFIG>"
@@ -260,7 +260,7 @@ target_compile_features(aegisub_core_smoke PRIVATE cxx_std_20)
 target_include_directories(aegisub_core_smoke PRIVATE "${ass_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
 target_compile_definitions(aegisub_core_smoke PRIVATE CMAKE_BUILD)
 target_link_libraries(aegisub_core_smoke PRIVATE aegisub_core libaegisub luajit)
-aegisub_stage_libass_runtime(aegisub_core_smoke)
+aegisub_stage_runtime(aegisub_core_smoke ass)
 
 add_executable(core-api-facade-smoke EXCLUDE_FROM_ALL
     tests/smoke/core_api_facade_smoke.cpp
@@ -268,7 +268,7 @@ add_executable(core-api-facade-smoke EXCLUDE_FROM_ALL
 target_compile_features(core-api-facade-smoke PRIVATE cxx_std_20)
 target_compile_definitions(core-api-facade-smoke PRIVATE CMAKE_BUILD)
 target_link_libraries(core-api-facade-smoke PRIVATE aegisub_core libaegisub luajit)
-aegisub_stage_libass_runtime(core-api-facade-smoke)
+aegisub_stage_runtime(core-api-facade-smoke ass)
 
 add_executable(core-c-api-smoke EXCLUDE_FROM_ALL
     tests/smoke/core_c_api_smoke.cpp
@@ -277,7 +277,7 @@ add_executable(core-c-api-smoke EXCLUDE_FROM_ALL
 target_compile_features(core-c-api-smoke PRIVATE cxx_std_20)
 target_compile_definitions(core-c-api-smoke PRIVATE CMAKE_BUILD)
 target_link_libraries(core-c-api-smoke PRIVATE aegisub_core_c_api_static)
-aegisub_stage_libass_runtime(core-c-api-smoke)
+aegisub_stage_runtime(core-c-api-smoke ass)
 
 add_executable(core-c-api-shared-smoke EXCLUDE_FROM_ALL
     tests/smoke/core_c_api_smoke.cpp
@@ -286,7 +286,7 @@ add_executable(core-c-api-shared-smoke EXCLUDE_FROM_ALL
 target_compile_features(core-c-api-shared-smoke PRIVATE cxx_std_20)
 target_compile_definitions(core-c-api-shared-smoke PRIVATE AEGISUB_CORE_USE_SHARED)
 target_link_libraries(core-c-api-shared-smoke PRIVATE aegisub_core_c_api)
-aegisub_stage_libass_runtime(core-c-api-shared-smoke)
+aegisub_stage_runtime(core-c-api-shared-smoke ass)
 
 add_executable(aegisub_core_link_audit EXCLUDE_FROM_ALL
     tests/smoke/core_smoke.cpp
@@ -295,7 +295,7 @@ target_compile_features(aegisub_core_link_audit PRIVATE cxx_std_20)
 target_include_directories(aegisub_core_link_audit PRIVATE "${ass_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
 target_compile_definitions(aegisub_core_link_audit PRIVATE CMAKE_BUILD)
 target_link_libraries(aegisub_core_link_audit PRIVATE aegisub_core libaegisub luajit)
-aegisub_stage_libass_runtime(aegisub_core_link_audit)
+aegisub_stage_runtime(aegisub_core_link_audit ass)
 if(MSVC)
     target_link_options(aegisub_core_link_audit PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:aegisub_core>")
 elseif(APPLE)
@@ -334,6 +334,7 @@ if(HAVE_LSMASNATIVE)
     add_executable(lsmas-provider-smoke EXCLUDE_FROM_ALL
         tests/smoke/lsmas_provider_smoke.cpp)
     target_compile_features(lsmas-provider-smoke PRIVATE cxx_std_20)
+    aegisub_stage_runtime(lsmas-provider-smoke lsmasnative)
     target_compile_definitions(lsmas-provider-smoke PRIVATE CMAKE_BUILD)
     target_include_directories(lsmas-provider-smoke PRIVATE "${PROJECT_SOURCE_DIR}/vendor/lsmasnative")
     target_link_libraries(lsmas-provider-smoke PRIVATE aegisub_core libaegisub luajit)
@@ -352,6 +353,9 @@ if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
         tests/smoke/scenechange_provider_smoke.cpp
     )
     target_compile_features(scenechange-provider-smoke PRIVATE cxx_std_20)
+    aegisub_stage_runtime(scenechange-provider-smoke lsmasnative)
+    aegisub_stage_runtime(scenechange-provider-smoke scenechange_wwxd)
+    aegisub_stage_runtime(scenechange-provider-smoke scenechange_xvid)
     target_compile_definitions(scenechange-provider-smoke PRIVATE CMAKE_BUILD)
     target_link_libraries(scenechange-provider-smoke PRIVATE aegisub_core libaegisub luajit)
 
@@ -403,6 +407,7 @@ if(WITH_LIBPLACEBO)
         libaegisub/common/native_library.cpp
         src/video_renderer_placebo_runtime.cpp
     )
+    aegisub_stage_runtime(placebo-runtime-smoke libplacebo)
     target_compile_definitions(placebo-runtime-smoke PRIVATE CMAKE_BUILD)
     target_link_libraries(placebo-runtime-smoke PRIVATE aegisub_features libaegisub)
 
@@ -413,6 +418,7 @@ if(WITH_LIBPLACEBO)
             src/video_renderer_placebo_gl.cpp
             src/video_renderer_placebo_runtime.cpp
         )
+        aegisub_stage_runtime(placebo-legacy-state-smoke libplacebo)
         target_compile_definitions(placebo-legacy-state-smoke PRIVATE CMAKE_BUILD)
         target_link_libraries(placebo-legacy-state-smoke PRIVATE aegisub_features libaegisub OpenGL::GL)
 
@@ -427,6 +433,7 @@ if(WITH_LIBPLACEBO)
             src/video_renderer_placebo_runtime.cpp
         )
         target_compile_features(placebo-d3d11-smoke PRIVATE cxx_std_20)
+        aegisub_stage_runtime(placebo-d3d11-smoke libplacebo)
         target_compile_definitions(placebo-d3d11-smoke PRIVATE CMAKE_BUILD NOMINMAX)
         target_link_libraries(placebo-d3d11-smoke PRIVATE aegisub_features libaegisub d3d11 dxgi d2d1 dwrite)
     endif()
@@ -601,6 +608,8 @@ if(WIN32)
             src/video_renderer_placebo_gl.cpp
             src/video_renderer_placebo_runtime.cpp
         )
+        aegisub_stage_runtime(video-geometry-compare ffms2)
+        aegisub_stage_runtime(video-geometry-compare libplacebo)
         target_compile_definitions(video-geometry-compare PRIVATE
             CMAKE_BUILD
             WITH_FFMS2
@@ -677,8 +686,8 @@ if(BUILD_TESTING)
     )
     set_target_properties(fontcollector_api_smoke fontcollector_api_shared_smoke
         PROPERTIES EXCLUDE_FROM_ALL FALSE)
-    aegisub_stage_libass_runtime(fontcollector_api_smoke)
-    aegisub_stage_libass_runtime(fontcollector_api_shared_smoke)
+    aegisub_stage_runtime(fontcollector_api_smoke ass)
+    aegisub_stage_runtime(fontcollector_api_shared_smoke ass)
     add_custom_target(test-fontcollector-api
         COMMAND fontcollector_api_smoke
         COMMAND fontcollector_api_shared_smoke

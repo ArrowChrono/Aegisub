@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0074 NEW)
+if(POLICY CMP0112)
+    # Runtime staging uses TARGET_FILE_DIR without depending back on the consumer.
+    cmake_policy(SET CMP0112 NEW)
+endif()
 if(POLICY CMP0207)
     cmake_policy(SET CMP0207 NEW)
 endif()
@@ -1177,28 +1181,30 @@ if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
     )
 endif()
 
-# Stage app-local libass runtime next to consumers (Aegisub + core smokes).
-# Without an import dependency, vcpkg/CMake will not copy ass.dll automatically.
-function(aegisub_stage_libass_runtime target_name)
-    if(NOT WIN32 OR NOT ass_RUNTIME_LIBRARY)
+# Runtime-loaded DLLs have no import dependency. All consumers share the
+# project output directory, so give each DLL a single writer per build.
+function(aegisub_stage_runtime target_name name)
+    if(NOT WIN32 OR NOT TARGET ${target_name})
         return()
     endif()
-    if(NOT TARGET ${target_name})
-        return()
+    set(source "${PROJECT_SOURCE_DIR}/runtimes/${name}.dll")
+    if(name STREQUAL "ass" AND ass_RUNTIME_LIBRARY)
+        set(source "${ass_RUNTIME_LIBRARY}")
+    elseif(name STREQUAL "libplacebo" AND LibPlacebo_RUNTIME_LIBRARY)
+        get_filename_component(source "${LibPlacebo_RUNTIME_LIBRARY}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
     endif()
-    add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:${target_name}>/runtimes"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ass_RUNTIME_LIBRARY}"
-            "$<TARGET_FILE_DIR:${target_name}>/runtimes/ass.dll"
-        # Prefer the app-local runtimes/ layout only; a leftover root ass.dll
-        # can mask missing-runtimes failures and version drift.
-        COMMAND ${CMAKE_COMMAND} -E rm -f
-            "$<TARGET_FILE_DIR:${target_name}>/ass.dll"
-        COMMENT "Staging runtimes/ass.dll for ${target_name}"
-        VERBATIM
-    )
+    set(stage "stage-runtime-${name}")
+    if(NOT TARGET ${stage})
+        set(command "${CMAKE_COMMAND}" "-Dsource=${source}" "-Dname=${name}"
+            "-Doutput=$<TARGET_FILE_DIR:${target_name}>" -P "${PROJECT_SOURCE_DIR}/cmake/StageRuntime.cmake")
+        if(POLICY CMP0112)
+            add_custom_target(${stage} COMMAND ${command} VERBATIM)
+        else()
+            add_custom_command(TARGET ${target_name} POST_BUILD COMMAND ${command} VERBATIM)
+            return()
+        endif()
+    endif()
+    add_dependencies(${target_name} ${stage})
 endfunction()
 
 ## Aegisub
@@ -1426,7 +1432,7 @@ set_source_files_properties(libaegisub/common/native_library.cpp PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON
 )
 # aegisub_core carries the framework-agnostic core (PUBLIC libaegisub + boost/...).
-# libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_libass_runtime.
+# libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_runtime.
 target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_core aegisub_features luajit CLI11::CLI11)
 if(WIN32)
     target_sources(Aegisub PRIVATE src/opengl_presenter_d3d11.cpp)
@@ -1459,8 +1465,8 @@ if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasa
     aegisub_stage_kasane(Aegisub)
 endif()
 
-aegisub_stage_libass_runtime(Aegisub)
-aegisub_stage_libass_runtime(aegisub_core_c_api)
+aegisub_stage_runtime(Aegisub ass)
+aegisub_stage_runtime(aegisub_core_c_api ass)
 target_compile_definitions(Aegisub PRIVATE CMAKE_BUILD AEGISUB_FONTCOLLECTOR_STATIC)
 target_compile_features(Aegisub PRIVATE cxx_std_20)
 target_include_directories(Aegisub PRIVATE src)
@@ -1726,6 +1732,22 @@ if(WITH_SCENECHANGE)
     )
 endif()
 
+if(WITH_LIBPLACEBO)
+    aegisub_stage_runtime(Aegisub libplacebo)
+endif()
+foreach(consumer Aegisub aegisub_core_c_api)
+    if(WITH_FFMS2)
+        aegisub_stage_runtime(${consumer} ffms2)
+    endif()
+    if(WITH_LSMASNATIVE)
+        aegisub_stage_runtime(${consumer} lsmasnative)
+    endif()
+    if(WITH_SCENECHANGE)
+        aegisub_stage_runtime(${consumer} scenechange_wwxd)
+        aegisub_stage_runtime(${consumer} scenechange_xvid)
+    endif()
+endforeach()
+
 option(WITH_STARTUPLOG "Enable startup log")
 if(WITH_STARTUPLOG)
     target_compile_definitions(Aegisub PRIVATE "WITH_STARTUPLOG")
@@ -1877,7 +1899,7 @@ target_include_directories(aegisub_fontcollector
         "${CMAKE_CURRENT_SOURCE_DIR}/libaegisub"
 )
 target_link_libraries(aegisub_fontcollector PRIVATE aegisub_core)
-aegisub_stage_libass_runtime(aegisub_fontcollector)
+aegisub_stage_runtime(aegisub_fontcollector ass)
 
 # Keep the GUI/CLI executable self-contained.  The shared target is an SDK
 # artifact and is not a runtime dependency of Aegisub.
