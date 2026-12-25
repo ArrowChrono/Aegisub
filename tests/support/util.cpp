@@ -23,6 +23,17 @@
 #include <sstream>
 
 namespace util {
+bool test_flag(char const* name) {
+#ifdef _MSC_VER
+	char value[2]{};
+	std::size_t size = 0;
+	return getenv_s(&size, value, sizeof value, name) == 0 && value[0] == '1';
+#else
+	auto const* value = std::getenv(name);
+	return value && value[0] == '1' && value[1] == '\0';
+#endif
+}
+
 std::string read_default_config(char const* file) {
 	std::ifstream stream;
 	stream.exceptions(std::ios::failbit | std::ios::badbit);

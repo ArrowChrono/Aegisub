@@ -13,6 +13,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include "main.h"
+#include "util.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/log.h>
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <deque>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -87,7 +89,14 @@ int main(int argc, char **argv) {
 	::testing::InitGoogleTest(&argc, argv);
 	srand(time(nullptr));
 
-	auto const result = RUN_ALL_TESTS();
+	auto result = RUN_ALL_TESTS();
+	if (util::test_flag("AEGISUB_REQUIRE_TESTS")) {
+		auto const* tests = ::testing::UnitTest::GetInstance();
+		if (tests->skipped_test_count() != 0 || tests->test_to_run_count() == 0) {
+			std::cerr << "Strict verification requires a nonempty selection with no skipped tests.\n";
+			result = 1;
+		}
+	}
 	if (result != 0) {
 		// Discovery and passing workers need only the sink's bounded history.
 		agi::log::JsonEmitter output("./");

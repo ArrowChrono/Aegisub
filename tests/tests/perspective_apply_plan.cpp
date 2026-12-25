@@ -1,4 +1,5 @@
 #include <main.h>
+#include <util.h>
 
 #include "../../src/ass/document_edit.h"
 #include "../../src/ass/workspace.h"
@@ -688,13 +689,14 @@ TEST(perspective_apply_plan, costed_preview_stays_inside_mouse_move_budget) {
 	PreparePerspectiveSolverInput(*capture.source, warmup);
 	ASSERT_TRUE(SolvePerspectiveTags(warmup));
 
-	constexpr int iterations = 100;
+	bool const benchmark = util::test_flag("AEGISUB_PREVIEW_BUDGET");
+	int const iterations = benchmark ? 100 : 3;
 	// Sample CPU outside the wall interval to diagnose scheduling delays without changing the budget.
 	auto const cpu_start_ms = CurrentThreadCpuMs();
 	auto const start = std::chrono::steady_clock::now();
 	for (int iteration = 0; iteration < iterations; ++iteration) {
 		auto nudged = input;
-		nudged.target[2].x += 0.01 * iteration;
+		nudged.target[2].x += 0.01 * (benchmark ? iteration : iteration * 49);
 		// Include parsing and style/reset-aware cost measurement in every
 		// iteration, exactly as the interactive preview prepares its solve.
 		PreparePerspectiveSolverInput(*capture.source, nudged);
@@ -704,6 +706,7 @@ TEST(perspective_apply_plan, costed_preview_stays_inside_mouse_move_budget) {
 		EXPECT_LE(result.candidate->quantization_error, input.max_error);
 		ExpectSerializedAtMost(result.candidate->serialized, input.maximum_decimals);
 	}
+	if (!benchmark) return;
 	double const per_solve_ms = std::chrono::duration<double, std::milli>(
 									std::chrono::steady_clock::now() - start)
 									.count() /

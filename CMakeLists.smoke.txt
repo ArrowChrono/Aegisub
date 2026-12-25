@@ -389,6 +389,8 @@ add_custom_target(test-provider-manager-registry
 )
 
 if(BUILD_TESTING)
+    add_test(NAME aegisub_core_link_audit COMMAND aegisub_core_link_audit)
+    set_tests_properties(aegisub_core_link_audit PROPERTIES LABELS "smoke;link")
     add_test(NAME aegisub_core_smoke COMMAND aegisub_core_smoke)
     set_tests_properties(aegisub_core_smoke PROPERTIES LABELS "smoke;core")
     add_test(NAME core_api_facade_smoke COMMAND core-api-facade-smoke)
@@ -460,7 +462,7 @@ if(WIN32)
     if(BUILD_TESTING)
         add_test(NAME video_overlay_text_native
             COMMAND video-overlay-text-smoke --artifacts "${PROJECT_BINARY_DIR}/visual-text-artifacts")
-        set_tests_properties(video_overlay_text_native PROPERTIES LABELS "smoke;video;text" RUN_SERIAL TRUE TIMEOUT 60)
+        set_tests_properties(video_overlay_text_native PROPERTIES LABELS "smoke;video;text;gui;opengl" RUN_SERIAL TRUE TIMEOUT 60)
     endif()
     add_executable(gl-text-diagnostics-smoke EXCLUDE_FROM_ALL
         tests/smoke/gl_text_diagnostics_smoke.cpp
@@ -550,6 +552,10 @@ if(WIN32)
     )
     target_compile_definitions(ass-dialogue-link-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(ass-dialogue-link-smoke PRIVATE libaegisub)
+    if(BUILD_TESTING)
+        add_test(NAME ass_dialogue_link_smoke COMMAND ass-dialogue-link-smoke)
+        set_tests_properties(ass_dialogue_link_smoke PROPERTIES LABELS "smoke;link")
+    endif()
 
     add_executable(detached-visual-tools-smoke EXCLUDE_FROM_ALL
         tests/smoke/detached_visual_tools_smoke.cpp

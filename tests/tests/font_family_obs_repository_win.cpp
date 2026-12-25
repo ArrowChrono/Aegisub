@@ -9,6 +9,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/path.h>
+#include <libaegisub/scope_exit.h>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -33,7 +34,6 @@ public:
 	explicit ScopedLocalPath(agi::fs::path const& local_root) {
 		previous_ = config::path;
 		path_ = std::make_unique<agi::Path>();
-		path_->SetToken("?local", local_root);
 		// Path constructor fills platform defaults; override ?local after.
 		path_->SetToken("?local", local_root);
 		config::path = path_.get();
@@ -181,151 +181,75 @@ TEST(font_family_obs_repository_win, m1_dedupes_ttc_faces_on_same_file_identity)
 	EXPECT_FALSE(ValidateWindowsFontFamilyFaceStamps({face_a, face_b}));
 }
 
-TEST(font_family_obs_repository_win, second_load_hits_without_physical_probes) {
-	// agi::Path::SetToken requires an absolute token value; relative roots are
-	// intentionally cleared rather than resolved against the process cwd.
-	auto const root = (std::filesystem::current_path() /
-		"build-dir" / "font-family-obs-repository-test").lexically_normal();
-	agi::fs::CreateDirectory(root);
-	ScopedLocalPath scoped(root);
-	auto const cache_path = DefaultWindowsFontFamilyObsCachePath();
-	ASSERT_FALSE(cache_path.empty());
-	ASSERT_TRUE(cache_path.is_absolute()) << agi::fs::PathToString(cache_path);
-	try {
-		agi::fs::Remove(cache_path);
-	}
-	catch (...) {
-	}
-
-	GdiFontResolver first_resolver;
-	auto const first = LoadOrRebuildWindowsFontFamilyCatalog(
-		first_resolver, "en-US", [] { return false; }, cache_path);
-	ASSERT_NE(FontFamilyObsHitKind::RebuildAborted, first.hit);
+TEST(font_family_obs_repository_win, cold_build_hit_and_version_invalidation) {
+	auto const cache_path = agi::fs::UniquePath(std::filesystem::current_path() / "font-obs-%%%%%%%%.afco");
+	auto cleanup = agi::make_scope_exit([&] { agi::fs::Remove(cache_path); });
+	auto load = [&] {
+		GdiFontResolver resolver;
+		return LoadOrRebuildWindowsFontFamilyCatalog(resolver, "en-US", [] { return false; }, cache_path);
+	};
+	auto const first = load();
 	ASSERT_FALSE(first.catalog.empty()) << "system should expose at least one GDI family";
-	EXPECT_EQ(FontFamilyObsHitKind::Rebuilt, first.hit);
+	ASSERT_EQ(FontFamilyObsHitKind::Rebuilt, first.hit);
 	EXPECT_GT(first.physical_probe_count, 0u);
 	ASSERT_TRUE(first.wrote_cache) << "first cold build must publish a complete cache";
+	EXPECT_TRUE(first.coverage.strong);
 
-	// Cold resolver, warm cache: M0+M1 must admit a zero-probe hit.
-	GdiFontResolver second_resolver;
-	auto const second = LoadOrRebuildWindowsFontFamilyCatalog(
-		second_resolver, "en-US", [] { return false; }, cache_path);
-	EXPECT_EQ(FontFamilyObsHitKind::Hit, second.hit)
-		<< "store=" << FontFamilyObsStoreStatusName(second.store_status);
-	EXPECT_EQ(0u, second.physical_probe_count);
-	EXPECT_EQ(first.catalog.size(), second.catalog.size());
-	EXPECT_EQ(first.face_count, second.face_count);
-	// Real systems with DWrite paths should publish durable faces; empty is
-	// allowed but must be surfaced as weak_m1 rather than silent strong trust.
-	if (second.face_count == 0)
-		EXPECT_TRUE(second.weak_m1);
-	else
-		EXPECT_FALSE(second.weak_m1);
-	// Cold rebuild that wrote a strong cache should report strong coverage.
-	if (first.wrote_cache)
-		EXPECT_TRUE(first.coverage.strong);
-	if (second.hit == FontFamilyObsHitKind::Hit && !second.weak_m1)
-		EXPECT_TRUE(second.coverage.strong);
-	// Deep field compare: size/face_count alone is not enough (#9).
-	ExpectSameCatalogRecords(first.catalog, second.catalog);
-}
-
-TEST(font_family_obs_repository_win, observation_contract_bump_forces_rebuild) {
-	auto const root = (std::filesystem::current_path() /
-		"build-dir" / "font-family-obs-contract-obs").lexically_normal();
-	agi::fs::CreateDirectory(root);
-	ScopedLocalPath scoped(root);
-	auto const cache_path = DefaultWindowsFontFamilyObsCachePath();
-	ASSERT_FALSE(cache_path.empty());
-	try {
-		agi::fs::Remove(cache_path);
+	// Restore the same real cold build before each independent header mutation.
+	auto const snapshot = ReadFileBytes(cache_path);
+	ASSERT_GE(snapshot.size(), kHdrDerivationContract + 4);
+	{
+		SCOPED_TRACE("warm cache");
+		auto const second = load();
+		EXPECT_EQ(FontFamilyObsHitKind::Hit, second.hit)
+			<< "store=" << FontFamilyObsStoreStatusName(second.store_status);
+		EXPECT_EQ(0u, second.physical_probe_count);
+		EXPECT_EQ(first.face_count, second.face_count);
+		// Real systems with DWrite paths should publish durable faces; empty is
+		// allowed but must be surfaced as weak_m1 rather than silent strong trust.
+		EXPECT_EQ(second.face_count == 0, second.weak_m1);
+		if (second.hit == FontFamilyObsHitKind::Hit && !second.weak_m1)
+			EXPECT_TRUE(second.coverage.strong);
+		ExpectSameCatalogRecords(first.catalog, second.catalog);
 	}
-	catch (...) {
+	{
+		SCOPED_TRACE("observation version");
+		auto bytes = snapshot;
+		WriteLe32(bytes, kHdrObservationContract, kFontFamilyObsObservationContractVersion + 1);
+		WriteFileBytes(cache_path, bytes);
+
+		auto const second = load();
+		// Contract mismatch must rebuild (physical probes), not admit a hit.
+		EXPECT_EQ(FontFamilyObsHitKind::Rebuilt, second.hit);
+		EXPECT_GT(second.physical_probe_count, 0u);
 	}
+	{
+		SCOPED_TRACE("derivation version");
+		auto bytes = snapshot;
+		WriteLe32(bytes, kHdrDerivationContract, kFontFamilyObsDerivationContractVersion + 99);
+		WriteFileBytes(cache_path, bytes);
 
-	GdiFontResolver builder;
-	auto const first = LoadOrRebuildWindowsFontFamilyCatalog(
-		builder, "en-US", [] { return false; }, cache_path);
-	ASSERT_EQ(FontFamilyObsHitKind::Rebuilt, first.hit);
-	ASSERT_TRUE(first.wrote_cache);
-
-	auto bytes = ReadFileBytes(cache_path);
-	WriteLe32(bytes, kHdrObservationContract, kFontFamilyObsObservationContractVersion + 1);
-	WriteFileBytes(cache_path, bytes);
-
-	GdiFontResolver second_resolver;
-	auto const second = LoadOrRebuildWindowsFontFamilyCatalog(
-		second_resolver, "en-US", [] { return false; }, cache_path);
-	// Contract mismatch must rebuild (physical probes), not admit a hit.
-	EXPECT_EQ(FontFamilyObsHitKind::Rebuilt, second.hit);
-	EXPECT_GT(second.physical_probe_count, 0u);
-}
-
-TEST(font_family_obs_repository_win, derivation_contract_bump_rederives_without_probes) {
-	auto const root = (std::filesystem::current_path() /
-		"build-dir" / "font-family-obs-contract-derive").lexically_normal();
-	agi::fs::CreateDirectory(root);
-	ScopedLocalPath scoped(root);
-	auto const cache_path = DefaultWindowsFontFamilyObsCachePath();
-	ASSERT_FALSE(cache_path.empty());
-	try {
-		agi::fs::Remove(cache_path);
+		auto const second = load();
+		EXPECT_EQ(FontFamilyObsHitKind::Hit, second.hit)
+			<< FontFamilyObsHitKindName(second.hit);
+		EXPECT_EQ(0u, second.physical_probe_count);
+		ExpectSameCatalogRecords(first.catalog, second.catalog);
 	}
-	catch (...) {
+	{
+		SCOPED_TRACE("storage version");
+		auto bytes = snapshot;
+		WriteLe32(bytes, kHdrStorageSchema, kFontFamilyObsStorageSchemaVersion + 1);
+		WriteFileBytes(cache_path, bytes);
+
+		// Direct store path: BadSchema.
+		FontFamilyObsStorePayload loaded;
+		EXPECT_EQ(FontFamilyObsStoreStatus::BadSchema, TryLoadFontFamilyObsStore(cache_path, loaded));
+
+		auto const second = load();
+		EXPECT_EQ(FontFamilyObsHitKind::Rebuilt, second.hit);
+		EXPECT_EQ(FontFamilyObsStoreStatus::BadSchema, second.store_status);
+		EXPECT_GT(second.physical_probe_count, 0u);
 	}
-
-	GdiFontResolver builder;
-	auto const first = LoadOrRebuildWindowsFontFamilyCatalog(
-		builder, "en-US", [] { return false; }, cache_path);
-	ASSERT_EQ(FontFamilyObsHitKind::Rebuilt, first.hit);
-	ASSERT_TRUE(first.wrote_cache);
-
-	auto bytes = ReadFileBytes(cache_path);
-	// Older derivation contract, same observation contract and payload CRC.
-	WriteLe32(bytes, kHdrDerivationContract, kFontFamilyObsDerivationContractVersion + 99);
-	WriteFileBytes(cache_path, bytes);
-
-	GdiFontResolver second_resolver;
-	auto const second = LoadOrRebuildWindowsFontFamilyCatalog(
-		second_resolver, "en-US", [] { return false; }, cache_path);
-	EXPECT_EQ(FontFamilyObsHitKind::Hit, second.hit)
-		<< FontFamilyObsHitKindName(second.hit);
-	EXPECT_EQ(0u, second.physical_probe_count);
-	ExpectSameCatalogRecords(first.catalog, second.catalog);
-}
-
-TEST(font_family_obs_repository_win, storage_schema_bump_is_load_miss_then_rebuild) {
-	auto const root = (std::filesystem::current_path() /
-		"build-dir" / "font-family-obs-contract-schema").lexically_normal();
-	agi::fs::CreateDirectory(root);
-	ScopedLocalPath scoped(root);
-	auto const cache_path = DefaultWindowsFontFamilyObsCachePath();
-	ASSERT_FALSE(cache_path.empty());
-	try {
-		agi::fs::Remove(cache_path);
-	}
-	catch (...) {
-	}
-
-	GdiFontResolver builder;
-	auto const first = LoadOrRebuildWindowsFontFamilyCatalog(
-		builder, "en-US", [] { return false; }, cache_path);
-	ASSERT_TRUE(first.wrote_cache);
-
-	auto bytes = ReadFileBytes(cache_path);
-	WriteLe32(bytes, kHdrStorageSchema, kFontFamilyObsStorageSchemaVersion + 1);
-	WriteFileBytes(cache_path, bytes);
-
-	// Direct store path: BadSchema.
-	FontFamilyObsStorePayload loaded;
-	EXPECT_EQ(FontFamilyObsStoreStatus::BadSchema, TryLoadFontFamilyObsStore(cache_path, loaded));
-
-	GdiFontResolver second_resolver;
-	auto const second = LoadOrRebuildWindowsFontFamilyCatalog(
-		second_resolver, "en-US", [] { return false; }, cache_path);
-	EXPECT_EQ(FontFamilyObsHitKind::Rebuilt, second.hit);
-	EXPECT_EQ(FontFamilyObsStoreStatus::BadSchema, second.store_status);
-	EXPECT_GT(second.physical_probe_count, 0u);
 }
 
 TEST(font_family_obs_repository_win, coverage_strong_when_successful_probes_covered) {

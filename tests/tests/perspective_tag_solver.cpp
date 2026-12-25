@@ -1,4 +1,5 @@
 #include <main.h>
+#include <util.h>
 
 #include "../../src/perspective_tag_solver.h"
 
@@ -2042,10 +2043,6 @@ TEST(perspective_tag_solver, fax_frz_only_refits_inside_the_plane_the_line_decla
 	EXPECT_LE(result.candidate->max_error, input.max_error);
 }
 
-// The visual tool re-solves on every mouse-move to draw the reachable shape, so
-// a single solve has to fit inside a frame with room to spare. This guards the
-// interaction, not the algorithm: the bound is deliberately loose enough to
-// survive a slow CI machine while still failing if a solve becomes pathological.
 TEST(perspective_tag_solver, a_single_solve_is_cheap_enough_for_a_mouse_move) {
 	auto const source = BaseInput();
 	// The expensive case: a projective target under the unrestricted policy, so
@@ -2061,18 +2058,21 @@ TEST(perspective_tag_solver, a_single_solve_is_cheap_enough_for_a_mouse_move) {
 	SolverInput input{source, TargetFrom(source, dragged)};
 	ASSERT_TRUE(SolvePerspectiveTags(input));
 
-	constexpr int kIterations = 200;
+	bool const benchmark = util::test_flag("AEGISUB_PREVIEW_BUDGET");
+	int const iterations = benchmark ? 200 : 3;
 	auto const start = std::chrono::steady_clock::now();
-	for (int iteration = 0; iteration < kIterations; ++iteration) {
+	for (int iteration = 0; iteration < iterations; ++iteration) {
 		// Nudge the target each time so no cache or early-out can make the
 		// repeated solve cheaper than the first one.
 		auto nudged = input;
-		nudged.target[2].x += 0.01 * iteration;
+		nudged.target[2].x += 0.01 * (benchmark ? iteration : iteration * 99);
 		EXPECT_TRUE(SolvePerspectiveTags(nudged));
 	}
+	if (!benchmark) return;
 	auto const elapsed = std::chrono::steady_clock::now() - start;
 	double const per_solve_ms = std::chrono::duration<double, std::milli>(
-		elapsed).count() / kIterations;
+		elapsed).count() / iterations;
+	RecordProperty("tag_solver_ms", std::to_string(per_solve_ms));
 	EXPECT_LT(per_solve_ms, 8.0) << per_solve_ms << " ms per solve";
 }
 

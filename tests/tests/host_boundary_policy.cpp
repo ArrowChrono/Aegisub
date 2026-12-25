@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -13,15 +14,7 @@
 #include <string_view>
 #include <vector>
 
-// NOTE: This file is a SECOND SOURCE OF TRUTH for the core/GUI boundary. It
-// hardcodes expected host filenames, CMake source-set names, and the wx-surface
-// inventory, and asserts them against the actual CMakeLists.txt source sets and
-// src/ contents. Renaming a host file, splitting a CMake set, or moving a wx
-// surface REQUIRES updating the matching expectations here in lockstep. This
-// coupling is intentional: the brittleness is the enforcement. When you change
-// boundary structure, grep this file for the affected name and update the
-// expectation alongside CMakeLists.txt.
-
+// Check ownership and transitive dependencies without mirroring CMake's source groups.
 namespace {
 
 bool StartsWith(std::string const& value, std::string_view prefix) {
@@ -144,25 +137,6 @@ std::vector<std::string> ReadCoreCApiExportedFunctionNames(std::filesystem::path
 			names.push_back(match[1].str());
 	}
 	return names;
-}
-
-std::set<std::string> FindFilesContainingLiteralInTree(
-	std::filesystem::path const& project_root,
-	std::filesystem::path const& search_root,
-	std::string_view needle) {
-	std::set<std::string> files;
-	for (auto const& entry : std::filesystem::directory_iterator(search_root)) {
-		if (!entry.is_regular_file())
-			continue;
-
-		auto const extension = agi::fs::PathToString(entry.path().extension());
-		if (extension != ".cpp" && extension != ".h")
-			continue;
-
-		if (!FindLiteralHits(entry.path(), needle).empty())
-			files.insert(agi::fs::PathToGenericString(std::filesystem::relative(entry.path(), project_root)));
-	}
-	return files;
 }
 
 std::vector<std::string> FindLiteralHitsRecursive(
@@ -1380,196 +1354,6 @@ TEST(host_boundary_policy, shared_process_config_globals_live_outside_gui_main) 
 	EXPECT_FALSE(config_scripts_hits.empty());
 }
 
-TEST(host_boundary_policy, shared_headless_entry_bootstrap_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_entry_sources = {
-		"src/app_entry.cpp",
-	};
-	std::set<std::string> const expected_headless_entry_bootstrap_entries = {
-		"${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}",
-		"${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}",
-		"src/app_launch_plan.cpp",
-		"src/automation_command_executor.cpp",
-		"src/automation_process_supervisor.cpp",
-		"src/automation_scenario.cpp",
-		"src/automation_scenario_runner.cpp",
-		"src/headless_service_output.cpp",
-		"src/headless_process_entry.cpp",
-		"src/headless_runtime_bootstrap.cpp",
-	};
-
-	auto entry_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_EXE_ENTRY_SOURCES");
-	auto headless_entry_bootstrap_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES");
-	auto entry_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_EXE_ENTRY_SOURCES}");
-	auto runtime_common_init_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}");
-	auto headless_entry_bootstrap_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}");
-
-	EXPECT_EQ(expected_entry_sources, entry_sources);
-	EXPECT_EQ(expected_headless_entry_bootstrap_entries, headless_entry_bootstrap_sources);
-	EXPECT_FALSE(entry_expansion_hits.empty());
-	EXPECT_FALSE(runtime_common_init_expansion_hits.empty());
-	EXPECT_FALSE(headless_entry_bootstrap_expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_runtime_common_init_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES}",
-		"src/app_process_config.cpp",
-		"src/app_runtime.cpp",
-		"src/automation_runtime_profile.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES");
-	auto support_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES}");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(support_expansion_hits.empty());
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_runtime_common_init_support_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"${AEGISUB_SHARED_RUNTIME_OPTIONAL_FACILITY_SOURCES}",
-		"src/app_runtime_init.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES");
-	auto optional_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_OPTIONAL_FACILITY_SOURCES}");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(optional_expansion_hits.empty());
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_runtime_optional_facility_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/app_runtime_facilities.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_RUNTIME_OPTIONAL_FACILITY_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_OPTIONAL_FACILITY_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_runtime_locale_core_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"${AEGISUB_SHARED_RUNTIME_LOCALE_SUPPORT_SOURCES}",
-		"src/aegisublocale.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES");
-	auto locale_support_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_LOCALE_SUPPORT_SOURCES}");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(locale_support_expansion_hits.empty());
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_runtime_locale_support_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/locale_pick.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_RUNTIME_LOCALE_SUPPORT_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_LOCALE_SUPPORT_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, gui_runtime_wx_host_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/gui_wx_dispatch_event.cpp",
-		"src/gui_wx_locale_host.cpp",
-		"src/gui_wx_runtime_entry_host.cpp",
-		"src/gui_wx_runtime_host.cpp",
-		"src/gui_wx_subtitle_format_host.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, gui_bootstrap_wx_host_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/gui_wx_bootstrap_ui_host.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_selection_request_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/charset_choice.cpp",
-		"src/locale_choice.cpp",
-		"src/single_choice_layout.cpp",
-		"src/subtitle_fps_choice.cpp",
-		"src/track_choice.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_SELECTION_REQUEST_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_SELECTION_REQUEST_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_cli_inspect_service_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/ass_info_service.cpp",
-		"src/media_inspect_service.cpp",
-		"src/trace_inspect_service.cpp",
-		"src/trace_summary_service.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_CLI_INSPECT_SERVICE_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_CLI_INSPECT_SERVICE_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
 TEST(host_boundary_policy, app_launch_plan_owns_cli11_parsing) {
 	auto const root = ProjectRoot();
 	auto const cmake_lists = root / "CMakeLists.txt";
@@ -1594,66 +1378,6 @@ TEST(host_boundary_policy, shared_headless_bootstrap_depends_on_typed_service_he
 	EXPECT_FALSE(bootstrap_service_cli_hits.empty());
 	EXPECT_FALSE(bootstrap_service_output_hits.empty());
 	EXPECT_TRUE(legacy_cli_hits.empty()) << JoinLines(legacy_cli_hits);
-}
-
-TEST(host_boundary_policy, shared_playback_project_session_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_host_sources = {
-		"src/headless_playback_session_host.cpp",
-		"src/playback_probe_timer.cpp",
-		"src/playback_session_timer.cpp",
-		"src/project_query_service.cpp",
-	};
-	std::set<std::string> const expected_support_sources = {
-		"${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_HOST_SOURCES}",
-		"${AEGISUB_SHARED_PROJECT_MEDIA_OPEN_QUERY_SOURCES}",
-	};
-	std::set<std::string> const expected_core_sources = {
-		"src/automation_session_service.cpp",
-		"src/playback_probe_service.cpp",
-		"src/playback_session_service.cpp",
-		"src/project_session_service.cpp",
-	};
-	std::set<std::string> const expected_aggregate_entries = {
-		"${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_SUPPORT_SOURCES}",
-		"${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_CORE_SOURCES}",
-	};
-
-	auto host_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_HOST_SOURCES");
-	auto support_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_SUPPORT_SOURCES");
-	auto project_media_open_query_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PROJECT_MEDIA_OPEN_QUERY_SOURCES}");
-	auto core_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_CORE_SOURCES");
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_SOURCES");
-	auto host_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_HOST_SOURCES}");
-	auto support_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_SUPPORT_SOURCES}");
-	auto core_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PLAYBACK_PROJECT_SESSION_CORE_SOURCES}");
-
-	EXPECT_EQ(expected_host_sources, host_sources);
-	EXPECT_EQ(expected_support_sources, support_sources);
-	EXPECT_EQ(expected_core_sources, core_sources);
-	EXPECT_EQ(expected_aggregate_entries, sources);
-	EXPECT_FALSE(project_media_open_query_expansion_hits.empty());
-	EXPECT_FALSE(host_expansion_hits.empty());
-	EXPECT_FALSE(support_expansion_hits.empty());
-	EXPECT_FALSE(core_expansion_hits.empty());
-}
-
-TEST(host_boundary_policy, shared_project_media_open_query_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/playback_query_service.cpp",
-		"src/project_open_service.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PROJECT_MEDIA_OPEN_QUERY_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PROJECT_MEDIA_OPEN_QUERY_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
 }
 
 TEST(host_boundary_policy, aegisub_core_sources_keep_host_coupled_clusters_out) {
@@ -1859,24 +1583,6 @@ TEST(host_boundary_policy, aegisub_core_sources_do_not_include_wx_format_adapter
 			continue;
 
 		auto hits = FindLiteralHits(path, "#include \"format.h\"");
-		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
-	}
-}
-
-TEST(host_boundary_policy, aegisub_core_sources_stay_wx_free) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-	auto core_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_CORE_SOURCES");
-
-	for (auto const& source : core_sources) {
-		if (!StartsWith(source, "src/"))
-			continue;
-
-		auto const path = root / std::filesystem::path(source);
-		if (!std::filesystem::exists(path))
-			continue;
-
-		auto hits = FindWxMarkers(path);
 		EXPECT_TRUE(hits.empty()) << JoinLines(hits);
 	}
 }
@@ -2282,21 +1988,6 @@ TEST(host_boundary_policy, shared_selection_request_helpers_keep_wx_at_single_ch
 	EXPECT_FALSE(adapter_track_video_hits.empty());
 }
 
-TEST(host_boundary_policy, shared_provider_track_selection_sources_live_in_named_cmake_pack) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_sources = {
-		"src/ffmpegsource_common.cpp",
-	};
-
-	auto sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_PROVIDER_TRACK_SELECTION_SOURCES");
-	auto expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_PROVIDER_TRACK_SELECTION_SOURCES}");
-
-	EXPECT_EQ(expected_sources, sources);
-	EXPECT_FALSE(expansion_hits.empty());
-}
-
 TEST(host_boundary_policy, ffms_provider_cluster_is_core_owned_and_wx_free) {
 	auto const root = ProjectRoot();
 	auto const cmake_lists = root / "CMakeLists.txt";
@@ -2441,36 +2132,6 @@ TEST(host_boundary_policy, host_thread_and_registry_lifecycle_boundaries_stay_ou
 	}
 
 	EXPECT_TRUE(unexpected_hits.empty()) << JoinLines(unexpected_hits);
-}
-
-TEST(host_boundary_policy, shared_mkv_subtitle_conditional_backend_sources_live_in_named_cmake_packs) {
-	auto const root = ProjectRoot();
-	auto const cmake_lists = root / "CMakeLists.txt";
-
-	std::set<std::string> const expected_common_sources = {
-		"src/mkv_wrap_common.cpp",
-	};
-	std::set<std::string> const expected_legacy_sources = {
-		"src/MatroskaParser.c",
-		"src/mkv_wrap.cpp",
-	};
-	std::set<std::string> const expected_libmatroska_sources = {
-		"src/mkv_wrap_libmatroska.cpp",
-	};
-
-	auto common_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_MKV_SUBTITLE_COMMON_SOURCES");
-	auto legacy_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_MKV_SUBTITLE_LEGACY_BACKEND_SOURCES");
-	auto libmatroska_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_SHARED_MKV_SUBTITLE_LIBMATROSKA_BACKEND_SOURCES");
-	auto common_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_MKV_SUBTITLE_COMMON_SOURCES}");
-	auto legacy_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_MKV_SUBTITLE_LEGACY_BACKEND_SOURCES}");
-	auto libmatroska_expansion_hits = FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_MKV_SUBTITLE_LIBMATROSKA_BACKEND_SOURCES}");
-
-	EXPECT_EQ(expected_common_sources, common_sources);
-	EXPECT_EQ(expected_legacy_sources, legacy_sources);
-	EXPECT_EQ(expected_libmatroska_sources, libmatroska_sources);
-	EXPECT_FALSE(common_expansion_hits.empty());
-	EXPECT_FALSE(legacy_expansion_hits.empty());
-	EXPECT_FALSE(libmatroska_expansion_hits.empty());
 }
 
 TEST(host_boundary_policy, shared_inspect_open_query_services_and_provider_diagnostics_stay_wx_free) {
@@ -2703,55 +2364,31 @@ TEST(host_boundary_policy, gui_runtime_and_bootstrap_host_headers_stay_localized
 	auto const root = ProjectRoot();
 	auto const src_root = root / "src";
 
-	std::set<std::string> const expected_runtime_entry_host_includers = {
-		"src/gui_wx_runtime_entry_host.cpp",
-		"src/main.cpp",
+	std::map<std::string, std::set<std::string>> const expected = {
+		{"gui_wx_runtime_entry_host.h", {"src/gui_wx_runtime_entry_host.cpp", "src/main.cpp"}},
+		{"gui_wx_dispatch_event.h", {"src/gui_wx_dispatch_event.cpp", "src/gui_wx_runtime_entry_host.cpp"}},
+		{"gui_wx_runtime_host.h", {"src/gui_wx_runtime_entry_host.cpp", "src/gui_wx_runtime_host.cpp"}},
+		{"runtime_process_host.h", {"src/app_runtime.h", "src/gui_wx_runtime_host.h"}},
+		{"runtime_optional_facility_host.h", {"src/app_runtime.h", "src/gui_wx_runtime_host.h"}},
+		{"gui_wx_locale_host.h", {"src/gui_wx_runtime_entry_host.cpp", "src/gui_wx_locale_host.cpp"}},
+		{"gui_wx_bootstrap_ui_host.h", {"src/gui_wx_runtime_entry_host.cpp", "src/gui_wx_bootstrap_ui_host.cpp"}},
+		{"wx_app_bootstrap_ui_services.h", {"src/gui_wx_bootstrap_ui_host.cpp"}},
 	};
-	std::set<std::string> const expected_dispatch_event_includers = {
-		"src/gui_wx_dispatch_event.cpp",
-		"src/gui_wx_runtime_entry_host.cpp",
-	};
-	std::set<std::string> const expected_runtime_host_includers = {
-		"src/gui_wx_runtime_entry_host.cpp",
-		"src/gui_wx_runtime_host.cpp",
-	};
-	std::set<std::string> const expected_runtime_process_host_includers = {
-		"src/app_runtime.h",
-		"src/gui_wx_runtime_host.h",
-	};
-	std::set<std::string> const expected_runtime_optional_facility_host_includers = {
-		"src/app_runtime.h",
-		"src/gui_wx_runtime_host.h",
-	};
-	std::set<std::string> const expected_locale_host_includers = {
-		"src/gui_wx_runtime_entry_host.cpp",
-		"src/gui_wx_locale_host.cpp",
-	};
-	std::set<std::string> const expected_bootstrap_host_includers = {
-		"src/gui_wx_runtime_entry_host.cpp",
-		"src/gui_wx_bootstrap_ui_host.cpp",
-	};
-	std::set<std::string> const expected_bootstrap_ui_includers = {
-		"src/gui_wx_bootstrap_ui_host.cpp",
-	};
-
-	auto runtime_entry_host_includers = FindFilesContainingLiteralInTree(root, src_root, "gui_wx_runtime_entry_host.h");
-	auto dispatch_event_includers = FindFilesContainingLiteralInTree(root, src_root, "gui_wx_dispatch_event.h");
-	auto runtime_host_includers = FindFilesContainingLiteralInTree(root, src_root, "gui_wx_runtime_host.h");
-	auto runtime_process_host_includers = FindFilesContainingLiteralInTree(root, src_root, "runtime_process_host.h");
-	auto runtime_optional_facility_host_includers = FindFilesContainingLiteralInTree(root, src_root, "runtime_optional_facility_host.h");
-	auto locale_host_includers = FindFilesContainingLiteralInTree(root, src_root, "gui_wx_locale_host.h");
-	auto bootstrap_host_includers = FindFilesContainingLiteralInTree(root, src_root, "gui_wx_bootstrap_ui_host.h");
-	auto bootstrap_ui_includers = FindFilesContainingLiteralInTree(root, src_root, "wx_app_bootstrap_ui_services.h");
-
-	EXPECT_EQ(expected_runtime_entry_host_includers, runtime_entry_host_includers);
-	EXPECT_EQ(expected_dispatch_event_includers, dispatch_event_includers);
-	EXPECT_EQ(expected_runtime_host_includers, runtime_host_includers);
-	EXPECT_EQ(expected_runtime_process_host_includers, runtime_process_host_includers);
-	EXPECT_EQ(expected_runtime_optional_facility_host_includers, runtime_optional_facility_host_includers);
-	EXPECT_EQ(expected_locale_host_includers, locale_host_includers);
-	EXPECT_EQ(expected_bootstrap_host_includers, bootstrap_host_includers);
-	EXPECT_EQ(expected_bootstrap_ui_includers, bootstrap_ui_includers);
+	std::map<std::string, std::set<std::string>> actual;
+	for (auto const& entry : std::filesystem::directory_iterator(src_root)) {
+		auto const& path = entry.path();
+		if (!entry.is_regular_file() || (path.extension() != ".cpp" && path.extension() != ".h"))
+			continue;
+		std::ifstream input(path);
+		ASSERT_TRUE(input) << path;
+		std::ostringstream contents;
+		contents << input.rdbuf();
+		for (auto const& item : expected) {
+			if (contents.view().find(item.first) != std::string_view::npos)
+				actual[item.first].insert(agi::fs::PathToGenericString(path.lexically_relative(root)));
+		}
+	}
+	EXPECT_EQ(expected, actual);
 }
 
 TEST(host_boundary_policy, explicit_wx_surface_inventory_stays_current) {

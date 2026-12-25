@@ -17,6 +17,8 @@
 #include <string>
 
 namespace util {
+bool test_flag(char const* name);
+
 inline constexpr char const* default_configs[] = {"default_config.json", "osx/default_config.json"};
 std::string read_default_config(char const* file = default_configs[0]);
 

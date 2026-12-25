@@ -110,7 +110,7 @@ endif()
 
 find_package(GTest)
 if(GTEST_FOUND)
-    set(AEGISUB_GTEST_SOURCES
+    add_executable(gtest-run EXCLUDE_FROM_ALL
         tests/tests/access.cpp
         tests/tests/aegisublocale_compat.cpp
         tests/tests/ass_attachment.cpp
@@ -173,125 +173,6 @@ if(GTEST_FOUND)
         tests/tests/key_point_color.cpp
         tests/tests/time_display_mode.cpp
         tests/tests/automation_process_supervisor.cpp
-        src/automation_process_supervisor.cpp
-        src/app_launch_plan.cpp
-        src/fontcollector_cli_encoding.cpp
-        src/headless_service_output.cpp
-        src/automation_command_executor.cpp
-        src/auto4_lua_assfile.cpp
-        src/automation_runtime_profile.cpp
-        src/automation_scenario.cpp
-        src/automation_scenario_runner.cpp
-        src/automation/automation_breakpoint_store.cpp
-        src/automation/automation_context_snapshot.cpp
-        src/automation/automation_debug_adapter.cpp
-        src/automation/automation_debug_service.cpp
-        src/automation/automation_debug_session.cpp
-        src/automation/automation_lua_runtime.cpp
-        src/automation/automation_runtime_journal.cpp
-        src/automation/local_script_references.cpp
-        src/audio_analysis_session.cpp
-        src/audio_display_analysis.cpp
-        src/audio_latest_range_scheduler.cpp
-        src/audio_display_source.cpp
-        src/audio_mix_policy.cpp
-        src/audio_spectrum_analysis_cache.cpp
-        src/audio_waveform_summary_cache.cpp
-        src/ass_attachment.cpp
-        src/ass_parser.cpp
-        src/ass_dialogue.cpp
-        src/ass_fixstyle_core.cpp
-        src/ass_karaoke.cpp
-        src/ass_info_service.cpp
-        src/ass_io_core.cpp
-        src/ass_time_projection.cpp
-        src/ass_entry.cpp
-        src/ass_file.cpp
-        src/ass_font_state.cpp
-        src/ass_override.cpp
-        src/ass_style.cpp
-        src/ass_style_resolution.cpp
-        src/ass_style_storage.cpp
-        src/ass_file_app.cpp
-        src/secondary_subtitle_reload_policy.cpp
-        src/video_color_pick.cpp
-        src/video_color_pick_preview.cpp
-        src/simd/bgra_to_rgb.cpp
-        src/video_frame.cpp
-        src/async_video_provider.cpp
-        src/async_video_provider_host.cpp
-        src/async_video_trace.cpp
-        src/audio_controller_timer.cpp
-        src/audio_levels.cpp
-        src/charset_choice.cpp
-        src/compat.cpp
-        src/core_host_context.cpp
-        src/export_framerate_transform.cpp
-        src/font_face_selection.cpp
-        src/font_quick_lists.cpp
-        src/font_family_catalog.cpp
-        src/font_family_catalog_source.cpp
-        src/font_family_selection_model.cpp
-        src/font_family_catalog_cache.cpp
-        src/font_variant_policy.cpp
-        src/font_variant_resolver.cpp
-        src/font_variant_audit.cpp
-        src/font_name_normalization.cpp
-        src/font_portability_audit.cpp
-        src/font_matching_common.cpp
-        src/font_matching_libass.cpp
-        src/csri_renderer_discovery.cpp
-        src/fft.cpp
-        src/locale_choice.cpp
-        src/locale_pick.cpp
-        src/mkv_wrap_common.cpp
-        src/pgs_sup_packet_stream.cpp
-        libaegisub/common/native_library.cpp
-        src/numeric_utils.cpp
-        src/perf_trace.cpp
-        src/resample_dialog_policy.cpp
-        src/resolution_resampler.cpp
-        src/single_choice_layout.cpp
-        src/text_file_writer.cpp
-        src/text_file_reader.cpp
-        src/string_codec.cpp
-        src/time_display_mode.cpp
-        src/threaded_ui_timer.cpp
-        src/ui_deadline_timer.cpp
-        src/ui_timer.cpp
-        src/utils.cpp
-        src/translation_service.cpp
-        src/ui_services.cpp
-        src/font_usage_inventory_watcher.cpp
-        src/file_watch/native_driver.cpp
-        src/project_session_ops.cpp
-        src/subtitle_character_markers.cpp
-        src/subtitle_edit_ops.cpp
-        src/subtitle_editor_ops.cpp
-        src/subtitle_grid_ops.cpp
-        src/subtitle_grid_folding.cpp
-        src/subtitle_grid_selection_policy.cpp
-        src/video_property_update_policy.cpp
-        src/video_property_update_requests.cpp
-        src/video_property_update.cpp
-        src/video_aspect_ratio_ops.cpp
-        src/video_navigation_ops.cpp
-        src/navigation_preview_policy.cpp
-        src/paste_over_policy.cpp
-        src/grid_core/grid_layout.cpp
-        src/grid_core/grid_layout.h
-        src/grid_core/subtitle_grid_renderer_contract.cpp
-        src/video_controller_timer.cpp
-        src/video_session_core_ops.cpp
-        src/video_session_ops.cpp
-        src/video_snapshot_ops.cpp
-        src/subtitle_timing_ops.cpp
-        src/selection_anchor.cpp
-        src/selection_navigation_history.cpp
-        src/presentation/subtitle_grid_query_service.cpp
-        src/presentation/subtitle_grid_display.cpp
-        src/presentation/subtitle_grid_diff.cpp
-        src/presentation/subtitle_grid_projection.cpp
         tests/tests/cajun.cpp
         tests/tests/calltip_provider.cpp
         tests/tests/charset_choice.cpp
@@ -359,11 +240,6 @@ if(GTEST_FOUND)
         tests/tests/video_renderer_placebo_source_frame.cpp
         tests/tests/mru.cpp
         tests/tests/option.cpp
-        src/theme/color_contrast.cpp
-        src/theme/color_scheme_keys.cpp
-        src/theme/theme_file.cpp
-        src/theme/theme_palette.cpp
-        src/theme/theme_service.cpp
         tests/tests/theme_palette.cpp
         tests/tests/path.cpp
         tests/tests/paste_over_policy.cpp
@@ -464,35 +340,41 @@ if(GTEST_FOUND)
         tests/support/font_family_catalog_platform_stub.cpp
         tests/support/src_config_stubs.cpp
         tests/support/util.cpp
-        src/subtitle_format_ttxt.cpp
-        src/subtitle_fps_choice.cpp
-        src/subtitle_overlay_blend.cpp
-        src/track_choice.cpp
-        src/vector2d.cpp
-        src/visual_feature_overlay.cpp
-        src/visual_tool_drag_snapshot.cpp
-        src/video_renderer_opengl_tile.cpp
-        src/video_renderer_backend.cpp
-        src/video_provider_cache.cpp
-        src/provider_catalog_builder.cpp
-        src/provider_open_policy.cpp
-    )
 
-    # Tests consume production objects from the existing libraries. Keep the
-    # explicit list readable, but filter out sources already compiled there.
-    get_target_property(_aegisub_core_sources aegisub_core SOURCES)
-    get_target_property(_libaegisub_sources libaegisub SOURCES)
-    list(REMOVE_ITEM AEGISUB_GTEST_SOURCES
-        ${_aegisub_core_sources}
-        ${_libaegisub_sources}
+        # Host sources outside aegisub_core and libaegisub. Reuse application
+        # objects below when both targets compile the same source.
+        src/app_launch_plan.cpp
+        src/ass_info_service.cpp
+        src/audio_controller_timer.cpp
+        src/audio_levels.cpp
+        src/automation_command_executor.cpp
+        src/automation_process_supervisor.cpp
+        src/automation_runtime_profile.cpp
+        src/automation_scenario.cpp
+        src/automation_scenario_runner.cpp
+        src/compat.cpp
+        src/csri_renderer_discovery.cpp
+        src/file_watch/native_driver.cpp
+        src/font_usage_inventory_watcher.cpp
+        src/grid_core/subtitle_grid_renderer_contract.cpp
+        src/headless_service_output.cpp
+        src/locale_pick.cpp
+        src/perf_trace.cpp
+        src/simd/bgra_to_rgb.cpp
+        src/theme/color_contrast.cpp
+        src/theme/color_scheme_keys.cpp
+        src/theme/theme_file.cpp
+        src/theme/theme_palette.cpp
+        src/theme/theme_service.cpp
+        src/utils.cpp
+        src/video_controller_timer.cpp
+        src/video_frame.cpp
+        src/video_renderer_opengl_tile.cpp
     )
-    add_executable(gtest-run EXCLUDE_FROM_ALL ${AEGISUB_GTEST_SOURCES})
     if(WITH_DISCORD_PRESENCE)
         target_sources(gtest-run PRIVATE tests/tests/discord_presence.cpp)
         target_link_libraries(gtest-run PRIVATE aegisub_discord_presence)
     endif()
-    unset(_aegisub_core_sources)
-    unset(_libaegisub_sources)
     if(WIN32)
         # Observation replay is Windows-specific but intentionally has no live
         # resolver dependency, so deterministic derivation tests stay in gtest.
@@ -510,10 +392,6 @@ if(GTEST_FOUND)
         target_sources(gtest-run PRIVATE
             tests/tests/skia_gl_contract.cpp
             src/skia/skia_gl_contract.cpp
-        )
-    endif()
-    if(WITH_SKIA_AUDIO_DISPLAY)
-        target_sources(gtest-run PRIVATE
             tests/tests/skia_audio_content.cpp
             tests/tests/skia_audio_content_worker.cpp
             tests/tests/skia_audio_tile_diagnostics.cpp
@@ -549,7 +427,6 @@ if(GTEST_FOUND)
         target_sources(gtest-run PRIVATE
             tests/tests/lsmas_provider_common.cpp
         )
-        target_link_libraries(gtest-run PRIVATE aegisub_core)
     endif()
     target_sources(gtest-run PRIVATE
         src/libresrc/libresrc.cpp
@@ -745,6 +622,24 @@ if(GTEST_FOUND)
             WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
         )
     endif()
+    add_custom_target(test-perspective-budget
+        COMMAND "${CMAKE_COMMAND}" -E env AEGISUB_REQUIRE_TESTS=1 AEGISUB_PREVIEW_BUDGET=1
+            "$<TARGET_FILE:gtest-run>" --gtest_output=xml:preview-budget.xml
+            "--gtest_filter=perspective_apply_plan.costed_preview_stays_inside_mouse_move_budget:perspective_tag_solver.a_single_solve_is_cheap_enough_for_a_mouse_move"
+        DEPENDS gtest-run
+        WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+        VERBATIM
+    )
+    if(WIN32)
+        add_custom_target(test-perspective-renderers
+            COMMAND "${CMAKE_COMMAND}" -E env AEGISUB_REQUIRE_TESTS=1 AEGISUB_XY_VSF_REQUIRED=1
+                "$<TARGET_FILE:gtest-run>"
+                "--gtest_filter=perspective_libass_render.*:*motion_track*_libass_render.*:font_face_selection.scale_writer_preserves_the_libass_animation_target:font_face_selection.libass_distinguishes_empty_invalid_and_prefixed_geometry_arguments:perspective_vsfilter_render.*:*perspective_vsfilter_drawing.*:*perspective_vsfilter_text.*"
+            DEPENDS gtest-run
+            WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+            VERBATIM
+        )
+    endif()
     if(BUILD_TESTING)
         if(WIN32)
             add_test(
@@ -772,9 +667,6 @@ if(GTEST_FOUND)
                 FIXTURES_REQUIRED aegisub_test_data
                 LABELS "gtest"
         )
-        # Per-test properties can only be applied after CTest has loaded the discovered cases.
-        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-            "${PROJECT_SOURCE_DIR}/tests/gtest-properties.cmake")
     endif()
 
     add_executable(font-collector-state-test EXCLUDE_FROM_ALL
