@@ -579,7 +579,16 @@ Copies are ordered by serialized bytes or replacement event count (an editabilit
 
 ### Compatibility and rollout
 
-The compatibility entry point `TokenizeDialogueBody` returns the raw projection. Token IDs, merging and template modes retain their historical behavior. Each override block owns its parenthesis depth. Integer and color parsing preserve prefix priority and observable partial writes. `try_parse(double*)` keeps Spirit Qi. On MSVC the old parser accepts `1e-400` as zero and `from_chars` rejects it. Other inputs differ by a representable rounding step. The replacement floating-point candidate differed on 543 inputs. The retained entry and the migrated paths matched the pre-migration results for 90,343 inputs on Windows x64, including byte values in each scanner state, templater mode, integer boundaries and partial color writes. This corpus is finite. The stricter authoring grammar is independent of this compatibility decision.
+The compatibility entry point `TokenizeDialogueBody` returns the raw projection. Token IDs, merging and template modes retain their historical behavior. Each override block owns its parenthesis depth. The [color parser](../libaegisub/common/parser.cpp#L68) preserves decimal prefix priority and can update channels even when parsing fails.
+
+The [numeric `try_parse` overloads](../libaegisub/include/libaegisub/util.h#L33) read only the supplied range and leave the output unchanged on failure.
+
+- The `std::string_view` overloads for `int` and `double` accept a single leading sign, including `+`, and require full consumption. They return `false` for surrounding whitespace, embedded NULs, trailing text or range errors. Both try `std::from_chars` for decimal integers first. The `double` overload preserves negative zero and falls back to floating-point conversion if the view does not represent an `int`.
+- The `[first, last)` overload parses a `double` prefix and returns `std::from_chars_result`. With no valid prefix, including a leading space or `+`, it returns `std::errc::invalid_argument` with `ptr == first`. For `-1.25e2px`, `general` stops at `p` with `-125`, while `fixed` stops at `e` with `-1.25`. On overflow or underflow to zero, `ec` is `std::errc::result_out_of_range` and `ptr` still marks the end of the numeric prefix.
+
+[Decimal conversion](../libaegisub/common/parser.cpp#L107) uses `fast_float` for `general` and `fixed`, rounding to the nearest `double` with ties to even. [Numeric tests](../tests/tests/util.cpp#L53) cover halfway cases, the smallest positive subnormal and the largest finite value. Other formats and special values such as `NaN` and `Infinity` use `std::from_chars` to preserve platform spelling and NaN payload rules. The stricter authoring grammar is independent of these conversions.
+
+**Historical comparison (Windows x64, `4ae3fbf7b`).** With Boost.Spirit Qi still parsing doubles, all 90,343 inputs matched the pre-migration results across scanner states, template mode, integer boundaries and partial color writes. The floating-point candidate tested then differed on 543 inputs. Some results differed by one rounding step. On MSVC, Qi accepted `1e-400` as zero where `std::from_chars` reported a range error. These counts predate Qi removal (`b6fc2b27e`) and the switch to `fast_float` (`f9a093f56`).
 
 Visual Tools retains its existing evaluator, Exact and Compact writers, error budgets and independent save/reload checks. The scalar preview has no geometry or time-quantization contract.
 

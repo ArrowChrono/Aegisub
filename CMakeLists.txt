@@ -452,7 +452,7 @@ if(ass_RUNTIME_LIBRARY)
 else()
     message(STATUS "libass runtime not provided; the provider will be unavailable unless a runtime is installed at deployment time")
 endif()
-# Spirit is header-only and some Linux distributions do not ship its component config.
+
 find_package(Boost CONFIG REQUIRED COMPONENTS container regex)
 find_package(hwy REQUIRED CONFIG)
 set(AEGISUB_REGEX_TARGET Boost::regex)
