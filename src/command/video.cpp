@@ -53,6 +53,7 @@
 #include "../video_controller.h"
 #include "../video_display.h"
 #include "../visual_tool_motion_track.h"
+#include "../visual_tool_path.h"
 #include "../video_frame_wx.h"
 #include "../video_aspect_ratio_ops.h"
 #include "../video_navigation_ops.h"
@@ -912,6 +913,26 @@ struct video_zoom_out final : public validator_video_attached {
 };
 }
 
+struct typesetting_text_on_path final : validator_video_loaded {
+	CMD_NAME("typesetting/text_on_path")
+	STR_MENU("Text on &Path...")
+	STR_DISP("Text on Path")
+	STR_HELP("Position selected subtitles along a temporary path")
+
+	bool Validate(const agi::Context *c) override {
+		return validator_video_loaded::Validate(c) && c->GetUI().videoDisplay &&
+			!c->GetCore().selectionController->GetSelectedSet().empty();
+	}
+
+	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
+		auto *display = c->GetUI().videoDisplay;
+		if (auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool())) return path->Focus();
+		c->GetCore().videoController->Stop();
+		display->SetTool(agi::make_unique<VisualToolPath>(display, c));
+	}
+};
+
 struct typesetting_auto_blur final : validator_video_loaded {
 	CMD_NAME("typesetting/auto_blur")
 	STR_MENU("Auto &Blur...")
@@ -971,6 +992,7 @@ namespace cmd {
 		reg(agi::make_unique<video_frame_prev_large>());
 		reg(agi::make_unique<video_frame_save>());
 		reg(agi::make_unique<video_frame_save_raw>());
+		reg(agi::make_unique<typesetting_text_on_path>());
 		reg(agi::make_unique<typesetting_auto_blur>());
 		reg(agi::make_unique<video_tool_motion_track>());
 		reg(agi::make_unique<video_jump>());

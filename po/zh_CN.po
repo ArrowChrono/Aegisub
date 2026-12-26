@@ -13834,3 +13834,324 @@ msgstr "紧凑输出"
 #: ../src/visual_tool_motion_track.cpp:728
 msgid "Exact output"
 msgstr "精确输出"
+
+msgid "Text on Path"
+msgstr "沿路径排版"
+
+msgid "Units"
+msgstr "排版单元"
+
+msgid "Whole lines"
+msgstr "整行"
+
+msgid "Grapheme clusters"
+msgstr "字素簇"
+
+msgid "Placement"
+msgstr "排版方式"
+
+msgid "Equal spacing"
+msgstr "等距排列"
+
+msgid "Nearest point"
+msgstr "最近点贴合"
+
+msgid "Keep X"
+msgstr "固定 X"
+
+msgid "Keep Y"
+msgstr "固定 Y"
+
+msgid "Contour"
+msgstr "子路径"
+
+msgid "Search all contours"
+msgstr "搜索所有子路径"
+
+msgid "Reverse text order"
+msgstr "反转文字顺序"
+
+msgid "Rotate along tangent"
+msgstr "沿切线旋转"
+
+msgid "Snap radius (0 for unlimited)"
+msgstr "吸附半径（0 表示不限）"
+
+msgid "Normal offset"
+msgstr "法向偏移"
+
+msgid "Grapheme spacing"
+msgstr "字素间距"
+
+msgid "Natural"
+msgstr "自然字距"
+
+msgid "Justify"
+msgstr "两端对齐"
+
+msgid "Fit width"
+msgstr "适应长度"
+
+msgid "Reference"
+msgstr "对齐基准"
+
+msgid "Script anchor"
+msgstr "脚本锚点"
+
+msgid "Layout center"
+msgstr "布局框中心"
+
+msgid "Baseline center"
+msgstr "基线中心"
+
+msgid "Start offset"
+msgstr "起始偏移"
+
+msgid "Additional spacing"
+msgstr "额外间距"
+
+msgid "Closed"
+msgstr "闭合"
+
+msgid "Reverse"
+msgstr "反向"
+
+msgid "Import clipping path"
+msgstr "导入裁剪路径"
+
+msgid "Import drawing"
+msgstr "导入绘图"
+
+msgid "Copied from line %d"
+msgstr "复制自第 %d 行"
+
+msgid " (libass differs)"
+msgstr "（libass 的解释有差异）"
+
+msgid "B-splines cannot be imported."
+msgstr "无法导入 B 样条。"
+
+msgid "No supported static path. Check the drawing commands, scale and positioning."
+msgstr "找不到支持的静态路径。请检查绘图命令、级别和定位。"
+
+msgid "Path exceeds the geometry limits."
+msgstr "路径超出几何计算范围。"
+
+msgid "Invalid radius or offset."
+msgstr "半径或偏移无效。"
+
+msgid "Draw or import a path first."
+msgstr "请先绘制或导入路径。"
+
+msgid "Select one line to split."
+msgstr "请选择一行进行拆分。"
+
+msgid "Line %d: %s"
+msgstr "第 %d 行：%s"
+
+msgid "Snapping requires an explicit position."
+msgstr "贴合需要显式定位。"
+
+msgid "Cannot split this origin, linked clip or metadata."
+msgstr "原点、联动裁剪或元数据不支持拆分。"
+
+msgid "Tangent rotation is unavailable with an explicit origin."
+msgstr "存在独立原点时无法沿切线旋转。"
+
+msgid "Linking a clip or origin requires an explicit position."
+msgstr "联动裁剪或原点需要显式定位。"
+
+msgid "Invalid spacing."
+msgstr "间距无效。"
+
+msgid "No reliable Kasane metrics for this font or space. Use equal spacing and script anchors."
+msgstr "Kasane 无法可靠测量此字体或空格。请使用等距排列和脚本锚点。"
+
+msgid "The measured text does not fit. Adjust the path or spacing."
+msgstr "路径长度不适合测量结果。请调整路径或间距。"
+
+msgid "No intersection."
+msgstr "没有交点。"
+
+msgid "Outside snap radius."
+msgstr "超出吸附半径。"
+
+msgid "A single rotation is required for layout alignment."
+msgstr "布局对齐需要统一旋转角度。"
+
+msgid "Changed: %d   Skipped or unchanged: %d"
+msgstr "修改 %d 行，跳过或不变 %d 行"
+
+msgid "Splitting can change kerning and ligatures. Natural spacing requires verified font metrics."
+msgstr "拆分可能改变字偶距和连字。自然字距需要可靠的字体度量。"
+
+msgid "Adding positions disables automatic collision handling."
+msgstr "新增定位将停用自动避让。"
+
+msgid "Fixed clips may hide text."
+msgstr "固定裁剪可能遮挡文字。"
+
+msgid "Independent origins can affect visible movement."
+msgstr "独立原点可能影响画面位移。"
+
+msgid "Draft"
+msgstr "草稿"
+
+msgid "Preview changed. Check the updated positions before applying."
+msgstr "预览已变化，请检查新位置后再应用。"
+
+msgid "Convert to line"
+msgstr "转为直线"
+
+msgid "Convert to curve"
+msgstr "转为曲线"
+
+msgid "Insert point"
+msgstr "插入控制点"
+
+msgid "Remove point"
+msgstr "删除控制点"
+
+msgid "Undo path edit"
+msgstr "撤销路径编辑"
+
+msgid "Redo path edit"
+msgstr "重做路径编辑"
+
+msgid "text on path"
+msgstr "沿路径排版"
+
+msgid "Layout applied, but a document notification failed."
+msgstr "排版已应用，但文档变更通知失败。"
+
+msgid "Apply failed. Adjust the layout and try again."
+msgstr "应用失败，请调整排版后重试。"
+
+msgid "Path layout requires dialogue with a positive duration and an empty Effect field."
+msgstr "沿路径排版要求对白行时长为正，特效字段为空。"
+
+msgid "The line has animated, conflicting or noncanonical geometry."
+msgstr "该行的几何属性包含动画、冲突或不规范的写法。"
+
+msgid "Path layout requires at most one exact static clip and one exact origin."
+msgstr "每行最多允许一个精确的静态裁剪和一个明确的原点。"
+
+msgid "The event style or timing could not be resolved."
+msgstr "无法确定事件样式或时间。"
+
+msgid "A style reset could not be resolved for splitting."
+msgstr "拆分时无法确定复位后的样式。"
+
+msgid "The event contains ambiguous markup or no visible runs."
+msgstr "事件含有歧义标签或没有可见内容。"
+
+msgid "The event alignment or positioning level is unknown."
+msgstr "无法确定事件对齐方式或定位等级。"
+
+msgid "Only exact, static commands are supported for path layout."
+msgstr "沿路径排版仅支持精确的静态命令。"
+
+msgid "Unsupported or inexact geometry command."
+msgstr "几何命令不受支持或不精确。"
+
+msgid "Drawing events cannot be split into graphemes."
+msgstr "无法将绘图拆分为字素。"
+
+msgid "The event has conflicting or unresolved commands."
+msgstr "事件包含冲突或无法解析的命令。"
+
+msgid "Animated events cannot be laid out statically."
+msgstr "动画事件无法静态排版。"
+
+msgid "The origin, clip or position could not be bound to its source."
+msgstr "无法将原点、裁剪或位置与源码对应。"
+
+msgid "The position is out of range or the renderers disagree about its source."
+msgstr "位置超出范围或渲染器对来源的解释不一致。"
+
+msgid "Only horizontal text can be split into graphemes."
+msgstr "只有横排文字可以拆分为字素。"
+
+msgid "The renderers disagree about the source text ranges."
+msgstr "渲染器对文本源码范围的解释不一致。"
+
+msgid "The requested rotation was not applied to every run."
+msgstr "部分文本未应用指定旋转角度。"
+
+msgid "The requested width was not applied."
+msgstr "未能应用指定宽度。"
+
+msgid "A protected style property changed."
+msgstr "受保护的样式属性已改变。"
+
+msgid "The wrapping or drawing mode changed."
+msgstr "换行或绘图模式已改变。"
+
+msgid "The alignment or positioning level changed unexpectedly."
+msgstr "对齐方式或定位等级意外改变。"
+
+msgid "Splitting changed the position."
+msgstr "拆分改变了位置。"
+
+msgid "The origin did not follow the position."
+msgstr "原点未跟随位置移动。"
+
+msgid "The linked clip changed polarity or drawing scale."
+msgstr "联动裁剪的极性或绘图级别已改变。"
+
+msgid "The linked rectangle changed polarity or drawing scale."
+msgstr "联动矩形的极性或绘图级别已改变。"
+
+msgid "The fixed clip or origin changed."
+msgstr "固定裁剪或原点已改变。"
+
+msgid "Line breaks and ambiguous escapes cannot be split."
+msgstr "不能拆分换行或有歧义的转义。"
+
+msgid "The text contains controls or requires contextual shaping or bidirectional layout."
+msgstr "文本含有控制字符，或需要上下文塑形或双向排版。"
+
+msgid "Splitting changed the text runs."
+msgstr "拆分改变了文本段。"
+
+msgid "Splitting changed the grapheme text."
+msgstr "拆分改变了字素内容。"
+
+msgid "The requested coordinate or angle is out of range."
+msgstr "指定的坐标或角度超出范围。"
+
+msgid "Cannot encode the requested coordinate or angle."
+msgstr "无法编码指定的坐标或角度。"
+
+msgid "Fixing an axis requires an explicit position."
+msgstr "固定坐标轴需要显式定位。"
+
+msgid "Rotating a linked clip requires one static horizontal pose with positive scale."
+msgstr "旋转联动裁剪需要统一的静态横排姿态及正缩放。"
+
+msgid "The script resolution is invalid."
+msgstr "脚本分辨率无效。"
+
+msgid "Cannot fit this event to the path."
+msgstr "无法使此事件适应路径长度。"
+
+msgid "The number of text runs changed."
+msgstr "文本段数量已改变。"
+
+msgid "Fitting requires a uniform horizontal scale."
+msgstr "适应长度需要统一的水平缩放。"
+
+msgid "An attachment was lost or introduced."
+msgstr "附属几何丢失或新增。"
+
+msgid "The written position does not match the requested anchor."
+msgstr "写入位置与指定锚点不符。"
+
+msgid "The event text changed."
+msgstr "事件文本已改变。"
+
+msgid "Text on &Path..."
+msgstr "沿路径排版(&P)…"
+
+msgid "Position selected subtitles along a temporary path"
+msgstr "沿临时路径排布选中的字幕"

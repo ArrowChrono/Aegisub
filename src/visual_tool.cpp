@@ -316,6 +316,8 @@ void VisualToolBase::OnActiveLineChanged(AssDialogue *new_line) {
 			parent->Render();
 	}
 	else if (interaction_cancelled) {
+		// Two off-frame rows both map to nullptr, but the interrupted gesture still needs a refresh.
+		DoRefresh();
 		subtitle_rows_ready = true;
 		parent->RenderNow();
 	}

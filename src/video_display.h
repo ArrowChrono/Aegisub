@@ -446,10 +446,8 @@ public:
 
 	void SetTool(std::unique_ptr<VisualToolBase> new_tool);
 	bool GeometryLinkingEnabled() const { return geometry_linking; }
-	void ToggleGeometryLinking() {
-		if (!IsVisualToolInteracting())
-			geometry_linking = !geometry_linking;
-	}
+	VisualToolBase *CurrentTool() const { return tool.get(); }
+	void ToggleGeometryLinking();
 	VisualGuideHit HitTestGuides(Vector2D point, VisualGuideSnapshotView const& view, VisualGuideViewport const& viewport,
 		double tolerance) const;
 	bool IsVisualToolInteracting() const noexcept;

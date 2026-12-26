@@ -2771,6 +2771,12 @@ void VideoDisplay::RetireSubtitleRowBorrows() noexcept {
 	release_tool_feedback.Cancel();
 }
 
+void VideoDisplay::ToggleGeometryLinking() {
+	if (IsVisualToolInteracting()) return;
+	geometry_linking = !geometry_linking;
+	if (tool) tool->OnGeometryLinkingChanged();
+}
+
 bool VideoDisplay::IsVisualToolInteracting() const noexcept {
 	return tool && tool->SubtitleRowsReady() && tool->IsInteracting();
 }

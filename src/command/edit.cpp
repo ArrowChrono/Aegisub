@@ -67,6 +67,7 @@
 #include "../video_color_pick.h"
 #include "../video_controller.h"
 #include "../video_display.h"
+#include "../visual_tool_path.h"
 
 #include <libaegisub/address_of_adaptor.h>
 #include <libaegisub/character_count.h>
@@ -1944,6 +1945,12 @@ struct edit_line_split_video final : public validate_video_and_sel_nonempty {
 	}
 };
 
+VisualToolPath *focused_path_tool(const agi::Context *c) {
+	auto *display = c->GetUI().videoDisplay;
+	auto *tool = display ? dynamic_cast<VisualToolPath *>(display->CurrentTool()) : nullptr;
+	return tool && tool->HasDraftFocus() ? tool : nullptr;
+}
+
 struct edit_redo final : public Command {
 	CMD_NAME("edit/redo")
 	CMD_ICON(redo_button)
@@ -1951,12 +1958,14 @@ struct edit_redo final : public Command {
 	CMD_TYPE(COMMAND_VALIDATE | COMMAND_DYNAMIC_NAME)
 
 	wxString StrMenu(const agi::Context *c) const override {
+		if (focused_path_tool(c)) return _("Redo path edit");
 		auto core = c->GetCore();
 		return core.subsController->IsRedoStackEmpty() ?
 			_("Nothing to &redo") :
 			fmt_tl("&Redo %s", to_wx(core.subsController->GetRedoDescription()));
 	}
 	wxString StrDisplay(const agi::Context *c) const override {
+		if (focused_path_tool(c)) return _("Redo path edit");
 		auto core = c->GetCore();
 		return core.subsController->IsRedoStackEmpty() ?
 			_("Nothing to redo") :
@@ -1964,10 +1973,12 @@ struct edit_redo final : public Command {
 	}
 
 	bool Validate(const agi::Context *c) override {
+		if (auto *tool = focused_path_tool(c)) return tool->CanStepHistory(true);
 		return !c->GetCore().subsController->IsRedoStackEmpty();
 	}
 
 	void operator()(agi::Context *c) override {
+		if (auto *tool = focused_path_tool(c)) return tool->StepHistory(true);
 		c->GetCore().subsController->Redo();
 	}
 };
@@ -1979,12 +1990,14 @@ struct edit_undo final : public Command {
 	CMD_TYPE(COMMAND_VALIDATE | COMMAND_DYNAMIC_NAME)
 
 	wxString StrMenu(const agi::Context *c) const override {
+		if (focused_path_tool(c)) return _("Undo path edit");
 		auto core = c->GetCore();
 		return core.subsController->IsUndoStackEmpty() ?
 			_("Nothing to &undo") :
 			fmt_tl("&Undo %s", to_wx(core.subsController->GetUndoDescription()));
 	}
 	wxString StrDisplay(const agi::Context *c) const override {
+		if (focused_path_tool(c)) return _("Undo path edit");
 		auto core = c->GetCore();
 		return core.subsController->IsUndoStackEmpty() ?
 			_("Nothing to undo") :
@@ -1992,10 +2005,12 @@ struct edit_undo final : public Command {
 	}
 
 	bool Validate(const agi::Context *c) override {
+		if (auto *tool = focused_path_tool(c)) return tool->CanStepHistory(false);
 		return !c->GetCore().subsController->IsUndoStackEmpty();
 	}
 
 	void operator()(agi::Context *c) override {
+		if (auto *tool = focused_path_tool(c)) return tool->StepHistory(false);
 		c->GetCore().subsController->Undo();
 	}
 };

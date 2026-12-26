@@ -800,6 +800,9 @@ set(AEGISUB_CORE_SOURCES
     src/perspective_ass_bounds.cpp
     src/perspective_apply_plan.cpp
     src/perspective_ass_state.cpp
+    src/geometry/layout_path.cpp
+    src/typesetting/path_metrics.cpp
+    src/kasane_runtime.cpp
     src/geometry/path_transform.cpp
     src/geometry/perspective_forward.cpp
     src/geometry/perspective_quad_geometry.cpp
@@ -825,6 +828,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/command_scan.cpp
     src/ass/font_geometry.cpp
     src/ass/geometry_edit.cpp
+    src/ass/path_layout.cpp
     src/ass/geometry_source.cpp
     src/ass/syntax_tree.cpp
     src/ass/rewrite_policy.cpp
@@ -1366,6 +1370,7 @@ add_executable(Aegisub WIN32
     src/visual_tool_cross.cpp
     src/visual_tool_drag.cpp
     src/visual_tool_measure.cpp
+    src/visual_tool_path.cpp
     src/visual_tool_motion_track.cpp
     src/visual_tool_rotatexy.cpp
     src/visual_tool_rotatez.cpp
@@ -1474,9 +1479,14 @@ endif()
 # Kasane's C table and CSRI entry points share one app-local DLL.
 if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasane_c.h")
     set(kasane_sdk "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk")
-    set_property(SOURCE src/secondary_subtitle_decoder.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
-    set_property(SOURCE src/secondary_subtitle_decoder.cpp APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
+    set(kasane_sources src/secondary_subtitle_decoder.cpp src/kasane_runtime.cpp
+        src/typesetting/path_metrics.cpp tests/tests/path_metrics.cpp)
+    set_property(SOURCE ${kasane_sources} APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
+    set_property(SOURCE ${kasane_sources} APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
     function(aegisub_stage_kasane target_name)
+        if(NOT EXISTS "${kasane_sdk}/bin/kasane.dll")
+            return()
+        endif()
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target_name}>/csri"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kasane_sdk}/bin/kasane.dll"

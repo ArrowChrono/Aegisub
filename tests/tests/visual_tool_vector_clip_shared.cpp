@@ -247,6 +247,14 @@ TEST(visual_tool_vector_clip_shared, features_identify_move_line_and_bicubic_han
 	EXPECT_EQ(Vector2D(90, 100), appended[2].position);
 }
 
+TEST(visual_tool_vector_clip_shared, path_handles_allow_near_misses_without_stealing_closer_points) {
+	auto features = MakeFeatures(Path("m 10 20 l 19 20"));
+	EXPECT_FALSE(HitTest(features, {14, 20}));
+	EXPECT_EQ(0u, HitTest(features, {14, 20}, 6));
+	EXPECT_EQ(1u, HitTest(features, {15, 20}, 6));
+	EXPECT_FALSE(HitTest(features, {26, 20}, 6));
+}
+
 TEST(visual_tool_vector_clip_shared, box_bounds_are_inclusive_on_all_edges) {
 	EXPECT_TRUE(InBox({10, 20}, {30, 40}, {10, 20}));
 	EXPECT_TRUE(InBox({10, 20}, {30, 40}, {30, 40}));

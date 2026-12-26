@@ -48,6 +48,7 @@
 #include "video_controller.h"
 #include "video_display.h"
 #include "visual_tool_clip.h"
+#include "visual_tool_path.h"
 #include "visual_tool_cross.h"
 #include "visual_tool_drag.h"
 #include "visual_tool_measure.h"
@@ -66,32 +67,14 @@
 #include <wx/sizer.h>
 #include <wx/display.h> /// Must be included last.
 
-namespace {
-enum class SavedVisualTool {
-	None,
-	MotionTrack,
-	Cross,
-	Drag,
-	Measure,
-	RotateZ,
-	RotateXY,
-	Scale,
-	Shear,
-	Clip,
-	VectorClip,
-};
-
-struct SavedVisualToolState {
-	SavedVisualTool tool = SavedVisualTool::None;
-	int submode = -1;
-};
-
 SavedVisualToolState DetectVisualTool(VideoDisplay *display) {
 	if (!display)
 		return {};
 
+	if (auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool()))
+		return path->Previous();
 	auto const state = [display](SavedVisualTool tool) {
-		return SavedVisualToolState {tool, display->GetToolSubMode()};
+		return SavedVisualToolState {.tool = tool, .submode = display->GetToolSubMode()};
 	};
 	if (display->ToolIsType(typeid(VisualToolCross)))
 		return state(SavedVisualTool::Cross);
@@ -157,7 +140,6 @@ void RestoreVisualTool(VideoDisplay *display, agi::Context *context, SavedVisual
 
 	if (state.submode >= 0)
 		display->SetToolSubMode(state.submode);
-}
 }
 
 DialogDetachedVideo::DialogDetachedVideo(agi::Context *context)

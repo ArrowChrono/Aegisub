@@ -115,6 +115,7 @@ if(GTEST_FOUND)
         tests/tests/aegisublocale_compat.cpp
         tests/tests/ass_attachment.cpp
         tests/tests/ass_drawing.cpp
+        tests/tests/ass_path_layout.cpp
         tests/tests/ass_file_app.cpp
         tests/tests/ass_dialogue.cpp
         tests/tests/ass_tag_definition.cpp
@@ -269,6 +270,8 @@ if(GTEST_FOUND)
         tests/tests/shift_times_plan.cpp
         tests/tests/signals.cpp
         tests/tests/single_choice_layout.cpp
+        tests/tests/layout_path.cpp
+        tests/tests/path_metrics.cpp
         tests/tests/spline.cpp
         tests/tests/split.cpp
         tests/tests/string_utils.cpp

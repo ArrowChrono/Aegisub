@@ -32,6 +32,8 @@
 /// @ingroup main_ui
 ///
 
+#pragma once
+
 #include <memory>
 #include <wx/dialog.h>
 
@@ -42,6 +44,27 @@ class AsyncVideoProvider;
 class PersistLocation;
 class VideoBox;
 class VideoDisplay;
+
+enum class SavedVisualTool {
+	None,
+	MotionTrack,
+	Cross,
+	Drag,
+	Measure,
+	RotateZ,
+	RotateXY,
+	Scale,
+	Shear,
+	Clip,
+	VectorClip,
+};
+
+struct SavedVisualToolState {
+	SavedVisualTool tool = SavedVisualTool::None;
+	int submode = -1;
+};
+SavedVisualToolState DetectVisualTool(VideoDisplay *display);
+void RestoreVisualTool(VideoDisplay *display, agi::Context *context, SavedVisualToolState state);
 
 class DialogDetachedVideo final : public wxDialog {
 	agi::Context *context;

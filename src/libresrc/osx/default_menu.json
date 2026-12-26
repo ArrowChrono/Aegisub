@@ -167,6 +167,7 @@
         { "command" : "grid/sort/layer/selected" }
     ],
     "main/typesetting" : [
+        { "command" : "typesetting/text_on_path" },
         { "command" : "typesetting/auto_blur" },
         { "command" : "typesetting/align_video" }
     ],

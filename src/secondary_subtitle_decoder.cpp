@@ -1,13 +1,9 @@
 #include "secondary_subtitle_decoder.h"
 
 #include "include/aegisub/subtitles_provider.h"
+#include "kasane_runtime.h"
 #include "subtitle_overlay_blend.h"
 #include "ragbag/subtitle_plugin_api.h"
-
-#ifdef WITH_KASANE
-#include <kasane/kasane_c.h>
-#include <cstddef>
-#endif
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -159,34 +155,15 @@ std::string DecoderName(DecoderRecord const& decoder) {
 }
 
 #ifdef WITH_KASANE
-struct KasaneRuntime {
-	kasane_api api{};
-	agi::native::CachedLibrary module{"csri/kasane.dll", "Kasane", kLogTag, [this](agi::native::Library& library) {
-		auto get_api = library.ResolveSymbol<decltype(&kasane_get_api)>("kasane_get_api");
-		if (get_api(KASANE_ABI_VERSION, sizeof(api), &api) != KASANE_OK
-			|| api.major != KASANE_ABI_VERSION || api.size < offsetof(kasane_api, stream_free) + sizeof(api.stream_free)
-			|| !(api.capabilities & KASANE_CAP_BITMAP) || !(api.capabilities & KASANE_CAP_PIXELS)
-			|| !api.library_init || !api.library_done || !api.renderer_init || !api.renderer_done
-			|| !api.codec_supported || !api.stream_begin || !api.stream_push || !api.stream_finish
-			|| !api.stream_free || !api.track_free || !api.render_frame || !api.frame_info
-			|| !api.write_bgra || !api.frame_release)
-			throw agi::EnvironmentError("Kasane does not provide the required bitmap API.");
-	}};
-};
-
-std::shared_ptr<KasaneRuntime> FindKasane(std::string const& codec) {
-	static auto const runtime = std::make_shared<KasaneRuntime>();
-	if (runtime->module.IsAvailable() && runtime->api.codec_supported({.data = codec.data(), .length = codec.size()}))
+aegisub::kasane::Runtime FindKasane(std::string const& codec) {
+	auto runtime = aegisub::kasane::Load();
+	if (runtime && aegisub::kasane::HasBitmap(*runtime) && runtime->codec_supported({.data = codec.data(), .length = codec.size()}))
 		return runtime;
-	return nullptr;
+	return {};
 }
 
 class KasaneSession {
-	std::shared_ptr<KasaneRuntime> runtime;
-	kasane_api const& api;
-	kasane_library *library = nullptr;
-	kasane_renderer *renderer = nullptr;
-	kasane_track *track = nullptr;
+	aegisub::kasane::Session session;
 
 	static void Check(int32_t status, char const *action) {
 		if (status != KASANE_OK)
@@ -194,18 +171,11 @@ class KasaneSession {
 	}
 
 public:
-	explicit KasaneSession(std::shared_ptr<KasaneRuntime> module) : runtime(std::move(module)), api(runtime->api) { }
-	KasaneSession(KasaneSession const&) = delete;
-	KasaneSession& operator=(KasaneSession const&) = delete;
-	~KasaneSession() {
-		api.track_free(track);
-		api.renderer_done(renderer);
-		api.library_done(library);
-	}
+	explicit KasaneSession(aegisub::kasane::Runtime runtime) : session(std::move(runtime)) { }
 
 	bool Open(SecondarySubtitlePacketStream const& source) {
-		Check(api.library_init(nullptr, &library, nullptr), "library initialization");
-		Check(api.renderer_init(library, nullptr, &renderer, nullptr), "renderer initialization");
+		Check(session.Initialize(), "bitmap renderer initialization");
+		auto const& api = session.api;
 		kasane_stream_info info{
 			.size = sizeof(info),
 			.codec = {.data = source.codec_id.data(), .length = source.codec_id.size()},
@@ -214,7 +184,7 @@ public:
 			.fallback_width = source.fallback_canvas_width,
 			.fallback_height = source.fallback_canvas_height};
 		kasane_stream *builder = nullptr;
-		auto status = api.stream_begin(library, &info, &builder, nullptr);
+		auto status = api.stream_begin(session.library, &info, &builder, nullptr);
 		std::unique_ptr<kasane_stream, decltype(api.stream_free)> guard(builder, api.stream_free);
 		for (auto const& p : source.packets) {
 			if (status != KASANE_OK) break;
@@ -225,7 +195,7 @@ public:
 			status = api.stream_push(builder, &packet, nullptr);
 		}
 		if (status == KASANE_OK)
-			status = api.stream_finish(builder, &track, nullptr);
+			status = api.stream_finish(builder, &session.track, nullptr);
 		if (status == KASANE_UNSUPPORTED_FEATURE) return false;
 		Check(status, "bitmap decoding");
 		return true;
@@ -247,8 +217,10 @@ public:
 		kasane_request request{.size = sizeof(request), .time_ns = time_ns,
 			.output_width = overlay.width, .output_height = overlay.height};
 		kasane_frame *frame = nullptr;
-		Check(api.render_frame(renderer, track, &request, &frame, nullptr), "frame rendering");
+		auto const& api = session.api;
+		auto status = api.render_frame(session.renderer, session.track, &request, &frame, nullptr);
 		std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
+		Check(status, "frame rendering");
 		kasane_frame_info info{.size = sizeof(info)};
 		Check(api.frame_info(frame, &info), "frame inspection");
 		if (!(info.valid & KASANE_VALID_VISIBILITY))
@@ -369,7 +341,7 @@ public:
 	: record(std::move(record)), stream(std::move(stream)) { }
 
 #ifdef WITH_KASANE
-	SecondaryBitmapSubtitlesProvider(std::shared_ptr<KasaneRuntime> runtime, std::shared_ptr<const SecondarySubtitlePacketStream> stream)
+	SecondaryBitmapSubtitlesProvider(aegisub::kasane::Runtime runtime, std::shared_ptr<const SecondarySubtitlePacketStream> stream)
 	: kasane(std::make_unique<KasaneSession>(std::move(runtime))), stream(std::move(stream)) { }
 #endif
 

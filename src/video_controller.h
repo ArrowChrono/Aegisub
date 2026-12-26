@@ -50,6 +50,8 @@
 #include "ui_dispatch.h"
 
 class AssDialogue;
+class AssFile;
+namespace aegisub::path_layout { struct Change; }
 class AsyncVideoProvider;
 class UiDeadlineTimer;
 class VideoControllerTimer;
@@ -79,6 +81,7 @@ class VideoController final {
 	agi::signal::Signal<VideoSubtitleUpdateOptions&> PrepareVisualSubtitleUpdate;
 	/// A frame was presented by the video display (new frame number).
 	agi::signal::Signal<int> FramePresented;
+	agi::signal::Signal<> LayoutPreviewInvalidated;
 	/// Aspect ratio was changed (type, value)
 	agi::signal::Signal<AspectRatio, double> ARChange;
 
@@ -88,6 +91,7 @@ class VideoController final {
 	/// The video provider owned by the threaded frame source, or nullptr if no
 	/// video is open
 	AsyncVideoProvider *provider = nullptr;
+	std::unique_ptr<AssFile> layout_preview;
 	VideoSubtitleSampleQueue subtitle_samples;
 	[[nodiscard]] bool CanSampleSubtitles(VideoRenderPacket const& packet) const;
 	void StartSubtitleSample(std::function<VideoSubtitleSample()> work);
@@ -253,6 +257,9 @@ public:
 	void NotifyFramePresented(int frame_number);
 	/// Drop cached render packets after external video render pipeline changes
 	void InvalidateRenderPacketCache();
+	void OnSubtitlesProviderReloaded();
+	DEFINE_SIGNAL_ADDERS(LayoutPreviewInvalidated, AddLayoutPreviewInvalidatedListener)
+	void ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split = false);
 	/// Re-fetch the current frame without seeking or restarting playback.
 	void RefreshCurrentFrame();
 	[[nodiscard]] bool UseFallbackRenderer() const noexcept { return use_fallback_renderer; }

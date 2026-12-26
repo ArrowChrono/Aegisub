@@ -266,6 +266,7 @@ public:
 	virtual void SetCanvasSize(int w, int h);
 	virtual void SetDisplayArea(int x, int y, int w, int h);
 	virtual void SetToolbar(wxToolBar *) { }
+	virtual void OnGeometryLinkingChanged() { }
 	bool IsInteracting() const noexcept { return subtitle_rows_ready && (holding || dragging); }
 	virtual ~VisualToolBase();
 };

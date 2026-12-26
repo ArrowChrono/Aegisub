@@ -50,9 +50,18 @@ std::vector<Feature> MakeFeatures(Spline const& spline) {
 	return result;
 }
 
-std::optional<std::size_t> HitTest(std::span<Feature const> features, Vector2D pointer) {
+std::optional<std::size_t> HitTest(std::span<Feature const> features, Vector2D pointer, float radius) {
 	std::optional<std::size_t> result;
+	float best = radius * radius;
 	for (std::size_t index = 0; index < features.size(); ++index) {
+		if (radius > 0) {
+			float distance = (features[index].position - pointer).SquareLen();
+			if (distance <= best) {
+				best = distance;
+				result = index;
+			}
+			continue;
+		}
 		VisualDraggableFeature feature;
 		feature.type = features[index].square ? DRAG_SMALL_SQUARE : DRAG_SMALL_CIRCLE;
 		feature.pos = features[index].position;
@@ -269,6 +278,19 @@ bool UpdateFreehand(Spline& spline, Mode mode, Vector2D pointer, bool final) {
 	return changed;
 }
 
+void DrawHandles(VideoOverlayDrawContext& context, std::span<Feature const> features, agi::Color line_colour,
+                 agi::Color highlight_primary, agi::Color highlight_secondary) {
+	for (auto const& feature : features) {
+		auto const colour = feature.active ? highlight_primary : (feature.selected ? highlight_secondary : line_colour);
+		context.SetFillColour(colour, .6F);
+		context.SetLineColour(feature.square ? line_colour : colour, .5F, 1);
+		if (feature.square)
+			context.DrawRectangle(feature.position - 3, feature.position + 3);
+		else
+			context.DrawCircle(feature.position, 3);
+	}
+}
+
 void DrawOverlay(VideoOverlayDrawContext& context, OverlayState const& state) {
 	auto const& spline = state.spline;
 	if (spline.empty())
@@ -318,16 +340,7 @@ void DrawOverlay(VideoOverlayDrawContext& context, OverlayState const& state) {
 			video_overlay_helpers::DrawDashedLine(context, curve.p3, curve.p4, 6);
 		}
 	}
-	for (auto const& feature : state.features) {
-		auto const colour = feature.active ? state.highlight_primary : feature.selected ? state.highlight_secondary
-																						: state.line_colour;
-		context.SetFillColour(colour, .6F);
-		context.SetLineColour(feature.square ? state.line_colour : colour, .5F, 1);
-		if (feature.square)
-			context.DrawRectangle(feature.position - 3, feature.position + 3);
-		else
-			context.DrawCircle(feature.position, 3);
-	}
+	DrawHandles(context, state.features, state.line_colour, state.highlight_primary, state.highlight_secondary);
 	if (state.pointer_valid && (state.mode == Mode::Line || state.mode == Mode::Bicubic)) {
 		auto const start = std::ranges::find_if(std::views::reverse(spline),
 												[](SplineCurve const& curve) { return curve.type == SplineCurve::POINT; });

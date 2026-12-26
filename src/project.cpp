@@ -411,6 +411,7 @@ void Project::RefreshSubtitlesProvider(bool recreate_provider) {
 				core.ass->GetTransientFonts()
 			}));
 		}
+		core.videoController->OnSubtitlesProviderReloaded();
 		video_provider->SetSubtitlesTimecodes(timecodes);
 		video_provider->LoadSubtitles(core.ass.get());
 		core.videoController->JumpToFrame(core.videoController->GetFrameN());

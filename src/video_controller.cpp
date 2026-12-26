@@ -31,6 +31,8 @@
 #include "audio_playback_section.h"
 
 #include "ass_dialogue.h"
+#include "ass/path_layout.h"
+#include "subtitle_grid_folding.h"
 #include "ass_file.h"
 #include "audio_controller.h"
 #include "compat.h"
@@ -124,6 +126,7 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	paused_prefetch_timer->Stop();
 	StopPlayback(true, false);
 	ResetVisualSubtitleInteraction();
+	layout_preview.reset();
 	provider = new_provider;
 	SetUseFallbackRenderer(false);
 	presented_frame_n = -1;
@@ -135,7 +138,93 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	ResetPlaybackState();
 }
 
+void VideoController::OnSubtitlesProviderReloaded() {
+	// Project reloads the document directly, even if the video provider is unchanged.
+	subtitle_samples.Cancel();
+	InvalidateRenderPacketCache();
+	layout_preview.reset();
+	LayoutPreviewInvalidated();
+}
+
+void VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split) {
+	if (!provider || (changes.empty() && !layout_preview)) return;
+	subtitle_samples.Cancel();
+	InvalidateRenderPacketCache();
+	auto core = context->GetCore();
+	if (changes.empty()) {
+		provider->LoadSubtitles(core.ass.get());
+		layout_preview.reset();
+		return;
+	}
+
+	// Document commits invalidate the copy. In between, only the set of
+	// generated rows can change its structure. Restore skipped rows too.
+	if (layout_preview) {
+		auto it = layout_preview->Events.begin();
+		auto end = layout_preview->Events.end();
+		std::vector<AssDialogue const *> changed;
+		size_t index = 0;
+		auto update = [&](std::string const& text) {
+			if (it->Text.get() != text) {
+				it->Text = text;
+				changed.push_back(&*it);
+			}
+			++it;
+		};
+		bool stable = true;
+		for (auto const& line : core.ass->Events) {
+			bool const selected = index < changes.size() && line.Id == changes[index].id;
+			if (it == end || it->Id != line.Id || it->Comment != (line.Comment || (selected && split))) {
+				stable = false;
+				break;
+			}
+			if (!selected) update(line.Text.get());
+			else {
+				auto const& texts = changes[index++].texts;
+				if (split) ++it;
+				for (auto const& text : texts) {
+					if (it == end || (split && it->Id >= 0)) { stable = false; break; }
+					update(text);
+				}
+				if (!stable) break;
+			}
+		}
+		if (stable && it == end) {
+			if (!changed.empty()) provider->UpdateSubtitles(layout_preview.get(), changed);
+			return;
+		}
+	}
+	auto copy = std::make_unique<AssFile>(*core.ass);
+	auto it = copy->Events.begin();
+	size_t index = 0;
+	int row = 0;
+	for (auto const& line : core.ass->Events) {
+		it->Row = row++;
+		it->Id = line.Id;
+		auto current = it++;
+		if (index == changes.size() || line.Id != changes[index].id) continue;
+		auto const& output = changes[index++].texts;
+		if (!split)
+			current->Text = output.front();
+		else {
+			current->Comment = true;
+			for (auto const& text : output) {
+				auto generated = std::make_unique<AssDialogue>(line);
+				generated->Text = text;
+				generated->Row = row++;
+				generated->Id = -row;
+				SubtitleGridFolding::StripMarkers(*copy, *generated);
+				copy->Events.insert(it, *generated.release());
+			}
+		}
+	}
+	provider->LoadSubtitles(copy.get());
+	layout_preview = std::move(copy);
+}
+
 void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
+	bool const replacing_preview = static_cast<bool>(layout_preview);
+	layout_preview.reset();
 	subtitle_samples.Cancel();
 	if (!provider) return;
 	auto core = context->GetCore();
@@ -168,7 +257,7 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		return;
 	}
 
-	bool const incremental = update_mode == video_subtitle_update_policy::UpdateMode::IncrementalLines;
+	bool const incremental = !replacing_preview && update_mode == video_subtitle_update_policy::UpdateMode::IncrementalLines;
 	perf_trace::ObserveVideoUiDuration(
 		"video_controller.subtitle_update.immediate",
 		0.0,
