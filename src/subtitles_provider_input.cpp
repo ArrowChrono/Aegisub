@@ -16,6 +16,7 @@
 
 #include "include/aegisub/subtitles_provider.h"
 
+#include "subtitles_provider_input.h"
 #include "ass_dialogue.h"
 #include "ass_time_projection.h"
 #include "ass_attachment.h"
@@ -47,7 +48,13 @@ std::vector<char> const& SubtitlesProvider::SerializeInput(AssFile *subs, int ti
 	// previous bytes. Reuse the allocation only while it is private.
 	if (!serialized || serialized.use_count() != 1)
 		serialized = std::make_shared<std::vector<char>>();
-	auto& buffer = *serialized;
+	events_offset = SerializeSubtitleInput(*subs, time, fps, *serialized);
+	return *serialized;
+}
+
+size_t SerializeSubtitleInput(AssFile const& file, int time, agi::vfr::Framerate const *fps,
+	std::vector<char>& buffer, std::vector<SerializedDialogue> *emitted) {
+	if (emitted) emitted->clear();
 	buffer.clear();
 
 	auto push_header = [&](std::string_view str) {
@@ -59,7 +66,7 @@ std::vector<char> const& SubtitlesProvider::SerializeInput(AssFile *subs, int ti
 	};
 
 	push_header("\xEF\xBB\xBF[Script Info]\n");
-	for (auto const& line : subs->Info)
+	for (auto const& line : file.Info)
 		push_line(line.GetEntryData());
 
 	// libass requires PlayRes for all coordinate mapping (\pos, \move, \fs,
@@ -69,15 +76,15 @@ std::vector<char> const& SubtitlesProvider::SerializeInput(AssFile *subs, int ti
 	// PlayRes headers so libass renders with the correct coordinate space.
 	// See libass ass_render.c: init_font_scale() — screen_scale always uses
 	// PlayRes; x2scr_pos/y2scr_pos always use PlayRes.
-	if (subs->GetScriptInfo("PlayResX").empty() && subs->GetScriptInfo("PlayResY").empty()) {
+	if (file.GetScriptInfo("PlayResX").empty() && file.GetScriptInfo("PlayResY").empty()) {
 		int w = 0, h = 0;
 		// Prefer LayoutRes if available, otherwise use effective resolution
-		if (subs->GetScriptInfoAsInt("LayoutResX") > 0 && subs->GetScriptInfoAsInt("LayoutResY") > 0) {
-			w = subs->GetScriptInfoAsInt("LayoutResX");
-			h = subs->GetScriptInfoAsInt("LayoutResY");
+		if (file.GetScriptInfoAsInt("LayoutResX") > 0 && file.GetScriptInfoAsInt("LayoutResY") > 0) {
+			w = file.GetScriptInfoAsInt("LayoutResX");
+			h = file.GetScriptInfoAsInt("LayoutResY");
 		}
 		else {
-			subs->GetResolution(ScriptResolutionType::PlayRes, w, h);
+			file.GetResolution(ScriptResolutionType::PlayRes, w, h);
 		}
 		if (w > 0 && h > 0) {
 			push_line("PlayResX: " + std::to_string(w));
@@ -86,26 +93,33 @@ std::vector<char> const& SubtitlesProvider::SerializeInput(AssFile *subs, int ti
 	}
 
 	push_header("[V4+ Styles]\n");
-	for (auto const& line : subs->Styles)
+	for (auto const& line : file.Styles)
 		push_line(line.GetEntryData());
 
-	if (!subs->Attachments.empty()) {
+	if (!file.Attachments.empty()) {
 		// TODO: some scripts may have a lot of attachments,
 		// so ideally we'd want to write only those actually used on the requested video frame,
 		// but this would require some pre-parsing of the attached font files with FreeType,
 		// which isn't probably trivial.
 		push_header("[Fonts]\n");
-		for (auto const& attachment : subs->Attachments)
+		for (auto const& attachment : file.Attachments)
 			if (attachment.Group() == AssEntryGroup::FONT)
 				push_line(attachment.GetEntryData());
 	}
 
 	push_header("[Events]\n");
-	events_offset = buffer.size();
-	for (auto const& line : subs->Events) {
-		if (!line.Comment && (time < 0 || IsAssDialogueVisibleAtTimeForOutput(line.Start, line.End, time, AssTimeOutputMode::LegacyRounding, fps)))
+	auto const offset = buffer.size();
+	for (auto const& line : file.Events) {
+		if (!line.Comment && (time < 0 || IsAssDialogueVisibleAtTimeForOutput(line.Start, line.End, time, AssTimeOutputMode::LegacyRounding, fps))) {
+			auto begin = buffer.size();
 			AppendEvent(buffer, line, fps);
+			if (emitted) {
+				auto [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding, fps);
+				emitted->push_back({.id = line.Id, .layer = line.Layer, .start = start, .end = end,
+					.begin = begin, .length = buffer.size() - begin - 1});
+			}
+		}
 	}
 
-	return buffer;
+	return offset;
 }

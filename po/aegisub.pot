@@ -11210,6 +11210,113 @@ msgid "Find subtitle sources"
 msgstr ""
 
 #: ../src/ass_video_inspector.cpp
+msgid "The ASS input differs from the displayed frame."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Kasane could not match the serialized events to the subtitle lines."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Kasane layout is unavailable in this build or runtime."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Event masks require Kasane 1.4 or later. Try layout only."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "The output pixel coordinates could not be verified."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Kasane could not render the selected event."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid ""
+"Kasane at %d ms  |  %s  |  system fonts (fallback may differ)\n"
+"Event %u  |  lines %u  |  anchor (%.2f, %.2f) px"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "single frame"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "full track"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid ""
+"\n"
+"Logical (PlayRes)  %.2f, %.2f   %.2f x %.2f"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid ""
+"\n"
+"Ink before clipping and effects (px)  %.2f, %.2f   %.2f x %.2f"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid ""
+"\n"
+"Point coverage not measured."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid ""
+"\n"
+"Source alpha before occlusion at (%d, %d)  %d/255  |  %s"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "hit"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "below threshold"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid ""
+"\n"
+"Empty mask."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+#, c-format
+msgid ""
+"\n"
+"Mask at (%d, %d)  %d x %d px  |  %llu pixels at or above threshold"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "No matching paused frame is available."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Pause on a verified libass frame to inspect this line."
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Kasane layout"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Check point and show mask"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
+msgid "Alpha threshold"
+msgstr ""
+
+#: ../src/ass_video_inspector.cpp
 msgid "Pick in video"
 msgstr ""
 

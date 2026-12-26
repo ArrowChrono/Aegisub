@@ -1019,13 +1019,13 @@ bool VideoController::CanSampleSubtitles(VideoRenderPacket const& packet) const 
 }
 
 bool VideoController::RequestSubtitleSample(VideoRenderPacket const& packet,
-	std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop,
+	VideoSubtitleQuery query, std::stop_token const& stop,
 	std::function<void(VideoSubtitleSample)> complete) {
 	agi::ui::VerifyAccess();
 	if (!complete || stop.stop_requested() || !CanSampleSubtitles(packet)) return false;
 	std::stop_source cancel;
 	auto token = cancel.get_token();
-	auto work = provider->PrepareSubtitleSample(packet, *context->GetCore().ass, std::move(candidate), token);
+	auto work = provider->PrepareSubtitleSample(packet, *context->GetCore().ass, std::move(query), token);
 	if (!work) return false;
 	auto start = subtitle_samples.Submit(std::move(cancel), stop, std::move(work),
 		[this, packet, complete = std::move(complete)](VideoSubtitleSample result) {

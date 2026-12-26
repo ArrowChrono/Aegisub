@@ -753,11 +753,19 @@ bool SampleComposite(VideoSubtitleSampleSource const& source, SubtitlesProvider&
 }
 
 VideoSubtitleSample SampleSubtitles(VideoSubtitleSampleSource const& source, AssFile& file,
-	std::optional<VideoSubtitleCandidate> const& candidate, std::stop_token const& stop) {
+	VideoSubtitleQuery const& query, std::stop_token const& stop) {
 	VideoSubtitleSample result;
 	try {
 		if (stop.stop_requested()) return {};
 		aegisub::ass_fixstyle::ReplaceMissingStylesWithDefault(&file);
+		if (auto inspection = std::get_if<aegisub::kasane::InspectionQuery>(&query)) {
+			result.input = source.input;
+			result.video_ms = source.time_ms;
+			result.inspection = aegisub::kasane::Inspect(file, source.filter_ms, source.fps.get(), *source.serialized,
+				source.time_ms, static_cast<int>(source.background->width), static_cast<int>(source.background->height), *inspection, stop);
+			return result;
+		}
+		auto const& candidate = std::get<std::optional<VideoSubtitleCandidate>>(query);
 		auto renderer = source.create(source.fonts);
 		if (!renderer || renderer->GetDebugName() != source.input.renderer
 			|| renderer->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay) return {};
@@ -799,7 +807,7 @@ VideoSubtitleSample SampleSubtitles(VideoSubtitleSampleSource const& source, Ass
 }
 
 std::function<VideoSubtitleSample()> AsyncVideoProvider::PrepareSubtitleSample(VideoRenderPacket const& packet,
-	AssFile const& file, std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop) const {
+	AssFile const& file, VideoSubtitleQuery query, std::stop_token const& stop) const {
 	auto source = packet.subtitle_sample_source;
 	auto const& color = packet.source_frame.color;
 	if (!source || stop.stop_requested() || !IsSubtitleInputCurrent(packet, file)
@@ -809,6 +817,12 @@ std::function<VideoSubtitleSample()> AsyncVideoProvider::PrepareSubtitleSample(V
 		|| !IsSampleBackground(packet) || source->pixel_aspect_ratio != packet.source_frame.geometry.pixel_aspect_ratio
 		|| source->color.matrix != color.matrix || source->color.primaries != color.primaries
 		|| source->color.transfer != color.transfer || source->color.range != color.range) return {};
+
+	// The libass overlay canvas is allocated at uncorrected storage size. An
+	// empty overlay has no retained texture, but uses the same canvas.
+	if (std::holds_alternative<aegisub::kasane::InspectionQuery>(query) && packet.has_subtitle_overlay
+		&& (packet.subtitle_overlay.canvas_width != packet.source_frame.width
+			|| packet.subtitle_overlay.canvas_height != packet.source_frame.height)) return {};
 
 	// AssFile's ordinary copy generates new IDs. Retain the submitted event
 	// identities for candidate matching without borrowing live rows.
@@ -826,8 +840,8 @@ std::function<VideoSubtitleSample()> AsyncVideoProvider::PrepareSubtitleSample(V
 		}
 		if (input != subtitle_source_lines.end()) return {};
 	}
-	return [source = std::move(source), snapshot = std::move(snapshot), candidate = std::move(candidate), stop] {
-		return SampleSubtitles(*source, *snapshot, candidate, stop);
+	return [source = std::move(source), snapshot = std::move(snapshot), query = std::move(query), stop] {
+		return SampleSubtitles(*source, *snapshot, query, stop);
 	};
 }
 

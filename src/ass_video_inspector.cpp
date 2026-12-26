@@ -28,6 +28,7 @@
 #include <wx/listctrl.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
+#include <wx/spinctrl.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -518,18 +519,99 @@ class SourceDialog final : public wxDialog {
 	wxTextCtrl *x, *y;
 	wxStaticText *status;
 	SourceList *list;
-	wxButton *go;
+	wxButton *go, *layout, *coverage;
+	wxSpinCtrl *threshold;
+	wxTextCtrl *details;
+	wxStaticBitmap *preview;
+	std::stop_source inspection_stop;
 	bool closed = false;
+
+	void ResetInspection() {
+		inspection_stop.request_stop();
+		details->ChangeValue({});
+		preview->SetBitmap(wxNullBitmap);
+	}
+	void SelectionChanged(bool selected) {
+		ResetInspection();
+		bool enabled = selected && !scan && Current();
+		go->Enable(enabled);
+		layout->Enable(enabled);
+		coverage->Enable(enabled);
+	}
+	void ShowInspection(aegisub::kasane::Inspection const& result, int ms) {
+		using Error = aegisub::kasane::InspectionError;
+		switch (result.error) {
+			case Error::Snapshot: return details->ChangeValue(_("The ASS input differs from the displayed frame."));
+			case Error::Mapping: return details->ChangeValue(_("Kasane could not match the serialized events to the subtitle lines."));
+			case Error::Layout: return details->ChangeValue(_("Kasane layout is unavailable in this build or runtime."));
+			case Error::Coverage: return details->ChangeValue(_("Event masks require Kasane 1.4 or later. Try layout only."));
+			case Error::Geometry: return details->ChangeValue(_("The output pixel coordinates could not be verified."));
+			case Error::Render: return details->ChangeValue(_("Kasane could not render the selected event."));
+			case Error::None: break;
+		}
+		auto text = wxString::Format(_("Kasane at %d ms  |  %s  |  system fonts (fallback may differ)\nEvent %u  |  lines %u  |  anchor (%.2f, %.2f) px"),
+			ms, result.single_frame ? _("single frame") : _("full track"), result.event, result.lines, result.anchor_x, result.anchor_y);
+		if (auto b = result.logical) text += wxString::Format(_("\nLogical (PlayRes)  %.2f, %.2f   %.2f x %.2f"), b->x, b->y, b->width, b->height);
+		if (auto b = result.ink) text += wxString::Format(_("\nInk before clipping and effects (px)  %.2f, %.2f   %.2f x %.2f"), b->x, b->y, b->width, b->height);
+		if (!result.alpha) text += _("\nPoint coverage not measured.");
+		else {
+			text += wxString::Format(_("\nSource alpha before occlusion at (%d, %d)  %d/255  |  %s"), result.x, result.y, *result.alpha,
+				*result.alpha >= threshold->GetValue() ? _("hit") : _("below threshold"));
+			if (result.mask.empty()) text += _("\nEmpty mask.");
+			else {
+				text += wxString::Format(_("\nMask at (%d, %d)  %d x %d px  |  %llu pixels at or above threshold"), result.left, result.top, result.width, result.height, static_cast<unsigned long long>(result.pixels));
+				auto size = preview->GetMinSize();
+				double scale = std::min(static_cast<double>(size.x) / result.width, static_cast<double>(size.y) / result.height);
+				wxImage image(std::max(1, static_cast<int>(result.width * scale)), std::max(1, static_cast<int>(result.height * scale)));
+				auto *pixel = image.GetData();
+				for (int iy = 0; iy < image.GetHeight(); ++iy) {
+					auto row = static_cast<size_t>(iy) * result.height / image.GetHeight() * result.width;
+					for (int ix = 0; ix < image.GetWidth(); ++ix) {
+						auto alpha = result.mask[row + static_cast<size_t>(ix) * result.width / image.GetWidth()];
+						pixel = std::fill_n(pixel, 3, alpha);
+					}
+				}
+				preview->SetBitmap(wxBitmap(image));
+				Layout();
+			}
+		}
+		details->ChangeValue(text);
+	}
+	void Inspect(bool mask) {
+		ResetInspection();
+		if (scan || !Current()) return Expire();
+		auto index = list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+		if (index < 0 || static_cast<size_t>(index) >= list->rows.size()) return;
+		auto const& selected = list->rows[index];
+		auto const& v = frame->viewport;
+		aegisub::kasane::InspectionQuery query{.id = selected.id, .x = point.x / v.script_width, .y = point.y / v.script_height,
+			.mask = mask, .threshold = static_cast<unsigned>(threshold->GetValue())};
+		inspection_stop = std::stop_source{};
+		auto token = inspection_stop.get_token();
+		auto done = [weak = wxWeakRef<SourceDialog>(this), token, index, id = selected.id, target = selected.target](VideoSubtitleSample const& sample) {
+			if (token.stop_requested() || !weak || weak->IsBeingDeleted()) return;
+			if (!weak->Current()) return weak->Expire();
+			if (weak->list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED) != index) return;
+			auto const& item = weak->list->rows[index];
+			auto row = weak->context.selectionController->GetDialogueById(id);
+			if (item.id != id || item.target != target || !row || row->Comment || row->Text.get() != item.tree->Source()) return weak->Expire();
+			if (!sample.inspection || sample.input != weak->frame->packet.subtitle_input || sample.video_ms != weak->frame->packet.time)
+				return weak->details->ChangeValue(_("No matching paused frame is available."));
+			weak->ShowInspection(*sample.inspection, sample.video_ms);
+		};
+		if (!context.videoController->RequestSubtitleSample(frame->packet, query, token, std::move(done)))
+			details->ChangeValue(_("Pause on a verified libass frame to inspect this line."));
+	}
 
 	void Cancel() {
 		++generation;
+		SelectionChanged(false);
 		scan.reset();
 		frame.reset();
 		if (display && !display->IsBeingDeleted() && !owner.empty()) display->CancelPointSelection(owner, false);
 		owner.clear();
 		list->SetItemCount(0);
 		list->rows.clear();
-		go->Disable();
 	}
 	void Expire() {
 		Cancel();
@@ -670,18 +752,33 @@ class SourceDialog final : public wxDialog {
 		y = coordinate(_("Script Y"));
 		button(_("Find"), [this] { Begin(false); });
 		go = button(_("Go to source"), [this] { Navigate(); });
-		go->Disable();
 		button(_("Cancel"), [this] { CloseSelection(); });
 		root->Add(bar, 0, wxEXPAND | wxALL, FromDIP(8));
 		status = new wxStaticText(this, wxID_ANY, _("Pick in video or enter script coordinates."), wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
 		root->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
 		list = new SourceList(this);
 		root->Add(list, 1, wxEXPAND | wxALL, FromDIP(8));
+		bar = new wxBoxSizer(wxHORIZONTAL);
+		layout = button(_("Kasane layout"), [this] { Inspect(false); });
+		coverage = button(_("Check point and show mask"), [this] { Inspect(true); });
+		bar->Add(new wxStaticText(this, wxID_ANY, _("Alpha threshold")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+		threshold = new wxSpinCtrl(this, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 255, 1);
+		bar->Add(threshold, 0, wxALIGN_CENTER_VERTICAL);
+		root->Add(bar, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+		auto evidence = new wxBoxSizer(wxHORIZONTAL);
+		details = new wxTextCtrl(this, wxID_ANY, {}, wxDefaultPosition, wxSize(-1, GetCharHeight() * 8), wxTE_MULTILINE | wxTE_READONLY);
+		evidence->Add(details, 1, wxEXPAND | wxRIGHT, FromDIP(6));
+		preview = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
+		preview->SetMinSize(FromDIP(wxSize(180, 100)));
+		evidence->Add(preview, 0, wxALIGN_CENTER_VERTICAL);
+		root->Add(evidence, 0, wxEXPAND | wxALL, FromDIP(8));
+		SelectionChanged(false);
+		threshold->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { ResetInspection(); });
 		root->Add(new wxStaticText(this, wxID_ANY, _("Timing and geometry cannot confirm glyph coverage or rule out occlusion.")), 0, wxLEFT | wxBOTTOM, FromDIP(8));
 		SetSizerAndFit(root);
 		PlaceAssDialogBesideVideo(*this, context);
-		list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { go->Enable(!scan && Current()); });
-		list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { go->Disable(); });
+		list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { SelectionChanged(true); });
+		list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { SelectionChanged(false); });
 		list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent&) { if (!scan) Navigate(); });
 		Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
 			if (e.GetKeyCode() == WXK_ESCAPE)
@@ -712,6 +809,7 @@ class SourceDialog final : public wxDialog {
 		return destroyed;
 	}
 	~SourceDialog() override {
+		inspection_stop.request_stop();
 		if (display && !display->IsBeingDeleted() && !owner.empty()) display->CancelPointSelection(owner, false);
 	}
 };

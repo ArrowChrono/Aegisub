@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "kasane_inspection.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
 #include "video_frame.h"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 
 class VisualToolRenderSnapshot;
 struct VideoSubtitleSampleSource;
@@ -44,6 +46,8 @@ struct VideoSubtitleCandidate {
 	std::string replacement;
 };
 
+using VideoSubtitleQuery = std::variant<std::optional<VideoSubtitleCandidate>, aegisub::kasane::InspectionQuery>;
+
 // An isolated storage-space sample. Neither side includes display overlays.
 struct VideoSubtitleSample {
 	std::shared_ptr<const VideoFrame> background, original, candidate;
@@ -52,6 +56,7 @@ struct VideoSubtitleSample {
 	std::optional<FrameDiff> original_observation, candidate_observation;
 	// Direct BGR comparison of both composites. Absent for an unpaired sample.
 	std::optional<bool> matching_pixels;
+	std::optional<aegisub::kasane::Inspection> inspection;
 };
 
 struct VideoRenderDeliveryVersion {

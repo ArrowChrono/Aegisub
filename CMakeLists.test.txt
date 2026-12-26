@@ -272,6 +272,7 @@ if(GTEST_FOUND)
         tests/tests/single_choice_layout.cpp
         tests/tests/layout_path.cpp
         tests/tests/path_metrics.cpp
+        tests/tests/kasane_inspection.cpp
         tests/tests/spline.cpp
         tests/tests/split.cpp
         tests/tests/string_utils.cpp

@@ -12444,6 +12444,77 @@ msgstr "查找字幕来源"
 msgid "Pick in video"
 msgstr "在视频中选点"
 
+msgid "Kasane layout"
+msgstr "Kasane 布局"
+
+msgid "Check point and show mask"
+msgstr "检查选点并显示遮罩"
+
+msgid "Alpha threshold"
+msgstr "不透明度阈值"
+
+msgid "The ASS input differs from the displayed frame."
+msgstr "ASS 输入与当前显示帧使用的字幕不一致。"
+
+msgid "Kasane could not match the serialized events to the subtitle lines."
+msgstr "Kasane 无法将导出的事件与字幕行对应起来。"
+
+msgid "Kasane layout is unavailable in this build or runtime."
+msgstr "当前构建或运行库不支持 Kasane 布局。"
+
+msgid "Event masks require Kasane 1.4 or later. Try layout only."
+msgstr "事件遮罩需要 Kasane 1.4 或更高版本。请尝试仅查看布局。"
+
+msgid "The output pixel coordinates could not be verified."
+msgstr "无法核实输出像素坐标。"
+
+msgid "Kasane could not render the selected event."
+msgstr "Kasane 无法渲染所选事件。"
+
+msgid "No matching paused frame is available."
+msgstr "没有匹配的暂停帧。"
+
+msgid "Pause on a verified libass frame to inspect this line."
+msgstr "请暂停在可核实的 libass 渲染帧上，再检查此行。"
+
+msgid "single frame"
+msgstr "单帧输入"
+
+msgid "full track"
+msgstr "完整字幕轨"
+
+#, c-format
+msgid "Kasane at %d ms  |  %s  |  system fonts (fallback may differ)\nEvent %u  |  lines %u  |  anchor (%.2f, %.2f) px"
+msgstr "Kasane，%d 毫秒  |  %s  |  系统字体（回退字体可能不同）\n事件 %u  |  排版 %u 行  |  锚点 (%.2f, %.2f) 像素"
+
+#, c-format
+msgid "\nLogical (PlayRes)  %.2f, %.2f   %.2f x %.2f"
+msgstr "\n逻辑边界（PlayRes）  %.2f, %.2f   %.2f × %.2f"
+
+#, c-format
+msgid "\nInk before clipping and effects (px)  %.2f, %.2f   %.2f x %.2f"
+msgstr "\n裁剪和效果前的墨迹边界（像素）  %.2f, %.2f   %.2f × %.2f"
+
+msgid "\nPoint coverage not measured."
+msgstr "\n尚未测量选点覆盖情况。"
+
+#, c-format
+msgid "\nSource alpha before occlusion at (%d, %d)  %d/255  |  %s"
+msgstr "\n选点 (%d, %d) 遮挡前的源不透明度  %d/255  |  %s"
+
+msgid "hit"
+msgstr "命中"
+
+msgid "below threshold"
+msgstr "低于阈值"
+
+msgid "\nEmpty mask."
+msgstr "\n遮罩为空。"
+
+#, c-format
+msgid "\nMask at (%d, %d)  %d x %d px  |  %llu pixels at or above threshold"
+msgstr "\n遮罩起点 (%d, %d)  %d × %d 像素  |  %llu 个像素达到阈值"
+
 msgid "Script X"
 msgstr "脚本 X"
 

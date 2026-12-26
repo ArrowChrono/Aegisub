@@ -803,6 +803,7 @@ set(AEGISUB_CORE_SOURCES
     src/geometry/layout_path.cpp
     src/typesetting/path_metrics.cpp
     src/kasane_runtime.cpp
+    src/kasane_inspection.cpp
     src/geometry/path_transform.cpp
     src/geometry/perspective_forward.cpp
     src/geometry/perspective_quad_geometry.cpp
@@ -1480,7 +1481,8 @@ endif()
 if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasane_c.h")
     set(kasane_sdk "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk")
     set(kasane_sources src/secondary_subtitle_decoder.cpp src/kasane_runtime.cpp
-        src/typesetting/path_metrics.cpp tests/tests/path_metrics.cpp)
+        src/typesetting/path_metrics.cpp tests/tests/path_metrics.cpp
+        src/kasane_inspection.cpp tests/tests/kasane_inspection.cpp)
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
     function(aegisub_stage_kasane target_name)

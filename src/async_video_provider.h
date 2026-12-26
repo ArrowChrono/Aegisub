@@ -322,7 +322,7 @@ public:
 	/// Called by the owner on the document thread. Only the returned job may
 	/// run in the background. It owns all inputs and never touches the provider.
 	[[nodiscard]] std::function<VideoSubtitleSample()> PrepareSubtitleSample(VideoRenderPacket const& packet,
-		AssFile const& file, std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop) const;
+		AssFile const& file, VideoSubtitleQuery query, std::stop_token const& stop) const;
 	[[nodiscard]] bool IsSubtitleInputCurrent(VideoRenderPacket const& packet, AssFile const& file) const;
 
 	/// Snapshot of the raw source identity (generation + geometry). A pure

@@ -250,7 +250,7 @@ public:
 	/// is EXACT milliseconds. Completion runs on the UI thread. A rejected,
 	/// canceled or superseded request has no callback. Missing sides are null.
 	[[nodiscard]] bool RequestSubtitleSample(VideoRenderPacket const& packet,
-		std::optional<VideoSubtitleCandidate> candidate, std::stop_token const& stop,
+		VideoSubtitleQuery query, std::stop_token const& stop,
 		std::function<void(VideoSubtitleSample)> complete);
 
 	/// Notify the controller that the display presented a new frame
