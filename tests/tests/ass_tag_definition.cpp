@@ -894,7 +894,7 @@ TEST(ass_tag_definition, names_and_capabilities) {
 		EXPECT_EQ(def, RecognizeEditorPrefix(command));
 		auto tree = ParseDialogueText("{\\" + command + "}A");
 		ASSERT_FALSE(tree->Tags().empty());
-		bool generate = sample.name == "blur" || sample.name == "bord" || sample.name == "alpha";
+		bool generate = ass_cases::WritableScalar(sample.name);
 		EXPECT_EQ(generate, def->Writable());
 		EXPECT_EQ(generate, tree->Tags()[0].editable);
 		auto editable = std::ranges::find_if(ass_cases::Properties, [&](auto const& item) { return item.name == sample.name; });
@@ -909,7 +909,7 @@ TEST(ass_tag_definition, names_and_capabilities) {
 			EXPECT_EQ(9, ParseValue(sample.name, *formatted).number);
 			StructuredEdit edit(tree);
 			edit.SetValue({.tree = tree, .index = 0}, 9);
-			EXPECT_EQ("{\\" + std::string(sample.name) + (sample.name == "alpha" ? "&H09&" : "9") + "}A", edit.Apply());
+			EXPECT_EQ("{\\" + std::string(sample.name) + (sample.argument.starts_with("&H") ? "&H09&" : "9") + "}A", edit.Apply());
 		}
 		for (auto target : {Target::Libass, Target::VSFilter, Target::VSFilterMod}) {
 			SCOPED_TRACE(static_cast<int>(target));
@@ -943,8 +943,8 @@ TEST(ass_tag_definition, names_and_capabilities) {
 		if (sample == ass_cases::E16) EXPECT_EQ(Lookup("moves3"), Lookup(tag.name));
 		else EXPECT_EQ(nullptr, Lookup(tag.name));
 	}
-	EXPECT_EQ(ValueStatus::Opaque, ParseValue("xbord", "5").status);
-	EXPECT_FALSE(FormatValue("xbord", 5));
+	EXPECT_EQ(ValueStatus::Opaque, ParseValue("fs", "5").status);
+	EXPECT_FALSE(FormatValue("fs", 5));
 }
 
 TEST(ass_tag_definition, static_run_forms_restore_their_own_channels) {
@@ -1295,19 +1295,21 @@ TEST(ass_tag_definition, font_reset_and_digit_prefixed_names_are_distinct) {
 	}
 }
 
-TEST(ass_tag_definition, horizontal_border_is_internal_only) {
-	auto parsed = ParseBorderArgument("xbord", "  +4.50\t");
-	EXPECT_EQ(4.5, parsed.number);
-	EXPECT_EQ((TextSpan{2, 5}), parsed.digits);
-	for (auto raw : {"", "-3", "3px", "(5)", "1e2", "inf"}) EXPECT_FALSE(ParseBorderArgument("xbord", raw).number);
-	EXPECT_FALSE(ParseBorderArgument("ybord", "4").number);
-	auto source = ParseDialogueText(ass_cases::StaticBorder);
-	auto x = FindTag(source, {.name = "xbord"}).value();
-	StructuredEdit edit(source);
-	EXPECT_THROW(edit.SetValue(x, 3), std::invalid_argument);
-	EXPECT_THROW(edit.Remove(x), std::invalid_argument);
-	EXPECT_THROW(edit.Prepend("xbord", 3), std::invalid_argument);
-	EXPECT_EQ(ass_cases::StaticBorder, edit.Apply());
+TEST(ass_tag_definition, scalar_ranges_and_spelling) {
+	for (auto name : {"xbord", "ybord", "shad"}) {
+		auto parsed = ParseValue(name, "  +4.50\t");
+		EXPECT_EQ(4.5, parsed.number);
+		EXPECT_EQ((TextSpan{2, 5}), parsed.digits);
+		for (auto raw : {"", "-3", "3px", "(5)", "1e2", "inf"}) EXPECT_FALSE(ParseValue(name, raw).number);
+		EXPECT_FALSE(FormatValue(name, -1));
+	}
+	for (auto name : {"fsp", "fr", "frx", "fry", "frz", "fax", "fay", "xshad", "yshad"}) {
+		EXPECT_EQ(-0.5, ParseValue(name, "-.5").number);
+		EXPECT_EQ("-0.5", FormatValue(name, -0.5));
+		for (auto raw : {"--2", "+-1", "-+2", "-1e2", "-inf", "-1px"}) EXPECT_FALSE(ParseValue(name, raw).number);
+	}
+	for (auto raw : {"0", "10", "1.0", "-1", "1px"}) EXPECT_FALSE(ParseValue("an", raw).number);
+	for (auto value : {0., 10., 1.5}) EXPECT_FALSE(FormatValue("an", value));
 }
 
 TEST(ass_tag_definition, complete_consumption_and_precise_ranges) {

@@ -53,15 +53,15 @@ constexpr EditorParameter transform[] = {
 }
 
 constexpr TagDefinition definitions[] = {
-	{.name = "blur", .shape = Decimal, .scope = Run, .writes = field::Blur, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar_edit = true, .editor = signature::size},
-	{.name = "bord", .shape = Decimal, .scope = Run, .writes = field::Border, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar_edit = true, .editor = signature::vertical},
-	{.name = "alpha", .shape = Alpha, .scope = Run, .writes = field::Alpha, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar_edit = true, .editor = signature::alpha},
-	{.name = "xbord", .shape = Scalar, .scope = Run, .writes = field::BorderX, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::horizontal},
-	{.name = "ybord", .shape = Scalar, .scope = Run, .writes = field::BorderY, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::vertical},
-	{.name = "1a", .shape = Scalar, .scope = Run, .writes = field::Alpha1, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::alpha},
-	{.name = "2a", .shape = Scalar, .scope = Run, .writes = field::Alpha2, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::alpha},
-	{.name = "3a", .shape = Scalar, .scope = Run, .writes = field::Alpha3, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::alpha},
-	{.name = "4a", .shape = Scalar, .scope = Run, .writes = field::Alpha4, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::alpha},
+	{.name = "blur", .shape = Decimal, .scope = Run, .writes = field::Blur, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Nonnegative, .editor = signature::size},
+	{.name = "bord", .shape = Decimal, .scope = Run, .writes = field::Border, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Nonnegative, .editor = signature::vertical},
+	{.name = "alpha", .shape = Alpha, .scope = Run, .writes = field::Alpha, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Alpha, .editor = signature::alpha},
+	{.name = "xbord", .shape = Scalar, .scope = Run, .writes = field::BorderX, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Nonnegative, .editor = signature::horizontal},
+	{.name = "ybord", .shape = Scalar, .scope = Run, .writes = field::BorderY, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Nonnegative, .editor = signature::vertical},
+	{.name = "1a", .shape = Scalar, .scope = Run, .writes = field::Alpha1, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Alpha, .editor = signature::alpha},
+	{.name = "2a", .shape = Scalar, .scope = Run, .writes = field::Alpha2, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Alpha, .editor = signature::alpha},
+	{.name = "3a", .shape = Scalar, .scope = Run, .writes = field::Alpha3, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Alpha, .editor = signature::alpha},
+	{.name = "4a", .shape = Scalar, .scope = Run, .writes = field::Alpha4, .parameters = "&HAA&", .unit = "byte", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Alpha, .editor = signature::alpha},
 	{.name = "c", .shape = Scalar, .scope = Run, .writes = field::Color1, .parameters = "&HBBGGRR&", .unit = "bgr", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::color},
 	{.name = "1c", .shape = Scalar, .scope = Run, .writes = field::Color1, .parameters = "&HBBGGRR&", .unit = "bgr", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::color},
 	{.name = "2c", .shape = Scalar, .scope = Run, .writes = field::Color2, .parameters = "&HBBGGRR&", .unit = "bgr", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::color},
@@ -104,19 +104,19 @@ constexpr TagDefinition definitions[] = {
 	{.name = "frs", .shape = Scalar, .scope = Run, .writes = field::Orientation, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate},
 	{.name = "z", .shape = Scalar, .scope = Run, .writes = field::Depth, .parameters = "depth", .unit = "script", .empty = Reset, .transform = TransformMode::Interpolate},
 	{.name = "ortho", .shape = Scalar, .scope = Run, .writes = field::Orthogonal, .parameters = "0|1", .unit = "bool", .empty = Reset, .transform = TransformMode::Immediate},
-	{.name = "fsp", .shape = Scalar, .scope = Run, .writes = field::Spacing, .parameters = "spacing", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::vertical},
+	{.name = "fsp", .shape = Scalar, .scope = Run, .writes = field::Spacing, .parameters = "spacing", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::vertical},
 	{.name = "fscx", .shape = Scalar, .scope = Run, .writes = field::ScaleX, .parameters = "scale", .unit = "%", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::scaleX},
 	{.name = "fscy", .shape = Scalar, .scope = Run, .writes = field::ScaleY, .parameters = "scale", .unit = "%", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::scaleY},
 	{.name = "fsc", .shape = Scalar, .scope = Run, .writes = field::Scale, .parameters = "[scale]", .unit = "%", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::resetScale},
-	{.name = "frx", .shape = Scalar, .scope = Run, .writes = field::RotateX, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "fry", .shape = Scalar, .scope = Run, .writes = field::RotateY, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "frz", .shape = Scalar, .scope = Run, .writes = field::RotateZ, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "fr", .shape = Scalar, .scope = Run, .writes = field::RotateZ, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "fax", .shape = Scalar, .scope = Run, .writes = field::ShearX, .parameters = "factor", .unit = "ratio", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "fay", .shape = Scalar, .scope = Run, .writes = field::ShearY, .parameters = "factor", .unit = "ratio", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::number},
-	{.name = "shad", .shape = Scalar, .scope = Run, .writes = field::Shadow, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::vertical},
-	{.name = "xshad", .shape = Scalar, .scope = Run, .writes = field::ShadowX, .parameters = "offset", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::horizontal},
-	{.name = "yshad", .shape = Scalar, .scope = Run, .writes = field::ShadowY, .parameters = "offset", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .editor = signature::vertical},
+	{.name = "frx", .shape = Scalar, .scope = Run, .writes = field::RotateX, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "fry", .shape = Scalar, .scope = Run, .writes = field::RotateY, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "frz", .shape = Scalar, .scope = Run, .writes = field::RotateZ, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "fr", .shape = Scalar, .scope = Run, .writes = field::RotateZ, .parameters = "angle", .unit = "deg", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "fax", .shape = Scalar, .scope = Run, .writes = field::ShearX, .parameters = "factor", .unit = "ratio", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "fay", .shape = Scalar, .scope = Run, .writes = field::ShearY, .parameters = "factor", .unit = "ratio", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::number},
+	{.name = "shad", .shape = Scalar, .scope = Run, .writes = field::Shadow, .parameters = "0..", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Nonnegative, .editor = signature::vertical},
+	{.name = "xshad", .shape = Scalar, .scope = Run, .writes = field::ShadowX, .parameters = "offset", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::horizontal},
+	{.name = "yshad", .shape = Scalar, .scope = Run, .writes = field::ShadowY, .parameters = "offset", .unit = "px", .empty = Reset, .transform = TransformMode::Interpolate, .scalar = ScalarType::Signed, .editor = signature::vertical},
 	{.name = "k", .shape = Scalar, .scope = Cursor, .writes = field::Karaoke, .parameters = "duration", .unit = "cs", .empty = Required, .transform = TransformMode::Unsupported, .editor = signature::duration},
 	{.name = "K", .shape = Scalar, .scope = Cursor, .writes = field::Karaoke, .parameters = "duration", .unit = "cs", .empty = Required, .transform = TransformMode::Unsupported, .editor = signature::duration},
 	{.name = "kf", .shape = Scalar, .scope = Cursor, .writes = field::Karaoke, .parameters = "duration", .unit = "cs", .empty = Required, .transform = TransformMode::Unsupported, .editor = signature::duration},
@@ -135,7 +135,7 @@ constexpr TagDefinition definitions[] = {
 	{.name = "mover", .shape = Function, .scope = Line, .writes = field::Position, .parameters = "(x1,y1,x2,y2,a1,a2,r1,r2[,t1,t2])", .unit = "script", .empty = Required, .transform = TransformMode::Unsupported, .motion_arguments = 8},
 	{.name = "movevc", .shape = Function, .scope = Line, .writes = field::Clip, .parameters = "(x1,y1[,x2,y2[,t1,t2]])", .unit = "script", .empty = Required, .transform = TransformMode::Unsupported},
 	{.name = "org", .shape = Function, .scope = Line, .writes = field::Origin, .parameters = "(x,y) | Mod: (x1,y1,x2,y2[,t1,t2])", .unit = "script", .empty = Required, .transform = TransformMode::Immediate, .editor = signature::point},
-	{.name = "an", .shape = Scalar, .scope = Line, .writes = field::Alignment, .parameters = "1..9", .unit = "keypad", .empty = Required, .transform = TransformMode::Immediate, .editor = signature::integer},
+	{.name = "an", .shape = Scalar, .scope = Line, .writes = field::Alignment, .parameters = "1..9", .unit = "keypad", .empty = Required, .transform = TransformMode::Immediate, .scalar = ScalarType::Alignment, .editor = signature::integer},
 	{.name = "a", .shape = Scalar, .scope = Line, .writes = field::Alignment, .parameters = "1..3|5..7|9..11", .unit = "ssa", .empty = Required, .transform = TransformMode::Immediate, .editor = signature::integer},
 	{.name = "fade", .shape = Function, .scope = Line, .writes = field::Fade, .parameters = "(a1,a2,a3,t1,t2,t3,t4)", .unit = "ms", .empty = Required, .transform = TransformMode::Unsupported, .editor = signature::fade},
 	{.name = "fad", .shape = Function, .scope = Line, .writes = field::Fade, .parameters = "(in,out)", .unit = "ms", .empty = Required, .transform = TransformMode::Unsupported, .editor = signature::simpleFade},
@@ -259,7 +259,7 @@ Recognition Recognize(std::string_view command) {
 	for (auto def : PrefixCandidates(command)) {
 		if (!command.starts_with(def->name)) continue;
 		auto suffix = command.substr(def->name.size());
-		if (def->shape != Shape::String && !def->HasScalarSyntax() && !suffix.empty() && Letter(suffix.front())) continue;
+		if (!def->AcceptsLetterSuffix() && !suffix.empty() && Letter(suffix.front())) continue;
 		if (!first || def < first) first = def;
 	}
 	if (first) return {.name = command.substr(0, first->name.size())};
@@ -331,7 +331,7 @@ std::optional<int> ParseVectorClipScale(std::string_view raw) {
 
 Value ParseValue(std::string_view name, std::string_view raw) {
 	auto def = Lookup(name);
-	if (def == nullptr || !def->HasScalarSyntax()) {
+	if (def == nullptr || !def->Writable()) {
 		return {};
 	}
 	auto start = raw.find_first_not_of(" \t");
@@ -340,7 +340,12 @@ Value ParseValue(std::string_view name, std::string_view raw) {
 	auto invalid = [&](std::string_view code, size_t offset = 0) -> Value {
 		return {.status = ValueStatus::Invalid, .number = {}, .digits = {}, .issue = Issue{.code = code, .span = {.start = start + offset, .length = text.size() - offset}}};
 	};
-	if (def->shape == Shape::Alpha) {
+	if (def->scalar == ScalarType::Alignment) {
+		auto value = ParseTagInteger(text);
+		if (!value || *value < 1 || *value > 9) return invalid("invalid_number");
+		return {.status = ValueStatus::Valid, .number = static_cast<double>(*value), .digits = {.start = start, .length = text.size()}};
+	}
+	if (def->scalar == ScalarType::Alpha) {
 		if (text.size() != 5 || !(text.starts_with("&H") || text.starts_with("&h")) || text.back() != '&') return invalid("invalid_alpha");
 		unsigned byte = 0;
 		auto result = std::from_chars(text.data() + 2, text.data() + 4, byte, 16);
@@ -348,7 +353,8 @@ Value ParseValue(std::string_view name, std::string_view raw) {
 		return {.status = ValueStatus::Valid, .number = static_cast<double>(byte), .digits = {.start = start + 2, .length = 2}};
 	}
 	auto token = text;
-	if (token.starts_with('+')) token.remove_prefix(1);
+	bool negative = def->scalar == ScalarType::Signed && token.starts_with('-');
+	if (negative || token.starts_with('+')) token.remove_prefix(1);
 	if (token.empty() || (token.front() != '.' && (token.front() < '0' || token.front() > '9'))) return invalid("invalid_number");
 	double number = 0;
 	auto end = token.data() + token.size();
@@ -356,12 +362,7 @@ Value ParseValue(std::string_view name, std::string_view raw) {
 	if (result.ec == std::errc::invalid_argument) return invalid("invalid_number");
 	if (result.ec != std::errc{} || !std::isfinite(number)) return invalid("number_out_of_range");
 	if (result.ptr != end) return invalid("trailing_characters", result.ptr - text.data());
-	return {.status = ValueStatus::Valid, .number = number, .digits = {.start = start, .length = text.size()}};
-}
-
-Value ParseBorderArgument(std::string_view name, std::string_view raw) {
-	if (name != "bord" && name != "xbord") return {};
-	return ParseValue("bord", raw);
+	return {.status = ValueStatus::Valid, .number = negative ? -number : number, .digits = {.start = start, .length = text.size()}};
 }
 
 std::optional<double> ColorValue(std::string_view raw) {
@@ -486,10 +487,11 @@ AbsoluteValue ParseAbsolute(std::string_view name, std::string_view raw) {
 
 std::optional<std::string> FormatValue(std::string_view name, double number) {
 	auto def = Lookup(name);
-	if (def == nullptr || !def->HasScalarSyntax() || !std::isfinite(number) || number < 0) {
+	if (!def || !def->Writable() || !std::isfinite(number) || (number < 0 && def->scalar != ScalarType::Signed)) {
 		return {};
 	}
-	if (def->shape == Shape::Alpha) {
+	if (def->scalar == ScalarType::Alignment && (number < 1 || number > 9 || std::trunc(number) != number)) return {};
+	if (def->scalar == ScalarType::Alpha) {
 		if (number > 255 || std::trunc(number) != number) return {};
 		constexpr std::string_view hex = "0123456789ABCDEF";
 		auto byte = static_cast<unsigned>(number);

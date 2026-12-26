@@ -34,8 +34,9 @@ end
 
 local function border(subs, selected)
     local doc = ass.parse([[{\bord2\xbord5}ABC]])
-    local ok, err = pcall(function() doc:edit():set_value(doc:find("xbord"), 3) end)
-    assert(not ok and tostring(err):find("unsafe_span", 1, true), "xbord must remain read-only")
+    local edit = doc:edit()
+    edit:set_value(doc:find("xbord"), 3)
+    assert(edit:apply() == [[{\bord2\xbord3}ABC]])
     return cycle("bord", {1, 2, 4})(subs, selected)
 end
 

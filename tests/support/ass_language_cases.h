@@ -1,8 +1,16 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace ass_cases {
+inline constexpr bool WritableScalar(std::string_view name) {
+	constexpr std::string_view names[] = {"blur", "bord", "xbord", "ybord", "shad", "fsp", "xshad", "yshad",
+		"fr", "frx", "fry", "frz", "fax", "fay", "an", "alpha", "1a", "2a", "3a", "4a"};
+	for (auto candidate : names) if (candidate == name) return true;
+	return false;
+}
+
 inline constexpr char Cumulative[] = R"({\k20}A{\kf30}B{\kt80\ko10}C)";
 inline constexpr char Optimize[] = R"({\bord8\bord3.00\xbord3.0\blur0.50\c&H12abef&}ABC)";
 inline constexpr char MultiOutput[] = R"({\bord3.00\3c&Hff0000&\3c&H00ff00&\1a&Haa&}A{\xbord3\alpha&H20&\1a&H40&}BC)";

@@ -302,9 +302,10 @@ EditBatch PlanScalars(AssFile& file, LineVersion version, std::vector<Target> ta
 		auto const& grant = grants[i];
 		auto current = version;
 		current.line = row.Id;
-		auto def = Lookup(request.name);
+		// Final-property grants are narrower than source edits.
+		bool supported = request.name == "blur" || request.name == "bord" || request.name == "alpha";
 		if (request.line != row.Id || grant.version != current || request.source != row.Text.get()) throw std::invalid_argument("stale_source");
-		if (!def || !def->Writable() || grant.name != request.name || grant.allowed != request.text) throw std::invalid_argument("outside_grant");
+		if (!supported || grant.name != request.name || grant.allowed != request.text) throw std::invalid_argument("outside_grant");
 		batch.Property(capture, row, ParseDialogueText(request.source), request.text, request.name, request.argument);
 		if (++i == requests.size()) return batch;
 	}

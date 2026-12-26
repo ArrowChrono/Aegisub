@@ -129,7 +129,6 @@ Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
 
 // A plan never mutates its source. Handles retain their own snapshot through GC.
 class StructuredEdit {
-	friend BorderPreview PreviewBorder(BorderGrant const&, LineVersion, Snapshot const&, BorderIntent, double);
 	struct Change {
 		size_t index;
 		std::optional<double> number;

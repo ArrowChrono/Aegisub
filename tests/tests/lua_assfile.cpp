@@ -660,6 +660,7 @@ TEST_F(lua_assfile, language_preview_is_bounded_and_published_only_by_the_host) 
  local line = subs[2]
  local plan = subs.ass_preview
  assert(not pcall(plan, 2, 1, 1, '2c', '&H000000&', 'libass'))
+ assert(not pcall(plan, 2, 1, 1, 'xbord', '3', 'libass'))
  assert(not pcall(plan, 2, 1, 1, 'blur', '3', 'libass', 'VSFilterMod'))
  assert(not pcall(plan, 2, 1, 1, 'blur', '3'))
  assert(not pcall(plan, 2, 1, 4, 'blur', '3', 'libass'))

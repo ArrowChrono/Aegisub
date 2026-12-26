@@ -588,8 +588,8 @@ public:
 			}
 			if (!op.definition || op.definition->name != bound || op.binding != expected)
 				throw std::runtime_error("unexpected scalar binding in " + text);
-			bool writable = name == "blur" || name == "bord" || name == "alpha";
-			if (tag.editable != writable || op.definition->Writable() != writable) {
+			bool editable = ass_cases::WritableScalar(name) && tag.argument.length != 0;
+			if (tag.editable != editable || op.definition->Writable() != ass_cases::WritableScalar(bound)) {
 				throw std::runtime_error("unexpected scalar editability in " + text);
 			}
 			// Reset controls exercise the final run write. Line and cursor controls use their first occurrence.

@@ -129,7 +129,7 @@ namespace {
 Run StaticBorderRun(Snapshot const& tree, Context const& context) {
 	auto const& tags = tree->Tags();
 	if (tags.size() != 2 || tree->Slice(tags[0].name) != "bord" || tree->Slice(tags[1].name) != "xbord" ||
-		tags[0].block != tags[1].block || !tags[0].editable || !tree->Diagnostics().empty())
+		tags[0].block != tags[1].block || !tags[0].editable || !tags[1].editable || !tree->Diagnostics().empty())
 		throw std::invalid_argument("unsupported_border_scope");
 	auto block = tree->Blocks().at(tags[0].block).span;
 	if (block.start + 1 != tags[0].span.start || tags[1].span.End() + 1 != block.End())
@@ -140,7 +140,7 @@ Run StaticBorderRun(Snapshot const& tree, Context const& context) {
 		throw std::invalid_argument("unsupported_border_scope");
 	auto const& run = line.runs.front();
 	if (run.timed || !run.x.number || !run.y.number || run.x.source != 1 || run.y.source != 0 ||
-		*run.y.number != *tags[0].value.number || run.x.number != ParseBorderArgument("xbord", tree->Slice(tags[1].argument)).number)
+		*run.y.number != *tags[0].value.number || run.x.number != tags[1].value.number)
 		throw std::invalid_argument("unverified_border");
 	return run;
 }
@@ -163,14 +163,9 @@ BorderPreview PreviewBorder(BorderGrant const& grant, LineVersion current, Snaps
 	StructuredEdit edit(live);
 	auto set = [&](size_t index) {
 		auto const& tag = live->Tags()[index];
-		auto parsed = ParseBorderArgument(live->Slice(tag.name), live->Slice(tag.argument));
-		if (!parsed.number) throw std::invalid_argument("invalid_value");
-		auto digits = parsed.digits;
-		digits.start += tag.argument.start;
+		auto digits = tag.value.digits;
 		if (digits.start < span.start || digits.End() > span.End()) throw std::invalid_argument("outside_grant");
-		if (index == 0) edit.SetValue({.tree = live, .index = index}, value);
-		else if (*parsed.number != value)
-			edit.changes.push_back({.index = index, .number = value, .replacement = Format("bord", value), .digits = digits});
+		edit.SetValue({.tree = live, .index = index}, value);
 	};
 	if (intent != BorderIntent::Horizontal) set(0);
 	if (intent != BorderIntent::Source) set(1);
@@ -903,7 +898,7 @@ void StructuredEdit::SetValue(TagHandle const& node, double value) {
 	auto const& tag = Check(node);
 	auto name = tree->Slice(tag.name);
 	auto result = Format(name, value);
-	if (name == "alpha") result = result.substr(2, 2);
+	if (Lookup(name)->scalar == ScalarType::Alpha) result = result.substr(2, 2);
 	if (tag.value.number == value) result = tree->Slice(tag.value.digits);
 	changes.push_back({.index = node.index, .number = value, .replacement = std::move(result), .digits = tag.value.digits});
 }
@@ -982,10 +977,7 @@ std::string StructuredEdit::Apply() const {
 		require(parsed->Slice(tag.name) == tree->Slice(old.name));
 		require(old.parent ? tag.parent == mapped[*old.parent] : !tag.parent);
 		require(tag.value.status == old.value.status);
-		if (change && !old.editable)
-			require(ParseBorderArgument(parsed->Slice(tag.name), parsed->Slice(tag.argument)).number == change->number);
-		else
-			require(tag.value.number == (change ? change->number : old.value.number));
+		require(tag.value.number == (change ? change->number : old.value.number));
 	}
 	require(next == after.size());
 	// Retained diagnostics may shift with the patch. A changed or new error

@@ -134,10 +134,12 @@ Typing analyzes only the active buffer. Hover resolves the current event against
 
 | Name | Accepted source | Generated source |
 | --- | --- | --- |
-| `blur`, `bord` | Nonnegative ASCII decimal, optional `+`, leading or trailing decimal point allowed with at least one digit | Finite nonnegative number, shortest round-tripping fixed decimal, zero as `0` |
-| `alpha` | `&HAA&` or `&hAA&`, exactly two case-insensitive hex digits | Integer 0 through 255, 0 opaque. New tags use `&HAA&`. Replacement changes only the two digits |
+| `blur`, `bord`, `xbord`, `ybord`, `shad` | Nonnegative ASCII decimal, optional `+`, leading or trailing decimal point allowed with at least one digit | Finite nonnegative number, shortest round-tripping fixed decimal, zero as `0` |
+| `fsp`, `xshad`, `yshad`, `fr`, `frx`, `fry`, `frz`, `fax`, `fay` | Same decimal syntax, also accepts a minus sign | Finite signed number in the same fixed format |
+| `an` | Decimal integer from 1 through 9, optional `+` | One keypad digit |
+| `alpha`, `1a`, `2a`, `3a`, `4a` | `&HAA&` or `&hAA&`, exactly two case-insensitive hex digits | Integer 0 through 255, 0 opaque. New tags use `&HAA&`. Replacement changes only the two digits |
 
-Spaces and tabs around a scalar are retained. Equal values retain their original spelling. Exponents, negative signs, non-finite numbers, overflow, underflow to zero and suffixes fail the decimal check. The authoring layer applies no renderer clamp. A missing tag, `empty` argument, `invalid` argument and `valid` zero are different results.
+Spaces and tabs around a scalar are retained. Equal values retain their original spelling. Exponents, non-finite numbers, overflow, underflow to zero and suffixes fail the decimal check. The authoring layer applies no renderer clamp. A missing tag, `empty` argument, `invalid` argument and `valid` zero are different results.
 
 Stable diagnostic codes include `invalid_number`, `number_out_of_range`, `trailing_characters`, `invalid_alpha`, `ambiguous_name`, `missing_tag_name`, `missing_close_brace`, `nested_open_brace`, `missing_close_paren`, `unexpected_close_paren`, `extra_argument_group`, `invalid_transform`, `depth_limit`, `transform_scope_divergence`, `unknown_drawing_mode`, `noncanonical_drawing_mode`, `invalid_utf8` and `embedded_nul`. For `8px`, the relative range of `trailing_characters` starts at 1 and has length 2. Tree diagnostics use line coordinates. `Issue::Category()` classifies structure, value, order, compatibility and context. `Severity()` returns `error`, `incomplete`, `warning` or `info`. A diagnostic can point to a related source range. Target-specific issues belong to an `Evaluation` with the selected profile. Consumers localize messages and should tolerate additional codes.
 
@@ -249,7 +251,7 @@ Position, alignment, origin, fade and clipping have separate line-wide slots. A 
 
 The table covers 86 defined names. On each listed build the [host controls](../tests/smoke/core_smoke.cpp) checked a representative input and its binding for 59 of 59 non-function names, plus 51 argument forms across the remaining 27 names. The [per-provider report](../tests/README.md#perspective-renderers) pairs each control with its full input, source span, target binding and sampled impact. Counts include prefix matches and ignored commands. They do not quantify every combination of inputs or grant editing rights. Other extensions are still under investigation. Apart from the opaque script call, each listed name has a hand-written recognition, binding, representative value or slot, source and impact check for **each** of libass, VSFilter and VSFilterMod. The model column distinguishes forms that have different semantics. A form listed as a slot records occupancy or timing inputs only. The [run matrix](../tests/tests/ass_tag_definition.cpp) also checks empty arguments, repeated writes, cross-run scope and bare resets for 33 numeric and color spellings. A supported spelling does not imply that every argument is valid.
 
-**Authoring** applies to libass and VSFilter separately and together. **Scalar** includes the public Lua setter. Scalar syntax governs recognition and parsing. An explicit grant on the definition and a safe source span are also required for mutation. **Final** means a restricted [final-property edit](#editing-final-properties), including local restoration. **Output** describes the multi-run file preset. Keep means accepted as context without rewriting that tag. Reuse requires the explicit consolidation preset. J01 checks repeated primary color, primary alpha and blur on both renderer families. Other reuse combinations have model checks only. A dash in either column means there is no such general action. The special position, border and blur commands retain their narrower grants. With Mod selected, all actions in these two columns are disabled. No definition grants automatic repair.
+**Authoring** applies to libass and VSFilter separately and together. **Scalar** includes the public Lua setter. Scalar types govern source validation independently of renderer recovery. An explicit grant on the definition and a safe source span are also required for mutation. **Final** means a restricted [final-property edit](#editing-final-properties), including local restoration. **Output** describes the multi-run file preset. Keep means accepted as context without rewriting that tag. Reuse requires the explicit consolidation preset. J01 checks repeated primary color, primary alpha and blur on both renderer families. Other reuse combinations have model checks only. A dash in either column means there is no such general action. The special position, border and blur commands retain their narrower grants. With Mod selected, all actions in these two columns are disabled. No definition grants automatic repair.
 
 **Frames** identify measured examples. Other arguments can produce different results. P means the [property probes](../tests/support/ass_language_cases.h) with contrasting controls. Quad and motion mean combined geometry masks or text comparisons. A dash means no independent frame claim here. The VSFilter column uses the tested pinterf build. The Mod column identifies representative checks in [the host renderer suite](../tests/smoke/core_smoke.cpp). Overloads refer to the 16 shared input, reference and negative triples in [OverloadFrames](../tests/support/ass_language_cases.h). The checks distinguish a missing form, an ignored operation and an indistinguishable negative control. The separate [restore check](../tests/README.md#perspective-renderers) covers VSFilterMod 2.5.2.7 for the three restore windows. Its empty border follows the event value 2, matching pinterf. At 500 ms the same command separately checks the P candidates and font, encoding, spacing, scale, shadow and edge controls on all three providers.
 
@@ -257,9 +259,9 @@ The table covers 86 defined names. On each listed build the [host controls](../t
 | --- | --- | --- | --- | --- | --- | --- |
 | `blur` | Radius, libass capped at 100 | Scalar, final | Decimal, budget, reuse | P | P | P, axis reset |
 | `bord` | Both axes | Scalar, final, border | Decimal, axes | P, B01–B04, E07 | P, B01–B04, E07 | P, B03–B04, E07, restore |
-| `xbord ybord` | Individual axes | Final, border | Decimal, axes | P, B01–B02 | P, B01–B02 | P |
+| `xbord ybord` | Individual axes | Scalar, final, border | Decimal, axes | P, B01–B02 | P, B01–B02 | P |
 | `alpha` | All four opacity bytes | Scalar, final | Hex, reuse | P, O02, C02 | P, O02, C02 | P, C02 |
-| `1a 2a 3a 4a` | One opacity byte | Final | Hex, reuse | P, C01–C03 | P, C01–C03 | P |
+| `1a 2a 3a 4a` | One opacity byte | Scalar, final | Hex, reuse | P, C01–C03 | P, C01–C03 | P |
 | `c 1c 3c` | Primary aliases and outline BGR | Final | Hex, reuse | P, C01–C04 | P, C01–C04 | P |
 | `2c 4c` | Secondary and shadow BGR | Final | Hex, reuse | P, G01–G02 | P, G01–G02 | P |
 | `r` | Bare and named style reset, family-specific fallback | — | Keep resolved reset | R02, E15, style identity | R02, style identity | Restore, font reset |
@@ -280,20 +282,20 @@ The table covers 86 defined names. On each listed build the [host controls](../t
 | `fshp fsvp` | Mod horizontal and vertical offsets in pixels | — | — | Size prefix | Size prefix | Offsets and size fallback |
 | `frs` | Mod glyph orientation in degrees | — | — | Z rotation prefix | Z rotation prefix | Orientation reset |
 | `z ortho` | Mod depth and orthographic switch | — | — | Ignored | Ignored | Projection switch |
-| `fsp` | Signed spacing | — | — | Geometry arguments | Text geometry | Spacing reset |
+| `fsp` | Signed spacing | Scalar | — | Geometry arguments | Text geometry | Spacing reset |
 | `fscx fscy` | Independent scale percentages | Final | Keep | P, O12 for X | P, O12 for X | P, integer prefix |
 | `fsc` | Empty reset, numeric extension in Mod | — | — | E14 prefix | Scale reset | Numeric and empty |
-| `fr frz` | Z rotation aliases | — | — | G04, quad | G04, text geometry | Rotation aliases |
-| `frx fry fax` | X/Y rotation, X shear | — | — | Quad, motion | Text geometry | Combined axes |
-| `fay` | Y shear | — | — | G08 | G08 | Combined axes |
-| `shad xshad yshad` | Coupled distance or signed axis offsets | — | — | G03 | G03 | Distance vs axes |
+| `fr frz` | Z rotation aliases | Scalar | — | G04, quad | G04, text geometry | Rotation aliases |
+| `frx fry fax` | X/Y rotation, X shear | Scalar | — | Quad, motion | Text geometry | Combined axes |
+| `fay` | Y shear | Scalar | — | G08 | G08 | Combined axes |
+| `shad xshad yshad` | Coupled distance or signed axis offsets | Scalar | — | G03 | G03 | Distance vs axes |
 | `k K kf ko kt` | Duration or absolute cursor in centiseconds, sampled progress | — | — | H03–H06 | H03–H06 | H03–H06, fractional cursor |
 | `p pbo` | Drawing mode and baseline | — | — | Quad (p1) | Drawing (p1, p2, baseline) | Drawing level, baseline |
 | `q` | Wrap mode 0–3 or script fallback | — | — | G06 | G06 | Break and space |
 | `t` | Tags alone, acceleration, window, window plus acceleration | Blur command only | — | O04, O05, O12, C01–C04, T01, H07 | O04, O05, O12, C01–C04, T01, H07 | Overloads, nested clock |
 | `clip iclip` | Static and interpolated rectangles, path, scaled path, inverse forms | — | — | L01–L03, G09, G11–G14, motion | Rectangle coverage, G09, G11–G14 | Overloads, dual masks |
 | `pos` | Static anchor with two arguments. Mod also accepts three, reserving placement and setting run depth. The projected point reports `mod_position_projection` as unsupported. | S03 duplicate only | — | E01, E02, E04, E10, S03 | E02, E04, E10, S03 | Slot and depth controls |
-| `an a` | Keypad and legacy alignment | — | — | G05, S03 | G05, S03 | Legacy alignment |
+| `an a` | Keypad and legacy alignment | Scalar for `an` only | — | G05, S03 | G05, S03 | Legacy alignment |
 | `move` | Four coordinates with optional start and end | — | — | M01, M02, T02, E16 | M01, M02, T02 | Timed and untimed |
 | `moves3 moves4 mover` | Mod quadratic, cubic and radial anchors with optional times. Other targets try the linear move prefix. | — | — | Placement controls | Placement controls | Curve controls |
 | `movevc` | Mod vector mask displacement, other targets try linear placement | — | — | Mask and placement controls | Mask and placement controls | Mask and placement controls |
@@ -454,13 +456,13 @@ Use **Video → Find subtitle sources** or the button in **ASS Problems**. Choos
 
 The [name matrix](#capability-and-evidence-matrix) lists the eligible spellings. The operation determines which parts of an eligible command can change. A form with no applicable rule remains available for inspection and ordinary manual editing. A source grant and a final-property grant answer different questions even when they name the same scalar.
 
-- Lua `ass.parse()` → `doc:edit()` → `edit:apply()` and C++ `PreviewScalar` operate on source without renderer targets or an event Effect. The scalar grant covers only `blur`, `bord` and `alpha`. A returned string guarantees neither a final property value nor permission to publish.
+- Lua `ass.parse()` → `doc:edit()` → `edit:apply()` and C++ `PreviewScalar` operate on source without renderer targets or an event Effect. The [authoring rules](#authoring-rules) define eligible scalar types. A returned string guarantees neither a final property value nor permission to publish.
 - `PlanScalars` (including Lua `subs.ass_check` and `subs.ass_preview`) and `PreviewProperty` check final properties. They share [CheckTargets](../src/ass/rewrite_policy.cpp) with static border edits, duplicate position repair, restricted blur transforms and output optimization. Select libass, xy-VSFilter or both, without duplicates. Each must pass against its own original. An empty set or a set including Mod fails. Any nonempty Effect, including metadata, blocks these edits on that event. Optimization leaves the protected event unchanged.
 - [FontEdit](../src/ass/document_edit.cpp) also requires distinct supported targets and at least one target. It checks style identity, references and selection without requiring an empty Effect. The host revalidates a document transaction at publication. Motion comparisons use their own geometry budgets.
 
 | Operation | Allowed changes | What the check establishes |
 | --- | --- | --- |
-| [Scalar source edit](../src/ass/structured_edit.cpp) | Prepend a scalar, replace its digits or remove its complete tag. Only the three [source forms](#authoring-rules) qualify. | Snapshot and source structure, including retained diagnostics. Removing the last transform child fails. The nine saved source examples check the edited bytes and their specific frames. Arbitrary source changes carry no appearance guarantee. |
+| [Scalar source edit](../src/ass/structured_edit.cpp) | Prepend a scalar, replace its digits or remove its complete tag. Only the listed [source forms](#authoring-rules) qualify. | Snapshot and source structure, including retained diagnostics. Removing the last transform child fails. The nine saved source examples check the edited bytes and their specific frames. Arbitrary source changes carry no appearance guarantee. |
 | [Final property](#editing-final-properties) | Insert within a text selection, replace an authorized final argument or restore the previous value after the selection. No general deletion. | Reparsed text and per-target style values across the event. The 22 whole-run probes check reloaded files and expired grants. The named border test also reloads a local edit. |
 | [Static border](#static-border-previews) | Replace the authorized numeric spans in one two-tag block. | Source or effective axes according to intent. Three reloaded examples distinguish X, Y and both axes. |
 | [Duplicate placement](../src/ass/structured_edit.cpp) | Remove one of two static two-coordinate positions. Keep the winner or explicitly adopt the other. | Placement and alignment in each selected model. The S03 regression reloads both choices. No motion or arbitrary command deletion. |
@@ -483,7 +485,7 @@ With the same preference enabled, place the caret inside `\bord` or `\xbord` and
 | Set horizontal and vertical borders | `{\bord3\xbord3}ABC` | 3 | 3 |
 | Change only the horizontal border | `{\bord2\xbord3}ABC` | 3 | 2 |
 
-The first command promises a source edit. The others require exact effective values in every selected model. Each dialogue needs one static override containing just these two tags in order, followed by one text run, a resolved style, positive duration and no effect. Separate leading comments survive. Empty values, suffixes, duplicate tags, resets, transforms, unknown extensions, damaged blocks and split runs prevent publication. The editor never deletes the explicit X override. Only the authorized numeric bytes may change. Lua still writes only `blur`, `bord` and `alpha`.
+The first command promises a source edit. The others require exact effective values in every selected model. Each dialogue needs one static override containing just these two tags in order, followed by one text run, a resolved style, positive duration and no effect. Separate leading comments survive. Empty values, suffixes, duplicate tags, resets, transforms, unknown extensions, damaged blocks and split runs prevent publication. The editor never deletes the explicit X override. Only the authorized numeric bytes may change. Lua source edits can change either axis independently. They do not check the final border.
 
 The host binds the grant to the source snapshot, line version, intent, byte and text ranges, protected fields and target contexts. A stale source, out-of-range change, protected field change or unsupported target rejects the request. A mixed target set cannot fall back to libass. The candidate is parsed, bound and evaluated again with zero tolerance. This is a static check over the event. Independent libass masks and pinterf BGR frames exercise the examples at 500 ms. The dialog does not render the user's lines or predict other players.
 

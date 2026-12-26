@@ -45,6 +45,7 @@ enum class Shape : std::uint8_t {
 	Function,
 	Transform
 };
+enum class ScalarType : std::uint8_t { None, Nonnegative, Signed, Alpha, Alignment };
 enum class Scope : std::uint8_t {
 	Run,
 	Line,
@@ -99,15 +100,15 @@ struct TagDefinition {
 	EmptyMeaning empty;
 	TransformMode transform;
 	bool automatic_fix = false;
-	bool scalar_edit = false;
+	ScalarType scalar = ScalarType::None;
 	// Required arguments before the optional pair of motion timestamps.
 	std::uint8_t motion_arguments = 0;
 	// Missing for dialect-only commands. An empty signature is a parameterless reset.
 	std::optional<std::span<EditorParameter const>> editor;
 	[[nodiscard]] std::span<EditorParameter const> EditorParameters(size_t slots) const;
-	[[nodiscard]] bool HasScalarSyntax() const { return shape == Shape::Decimal || shape == Shape::Alpha; }
+	[[nodiscard]] bool AcceptsLetterSuffix() const { return shape == Shape::String || shape == Shape::Decimal || shape == Shape::Alpha; }
 	// Only the source scalar API uses this grant. Final-property edits have a separate grammar.
-	[[nodiscard]] bool Writable() const { return scalar_edit && HasScalarSyntax(); }
+	[[nodiscard]] bool Writable() const { return scalar != ScalarType::None; }
 };
 // Count the modifier list as the last slot. Callers supply either the
 // authored editor slots or the nonempty slots of the target projection.
@@ -173,8 +174,6 @@ Recognition Recognize(std::string_view command);
 [[nodiscard]] std::optional<int> ParseVectorClipScale(std::string_view raw);
 // Spans are relative to the untrimmed argument. Only writable scalars are typed.
 Value ParseValue(std::string_view name, std::string_view raw);
-// Strict decimal conversion for static border plans only. Does not confer scalar edit rights.
-Value ParseBorderArgument(std::string_view name, std::string_view raw);
 // The first alignment command occupies the slot even on style fallback (zero).
 struct AlignmentValue {
 	int keypad;

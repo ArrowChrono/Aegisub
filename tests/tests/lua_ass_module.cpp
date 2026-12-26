@@ -101,6 +101,25 @@ TEST(lua_ass_module, argument_slots_are_owned_and_keep_nested_commas) {
  )lua");
 }
 
+TEST(lua_ass_module, scalar_families) {
+	RunAssScript(R"lua(
+ local ass=require'aegisub.ass'
+ local d=ass.parse([[{\fsp -2.5 \an7\shad0\1a&h0f&\t(\fsp-3)}A|]])
+ assert(d:find('fsp').value==-2.5 and d:find('an').value==7)
+ local edit=d:edit()
+ edit:set_value(d:find('fsp'),-1.25)
+ edit:set_value(d:find('an'),9)
+ edit:set_value(d:find('1a'),128)
+ edit:set_value(d:find('shad'),1.5)
+ assert(edit:apply()==[[{\fsp -1.25 \an9\shad1.5\1a&h80&\t(\fsp-3)}A|]])
+ local add=ass.parse('B'):edit()
+ add:prepend_tag('an',1)
+ add:prepend_tag('fsp',-2)
+ add:prepend_tag('shad',0)
+ assert(add:apply()==[[{\an1\fsp-2\shad0}B]])
+ )lua");
+}
+
 TEST(lua_ass_module, precise_edits_and_failures) {
 	RunAssScript(R"lua(
  local ass=require'aegisub.ass'
@@ -122,10 +141,14 @@ TEST(lua_ass_module, precise_edits_and_failures) {
  fails('foreign_node',function() e:remove(ass.parse(input):find('blur')) end)
  fails('unsafe_span',function() e:remove(d:find('vendor42')) end)
  fails('invalid_value',function() e:prepend_tag('alpha',1.5) end)
- fails('unsupported_type',function() e:prepend_tag('xbord',2) end)
- local axes=ass.parse([[{\bord2\xbord5}ABC]])
- fails('unsafe_span',function() axes:edit():set_value(axes:find('xbord'),3) end)
- fails('unsafe_span',function() axes:edit():remove(axes:find('xbord')) end)
+ fails('unsupported_type',function() e:prepend_tag('fs',2) end)
+ local axes=ass.parse([[{\bord2\xbord5\fs20}ABC]])
+ fails('unsafe_span',function() axes:edit():set_value(axes:find('fs'),3) end)
+ fails('unsafe_span',function() axes:edit():remove(axes:find('fs')) end)
+ local change=axes:edit(); change:set_value(axes:find('xbord'),3)
+ assert(change:apply()==[[{\bord2\xbord3\fs20}ABC]])
+ local remove=axes:edit(); remove:remove(axes:find('xbord'))
+ assert(remove:apply()==[[{\bord2\fs20}ABC]])
  assert(not pcall(function() e:prepend_tag('blur','2') end))
  local both=ass.parse([[{\blur1\blur2}]])
  local conflict=both:edit()

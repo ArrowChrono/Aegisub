@@ -616,7 +616,9 @@ std::vector<Operation> Bind(SyntaxTree const& tree, Target target) {
 				}
 			}
 			else {
-				if (tag.value.status == ValueStatus::Invalid) {
+				// Generic scalar commands have renderer-specific prefix and reset rules.
+				// Strict source-edit validation must not override those bindings.
+				if (def.shape != Shape::Scalar && tag.value.status == ValueStatus::Invalid) {
 					op.binding = Binding::Invalid;
 				}
 				if (target != Target::Unspecified && !tag.slots.empty()) {

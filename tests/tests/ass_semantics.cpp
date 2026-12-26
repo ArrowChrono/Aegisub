@@ -1601,7 +1601,7 @@ TEST(ass_semantics, property_values_are_strict_and_do_not_grant_scalar_writes) {
 		{"fn", "Arial\\i1"}, {"fn", "}"}, {"fs", "+2"}, {"fs", "0"}, {"b", "2"}, {"1c", "&HFF&"}, {"1a", "&H123&"}, {"blur", "101"}, {"ybord", "1px"}, {"fscx", "nan"}}) {
 		auto grant = Access(tree, name, {.start = 0, .length = 1});
 		EXPECT_THROW(PreviewProperty(grant, grant.version, tree, value), std::invalid_argument) << name;
-		if (grant.name != "blur") EXPECT_FALSE(Lookup(name)->Writable());
+		EXPECT_EQ(grant.name == "blur" || grant.name == "1a" || grant.name == "ybord", Lookup(name)->Writable());
 	}
 }
 
