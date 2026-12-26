@@ -451,6 +451,16 @@ TEST(ass_workspace, completions_preserve_source_boundaries_and_require_target_ag
 		EXPECT_EQ((TextSpan{11, 0}), choices[6].replace);
 		EXPECT_EQ(12U, choices[6].caret);
 	}
+	for (std::string name : {"fs", "fsc", "fr", "c", "k", "p"}) {
+		SCOPED_TRACE(name);
+		auto choices = query("{\\" + name + "}", name.size() + 2);
+		ASSERT_GT(choices.size(), 1U);
+		EXPECT_EQ(name, choices.front().text);
+		EXPECT_EQ(Completion::Kind::Tag, choices.front().kind);
+		EXPECT_EQ(name.size() + 2, choices.front().caret);
+	}
+	for (std::string name : {"bord", "blur", "shad"})
+		EXPECT_TRUE(query("{\\" + name + "}", name.size() + 2).empty()) << name;
 	auto styles = query(R"(甲😀{\r中\bord2}乙)", 13);
 	ASSERT_EQ(2U, styles.size());
 	EXPECT_EQ("中文 样式", styles[0].text);

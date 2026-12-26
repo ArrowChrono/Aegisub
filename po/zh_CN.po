@@ -12234,6 +12234,168 @@ msgstr "淡出结束时间"
 msgid "Acceleration"
 msgstr "加速度"
 
+msgid "Bottom left"
+msgstr "左下"
+
+msgid "Bottom center"
+msgstr "下方居中"
+
+msgid "Bottom right"
+msgstr "右下"
+
+msgid "Middle left"
+msgstr "中间靠左"
+
+msgid "Center"
+msgstr "正中"
+
+msgid "Middle right"
+msgstr "中间靠右"
+
+msgid "Top left"
+msgstr "左上"
+
+msgid "Top center"
+msgstr "上方居中"
+
+msgid "Top right"
+msgstr "右上"
+
+msgid "Smart wrap, wider top line"
+msgstr "智能换行，上行较宽"
+
+msgid "Wrap at the right margin"
+msgstr "到达右边距时换行"
+
+msgid "No automatic wrapping"
+msgstr "不自动换行"
+
+msgid "Smart wrap, wider bottom line"
+msgstr "智能换行，下行较宽"
+
+msgid "Normal weight"
+msgstr "常规字重"
+
+msgid "Opaque"
+msgstr "不透明"
+
+msgid "25% transparent"
+msgstr "透明度 25%"
+
+msgid "50% transparent"
+msgstr "透明度 50%"
+
+msgid "75% transparent"
+msgstr "透明度 75%"
+
+msgid "Transparent"
+msgstr "完全透明"
+
+msgid "Letter spacing"
+msgstr "字间距"
+
+msgid "Rotation X"
+msgstr "绕 X 轴旋转"
+
+msgid "Rotation Y"
+msgstr "绕 Y 轴旋转"
+
+msgid "Rotation Z"
+msgstr "绕 Z 轴旋转"
+
+msgid "Horizontal shear"
+msgstr "水平切变"
+
+msgid "Vertical shear"
+msgstr "垂直切变"
+
+msgid "Font weight"
+msgstr "字重"
+
+msgid "Alignment (SSA)"
+msgstr "对齐方式（SSA）"
+
+msgid "Wrap mode"
+msgstr "换行模式"
+
+msgid "Drawing mode"
+msgstr "绘图模式"
+
+msgid "Drawing baseline"
+msgstr "绘图基线"
+
+msgid "Transparency"
+msgstr "整体透明度"
+
+msgid "Primary transparency"
+msgstr "主色透明度"
+
+msgid "Secondary transparency"
+msgstr "次色透明度"
+
+msgid "Outline transparency"
+msgstr "描边透明度"
+
+msgid "Shadow transparency"
+msgstr "阴影透明度"
+
+msgid "Karaoke start (cs)"
+msgstr "卡拉 OK 起始时间（厘秒）"
+
+msgid "Karaoke duration (cs)"
+msgstr "卡拉 OK 时长（厘秒）"
+
+msgid "Outline width"
+msgstr "描边宽度"
+
+msgid "Horizontal outline width"
+msgstr "水平描边宽度"
+
+msgid "Vertical outline width"
+msgstr "垂直描边宽度"
+
+msgid "Shadow distance"
+msgstr "阴影距离"
+
+msgid "Horizontal shadow offset"
+msgstr "阴影水平偏移"
+
+msgid "Vertical shadow offset"
+msgstr "阴影垂直偏移"
+
+msgid "Gaussian blur"
+msgstr "高斯模糊"
+
+msgid "Edge blur"
+msgstr "边缘模糊"
+
+msgid "Fade in and out"
+msgstr "淡入淡出"
+
+msgid "Fade with three alpha levels"
+msgstr "三段透明度淡入淡出"
+
+msgid "Set position"
+msgstr "设置位置"
+
+msgid "Rotation origin"
+msgstr "旋转中心"
+
+msgid "Inverse clip"
+msgstr "反向裁剪"
+
+msgid "Reset style"
+msgstr "重置样式"
+
+msgid "Transform"
+msgstr "渐变变换"
+
+msgid "(0 or greater)"
+msgstr "（大于或等于 0）"
+
+msgid "leave empty to reset"
+msgstr "留空可重置"
+
 msgid "Tag"
 msgstr "标签"
 

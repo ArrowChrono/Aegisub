@@ -105,7 +105,6 @@ std::span<std::string_view const> ParameterChoices(SyntaxTree const& tree, size_
 	static constexpr std::string_view wrap[]{"0", "1", "2", "3"};
 	static constexpr std::string_view toggle[]{"0", "1"};
 	static constexpr std::string_view alpha[]{"&H00&", "&H40&", "&H80&", "&HC0&", "&HFF&"};
-	static constexpr std::string_view size[]{"0", "0.5", "1", "2", "3", "4"};
 	for (auto const& tag : tree.Tags()) {
 		if (tag.argument.start != caret || tag.argument.length) continue;
 		auto name = tree.Slice(tag.name);
@@ -113,7 +112,6 @@ std::span<std::string_view const> ParameterChoices(SyntaxTree const& tree, size_
 		if (name == "q") return wrap;
 		if (name == "b" || name == "i" || name == "s" || name == "u") return toggle;
 		if (name == "alpha" || (name.size() == 2 && name.back() == 'a' && name.front() >= '1' && name.front() <= '4')) return alpha;
-		if (name == "bord" || name == "blur" || name == "shad") return size;
 	}
 	return {};
 }
@@ -146,7 +144,7 @@ std::vector<Completion> CompletionCandidates(AssFile& file, AssDialogue const& r
 	}
 	std::vector<Completion> choices;
 	auto add = [&](Kind kind, TextSpan range, std::string text, int style = -1) {
-		if (tree->Slice(range) == text) return;
+		if (kind == Kind::Style && tree->Slice(range) == text) return;
 		auto end = range.start + text.size() - (kind == Kind::Snippet ? 1 : 0);
 		choices.push_back({.kind = kind, .replace = range, .text = std::move(text), .caret = end, .style = style});
 	};
@@ -154,11 +152,13 @@ std::vector<Completion> CompletionCandidates(AssFile& file, AssDialogue const& r
 	if (syntax_only) return choices;
 	if (caret == tag->name.End()) {
 		auto prefix = tree->Slice(tag->name);
+		// Keep an exact tag ahead of longer spellings unless the list already offers its arguments.
+		bool const show_exact = !tag->argument.length && choices.empty() && prefix != "r";
 		for (auto const& def : Definitions()) {
 			if ((!def.editor && !mod_only) || !def.name.starts_with(prefix) || def.name == "lua") continue;
-			add(Kind::Tag, tag->name, std::string(def.name));
-			if (!tag->argument.length && (def.name == "pos" || def.name == "move"))
-				add(Kind::Snippet, tag->name, std::string(def.name) + "()");
+			bool const snippet = !tag->argument.length && (def.name == "pos" || def.name == "move");
+			if (def.name != prefix || (show_exact && !snippet)) add(Kind::Tag, tag->name, std::string(def.name));
+			if (snippet) add(Kind::Snippet, tag->name, std::string(def.name) + "()");
 		}
 	}
 	if (tree->Slice(tag->name) == "r" && !tag->parent && caret == tag->argument.End()
@@ -225,6 +225,8 @@ std::vector<Completion> Completions(AssFile& file, AssDialogue const& row, std::
 		return (choice.kind == Completion::Kind::Tag || choice.kind == Completion::Kind::Snippet)
 			&& !BindsCompletion(file, row, models, caret, choice);
 	});
+	// A lone exact match has nothing to insert. Let the signature guide free-form input.
+	if (choices.size() == 1 && choices.front().kind == Completion::Kind::Tag && choices.front().caret == caret) return {};
 	return choices;
 }
 

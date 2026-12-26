@@ -10928,6 +10928,258 @@ msgid "Audio timing"
 msgstr ""
 
 #: ../src/subs_edit_ctrl_stc.cpp
+msgid "Bottom left"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Bottom center"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Bottom right"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Middle left"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Center"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Middle right"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Top left"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Top center"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Top right"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Smart wrap, wider top line"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Wrap at the right margin"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "No automatic wrapping"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Smart wrap, wider bottom line"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Normal weight"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Opaque"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "25% transparent"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "50% transparent"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "75% transparent"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Transparent"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Encoding"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Letter spacing"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Horizontal scale"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Vertical scale"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Rotation X"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Rotation Y"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Rotation Z"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Horizontal shear"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Vertical shear"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Font weight"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Underline"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Strikeout"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Alignment (SSA)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Wrap mode"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Drawing mode"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Drawing baseline"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Transparency"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Primary transparency"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Secondary transparency"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Outline transparency"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Shadow transparency"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Karaoke start (cs)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Karaoke duration (cs)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Primary color"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Secondary color"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Outline color"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Shadow color"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Outline width"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Horizontal outline width"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Vertical outline width"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Shadow distance"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Horizontal shadow offset"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Vertical shadow offset"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Gaussian blur"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Edge blur"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Fade in and out"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Fade with three alpha levels"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Set position"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Rotation origin"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Inverse clip"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Reset style"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "Transform"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "(0 or greater)"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
+msgid "leave empty to reset"
+msgstr ""
+
+#: ../src/subs_edit_ctrl_stc.cpp
 msgid "Tag"
 msgstr ""
 

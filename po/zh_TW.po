@@ -4004,11 +4004,11 @@ msgstr ""
 
 #: ../src/dialog_automation.cpp:411
 msgid "Disabled"
-msgstr ""
+msgstr "已停用"
 
 #: ../src/dialog_automation.cpp:411
 msgid "Enabled"
-msgstr ""
+msgstr "已啟用"
 
 #: ../src/dialog_automation.cpp:414
 #, c-format
@@ -4417,12 +4417,12 @@ msgstr ""
 #: ../src/dialog_font_face.cpp:69 ../src/dialog_font_portability_audit.cpp:151
 #: ../src/dialog_style_editor.cpp:128
 msgid "Bold"
-msgstr ""
+msgstr "粗體"
 
 #: ../src/dialog_font_face.cpp:70 ../src/dialog_font_portability_audit.cpp:152
 #: ../src/dialog_style_editor.cpp:129
 msgid "Italic"
-msgstr ""
+msgstr "斜體"
 
 #: ../src/dialog_font_face.cpp:71 ../src/dialog_font_portability_audit.cpp:153
 #: ../src/dialog_style_editor.cpp:130
@@ -10826,7 +10826,7 @@ msgstr ""
 
 #: ../src/visual_tool_vector_clip.cpp:71
 msgid "Move"
-msgstr ""
+msgstr "移動"
 
 #: ../src/visual_tool_vector_clip.cpp:72
 msgid "Appends a bezier bicubic curve"
@@ -11814,6 +11814,195 @@ msgstr "無法在此編輯垂直縮放。請檢查所選字幕中 %d 行的動�
 #, c-format
 msgid "Character spacing cannot be edited here. Check the animation on %d selected line(s)."
 msgstr "無法在此編輯字距。請檢查所選字幕中 %d 行的動畫。"
+
+msgid "Bottom left"
+msgstr "左下"
+
+msgid "Bottom center"
+msgstr "下方置中"
+
+msgid "Bottom right"
+msgstr "右下"
+
+msgid "Middle left"
+msgstr "中間靠左"
+
+msgid "Center"
+msgstr "正中"
+
+msgid "Middle right"
+msgstr "中間靠右"
+
+msgid "Top left"
+msgstr "左上"
+
+msgid "Top center"
+msgstr "上方置中"
+
+msgid "Top right"
+msgstr "右上"
+
+msgid "Smart wrap, wider top line"
+msgstr "智慧換行，上行較寬"
+
+msgid "Wrap at the right margin"
+msgstr "到達右邊界時換行"
+
+msgid "No automatic wrapping"
+msgstr "不自動換行"
+
+msgid "Smart wrap, wider bottom line"
+msgstr "智慧換行，下行較寬"
+
+msgid "Normal weight"
+msgstr "一般字重"
+
+msgid "Opaque"
+msgstr "不透明"
+
+msgid "25% transparent"
+msgstr "透明度 25%"
+
+msgid "50% transparent"
+msgstr "透明度 50%"
+
+msgid "75% transparent"
+msgstr "透明度 75%"
+
+msgid "Transparent"
+msgstr "完全透明"
+
+msgid "Encoding"
+msgstr "編碼"
+
+msgid "Letter spacing"
+msgstr "字距"
+
+msgid "Horizontal scale"
+msgstr "水平縮放"
+
+msgid "Vertical scale"
+msgstr "垂直縮放"
+
+msgid "Rotation X"
+msgstr "繞 X 軸旋轉"
+
+msgid "Rotation Y"
+msgstr "繞 Y 軸旋轉"
+
+msgid "Rotation Z"
+msgstr "繞 Z 軸旋轉"
+
+msgid "Horizontal shear"
+msgstr "水平錯切"
+
+msgid "Vertical shear"
+msgstr "垂直錯切"
+
+msgid "Font weight"
+msgstr "字重"
+
+msgid "Underline"
+msgstr "底線"
+
+msgid "Strikeout"
+msgstr "刪除線"
+
+msgid "Alignment (SSA)"
+msgstr "對齊方式（SSA）"
+
+msgid "Wrap mode"
+msgstr "換行模式"
+
+msgid "Drawing mode"
+msgstr "繪圖模式"
+
+msgid "Drawing baseline"
+msgstr "繪圖基線"
+
+msgid "Transparency"
+msgstr "整體透明度"
+
+msgid "Primary transparency"
+msgstr "主色透明度"
+
+msgid "Secondary transparency"
+msgstr "次色透明度"
+
+msgid "Outline transparency"
+msgstr "邊框透明度"
+
+msgid "Shadow transparency"
+msgstr "陰影透明度"
+
+msgid "Karaoke start (cs)"
+msgstr "卡拉 OK 開始時間（厘秒）"
+
+msgid "Karaoke duration (cs)"
+msgstr "卡拉 OK 時長（厘秒）"
+
+msgid "Primary color"
+msgstr "主色"
+
+msgid "Secondary color"
+msgstr "次色"
+
+msgid "Outline color"
+msgstr "邊框顏色"
+
+msgid "Shadow color"
+msgstr "陰影顏色"
+
+msgid "Outline width"
+msgstr "邊框寬度"
+
+msgid "Horizontal outline width"
+msgstr "水平邊框寬度"
+
+msgid "Vertical outline width"
+msgstr "垂直邊框寬度"
+
+msgid "Shadow distance"
+msgstr "陰影距離"
+
+msgid "Horizontal shadow offset"
+msgstr "陰影水平偏移"
+
+msgid "Vertical shadow offset"
+msgstr "陰影垂直偏移"
+
+msgid "Gaussian blur"
+msgstr "高斯模糊"
+
+msgid "Edge blur"
+msgstr "邊緣模糊"
+
+msgid "Fade in and out"
+msgstr "淡入淡出"
+
+msgid "Fade with three alpha levels"
+msgstr "三段透明度淡入淡出"
+
+msgid "Set position"
+msgstr "設定位置"
+
+msgid "Rotation origin"
+msgstr "旋轉中心"
+
+msgid "Inverse clip"
+msgstr "反向裁剪"
+
+msgid "Reset style"
+msgstr "重設樣式"
+
+msgid "Transform"
+msgstr "漸變變換"
+
+msgid "(0 or greater)"
+msgstr "（大於或等於 0）"
+
+msgid "leave empty to reset"
+msgstr "留空可重設"
 
 msgid "Tag"
 msgstr "標籤"

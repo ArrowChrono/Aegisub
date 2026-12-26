@@ -560,6 +560,7 @@ void SignatureHints() {
 	check(nested, 26, wxS("[Y2]"));
 	check(R"({\move(1,2,3,4,5,6)})", 17, wxS("[End Time]  ms"));
 	check(R"({\kt20})", 4, wxS("start  cs"));
+	check(R"({\bord})", 5, wxS("leave empty to reset"));
 	check(nested, 27, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
 	check(R"({\t(0,1000, \clip(0,0,80,80))})", 12, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
 }
@@ -909,11 +910,20 @@ void AutomaticLanguageCompletion() {
 	key(WXK_SPACE);
 	key(WXK_TAB);
 	Require(Text(control) == R"(甲{\bord})" && !control.AutoCompActive(), "Tab failed or reopened completion");
+	OPT_SET("App/Call Tips")->SetBool(true);
+	wxIdleEvent idle;
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "no signature after an empty outline width");
+	type('2');
+	type('.');
+	type('5');
+	Require(Text(control) == R"(甲{\bord2.5})" && !control.AutoCompActive(), "outline width interrupted decimal input");
 	reset();
 	type('\\');
 	type('a');
 	type('n');
-	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("1")), "missing alignment values");
+	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("1"))
+		&& control.AutoCompGetCurrentText().Contains(wxS("Bottom left")), "missing alignment direction");
 	press(WXK_DOWN);
 	Require(control.AutoCompGetCurrent() == 1, "Down did not select second alignment");
 	press(WXK_UP);
@@ -922,6 +932,19 @@ void AutomaticLanguageCompletion() {
 	Require(Text(control) == R"(甲{\an1})", "Enter failed to insert alignment");
 	control.Undo();
 	Require(!control.AutoCompActive() && Text(control) == R"(甲{\an})", "undo did not restore prefix alone");
+	reset();
+	type('\\');
+	type('f');
+	type('s');
+	Require(control.AutoCompActive() && control.AutoCompGetCurrentText().StartsWith(wxS("fs "))
+		&& control.AutoCompGetCurrentText().Contains(wxS("Font size")), "font size hidden by longer tags");
+	auto edits = fixture.text_modifications;
+	key(WXK_TAB);
+	Require(!control.AutoCompActive() && Text(control) == R"(甲{\fs})" && fixture.text_modifications == edits,
+		"confirming the exact tag edited the buffer");
+	type('4');
+	type('2');
+	Require(Text(control) == R"(甲{\fs42})" && !control.AutoCompActive(), "incorrect font size insertion point");
 	reset();
 	type('\\');
 	type('r');
@@ -986,6 +1009,22 @@ void LanguageCompletion() {
 	key(WXK_NUMPAD_ENTER);
 	Require(Text(control) == R"(甲😀{\pos()}乙)", "snippet duplicated delimiters");
 	RequireCaret(control, 13);
+	request(R"(甲😀{\an}乙)", 11);
+	Require(control.AutoCompGetMaxHeight() >= 9, "keypad directions require scrolling");
+	int alignment = 1;
+	for (auto label : {"Bottom left", "Bottom center", "Bottom right", "Middle left", "Center", "Middle right", "Top left", "Top center", "Top right"}) {
+		control.AutoCompSelect(wxString::Format(wxS("%d"), alignment++));
+		Require(control.AutoCompGetCurrentText().Contains(wxString::FromAscii(label)), "wrong keypad direction");
+	}
+	request(R"(甲😀{\q}乙)", 10);
+	control.AutoCompSelect(wxS("2"));
+	Require(control.AutoCompGetCurrentText().Contains(wxS("No automatic wrapping")), "wrong wrap mode");
+	request(R"(甲😀{\i}乙)", 10);
+	Require(control.AutoCompGetCurrentText().Contains(wxS("Italic")) && control.AutoCompGetCurrentText().Contains(wxS("Disabled")), "wrong switch value");
+	request(R"(甲😀{\3a}乙)", 11);
+	Require(control.AutoCompGetCurrentText().Contains(wxS("Opaque")), "wrong alpha direction");
+	control.AutoCompSelect(wxS("&HFF&"));
+	Require(control.AutoCompGetCurrentText().Contains(wxS("Transparent")), "wrong transparent alpha");
 	request(R"(甲😀{\an}乙)", 11);
 	control.AutoCompSelect(wxS("7"));
 	control.AutoCompComplete();

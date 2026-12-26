@@ -1368,6 +1368,100 @@ void SubsStyledTextEditCtrl::CancelCompletion() {
 	cursor_pos = -1;
 }
 
+// An empty argument starts just outside the tag's half-open source span.
+static std::optional<aegisub::ass::LanguageParameter> EmptyArgumentBefore(aegisub::ass::Evaluation const& model, size_t caret) {
+	if (!caret) return {};
+	auto parameter = ParameterAt(model, caret - 1);
+	if (!parameter) return {};
+	auto const& tag = model.tree->Tags()[parameter->node];
+	if (tag.name.End() != caret || tag.argument.length) return {};
+	return parameter;
+}
+
+static wxString TagDescription(aegisub::ass::TagDefinition const& def) {
+	using namespace aegisub::ass;
+	if (!def.editor) return to_wx(std::string(def.parameters));
+	switch (def.writes) {
+		case field::Size: return _("Font size");
+		case field::Font: return _("Font");
+		case field::Encoding: return _("Encoding");
+		case field::Spacing: return _("Letter spacing");
+		case field::Scale: return _("Scale");
+		case field::ScaleX: return _("Horizontal scale");
+		case field::ScaleY: return _("Vertical scale");
+		case field::RotateX: return _("Rotation X");
+		case field::RotateY: return _("Rotation Y");
+		case field::RotateZ: return _("Rotation Z");
+		case field::ShearX: return _("Horizontal shear");
+		case field::ShearY: return _("Vertical shear");
+		case field::Weight: return _("Font weight");
+		case field::Italic: return _("Italic");
+		case field::Underline: return _("Underline");
+		case field::Strike: return _("Strikeout");
+		case field::Alignment: return def.name == "a" ? _("Alignment (SSA)") : _("Alignment");
+		case field::Wrap: return _("Wrap mode");
+		case field::Drawing: return _("Drawing mode");
+		case field::Baseline: return _("Drawing baseline");
+		case field::Alpha: return _("Transparency");
+		case field::Alpha1: return _("Primary transparency");
+		case field::Alpha2: return _("Secondary transparency");
+		case field::Alpha3: return _("Outline transparency");
+		case field::Alpha4: return _("Shadow transparency");
+		case field::Karaoke: return def.name == "kt" ? _("Karaoke start (cs)") : _("Karaoke duration (cs)");
+		case field::Color1: return _("Primary color");
+		case field::Color2: return _("Secondary color");
+		case field::Color3: return _("Outline color");
+		case field::Color4: return _("Shadow color");
+		case field::Border: return _("Outline width");
+		case field::BorderX: return _("Horizontal outline width");
+		case field::BorderY: return _("Vertical outline width");
+		case field::Shadow: return _("Shadow distance");
+		case field::ShadowX: return _("Horizontal shadow offset");
+		case field::ShadowY: return _("Vertical shadow offset");
+		case field::Blur: return _("Gaussian blur");
+		case field::Edge: return _("Edge blur");
+		case field::Fade: return def.name == "fad" ? _("Fade in and out") : _("Fade with three alpha levels");
+		case field::Position: return def.name == "pos" ? _("Set position") : _("Move");
+		case field::Origin: return _("Rotation origin");
+		case field::Clip: return def.name == "clip" ? _("Clip") : _("Inverse clip");
+		case field::Style: return _("Reset style");
+		default: return def.shape == Shape::Transform ? _("Transform") : _("Tag");
+	}
+}
+
+static wxString ParameterDescription(aegisub::ass::TagDefinition const& def, std::string_view value) {
+	auto name = def.name;
+	if (name == "an") {
+		switch (value.front()) {
+			case '1': return _("Bottom left");
+			case '2': return _("Bottom center");
+			case '3': return _("Bottom right");
+			case '4': return _("Middle left");
+			case '5': return _("Center");
+			case '6': return _("Middle right");
+			case '7': return _("Top left");
+			case '8': return _("Top center");
+			case '9': return _("Top right");
+		}
+	}
+	if (name == "q") {
+		if (value == "0") return _("Smart wrap, wider top line");
+		if (value == "1") return _("Wrap at the right margin");
+		if (value == "2") return _("No automatic wrapping");
+		if (value == "3") return _("Smart wrap, wider bottom line");
+	}
+	if (name == "b") return value == "1" ? _("Bold") : _("Normal weight");
+	if (name == "i" || name == "u" || name == "s") {
+		return TagDescription(def) + wxS(" — ") + (value == "1" ? _("Enabled") : _("Disabled"));
+	}
+	if (value == "&H00&") return _("Opaque");
+	if (value == "&H40&") return _("25% transparent");
+	if (value == "&H80&") return _("50% transparent");
+	if (value == "&HC0&") return _("75% transparent");
+	if (value == "&HFF&") return _("Transparent");
+	return _("Parameter");
+}
+
 bool SubsStyledTextEditCtrl::CompleteParameter() {
 	using namespace aegisub::ass;
 	if (!actions.Bound() || composing || GetReadOnly() || GetAnchor() != GetCurrentPos() || GetSelections() != 1
@@ -1381,16 +1475,17 @@ bool SubsStyledTextEditCtrl::CompleteParameter() {
 	if (choices.empty()) return false;
 	wxString labels;
 	auto targets = TargetNames(actions.Models());
+	auto parameter = EmptyArgumentBefore(actions.Models().front(), GetCurrentPos());
 	for (auto const& choice : choices) {
-		wxString kind;
+		wxString description;
 		switch (choice.kind) {
-			case Completion::Kind::Tag: kind = _("Tag"); break;
-			case Completion::Kind::Snippet: kind = _("Snippet"); break;
-			case Completion::Kind::Parameter: kind = _("Parameter"); break;
-			case Completion::Kind::Style: kind = _("Style"); break;
+			case Completion::Kind::Tag: description = TagDescription(*Lookup(choice.text)); break;
+			case Completion::Kind::Snippet: description = _("Snippet"); break;
+			case Completion::Kind::Parameter: description = ParameterDescription(*parameter.value().definition, choice.text); break;
+			case Completion::Kind::Style: description = _("Style"); break;
 		}
 		if (!labels.empty()) labels += wxS("\n");
-		labels += to_wx(choice.text) + wxS("    ") + kind + wxS(" — ") + targets;
+		labels += to_wx(choice.text) + wxS("    ") + description + wxS(" — ") + targets;
 	}
 	if (!current()) return false;
 	RefreshLanguageTime();
@@ -1403,6 +1498,7 @@ bool SubsStyledTextEditCtrl::CompleteParameter() {
 	AutoCompSetSeparator('\n');
 	AutoCompSetTypeSeparator('\r');
 	AutoCompSetOrder(wxSTC_ORDER_CUSTOM);
+	AutoCompSetMaxHeight(9); // Show every keypad position without scrolling.
 	UserListShow(completion_list, labels);
 	if (AutoCompActive()) return true;
 	CancelCompletion();
@@ -1422,6 +1518,7 @@ void SubsStyledTextEditCtrl::AcceptCompletion(int index) {
 	// avoids publishing a partially deleted line to history and auto-save.
 	auto prefix = actions.Models().front().tree->Slice(choice.replace);
 	if (!choice.text.starts_with(prefix) || choice.replace.End() != static_cast<size_t>(GetCurrentPos()) || !current()) return;
+	if (choice.text == prefix) return;
 	applying_completion = true;
 	BeginUndoAction();
 	auto finish = agi::make_scope_exit([this] {
@@ -1507,6 +1604,8 @@ static wxString FormatSignature(aegisub::ass::LanguageParameter const& hover, si
 	using namespace aegisub::ass;
 	auto const& def = *hover.definition;
 	wxString name = wxS("\\") + to_wx(std::string(def.name));
+	if (def.scalar == ScalarType::Nonnegative)
+		return name + wxS(" ") + TagDescription(def) + wxS(" ") + _("(0 or greater)");
 	auto generic = name + wxS(" ") + to_wx(std::string(def.parameters));
 	if (!def.editor || (def.shape != Shape::Function && def.shape != Shape::Transform)
 		|| (def.name == "pos" && hover.parameter_count > 2) || (def.name == "org" && hover.parameter_count > 2))
@@ -1653,14 +1752,19 @@ static wxString FormatHints(std::vector<aegisub::ass::Evaluation> const& models,
 		auto describe = [&](LanguageParameter const& parameter) {
 			prototype = FormatSignature(parameter, pos);
 			if (!parameter.unit.empty()) prototype += wxS("  ") + to_wx(std::string(parameter.unit));
-			auto span = parameter.tree->Tags()[parameter.node].span;
+			auto const& tag = parameter.tree->Tags()[parameter.node];
+			if (!tag.argument.length && parameter.definition->empty == EmptyMeaning::Reset)
+				prototype += wxS(" — ") + _("leave empty to reset");
+			auto span = tag.span;
 			prototype += wxS("  ") + SourceFragment(parameter.tree->Source(), span);
 			if (parameter.consumed != span)
 				prototype += wxString::Format(_("\nRead as  %s"), SourceFragment(parameter.tree->Source(), parameter.consumed));
 		};
 		if (info) describe(*info);
 		else if (signature && model.target != Target::Unspecified) {
-			if (auto parameter = ParameterAt(model, pos)) describe(*parameter);
+			auto parameter = EmptyArgumentBefore(model, pos);
+			if (!parameter) parameter = ParameterAt(model, pos);
+			if (parameter) describe(*parameter);
 		}
 		if (prototype.empty() && matches.empty()) continue;
 		auto group = std::ranges::find_if(groups, [&](Group const& item) {
