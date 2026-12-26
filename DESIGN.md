@@ -56,6 +56,7 @@ flowchart TD
 
 - **同进程库级解耦，不做双进程 Core/UI 拆分**：帧精确视频呈现、低延迟波形滚动、Visual Tools 拖拽和万行 Grid 翻页要求零 IPC 序列化税。进程外隔离仅用于高崩溃风险或天然异步的外围工具（LuaLS/DAP、独立 CLI、外部进程插件）。
 - **版本化投影 + 原生表面契约**：沿 [src/presentation/presentation_contract.h](src/presentation/presentation_contract.h) 演进，表格与命令状态通过视口窗口与增量 Diff 同步，重度媒体画布通过原生纹理/窗口表面句柄直接合成。
+- **视觉工具交互**按[侧栏、底部工具条与非模态检查器约定](.github/Memories/visual-tool-ui.md)选择控件位置和窗口归属。
 
 ### ASS 语言核心与消费者
 
