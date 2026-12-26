@@ -426,6 +426,7 @@ if(WITH_LIBPLACEBO)
 
         add_executable(placebo-d3d11-smoke EXCLUDE_FROM_ALL
             tests/smoke/placebo_d3d11_smoke.cpp
+            tests/smoke/perf_trace_video_stub.cpp
             src/vector2d.cpp
             src/numeric_utils.cpp
             src/visual_feature_overlay.cpp

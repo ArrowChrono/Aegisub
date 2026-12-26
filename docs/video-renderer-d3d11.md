@@ -48,6 +48,21 @@ build-dir/RelWithDebInfo/placebo-legacy-state-smoke.exe
 
 The native smoke executable has no direct OpenGL dependency. Omit `--native-window` for hidden-window and offscreen checks only. Both backends run the same YUV420P, NV12 and P010 checks for color, stride, cropping, rotation and flipping.
 
+### Tracing native presentation
+
+Set `AEGISUB_PERF_TRACE=video,log,memory` before launching Aegisub. Check the decoder in `video_open` and require `video_display.presentation_backend` detail A to be 2 for each native window. The two details of `d3d11.adapter` identify the GPU vendor and device when available.
+
+Match `submit_request`, `display_native_new_frame` and `display_present` by provider, content and request version plus frame number. The new-frame interval starts at UI render entry and ends at successful return from `PresentWindow`. It excludes decoding and cached repaints. Within that interval, use the following CPU timings on the UI thread.
+
+| Event | Scope |
+|---|---|
+| `d3d11.upload_plane` | Source preparation and upload. Details A and B give the native format ID and plane count. |
+| `display_native_dxgi_present_call` | The whole presenter call, including visibility checks and any resize. |
+| `d3d11.back_buffer` | Acquiring the back buffer and issuing the copy. |
+| `d3d11.present` | The swap chain's `Present(1, 0)` call. |
+
+The last two intervals are inside the presenter call. Compare stages on the same frames. These timings measure time on the calling thread and cannot establish GPU completion or scanout.
+
 ### Windows routing checks
 
 With the patched API 360 runtime, the default libplacebo route and the migrated setting both presented through native DXGI without activating a video GL context. Plain OpenGL and the explicit libplacebo OpenGL override used the existing GL-to-DXGI presenter. The migrated configuration saved `libplacebo`. All ten tools stayed native. Raw frames, subtitled frames and tool-free viewports matched the previous native output pixel for pixel for SDR, HDR10 and HLG.
@@ -59,6 +74,90 @@ The separate Windows runtime regression test rendered a scaled image through WAR
 ## Historical measurements
 
 In these measurements “bridge” means the retired D3D11-to-GL texture path. The ordinary GL-to-DXGI presenter remains supported. Times are CPU P50/P95 in milliseconds, including driver waits. They do not measure GPU execution or input-to-photon latency.
+
+### Staging experiment on Windows, 2026-12-27
+
+The experimental build compared the normal libplacebo upload with an optional pair of CPU-write staging sets for 8-bit YUV420P and little-endian P010. Each frame tried a nonblocking map of every plane before writing. A busy map sent the whole frame through direct updates to the same sampling textures. Captures and WARP retained the normal upload. The staging sets were independent of the two DXGI swap-chain buffers.
+
+**The experiment did not meet the criteria for default use.** On AMD, 4K60 SDR improved by 6.3% without concurrent tests, below the 15% target. Normal PQ decoding never selected staging. Some interactions also exceeded the allowed P95 increase of 0.5 ms or 5%, whichever is greater. The tests used x64 RelWithDebInfo, libplacebo v7.387.0-dirty (API 387), Radeon Graphics 32.0.21030.2001 and RTX 2080 Ti 32.0.16.1088. The existing build with Skia audio enabled failed in two theme test expressions in `gui_test_wx_boundary.cpp`. An isolated build used the existing audio window accessor at those sites and pinned the adapter by LUID. These changes were confined to the test build.
+
+The wx GUI played five-second H.264 testsrc2 clips with audio off, a 480×270 physical canvas and two libass lines in Arial 64. For each case three pairs alternated which path ran first. All pairs used the same window position, adapter and media. The table pools three pairs without concurrent unit tests over 2.35 seconds per run, with nearest-rank percentiles in milliseconds. For two SDR cases we also show all four pairs, including the first pair that overlapped the suite. Each cell lists the original upload followed by the experimental setting. Frame gaps count missing source numbers between adjacent presentations, including playback clock skips. Input timing starts at the playback callback. Intervals measure consecutive successful Present returns.
+
+| AMD input and decoder | UI P50 | UI P95 | UI P99 | Input P95 | Interval P95 | Presented | Gaps |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4K60 SDR, LsmasNative | 5.28 / 4.42 | 12.73 / 11.93 | 22.20 / 18.47 | 16.60 / 16.29 | 30.94 / 29.61 | 380 / 404 | 39 / 17 |
+| 4K60 SDR, LsmasNative, all four | 5.28 / 4.42 | 12.96 / 11.34 | 21.29 / 18.40 | 17.07 / 15.14 | 30.49 / 29.75 | 510 / 533 | 49 / 28 |
+| 4K60 SDR, FFmpegSource | 5.11 / 4.09 | 11.91 / 9.93 | 13.84 / 10.56 | 17.94 / 15.22 | 29.07 / 27.78 | 391 / 413 | 29 / 7 |
+| 4K60 PQ, controlled P010 | 6.71 / 6.03 | 17.41 / 12.00 | 19.39 / 14.29 | 35.40 / 30.25 | 32.21 / 27.38 | 320 / 358 | 97 / 58 |
+| 4K24 SDR, LsmasNative | 6.33 / 5.55 | 12.89 / 13.01 | 15.67 / 17.53 | 16.47 / 16.88 | 53.60 / 53.94 | 167 / 168 | 0 / 0 |
+| 4K24 SDR, LsmasNative, all four | 6.60 / 5.50 | 13.79 / 12.61 | 14.70 / 16.36 | 17.05 / 16.59 | 53.85 / 54.08 | 222 / 224 | 0 / 0 |
+| 4K24 PQ, controlled P010 | 7.54 / 5.63 | 15.83 / 11.51 | 17.40 / 15.84 | 27.24 / 23.38 | 53.36 / 53.17 | 168 / 167 | 0 / 0 |
+| 1080p60 SDR, LsmasNative | 1.54 / 1.39 | 4.09 / 3.66 | 4.50 / 4.18 | 5.11 / 4.82 | 31.34 / 30.48 | 377 / 406 | 44 / 14 |
+
+**PQ coverage is conditional.** LsmasNative delivered three-plane `yuv420p10le`. Both settings used the original upload, with UI P95 of 28.20 / 19.00 ms at 60 Hz without concurrent tests and 16.40 / 16.29 ms at 24 Hz. FFmpegSource rejected the fixture's BT.2020 matrix and the application chose LsmasNative. For the controlled rows only, the test build accepted that matrix, requested P010 conversion from FFMS and supplied the fixture's known PQ transfer. The renderer received two planes on both sides. This does not establish a gain with normal PQ negotiation.
+
+The first AMD LsmasNative pair overlapped the end of the unit suite for 4K60 SDR, 4K60 PQ and 4K24 SDR. A fourth pair reversed the order without that load. For 4K60 SDR, UI P95 by round was 13.77 / 10.40, 11.51 / 9.86, 12.22 / 9.69 and 15.78 / 17.98 ms. The initial three pairs gave 12.49 / 10.10 ms. Pooling all four reduced the apparent gain to 12.5%. The fourth pair had Present P95 of 12.91 / 14.39 ms, upload P95 of 1.32 / 1.20 ms and no busy maps. The extra 4K24 SDR pair measured 13.58 / 16.36 ms. Even the unchanged three-plane 4K60 PQ path varied from 47.24 to 21.20 ms, including 42.09 and 16.61 ms in Present. The cause of this variance is unresolved.
+
+AMD 4K60 SDR with FFmpegSource improved by 16.6%. Controlled P010 improved by 31.0% (18.63 / 12.00, 15.83 / 10.95, 17.78 / 12.05 ms). The only busy upload in 358 controlled P010 frames took 0.015 ms in Map, 1.29 ms in direct upload and 0.68 ms in Present. The estimated peak renderer texture footprint grew by 24.26 MiB for 4K SDR and 47.46 MiB for 4K P010.
+
+NVIDIA 4K60 SDR UI P95 was 3.54 / 3.57 ms with LsmasNative and 3.25 / 3.44 ms with FFmpegSource. The latter had 13 / 20 frame gaps. With controlled P010, 4K60 was 5.99 / 5.39 ms, including a 7.47 / 5.53 ms second round. The separate playback segment immediately before the interaction tests reversed that result at 5.98 / 7.50 ms with 23 / 38 gaps. 4K24 SDR measured 4.16 / 4.16 ms, 4K24 controlled P010 measured 4.70 / 4.25 ms and 1080p60 SDR measured 1.45 / 1.56 ms.
+
+**Window interaction.** The table shows P95 in milliseconds over three pairs per adapter. Seek, step and drag measure input to Present return. Paused redraw measures UI render time including the final viewport capture. Attachment measures the first new frame after detaching or reattaching, with just 12 frames per path.
+
+| 4K60 input | Seek | Step | Drag | Paused redraw | Attachment |
+|---|---:|---:|---:|---:|---:|
+| AMD SDR | 130.74 / 132.66 | 11.60 / 10.86 | 8.95 / 11.15 | 1.91 / 3.47 | 192 / 271 |
+| NVIDIA SDR | 125.37 / 128.36 | 9.26 / 9.02 | 7.00 / 7.59 | 1.59 / 1.11 | 169 / 196 |
+| AMD controlled P010 | 165.38 / 165.38 | 21.80 / 29.64 | 11.05 / 9.11 | 1.99 / 2.81 | 233 / 257 |
+| NVIDIA controlled P010 | 167.72 / 200.18 | 20.37 / 21.44 | 7.75 / 7.24 | 1.94 / 0.86 | 206 / 225 |
+
+Each drag comparison uses three pairs with 32 matching pointer movements per run. Two initial SDR runs received a move with the left button up after 27 motions on AMD and two on NVIDIA. The edited coordinates and three subsequent viewports differed in each case. Replaying those interruptions with the default upload reproduced the saved positions and all nine images per run. An additional full pair on each GPU matched byte for byte. Including the interrupted pairs, all four SDR drag pairs gave 8.91 / 11.03 ms on AMD and 7.00 / 7.95 ms on NVIDIA. Neither dragging nor paused redraw uploaded a source frame. The two busy maps in 385 AMD SDR uploads occurred during preceding playback. Direct updates took 1.41 and 0.90 ms.
+
+In the controlled P010 runs, AMD step P95 by round was 21.19 / 18.01, 21.80 / 18.69 and 21.66 / 29.64 ms. The third-round frame at the pooled P95 took 16.33 ms before UI rendering, 4.44 ms for upload (0.021 ms in Map), 4.65 ms from upload to Present entry and 4.20 ms in Present. The NVIDIA seek at P95 spent 196.24 ms before rendering and 0.12 ms in Present. Neither slow sample involved a busy map. The slow frames provide no evidence that another staging set would help.
+
+**Correctness and recovery.** All 696 seek and frame-step commands across the original 24 interaction runs presented the requested frame. Texture byte estimates repeated across two detach, resize and reattach cycles. This short run cannot establish long-term driver memory use. In a separate test build, a simulated second-plane device removal triggered one D3D11 rebuild. A second removal switched to OpenGL and BGRA. An ordinary Map failure switched directly to OpenGL and BGRA. No failed upload issued a copy or direct update. A naturally busy frame between the removals completed a whole-frame direct update.
+
+**Earlier offscreen experiment.** On the same AMD adapter a separate probe rendered to 1920×1080 RGBA8. At 60 Hz, CPU submission through explicit Flush had P95 of 3.73 / 1.13 ms for SDR and 8.04 / 2.55 ms for P010. In eight-frame bursts, submission P95 was 1.97 / 4.63 ms and 4.13 / 4.05 ms respectively. Median time through GPU completion per frame was 6.25 / 5.65 ms and 12.01 / 11.42 ms. Busy fallback occurred on 114 and 119 of 192 frames. The slowest SDR submission spent 9.20 of 10.41 ms in Flush without a busy map. The normal window path issues no extra Flush. These offscreen times cannot establish GUI latency.
+
+### Where the D3D11 presenter waited, 2026-12-27
+
+In the original LsmasNative 4K60 SDR traces without concurrent tests, the presenter occupied 79.4% of cumulative UI time on the 20 slowest of 380 AMD frames with the normal upload. The source upload occupied 5.9%. On NVIDIA the presenter occupied 1.9% on 21 of 402 frames. Each group includes frames at or above its nearest-rank UI P95. The shares use durations from those same frames.
+
+A separate diagnostic build timed the swap-chain call and tested synchronization and submission changes. It used LsmasNative, the same fixtures, UI and playback interval in 42 runs across 14 configurations, with three rounds each and 4,396 matched frames. The 59 Hz monitor belonged to the NVIDIA adapter. AMD rendered for an output on another adapter. Comparing the GPUs cannot separate hardware speed from display routing. The table shows selected P95 values in milliseconds. Percentiles for separate stages do not add up to the UI percentile. The UI interval includes any diagnostic work. Each row uses the original upload and a sync interval of one unless stated otherwise.
+
+| 4K60 case | Frames | Upload | Flush | Event wait | Present | UI |
+|---|---:|---:|---:|---:|---:|---:|
+| AMD SDR | 333 | 1.80 | — | — | 20.13 | 24.13 |
+| AMD SDR, interval zero | 319 | 1.99 | — | — | 19.84 | 24.65 |
+| AMD SDR, event only | 354 | 1.61 | — | — | 17.79 | 22.69 |
+| AMD SDR, flush after copy | 362 | 1.56 | 13.23 | — | 6.85 | 19.15 |
+| AMD SDR, flush and wait | 234 | 1.60 | 11.78 | 17.44 | 0.51 | 29.09 |
+| AMD SDR, experimental upload | 333 | 2.32 | — | — | 16.40 | 22.71 |
+| AMD three-plane PQ | 272 | 4.69 | — | — | 28.42 | 37.83 |
+| NVIDIA SDR | 403 | 1.52 | — | — | 0.13 | 5.24 |
+
+On AMD SDR, acquiring the back buffer took 0.006 ms and issuing the copy took 0.008 ms at P95. The swap-chain call accounted for 89.4% of UI time in the slowest 17 frames. Its per-round P95 was 20.13, 45.93 and 13.09 ms. The worst call took 52.69 ms on a frame with a 1.13 ms upload. Calls below 1 ms and calls of at least 5 ms had median elapsed times of 0.33 and 14.48 ms, while median calling-thread cycle counts were 0.51 and 0.74 million. This is consistent with waiting. The large variation limits comparisons of small differences between runs.
+
+The event-only probe placed a D3D11 event after the back-buffer copy. At the next submission the previous event was still pending on 288 of 354 frames, including 144 of 157 calls lasting at least 5 ms. In all 354 cases the first non-flushing check after Present returned found the current event still pending. With [DO_NOT_WAIT](https://learn.microsoft.com/windows/win32/direct3ddxgi/dxgi-present) and a blocking retry only on busy, 15 of 320 attempts reported busy. Of 91 calls lasting at least 5 ms, 84 took that long without a retry. A zero [sync interval](https://learn.microsoft.com/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present) still left long waits and allows queued frames to be discarded.
+
+[Flush](https://learn.microsoft.com/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-flush) submits work asynchronously. Waiting for the event before presenting moved most of the delay earlier and increased total UI P95. Even after that wait, two AMD PQ calls still took 41.82 and 69.14 ms. The event indicates completion of preceding GPU commands. It cannot measure their individual execution times or tell when a frame reached the display.
+
+#### Moving the submission point
+
+A separate non-Skia build with the normal upload varied only the position of one extra Flush on AMD 4K60 SDR. The control used no extra Flush. All six cases kept `Present(1, 0)` and used no event queries. Three rounds in different orders yielded 1,869 matched frames in 18 runs. All initial viewports were byte-identical. The table gives pooled P95 in milliseconds and the number of Flush calls taking at least 5 ms. The last two columns refer to the actual swap-chain call and the entire new-frame UI interval.
+
+| Flush position | Frames | Gaps | Flush P95 | Flush ≥5 ms | Present P95 | UI P95 |
+|---|---:|---:|---:|---:|---:|---:|
+| No extra Flush | 214 | 196 | — | — | 43.38 | 50.66 |
+| Before source upload | 285 | 135 | 0.025 | 0 | 25.82 | 29.31 |
+| After source upload | 326 | 94 | 4.67 | 10 | 12.69 | 21.48 |
+| After libplacebo video draw | 336 | 84 | 17.08 | 80 | 9.76 | 24.23 |
+| After tools, before GetBuffer | 354 | 65 | 13.13 | 69 | 4.74 | 22.15 |
+| After back-buffer copy | 354 | 67 | 14.72 | 114 | 7.63 | 19.69 |
+
+Flush first took several milliseconds at P95 after source upload. Immediately after the video draw, before the clean-frame copy, subtitle composition, tools or back-buffer acquisition, its P95 reached 11.70, 13.87 and 19.16 ms across the three rounds. The call submits all outstanding work. Its elapsed time cannot be assigned to a single draw or upload. In the control, Present occupied 73.2% of cumulative UI time on the 11 slowest frames. With Flush after the copy, Flush occupied 76.3% and Present 2.0% on that configuration's 18 slowest frames.
+
+The main observable stall was in Present. The submission and event probes point to pressure from queued commands and unfinished GPU work as a major contributor. The control's UI P95 varied from 32.45 to 56.53 ms and it skipped many source frames. These runs locate waits but cannot establish a speedup from flushing. Keep them separate from the earlier timing runs. Without an AMD-connected display or a GPU scheduling trace, the contributions of driver scheduling, GPU execution, cross-adapter transfer and desktop composition remain unresolved. All changes to submission, event queries, retries and sync interval were confined to diagnostic builds.
 
 ### Phase two baseline and synchronization
 

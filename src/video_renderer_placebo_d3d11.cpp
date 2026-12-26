@@ -4,6 +4,7 @@
 
 #include "video_renderer_placebo_d3d11.h"
 
+#include "perf_trace.h"
 #include "subtitle_overlay.h"
 #include "video_renderer_error.h"
 #include "video_renderer_placebo_common.h"
@@ -87,6 +88,14 @@ void PlaceboRendererD3D11::CreateDevice() {
 	d3d11 = api->d3d11_create(log, &params);
 	if (!d3d11) throw VideoOutInitException("Could not create a hardware or WARP D3D11 device.");
 	scene = std::make_unique<video_d3d11::Scene>(d3d11->device);
+	perf_trace::VideoUiDurationScope trace("d3d11.adapter");
+	if (trace.IsActive()) {
+		Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+		Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+		DXGI_ADAPTER_DESC desc{};
+		if (SUCCEEDED(d3d11->device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc)))
+			trace.SetDetails(static_cast<int>(desc.VendorId), static_cast<int>(desc.DeviceId));
+	}
 	LogInfo(d3d11->software ? "Using D3D11 WARP." : "Using hardware D3D11.");
 }
 
@@ -186,7 +195,10 @@ void PlaceboRendererD3D11::UploadFrame(SourceFrame const& frame) try {
 
 	EnsureInitialized();
 
-	prepared->Upload(frame);
+	{
+		perf_trace::VideoUiDurationScope trace("d3d11.upload_plane", frame.native_format.format_id, frame.plane_count);
+		prepared->Upload(frame);
+	}
 	scene->SourceChanged(frame);
 }
 catch (VideoOutDeviceLost const&) {

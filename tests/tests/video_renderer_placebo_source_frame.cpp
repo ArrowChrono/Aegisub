@@ -6,6 +6,7 @@
 #include "../../src/ffms_native_format_info.h"
 
 #include <gtest/gtest.h>
+#include <limits>
 
 TEST(video_renderer_placebo_source_frame, bgra_repr_stays_rgb_full_range) {
 	VideoFrame frame;
@@ -262,6 +263,25 @@ TEST(video_renderer_placebo_source_frame, native_negative_stride_plane_rebases_t
 	EXPECT_EQ(PL_CHANNEL_G, plane.component_map[1]);
 	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[2]);
 	EXPECT_EQ(PL_CHANNEL_A, plane.component_map[3]);
+}
+
+TEST(video_renderer_placebo_source_frame, rejects_unrepresentable_plane_extent_before_upload) {
+	unsigned char bytes[16] = {};
+	SourceFrame source;
+	source.output_mode = SourceFrameOutputMode::Native;
+	source.native_format = {.format_namespace = SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, .format_id = 0};
+	source.format_info = MakePlanarYCbCrSourceFrameFormatInfo(2, 2, 8, 1);
+	source.width = source.height = 4;
+	source.plane_count = 3;
+	source.planes[0] = {.data = bytes, .stride = std::numeric_limits<ptrdiff_t>::max(), .width = 4, .height = 4};
+	source.planes[1] = source.planes[2] = {.data = bytes, .stride = 2, .width = 2, .height = 2};
+	pl_plane_data plane{};
+	EXPECT_FALSE(BuildPlaceboNativePlaneData(source, 0, plane));
+	source.planes[0].stride = std::numeric_limits<ptrdiff_t>::min();
+	EXPECT_FALSE(source.IsValid());
+	source.planes[0].stride = 4;
+	source.format_info.planes[0].bytes_per_sample = 1 << 30;
+	EXPECT_FALSE(source.IsValid());
 }
 
 TEST(video_renderer_placebo_source_frame, source_chroma_location_maps_to_placebo_enum) {

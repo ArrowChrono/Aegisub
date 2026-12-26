@@ -21,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -138,7 +139,7 @@ struct SourceFrameDolbyVisionMetadata {
 };
 
 inline constexpr int DivideRoundUp(int value, int divisor) {
-	return (value + divisor - 1) / divisor;
+	return static_cast<int>((static_cast<int64_t>(value) + divisor - 1) / divisor);
 }
 
 inline bool SourceFramePlaneFormatInfoEquals(
@@ -343,8 +344,10 @@ struct SourceFrame {
 			if (plane.width != GetSourceFramePlaneWidth(format_info, width, i)
 				|| plane.height != GetSourceFramePlaneHeight(format_info, height, i))
 				return false;
-			ptrdiff_t stride = plane.stride < 0 ? -plane.stride : plane.stride;
-			if (stride < static_cast<ptrdiff_t>(plane.width * plane_info.bytes_per_sample))
+			if (plane.stride == (std::numeric_limits<ptrdiff_t>::min)())
+				return false;
+			ptrdiff_t const stride = plane.stride < 0 ? -plane.stride : plane.stride;
+			if (stride < static_cast<int64_t>(plane.width) * plane_info.bytes_per_sample || stride > (std::numeric_limits<ptrdiff_t>::max)() / plane.height)
 				return false;
 		}
 

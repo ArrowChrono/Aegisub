@@ -1884,6 +1884,7 @@ void VideoDisplay::DoRender() try {
 		return;
 	}
 	perf_trace::VideoUiDurationScope render_trace("video_display.render");
+	auto const render_begin_ns = render_trace.IsActive() ? aegisub::async_video_trace::CaptureTimestamp() : 0;
 
 	render_in_progress = true;
 	render_scheduled = false;
@@ -2077,7 +2078,10 @@ void VideoDisplay::DoRender() try {
 		if (native) {
 			auto const begin_ns = capture_present_timestamp();
 			swapped = native->PresentWindow();
-			record_present_call("display_native_dxgi_present_call", begin_ns, capture_present_timestamp());
+			auto const return_ns = capture_present_timestamp();
+			record_present_call("display_native_dxgi_present_call", begin_ns, return_ns);
+			if (swapped && presented_new_frame)
+				record_present_call("display_native_new_frame", render_begin_ns, return_ns);
 			if (first_presented_frame)
 				perf_trace::ObserveVideoUiDuration("video_display.presentation_backend", 0.0, 2);
 		}

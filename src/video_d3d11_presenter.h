@@ -1,5 +1,6 @@
 #pragma once
 
+#include "perf_trace.h"
 #include "video_d3d11_scene.h"
 #include <libaegisub/scope_exit.h>
 #include <dxgi1_2.h>
@@ -51,9 +52,16 @@ class WindowPresenter final {
 			height = desc.Height;
 		}
 		ComPtr<ID3D11Texture2D> back;
-		Check(chain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer");
-		context->CopyResource(back.Get(), image);
-		auto result = chain->Present(1, 0);
+		{
+			perf_trace::VideoUiDurationScope trace("d3d11.back_buffer");
+			Check(chain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer");
+			context->CopyResource(back.Get(), image);
+		}
+		HRESULT result;
+		{
+			perf_trace::VideoUiDurationScope trace("d3d11.present");
+			result = chain->Present(1, 0);
+		}
 		Check(result, "Present");
 		occluded = result == DXGI_STATUS_OCCLUDED;
 		return !occluded;
