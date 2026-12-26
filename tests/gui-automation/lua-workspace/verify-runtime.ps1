@@ -105,7 +105,17 @@ try {
         }
         $records = @([IO.File]::ReadAllLines("$directory/run/automation-runtime.ndjson") | ForEach-Object { $_ | ConvertFrom-Json })
         $generated = @($records | Where-Object { $_.invocation.kind -eq 'macro_run' -and $_.template_debug -and $_.template_debug.kind -eq 'generated-line' })
-        Require ($generated.Count -eq $expected.generated_count) 'A generated line lacks its own trace publication'
+        # The host can report the current runtime state again when the macro returns.
+        # Only accept a replay of the entire immediately preceding snapshot at EOF.
+        if ($generated.Count -eq $expected.generated_count + 1 -and
+            $generated[-1] -eq $records[-1] -and $generated[-2] -eq $records[-2] -and
+            $records[-1].sequence -eq $records[-2].sequence + 1) {
+            $previous = $records[-2] | Select-Object * -ExcludeProperty sequence | ConvertTo-Json -Depth 32 -Compress
+            $final = $records[-1] | Select-Object * -ExcludeProperty sequence | ConvertTo-Json -Depth 32 -Compress
+            Require ($final -ceq $previous) 'Extra final generated-line snapshot differs from the preceding state'
+            $generated = $generated[0..($generated.Count - 2)]
+        }
+        Require ($generated.Count -eq $expected.generated_count) "Expected $($expected.generated_count) generated-line publications, found $($generated.Count)"
         for ($i = 0; $i -lt $expected.generated_count; ++$i) {
             $want = $expected.generated[$i]
             $actual = $after[$i + $originalEventCount]
