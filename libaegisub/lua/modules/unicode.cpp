@@ -15,10 +15,42 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include <libaegisub/lua/ffi.h>
+#include <libaegisub/lua/utils.h>
 
 #include <libaegisub/unicode.h>
 
 namespace {
+int grapheme_len(lua_State *L) {
+	size_t size;
+	auto data = luaL_checklstring(L, 1, &size);
+	agi::lua::push_value(L, agi::unicode::advance_graphemes({data, size}).count);
+	return 1;
+}
+
+int next_grapheme(lua_State *L) {
+	size_t size;
+	auto data = lua_tolstring(L, lua_upvalueindex(1), &size);
+	auto const offset = static_cast<size_t>(lua_tointeger(L, lua_upvalueindex(2)));
+	if (offset == size) return 0;
+	auto const length = agi::unicode::advance_graphemes({data + offset, size - offset}, 1).offset;
+	lua_pushlstring(L, data + offset, length);
+	lua_pushinteger(L, lua_tointeger(L, lua_upvalueindex(3)) + 1);
+	lua_pushvalue(L, -1);
+	lua_replace(L, lua_upvalueindex(3));
+	agi::lua::push_value(L, offset + length);
+	lua_replace(L, lua_upvalueindex(2));
+	return 2;
+}
+
+int graphemes(lua_State *L) {
+	luaL_checktype(L, 1, LUA_TSTRING);
+	lua_pushvalue(L, 1);
+	lua_pushinteger(L, 0);
+	lua_pushinteger(L, 0);
+	lua_pushcclosure(L, agi::lua::exception_wrapper<next_grapheme>, 3);
+	return 1;
+}
+
 template<auto func>
 char *wrap(const char *str, char **err) {
 	try {
@@ -35,5 +67,7 @@ extern "C" int luaopen_unicode_impl(lua_State *L) {
 		"to_upper_case", wrap<[](const char *s) { return agi::unicode::upper(s); }>,
 		"to_lower_case", wrap<[](const char *s) { return agi::unicode::lower(s); }>,
 		"to_fold_case", wrap<agi::unicode::fold>);
+	agi::lua::set_field<graphemes>(L, "graphemes");
+	agi::lua::set_field<grapheme_len>(L, "grapheme_len");
 	return 1;
 }

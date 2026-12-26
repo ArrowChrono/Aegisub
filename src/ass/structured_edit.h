@@ -127,6 +127,25 @@ struct BlurWindow {
 Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
 	std::span<BlurWindow const> windows, bool replace_animation);
 
+struct SourceAnchor {
+	Snapshot tree;
+	TextSpan span;
+	std::string_view kind;
+};
+std::vector<SourceAnchor> TextUnits(Snapshot const& tree);
+
+struct BuiltTag {
+	std::string raw;
+	std::string_view name;
+};
+BuiltTag BuildTag(std::string_view name, std::span<double const> values, std::span<BuiltTag const> children = {});
+BuiltTag BuildTextTag(std::string_view name, std::string_view argument);
+std::string BuildOverride(std::span<BuiltTag const> tags);
+enum class Placement : std::uint8_t { Before,
+									  After,
+									  Replace,
+									  Append };
+
 // A plan never mutates its source. Handles retain their own snapshot through GC.
 class StructuredEdit {
 	struct Change {
@@ -136,12 +155,22 @@ class StructuredEdit {
 		TextSpan digits;
 	};
 	Snapshot tree;
+	struct Patch {
+		TextSpan span;
+		std::optional<size_t> anchor;
+		std::vector<BuiltTag> tags;
+		bool wrap;
+	};
+	std::vector<Patch> patches;
+	[[nodiscard]] std::string ApplyPatches() const;
 	std::vector<Change> changes;
 	std::vector<std::pair<std::string, double>> additions;
 	[[nodiscard]] Tag const& Check(TagHandle const& node) const;
 
 	public:
 	explicit StructuredEdit(Snapshot source);
+	void Write(TagHandle const& node, Placement where, std::vector<BuiltTag> tags);
+	void Write(SourceAnchor const& anchor, Placement where, std::vector<BuiltTag> tags);
 	void SetValue(TagHandle const& node, double value);
 	void Remove(TagHandle const& node);
 	void Prepend(std::string_view name, double value);

@@ -3,6 +3,10 @@
 #ifdef WITH_KASANE
 #include <kasane/kasane_c.h>
 #include <memory>
+#include <stop_token>
+#include <vector>
+
+struct SerializedDialogue;
 
 namespace aegisub::kasane {
 // The aliasing shared pointer keeps the app-local DLL loaded through the
@@ -32,5 +36,8 @@ class Session {
 	~Session();
 	int32_t Initialize(kasane_config const *config = nullptr);
 };
+bool MatchesTrack(Session const& session, std::vector<char> const& bytes,
+				  std::vector<SerializedDialogue> const& rows, std::stop_token const& stop = {});
+bool MatchesFrame(kasane_api const& api, kasane_frame *frame, kasane_track_info const& track, kasane_request const& request);
 }
 #endif

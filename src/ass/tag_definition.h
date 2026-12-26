@@ -107,6 +107,8 @@ struct TagDefinition {
 	std::optional<std::span<EditorParameter const>> editor;
 	[[nodiscard]] std::span<EditorParameter const> EditorParameters(size_t slots) const;
 	[[nodiscard]] bool AcceptsLetterSuffix() const { return shape == Shape::String || shape == Shape::Decimal || shape == Shape::Alpha; }
+	[[nodiscard]] bool Constructible() const;
+	[[nodiscard]] bool ReplaceableCompound() const;
 	// Only the source scalar API uses this grant. Final-property edits have a separate grammar.
 	[[nodiscard]] bool Writable() const { return scalar != ScalarType::None; }
 };

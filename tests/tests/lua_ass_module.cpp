@@ -19,6 +19,119 @@ void RunAssScript(char const *script) {
 	ASSERT_EQ(0, luaL_dostring(L, script)) << lua_tostring(L, -1);
 }
 }
+TEST(lua_ass_module, standard_override_constructors) {
+	RunAssScript(R"lua(
+ local ass = require 'aegisub.ass'
+ local t = ass.tag
+ local block = ass.override{t.an(7), t.pos(0,0), t.bord(0), t.shad(0), t.fscx(100), t.fscy(100),
+   t.frz(0), t.blur(1.3), t.clip(-2,3,43,26), t.p(1), t.color(1,18,52,171)}
+ assert(block == [[{\an7\pos(0,0)\bord0\shad0\fscx100\fscy100\frz0\blur1.3\clip(-2,3,43,26)\p1\1c&HAB3412&}]])
+ assert(ass.override{t.fn('思源 黑体'),t.fs(12.5),t.b(700),t.i(1),t.u(0),t.s(1),t.q(3),t.r('Alt'),t.r()}
+   == [[{\fn思源 黑体\fs12.5\b700\i1\u0\s1\q3\rAlt\r}]])
+ assert(ass.override{t.pbo(-5),t.org(-2,3),t.fad(0,250),t.alpha(128),t.alpha(4,255)}
+   == [[{\pbo-5\org(-2,3)\fad(0,250)\alpha&H80&\4a&HFF&}]])
+ assert(ass.override{t.fade(255,0,255,0,20,20,55)} == [[{\fade(255,0,255,0,20,20,55)}]])
+ local tween = t.transform(0,300,{t.frx(-5),t.fry(6),t.fax(-0.5),t.fay(1),t.fsp(-2),t.be(2),
+   t.xbord(1),t.ybord(3),t.xshad(-4),t.yshad(0),t.alpha(2,15)})
+ assert(ass.override{tween} == [[{\t(0,300,\frx-5\fry6\fax-0.5\fay1\fsp-2\be2\xbord1\ybord3\xshad-4\yshad0\2a&H0F&)}]])
+ )lua");
+}
+
+TEST(lua_ass_module, construction_does_not_grant_source_authority) {
+	RunAssScript(R"lua(
+ local ass = require 'aegisub.ass'
+ local t = ass.tag
+ local function reject(fn,...)
+   assert(type(fn)=='function' and not pcall(fn,...))
+ end
+ for _,args in ipairs{{t.b,99},{t.i,2},{t.q,4},{t.an,0},{t.fs,0},{t.fscx,-1},{t.blur,-1},{t.be,1.5},
+   {t.alpha,0,1},{t.alpha,256},{t.alpha,1,1.5},{t.p,-1},{t.pbo,0.5},{t.org,1},{t.fad,-1,5},
+   {t.fade,0,256,0,0,1,2,3},{t.fade,0,1,2,0,3,2,5},{t.fn,'0'},{t.fn,''},{t.r,'a','b'}} do reject(unpack(args)) end
+ for _,s in ipairs{'a}b','{x',[[x\b1]],'a\n','a\0b','a(b)',' bad',string.char(255)} do reject(t.fn,s); reject(t.r,s) end
+ for _,item in ipairs{t.p(1),t.r(),t.fn('Arial'),t.org(2,3),t.fad(10,20)} do reject(t.transform,0,10,{item}) end
+ reject(t.r,'ndx')
+ reject(t.fn,string.rep('A',129))
+ reject(t.alpha,1,0,2)
+ reject(t.transform,0,50,{t.clip(1,2,3,4),t.blur(1)})
+ reject(ass.override,{})
+ reject(ass.override,{[2]=t.blur(2)})
+ reject(ass.override,{t.blur(2),'raw'})
+ reject(ass.override,t.blur(2))
+ local d=ass.parse([[{\p1\fscx100}m 0 0]])
+ local e=d:edit()
+ for _,name in ipairs{'p','fscx'} do reject(e.replace,e,d:find(name),t.blur(2)) end
+ for _,item in ipairs{t.p(0),t.r()} do
+   reject(e.append,e,d:block(1),item)
+   reject(e.insert_after,e,d:find('p'),{t.blur(1),item})
+ end
+ assert(e:apply()==d:serialize())
+ local text=ass.parse('X')
+ local edit=text:edit()
+ local unit=text:text_units()[1]
+ reject(edit.insert_before,edit,unit,t.p(1))
+ edit:insert_before(unit,{t.fn('Arial'),t.fs(24),t.alpha(3,0)})
+ assert(edit:apply()==[[{\fnArial\fs24\3a&H00&}X]])
+ )lua");
+}
+
+TEST(lua_ass_module, typed_replacement_rejects_malformed_arguments) {
+	RunAssScript(R"lua(
+ local ass = require 'aegisub.ass'
+ for _,pair in ipairs{{[[{\clip123(1,2,3,4)}X]],'clip'},{[[{\k-10}X]],'k'},{[[{\pos(1,2)junk}X]],'pos'}} do
+   local doc = ass.parse(pair[1])
+   local node = assert(doc:find(pair[2]))
+   assert(not pcall(function()
+     local edit = doc:edit()
+     edit:replace(node,ass.tag.k(1))
+     edit:apply()
+   end),pair[1])
+   assert(doc:serialize() == pair[1])
+ end
+ )lua");
+}
+TEST(lua_ass_module, typed_edits) {
+	RunAssScript(R"lua(
+ local ass = require'aegisub.ass'
+ local t = ass.tag
+ local doc = ass.parse([[甲{\clip(100,200,500,260)\blur1}乙]])
+ local e = doc:edit()
+ local a = t.clip(100,200,100,260)
+ e:replace(doc:find('clip'), {a,t.transform(0,500,{t.clip(100,200,500,260)})})
+ assert(e:apply() == [[甲{\clip(100,200,100,260)\t(0,500,\clip(100,200,500,260))\blur1}乙]])
+ assert(e:apply() == e:apply())
+ assert(not pcall(t.clip,0,0,1/0,3))
+ assert(not pcall(t.transform,0,1,{}))
+ assert(not pcall(t.transform,0,1,{t.pos(1,2)}))
+ assert(not pcall(t.color,1,0,0,256))
+ assert(not pcall(e.replace,e,ass.parse([[{\blur1}]]):find('blur'),a))
+ local d = ass.parse([[{\c&H123456&\rAlt\3a&H50&}x{note}{\t(\blur2)}y]])
+ local p = d:edit()
+ p:replace(d:find('c'),t.color(1,1,2,3))
+ p:insert_after(d:find('r'),t.color(3,255,0,0))
+ p:append(d:block(1),t.k(5))
+ assert(p:apply()==[[{\1c&H030201&\rAlt\3c&H0000FF&\3a&H50&\k5}x{note}{\t(\blur2)}y]])
+ local clash = d:edit()
+ clash:replace(d:find('t'),a)
+ clash:set_value(d:find('blur',{transform='only'}),4)
+ assert(not pcall(clash.apply,clash))
+ )lua");
+}
+TEST(lua_ass_module, text_unit_insertions) {
+	RunAssScript(R"lua(
+ local ass = require'aegisub.ass'
+ local d = ass.parse([[é{note}👩🏽‍💻🇨🇳\N\n\h{\p1}m 0 0{\p0}Z]])
+ local u = d:text_units()
+ assert(#u==7 and u[1].raw=='é' and u[1].span.length==3 and u[2].span.start==9)
+ assert(u[4].kind=='hard_break' and u[5].kind=='soft_break' and u[6].kind=='hard_space')
+ local e=d:edit()
+ u[1].span.start=2
+ e:insert_before(u[1],ass.tag.k(1))
+ e:insert_before(u[1],ass.tag.k(2))
+ assert(e:apply()==[[{\k1}{\k2}]]..d:serialize())
+ assert(not pcall(function() ass.parse([[e{\i1}́]]):text_units() end))
+ assert(not pcall(function() ass.parse([[{\pbad}m]]):text_units() end))
+ )lua");
+}
 TEST(lua_ass_module, snapshot_offsets_use_scalar_boundaries) {
 	RunAssScript(R"lua(
  local ass = require'aegisub.ass'

@@ -142,6 +142,9 @@ namespace Automation4 {
 		int LuaGetScriptResolution(lua_State *L);
 		void CaptureLanguageDefinitions(AssFile& file) const;
 		void CaptureLanguageRow(lua_State *L, AssFile& file, int index);
+		int LuaAssMeasure(lua_State *L);
+		int LuaAssMeasureBatch(lua_State *L);
+		int Measure(lua_State *L, bool batch);
 		int LuaAssQuery(lua_State *L);
 		int LuaAssQueryBatch(lua_State *L);
 		int LuaAssImpact(lua_State *L);

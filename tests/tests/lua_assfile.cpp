@@ -12,6 +12,7 @@
 #include "../../src/automation/lua_ass.h"
 #include "../../src/subtitle_grid_folding.h"
 #include "../../src/subtitle_history.h"
+#include "../../src/transient_font_set.h"
 
 #include <lua.hpp>
 
@@ -488,6 +489,141 @@ TEST_F(lua_assfile, language_queries_sample_staged_rows_and_return_owned_sources
 	subtitles->Cancel();
 	EXPECT_EQ(R"({\fad(1000,0)}A)", row.Text.get());
 	ASSERT_EQ(0, luaL_dostring(state.get(), "collectgarbage('collect') assert(saved.value == 127 and saved.inputs[1].length == 12 and not pcall(saved_query, 2, 'libass', 1500, 14, 'fad'))")) << lua_tostring(state.get(), -1);
+}
+
+TEST_F(lua_assfile, measurement_validates_batches_and_tracks_staged_indices) {
+	file.Styles.push_back(*new AssStyle);
+	auto& row = file.Events.front();
+	row.Start = 1000;
+	row.End = 2000;
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"lua(
+ measure = subs.ass_measure
+ batch = subs.ass_measure_batch
+ local o = {provider='libass', scene='isolated', canvas='playres'}
+ assert(#batch({}, o) == 0)
+ assert(not pcall(measure, 2, 1000, {provider='other'}))
+ assert(not pcall(measure, 2, 1000, {bounds={'ink','unknown'}}))
+ assert(not pcall(batch, {{2,1000},{1,1000}}, o))
+ assert(not pcall(batch, {[2]={2,1000}}, o))
+ assert(not pcall(batch, {{2,1000.5}}, o))
+ assert(measure(2,1000,o).state == 'missing_context')
+ local line = subs[2]
+ line.comment = true
+ subs.insert(2,line)
+ saved = batch({{3,2000},{2,1000},{3,999},{3,1000}},o)
+ assert(saved[1].state == 'inactive' and saved[2].reason == 'comment')
+ assert(saved[3].state == 'inactive' and saved[4].state == 'missing_context')
+ subs.delete(2)
+ line.comment = false
+ line.style = 'Absent'
+ subs[2] = line
+ assert(measure(2,1000,o).reason == 'missing_style')
+ )lua")) << lua_tostring(state.get(), -1);
+	subtitles->Cancel();
+	EXPECT_EQ(4U, file.Events.size());
+	EXPECT_EQ("Default", row.Style.get());
+	EXPECT_EQ(0, luaL_dostring(state.get(), "assert(saved[1].video_ms == 2000 and not pcall(measure,2,1000,{}) and not pcall(batch,{},{}))"));
+}
+
+TEST_F(lua_assfile, measurement_read_only_reports_canvas_and_font_limits) {
+	file.SetScriptInfo("LayoutResX", "640");
+	file.SetScriptInfo("LayoutResY", "360");
+	file.Styles.push_back(*new AssStyle);
+	auto fonts = std::make_shared<TransientFontSet>();
+	fonts->fonts.emplace_back();
+	file.SetTransientFonts(fonts);
+	subtitles = Automation4::LuaAssFile::Create(state.get(), &file);
+	lua_setglobal(state.get(), "subs");
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"lua(
+ local partial = subs.ass_measure(4, 0, {output_width=640})
+ assert(partial.state == 'missing_context' and partial.reason == 'incomplete_canvas')
+ local r = subs.ass_measure(4, 0, {canvas='playres'})
+ assert(r.play_width == 640 and r.layout_height == 360 and r.output_width == 640 and r.storage_height == 360)
+ assert(r.state == 'unsupported' and r.reason == 'font_environment' and r.coverage.left == nil)
+ )lua")) << lua_tostring(state.get(), -1);
+	subtitles->Cancel();
+}
+
+TEST_F(lua_assfile, measurement_alias_and_isolated_coverage_follow_staged_styles) {
+	file.SetScriptInfo("PlayResX", "320");
+	file.SetScriptInfo("PlayResY", "180");
+	file.Styles.push_back(*new AssStyle);
+	for (auto& row : file.Events) {
+		row.End = 2000;
+		row.Text = R"({\an5\pos(160,90)\frz10\fscx120}AB\NCD)";
+	}
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"lua(
+ local o = {provider='vsfilter', bounds={'logical','ink','coverage'}, output_width=640, output_height=270,
+            storage_width=320, storage_height=180}
+ local a = subs.ass_measure(4,500,o)
+ o.provider = 'kasane'
+ local r = subs.ass_measure_batch({{5,500},{4,500},{4,500}},o)
+ local b = r[2]
+ assert(a.requested_provider == 'vsfilter' and a.provider == 'kasane' and b.requested_provider == 'kasane')
+ assert(a.state == b.state and a.reason == b.reason and b.provider == a.provider)
+ assert(a.state == 'ok' or a.state == 'unavailable' or a.state == 'unsupported')
+ for _,name in ipairs(o.bounds) do
+   assert(a[name].state == b[name].state and a[name].reason == b[name].reason)
+   for _,edge in ipairs({'left','right','top','bottom'}) do assert(a[name][edge] == b[name][edge]) end
+ end
+ if a.state == 'ok' then
+   assert(a.logical.pre_transform and a.lines == 2 and a.ink.right > a.ink.left)
+   assert(#a.line_bounds == 2 and a.line_bounds[1].logical.pre_transform)
+   if a.coverage.state == 'ok' then
+     assert(a.coverage.right > a.coverage.left)
+     local isolated=subs.ass_measure(4,500,{scene='isolated',canvas='playres'})
+     assert(isolated.coverage.state=='ok',isolated.reason)
+     if os.getenv('AEGISUB_EFFECTS_BENCH') then
+       for _,kind in ipairs{'logical','coverage'} do
+         for _,step in ipairs{0,100} do
+           local requests={{4,500},{5,500+step},{6,500+2*step},{7,500+3*step}}
+           local options={canvas='playres',bounds={kind}}
+           for _,batch in ipairs{false,true} do
+             local times={}
+             for trial=1,10 do
+               local start=os.clock()
+               local results={}
+               if batch then results=subs.ass_measure_batch(requests,options)
+               else for j,p in ipairs(requests) do results[j]=subs.ass_measure(p[1],p[2],options) end end
+               times[trial]=(os.clock()-start)*1000
+               for _,item in ipairs(results) do assert(item[kind].left) end
+             end
+             local cold=table.remove(times,1)
+             table.sort(times)
+             print(kind,step,batch,cold,times[5],times[9])
+           end
+         end
+       end
+     end
+   end
+ end
+ b.ink.left = -999
+ assert(r[3].ink.left ~= -999)
+ o.provider = 'libass'
+ assert(subs.ass_measure(4,500,o).state == 'unsupported')
+ o.scene = 'isolated'
+ o.bounds = {'coverage'}
+ local row = subs[5]
+ row.text = [[{\alpha&HFF&}Transparent]]
+ subs[5] = row
+ local pair = subs.ass_measure_batch({{4,500},{5,500}},o)
+ if pair[1].state == 'unavailable' then return end
+ assert(pair[2].state == 'empty' and pair[2].coverage.left == nil)
+ local c = pair[1].coverage
+ assert(c.state == 'ok' and c.left < 160 and c.right > 160 and c.top < 90 and c.bottom > 90)
+ local style = subs[3]
+ style.fontsize = style.fontsize * 2
+ subs[3] = style
+ local d = subs.ass_measure(4,500,o).coverage
+ assert(d.right - d.left > c.right - c.left)
+ o.coordinates = 'output'
+ local p = subs.ass_measure(4,500,o).coverage
+ assert(p.left == d.left*2 and math.abs(p.bottom - d.bottom*1.5) < 1e-6)
+ )lua")) << lua_tostring(state.get(), -1);
+	subtitles->Cancel();
+	EXPECT_EQ(file.Events.front().Text.get(), std::next(file.Events.begin())->Text.get());
 }
 
 TEST_F(lua_assfile, language_query_uses_explicit_storage_and_staged_play_resolution) {

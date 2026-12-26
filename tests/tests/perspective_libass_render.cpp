@@ -436,6 +436,16 @@ TEST(perspective_libass_render, language_frames_match_static_controls) {
 #endif
 }
 
+#include "sweep_frames.h"
+TEST(perspective_libass_render, continuous_karaoke) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto session = StartLibass();
+	ASSERT_TRUE(session.renderer);
+	ass_cases::CheckSweep([&](std::string const& script, int ms) {
+		return Render(session.library, session.renderer, script, ms, nullptr, true).composite;
+	});
+}
+
 TEST(perspective_libass_render, auto_blur_layers) {
 	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
 	auto session = StartLibass();

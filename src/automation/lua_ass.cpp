@@ -194,6 +194,104 @@ int Query(lua_State *L) {
 	}
 	return 1;
 }
+constexpr char built[] = "aegisub.ass.built";
+constexpr char anchor[] = "aegisub.ass.anchor";
+std::vector<BuiltTag> Items(lua_State *L, int index) {
+	if (!lua_istable(L, index)) return {get<BuiltTag>(L, index, built)};
+	int count = ArrayLength(L, index);
+	if (!count) throw std::invalid_argument("empty_tag_list");
+	std::vector<BuiltTag> result;
+	for (int i = 0; i < count; ++i) {
+		lua_rawgeti(L, index, i + 1);
+		result.push_back(get<BuiltTag>(L, -1, built));
+		lua_pop(L, 1);
+	}
+	return result;
+}
+int Override(lua_State *L) {
+	if (lua_gettop(L) != 1 || !lua_istable(L, 1)) throw std::invalid_argument("expected_tag_list");
+	Push(L, BuildOverride(Items(L, 1)));
+	return 1;
+}
+int Construct(lua_State *L) {
+	auto name = String(L, lua_upvalueindex(1));
+	if (name == "fn" || name == "r") {
+		int count = lua_gettop(L);
+		if (count != 1 && !(name == "r" && count == 0)) throw std::invalid_argument("invalid_tag_arguments");
+		make<BuiltTag>(L, built, BuildTextTag(name, count ? String(L, 1) : std::string_view{}));
+		return 1;
+	}
+	std::vector<double> args;
+	std::vector<BuiltTag> children;
+	int first = 1;
+	if (name == "color" || (name == "alpha" && lua_gettop(L) == 2)) {
+		constexpr std::string_view colors[] = {"1c", "2c", "3c", "4c"};
+		constexpr std::string_view alphas[] = {"1a", "2a", "3a", "4a"};
+		int channel = LanguageInteger(L, 1);
+		if (channel < 1 || channel > 4) throw std::invalid_argument("invalid_channel");
+		name = (name == "color" ? colors : alphas)[channel - 1];
+		++first;
+	}
+	if (name == "transform") {
+		if (lua_gettop(L) < 3 || lua_gettop(L) > 4 || !lua_istable(L, 3)) throw std::invalid_argument("invalid_transform");
+		name = "t";
+		children = Items(L, 3);
+	}
+	for (int i = first; i <= lua_gettop(L); ++i)
+		if (name != "t" || i != 3) args.push_back(Number(L, i));
+	make<BuiltTag>(L, built, BuildTag(name, args, children));
+	return 1;
+}
+void Constructors(lua_State *L) {
+	lua_newtable(L);
+	for (auto const& def : Definitions()) {
+		if (!def.Constructible() || (def.name.front() >= '1' && def.name.front() <= '4')) continue;
+		auto key = def.name == "c" ? "color" : def.name == "t" ? "transform" : def.name.data();
+		lua_pushstring(L, key);
+		lua_pushcclosure(L, exception_wrapper<Construct>, 1);
+		lua_setfield(L, -2, key);
+	}
+	lua_setfield(L, -2, "tag");
+}
+int UnitField(lua_State *L) {
+	auto const& a = get<SourceAnchor>(L, 1, anchor);
+	auto key = String(L, 2);
+	if (key == "span")
+		Span(L, a.span);
+	else if (key == "raw")
+		Push(L, a.tree->Slice(a.span));
+	else if (key == "kind")
+		Push(L, a.kind);
+	else
+		lua_pushnil(L);
+	return 1;
+}
+int Units(lua_State *L) {
+	auto units = TextUnits(get<Snapshot>(L, 1, document));
+	lua_createtable(L, static_cast<int>(units.size()), 0);
+	int index = 0;
+	for (auto& a : units) {
+		make<SourceAnchor>(L, anchor, std::move(a));
+		lua_rawseti(L, -2, ++index);
+	}
+	return 1;
+}
+int BlockAt(lua_State *L) {
+	auto const& tree = get<Snapshot>(L, 1, document);
+	int index = LanguageInteger(L, 2);
+	if (index < 1 || static_cast<size_t>(index) > tree->Blocks().size() || tree->Blocks()[index - 1].kind != BlockKind::Override) throw std::invalid_argument("invalid_block");
+	make<SourceAnchor>(L, anchor, SourceAnchor{.tree = tree, .span = tree->Blocks()[index - 1].span, .kind = "override"});
+	return 1;
+}
+template <Placement P>
+int Write(lua_State *L) {
+	auto& edit = get<StructuredEdit>(L, 1, plan);
+	if (luaL_testudata(L, 2, anchor))
+		edit.Write(get<SourceAnchor>(L, 2, anchor), P, Items(L, 3));
+	else
+		edit.Write(get<TagHandle>(L, 2, node), P, Items(L, 3));
+	return 0;
+}
 int Edit(lua_State *L) {
 	make<StructuredEdit>(L, plan, get<Snapshot>(L, 1, document));
 	return 1;
@@ -232,6 +330,8 @@ int Open(lua_State *L) {
 	set_field<Offset<&SyntaxTree::Utf16Offset>>(L, "utf16_offset");
 	set_field<Offset<&SyntaxTree::ByteOffset>>(L, "byte_offset");
 	set_field<Blocks>(L, "blocks");
+	set_field<BlockAt>(L, "block");
+	set_field<Units>(L, "text_units");
 	set_field<Diagnostics>(L, "diagnostics");
 	set_field<Query<false>>(L, "tags");
 	set_field<Query<true>>(L, "find");
@@ -241,15 +341,26 @@ int Open(lua_State *L) {
 	Metatable<TagHandle>(L, node);
 	set_field<Field>(L, "__index");
 	lua_pop(L, 1);
+	Metatable<BuiltTag>(L, built);
+	lua_pop(L, 1);
+	Metatable<SourceAnchor>(L, anchor);
+	set_field<UnitField>(L, "__index");
+	lua_pop(L, 1);
 	Metatable<StructuredEdit>(L, plan);
 	lua_newtable(L);
 	set_field<Set>(L, "set_value");
 	set_field<Remove>(L, "remove");
 	set_field<Prepend>(L, "prepend_tag");
+	set_field<Write<Placement::Before>>(L, "insert_before");
+	set_field<Write<Placement::After>>(L, "insert_after");
+	set_field<Write<Placement::Replace>>(L, "replace");
+	set_field<Write<Placement::Append>>(L, "append");
 	set_field<Apply>(L, "apply");
 	lua_setfield(L, -2, "__index");
 	lua_pop(L, 1);
 	lua_newtable(L);
+	set_field<Override>(L, "override");
+	Constructors(L);
 	set_field<Parse>(L, "parse");
 	return 1;
 }
@@ -437,6 +548,8 @@ void PushSample(lua_State *L, Evaluation const& evaluation, int byte, TagDefinit
 	PushDiagnostics(L, DiagnosticsAt(evaluation, byte));
 	lua_setfield(L, -2, "diagnostics");
 }
+}
+
 int ArrayLength(lua_State *L, int index) {
 	if (!lua_istable(L, index)) {
 		throw std::invalid_argument("expected_query_array");
@@ -451,7 +564,6 @@ int ArrayLength(lua_State *L, int index) {
 		lua_pop(L, 1);
 	}
 	return count;
-}
 }
 
 int AssQuery(lua_State *L, AssFile& file) {

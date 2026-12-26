@@ -99,6 +99,8 @@ unicode =
       res = res*64 + s\byte(i) - 128
     res
 
+  graphemes: check'string' impl.graphemes
+  grapheme_len: check'string' impl.grapheme_len
   to_upper_case: conv_func impl.to_upper_case
   to_lower_case: conv_func impl.to_lower_case
   to_fold_case: conv_func impl.to_fold_case

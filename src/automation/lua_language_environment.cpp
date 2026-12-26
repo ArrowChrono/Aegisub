@@ -64,6 +64,52 @@ constexpr auto record_types = R"lua(---@meta
 )lua";
 
 constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord AegisubInfo|AegisubDialogue|AegisubStyle
+---@alias AegisubMeasureProvider 'kasane'|'vsfilter'|'libass'
+---@alias AegisubMeasureState 'ok'|'empty'|'inactive'|'unsupported'|'unavailable'|'missing_context'|'render_failed'
+---@class AegisubMeasureOptions
+---@field provider? AegisubMeasureProvider
+---@field bounds? ('logical'|'ink'|'coverage')[]
+---@field coordinates? 'script'|'output'
+---@field scene? 'track'|'isolated'
+---@field canvas? 'video'|'playres'
+---@field output_width? integer
+---@field output_height? integer
+---@field storage_width? integer
+---@field storage_height? integer
+---@class AegisubMeasureBound
+---@field state AegisubMeasureState
+---@field reason string
+---@field pre_transform boolean
+---@field left? number
+---@field top? number
+---@field right? number
+---@field bottom? number
+---@class AegisubMeasureLine
+---@field logical? AegisubMeasureBound
+---@field ink? AegisubMeasureBound
+---@class AegisubMeasureResult
+---@field state AegisubMeasureState
+---@field reason string
+---@field requested_provider AegisubMeasureProvider
+---@field provider 'kasane'|'libass'
+---@field video_ms integer
+---@field scene 'track'|'isolated'
+---@field coordinates 'script'|'output'
+---@field fonts 'system'|'unsupported'
+---@field output_width? integer
+---@field output_height? integer
+---@field storage_width? integer
+---@field storage_height? integer
+---@field play_width? integer
+---@field play_height? integer
+---@field layout_width? integer
+---@field layout_height? integer
+---@field display_aspect? number
+---@field lines? integer
+---@field line_bounds? AegisubMeasureLine[]
+---@field logical? AegisubMeasureBound
+---@field ink? AegisubMeasureBound
+---@field coverage? AegisubMeasureBound
 ---@class AegisubSubtitles
 ---@field [integer] AegisubSubtitleRecord
 ---@field n integer
@@ -72,6 +118,8 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@field insert fun(before: integer, ...: AegisubSubtitleRecord)
 ---@field append fun(...: AegisubSubtitleRecord)
 ---@field script_resolution fun(): integer, integer
+---@field ass_measure fun(index: integer, video_ms: integer, options: AegisubMeasureOptions): AegisubMeasureResult
+---@field ass_measure_batch fun(requests: integer[][], options: AegisubMeasureOptions): AegisubMeasureResult[]
 ---@class AegisubProgress
 ---@field set fun(percent: number)
 ---@field task fun(message: string)
@@ -116,6 +164,92 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 )lua";
 
 constexpr auto automation_globals = R"lua(
+---@class AssSpan
+---@field start integer
+---@field length integer
+---@class AssAnchor
+---@field raw string
+---@field span AssSpan
+---@field kind string
+---@class AssTag
+---@field name string
+---@field span AssSpan
+---@field in_transform boolean
+---@field raw_value string
+---@field arguments string[]
+---@field value number?
+---@class AssBuiltTag
+---@class AssTagFactory
+---@field b fun(weight:integer):AssBuiltTag
+---@field i fun(enabled:integer):AssBuiltTag
+---@field u fun(enabled:integer):AssBuiltTag
+---@field s fun(enabled:integer):AssBuiltTag
+---@field fn fun(family:string):AssBuiltTag
+---@field fs fun(size:number):AssBuiltTag
+---@field an fun(alignment:integer):AssBuiltTag
+---@field q fun(mode:integer):AssBuiltTag
+---@field fsp fun(spacing:number):AssBuiltTag
+---@field fscx fun(percent:number):AssBuiltTag
+---@field fscy fun(percent:number):AssBuiltTag
+---@field fr fun(degrees:number):AssBuiltTag
+---@field frx fun(degrees:number):AssBuiltTag
+---@field fry fun(degrees:number):AssBuiltTag
+---@field frz fun(degrees:number):AssBuiltTag
+---@field fax fun(factor:number):AssBuiltTag
+---@field fay fun(factor:number):AssBuiltTag
+---@field bord fun(width:number):AssBuiltTag
+---@field xbord fun(width:number):AssBuiltTag
+---@field ybord fun(width:number):AssBuiltTag
+---@field shad fun(depth:number):AssBuiltTag
+---@field xshad fun(offset:number):AssBuiltTag
+---@field yshad fun(offset:number):AssBuiltTag
+---@field blur fun(radius:number):AssBuiltTag
+---@field be fun(count:integer):AssBuiltTag
+---@field p fun(level:integer):AssBuiltTag
+---@field pbo fun(offset:integer):AssBuiltTag
+---@field org fun(x:number,y:number):AssBuiltTag
+---@field fad fun(fade_in:integer,fade_out:integer):AssBuiltTag
+---@field fade fun(a1:integer,a2:integer,a3:integer,t1:integer,t2:integer,t3:integer,t4:integer):AssBuiltTag
+---@field r fun(style?:string):AssBuiltTag
+---@field alpha fun(channel_or_alpha:integer,alpha?:integer):AssBuiltTag
+---@field clip fun(x1:number,y1:number,x2:number,y2:number):AssBuiltTag
+---@field iclip fun(x1:number,y1:number,x2:number,y2:number):AssBuiltTag
+---@field transform fun(t1:integer,t2:integer,children:AssBuiltTag[],accel?:number):AssBuiltTag
+---@field color fun(channel:integer,r:integer,g:integer,b:integer):AssBuiltTag
+---@field pos fun(x:number,y:number):AssBuiltTag
+---@field move fun(x1:number,y1:number,x2:number,y2:number,t1?:integer,t2?:integer):AssBuiltTag
+---@field k fun(cs:integer):AssBuiltTag
+---@field K fun(cs:integer):AssBuiltTag
+---@field kf fun(cs:integer):AssBuiltTag
+---@field ko fun(cs:integer):AssBuiltTag
+---@field kt fun(cs:integer):AssBuiltTag
+---@class AssEdit
+---@field insert_before fun(self:AssEdit,node:AssTag|AssAnchor,tags:AssBuiltTag|AssBuiltTag[])
+---@field insert_after fun(self:AssEdit,node:AssTag|AssAnchor,tags:AssBuiltTag|AssBuiltTag[])
+---@field replace fun(self:AssEdit,node:AssTag,tags:AssBuiltTag|AssBuiltTag[])
+---@field append fun(self:AssEdit,block:AssAnchor,tags:AssBuiltTag|AssBuiltTag[])
+---@field apply fun(self:AssEdit):string
+---@field set_value fun(self:AssEdit,node:AssTag,value:number)
+---@field remove fun(self:AssEdit,node:AssTag)
+---@field prepend_tag fun(self:AssEdit,name:string,value:number)
+---@class AssDocument
+---@field text_units fun(self:AssDocument):AssAnchor[]
+---@field block fun(self:AssDocument,index:integer):AssAnchor
+---@field find fun(self:AssDocument,name:string,options?:table):AssTag?
+---@field tags fun(self:AssDocument,name?:string,options?:table):AssTag[]
+---@field edit fun(self:AssDocument):AssEdit
+---@class AegisubAss
+---@field tag AssTagFactory
+---@field override fun(tags:AssBuiltTag[]):string
+---@field parse fun(text:string):AssDocument
+---@class AegisubUnicode
+---@field graphemes fun(text:string):fun():string,integer
+---@field grapheme_len fun(text:string):integer
+---@overload fun(name:'aegisub.ass'):AegisubAss
+---@overload fun(name:'aegisub.unicode'):AegisubUnicode
+---@param name string
+---@return any
+function require(name) end
 ---@type AegisubApi
 aegisub = {}
 ---@param path string

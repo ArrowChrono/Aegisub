@@ -1,5 +1,6 @@
 #include "../../src/typesetting/path_metrics.h"
 #include "../../src/ass/path_layout.h"
+#include "../../src/ass/measure.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
@@ -29,6 +30,24 @@ TEST(PathMetrics, RejectsNonIndependentEventsAndTransientFonts) {
 }
 
 #ifdef WITH_KASANE
+TEST(PathMetrics, IsolatedLogicalWidthMatchesSingleGlyphAdvance) {
+	auto runtime = aegisub::kasane::Load();
+	if (!runtime || !aegisub::kasane::HasLayout(*runtime)) GTEST_SKIP();
+	AssFile file;
+	file.LoadDefault();
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 480);
+	auto& row = file.Events.front();
+	row.Text = R"({\pos(300,200)}A)";
+	auto metric = Measure(file, row);
+	ASSERT_TRUE(metric);
+	aegisub::measure::Options options{.isolated = true, .play_canvas = true, .logical = true, .coverage = false};
+	std::vector<aegisub::measure::Sample> samples{{.index = row.Id, .video_ms = 0}};
+	aegisub::measure::Measure(file, options, samples, [] {});
+	auto box = samples.front().logical.rect;
+	ASSERT_TRUE(box);
+	EXPECT_DOUBLE_EQ(metric->advance, box->right - box->left);
+}
+
 TEST(PathMetrics, FitsMeasuredTextInsideThePath) {
 	using namespace aegisub::path_layout;
 	auto runtime = aegisub::kasane::Load();

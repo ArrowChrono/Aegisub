@@ -3,6 +3,8 @@
 #include "../ass_compat.h"
 
 #include <libaegisub/ass/text.h>
+#include <libaegisub/icu.h>
+#include <libaegisub/unicode.h>
 #include <libaegisub/string_utils.h>
 #include <algorithm>
 #include <bit>
@@ -885,6 +887,269 @@ Snapshot PreviewBlurCurve(Snapshot const& source, int duration, double initial,
 	return result;
 }
 
+std::vector<SourceAnchor> TextUnits(Snapshot const& tree) {
+	if (!tree->Diagnostics().empty() || tree->Source().find("\\{") != std::string::npos || tree->Source().find("\\}") != std::string::npos)
+		throw std::invalid_argument("unsafe_text_boundary");
+	for (auto const& tag : tree->Tags()) {
+		auto name = tree->Slice(tag.name);
+		if (name.starts_with('p') && (!Lookup(name) || (tag.parent && name == "p"))) throw std::invalid_argument("unknown_drawing_mode");
+	}
+	std::vector<SourceAnchor> result;
+	// Segment joined runs so a style change cannot split a combining sequence.
+	std::string run;
+	std::vector<size_t> offsets;
+	auto flush = [&] {
+		agi::unicode::for_each_grapheme(run, [&](size_t start, size_t length) {
+			if (offsets[start + length - 1] != offsets[start] + length - 1) throw std::invalid_argument("split_grapheme");
+			result.push_back({.tree = tree, .span = {.start = offsets[start], .length = length}, .kind = "grapheme"});
+		});
+		run.clear();
+		offsets.clear();
+	};
+	for (auto const& block : tree->Blocks()) {
+		if (block.kind != BlockKind::Text) continue;
+		auto text = tree->Slice(block.span);
+		for (size_t i = 0; i < text.size(); ++i) {
+			auto offset = block.span.start + i;
+			if (text[i] == '\\' && i + 1 < text.size()) {
+				using enum agi::ass::TextEscape;
+				auto escape = agi::ass::ClassifyTextEscape(text[i + 1]);
+				if (escape != Unrecognized) {
+					flush();
+					result.push_back({.tree = tree, .span = {.start = offset, .length = 2}, .kind = escape == HardBreak ? "hard_break" : escape == SoftBreak ? "soft_break"
+																																							 : "hard_space"});
+					++i;
+					continue;
+				}
+			}
+			run += text[i];
+			offsets.push_back(offset);
+		}
+	}
+	flush();
+	return result;
+}
+
+BuiltTag BuildTextTag(std::string_view name, std::string_view argument) {
+	auto def = Lookup(name);
+	if (!def || (name != "fn" && name != "r")) throw std::invalid_argument("unsupported_type");
+	if (name == "fn") (void)ParseAbsolute(name, argument);
+	else if (!argument.empty() && (argument.front() == ' ' || argument.back() == ' ' || argument.find_first_of("{}\\(),") != argument.npos))
+		throw std::invalid_argument("invalid_tag_text");
+	for (size_t i = 0; i < argument.size();) {
+		auto cp = agi::unicode::next(argument, i);
+		if (cp < 32 || cp == 127) throw std::invalid_argument("invalid_tag_text");
+	}
+	BuiltTag tag{.raw = "\\" + std::string(name) + std::string(argument), .name = def->name};
+	// A reset followed by a style beginning with "nd" can become a dialect command.
+	auto recognized = Recognize(std::string_view(tag.raw).substr(1));
+	if (recognized.ambiguous || recognized.name != name) throw std::invalid_argument("ambiguous_tag_name");
+	return tag;
+}
+
+std::string BuildOverride(std::span<BuiltTag const> tags) {
+	if (tags.empty()) throw std::invalid_argument("empty_tag_list");
+	std::string result = "{";
+	for (auto const& tag : tags) result += tag.raw;
+	result += '}';
+	return result;
+}
+
+BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<BuiltTag const> children) {
+	auto def = Lookup(name);
+	if (!def || !def->Constructible()) throw std::invalid_argument("unsupported_type");
+	auto require = [](bool ok) { if (!ok) throw std::invalid_argument("invalid_tag_arguments"); };
+	for (double n : v) require(std::isfinite(n) && n >= INT32_MIN && n <= INT32_MAX);
+	auto integer = [](double n) { return n >= 0 && n == std::trunc(n); };
+	BuiltTag tag{.raw = "\\" + std::string(name), .name = def->name};
+	if (name != "t") require(children.empty());
+	if (def->unit == "bgr") {
+		require(v.size() == 3);
+		for (double byte : v) require(integer(byte) && byte <= 255);
+		tag.raw += FormatAbsolute(name, v[0] + 256 * v[1] + 65536 * v[2]);
+	}
+	else if (def->Writable()) {
+		require(v.size() == 1);
+		tag.raw += Format(name, v[0]);
+	}
+	else if (def->shape == Shape::Scalar) {
+		require(v.size() == 1);
+		double n = v[0];
+		if (name == "b") require(n == 0 || n == 1 || (integer(n) && n >= 100 && n <= 900));
+		else if (name == "i" || name == "u" || name == "s") require(n == 0 || n == 1);
+		else if (name == "q") require(integer(n) && n <= 3);
+		else if (name == "pbo") require(n == std::trunc(n));
+		else if (name == "fs") require(n > 0);
+		else if (name == "fscx" || name == "fscy") require(n >= 0);
+		else require(integer(n));
+		tag.raw += Format("fsp", n);
+	}
+	else {
+		if (name == "t")
+			require(!children.empty() && (v.size() == 2 || (v.size() == 3 && v[2] > 0)) && integer(v[0]) && integer(v[1]) && v[0] < v[1]);
+		else if (name == "pos" || name == "org")
+			require(v.size() == 2);
+		else if (name == "fad")
+			require(v.size() == 2 && integer(v[0]) && integer(v[1]));
+		else if (name == "fade") {
+			require(v.size() == 7 && std::ranges::all_of(v, integer));
+			require(v[0] <= 255 && v[1] <= 255 && v[2] <= 255 && std::ranges::is_sorted(v.subspan(3)));
+		}
+		else if (name == "move")
+			require(v.size() == 4 || (v.size() == 6 && integer(v[4]) && integer(v[5]) && v[4] < v[5]));
+		else
+			require(def->writes == field::Clip && v.size() == 4 && v[0] <= v[2] && v[1] <= v[3]);
+		tag.raw += '(';
+		for (size_t i = 0; i < v.size(); ++i) {
+			if (i) tag.raw += ',';
+			tag.raw += FormatValue("fsp", v[i]).value();
+		}
+		if (!children.empty()) tag.raw += ',';
+		for (auto const& child : children) {
+			auto child_def = Lookup(child.name);
+			require(child_def && child_def->transform == TransformMode::Interpolate);
+			// Standard renderers stop reading modifiers at the first close parenthesis.
+			if (child_def->writes == field::Clip) require(&child == &children.back());
+			tag.raw += child.raw;
+		}
+		tag.raw += ')';
+	}
+	return tag;
+}
+
+// Drawing mode and resets can reinterpret the untouched suffix of a source line.
+static void CheckInsertion(std::span<BuiltTag const> items) {
+	for (auto const& item : items)
+		if (item.name == "p" || item.name == "r") throw std::invalid_argument("unsafe_span");
+}
+
+void StructuredEdit::Write(TagHandle const& node, Placement where, std::vector<BuiltTag> items) {
+	CheckInsertion(items);
+	if (node.tree != tree || node.index >= tree->Tags().size()) throw std::invalid_argument("foreign_node");
+	auto const& tag = tree->Tags()[node.index];
+	auto def = Lookup(tree->Slice(tag.name));
+	if (!def || tag.parent || where == Placement::Append || items.empty()) throw std::invalid_argument("unsafe_span");
+	if (where == Placement::Replace) {
+		if (!def->ReplaceableCompound() && !tag.editable) throw std::invalid_argument("unsafe_span");
+		auto argument = tree->Slice(tag.argument);
+		if (def->writes == field::Karaoke && ParseTagInteger(argument).value_or(-1) < 0) throw std::invalid_argument("invalid_duration");
+		if (def->writes == field::Clip || def->name == "move" || def->name == "pos") {
+			std::vector<double> values;
+			for (auto slot : tag.slots) {
+				auto value = ParseTagDecimal(tree->Slice(slot));
+				if (!value) throw std::invalid_argument("invalid_coordinates");
+				values.push_back(*value);
+			}
+			if (!argument.starts_with('(') || !argument.ends_with(')')) throw std::invalid_argument("unsafe_span");
+			BuildTag(def->name, values);
+		}
+		if (def->unit == "bgr" && !ColorValue(argument)) throw std::invalid_argument("invalid_color");
+	}
+	auto range = tag.span;
+	if (where == Placement::After) range.start = range.End();
+	if (where != Placement::Replace) range.length = 0;
+	patches.push_back({.span = range, .anchor = node.index, .tags = std::move(items), .wrap = false});
+}
+void StructuredEdit::Write(SourceAnchor const& anchor, Placement where, std::vector<BuiltTag> items) {
+	if (anchor.tree != tree) throw std::invalid_argument("foreign_node");
+	CheckInsertion(items);
+	bool block = anchor.kind == "override";
+	if (items.empty() || (block ? where != Placement::Append : where != Placement::Before && where != Placement::After)) throw std::invalid_argument("unsafe_span");
+	auto offset = block ? anchor.span.End() - 1 : where == Placement::Before ? anchor.span.start
+																			 : anchor.span.End();
+	patches.push_back({.span = {.start = offset, .length = 0}, .anchor = {}, .tags = std::move(items), .wrap = !block});
+}
+
+std::string StructuredEdit::ApplyPatches() const {
+	auto const& source = tree->Source();
+	auto const& tags = tree->Tags();
+	if (!tree->Diagnostics().empty() || agi::ass::HasDisputedBraceBlock(source)) throw std::invalid_argument("unsafe_span");
+	for (auto const& tag : tags)
+		if (!Lookup(tree->Slice(tag.name))) throw std::invalid_argument("unknown_tag");
+	std::vector<Patch const *> order;
+	std::vector<bool> replaced(tags.size());
+	for (auto const& patch : patches) {
+		order.push_back(&patch);
+		if (patch.span.length) replaced[*patch.anchor] = true;
+	}
+	auto less = [](Patch const *a, Patch const *b) {
+		return a->span.start != b->span.start ? a->span.start < b->span.start : a->span.length < b->span.length;
+	};
+	if (!std::ranges::is_sorted(order, less)) std::ranges::stable_sort(order, less);
+	std::vector<Change const *> scalar(tags.size());
+	for (auto const& change : changes) {
+		auto parent = tags[change.index].parent;
+		if (scalar[change.index] || replaced[change.index] || (parent && replaced[*parent])) throw std::invalid_argument("overlapping_edits");
+		scalar[change.index] = &change;
+	}
+	for (auto p : order)
+		if (p->anchor && scalar[*p->anchor] && !scalar[*p->anchor]->number) throw std::invalid_argument("overlapping_edits");
+	std::string output;
+	std::vector<TextSpan> inserted;
+	auto emit = [&](std::string const& raw) {
+		inserted.push_back({.start = output.size(), .length = raw.size()});
+		output += raw;
+	};
+	size_t cursor = 0, next = 0;
+	if (!additions.empty()) {
+		if (source.starts_with("{}") || source.starts_with("{\\")) cursor = 1;
+		output += '{';
+		for (auto const& item : additions) emit(item.first);
+		if (!cursor) output += '}';
+	}
+	auto copy = [&](TextSpan range) {
+		if (range.start < cursor) throw std::invalid_argument("overlapping_edits");
+		output.append(source, cursor, range.start - cursor);
+		cursor = range.End();
+	};
+	auto flush = [&](size_t end) {
+		while (next < order.size() && order[next]->span.start <= end) {
+			auto p = order[next++];
+			copy(p->span);
+			if (p->wrap) output += '{';
+			for (auto const& item : p->tags) emit(item.raw);
+			if (p->wrap) output += '}';
+		}
+	};
+	for (auto change : scalar)
+		if (change) {
+			auto range = change->number ? change->digits : tags[change->index].span;
+			flush(range.start);
+			copy(range);
+			output += change->replacement;
+		}
+	flush(source.size());
+	output.append(source, cursor);
+	auto candidate = ParseDialogueText(std::move(output));
+	if (!candidate->Diagnostics().empty()) throw std::invalid_argument("unsafe_span");
+	// Inserted spans must remain entire top-level commands. Retained children
+	// must still point to their original (possibly shifted) parent.
+	size_t old = 0, added = 0;
+	std::vector<size_t> mapping(tags.size());
+	auto skip = [&] {
+		while (old < tags.size() && (replaced[old] || (tags[old].parent && replaced[*tags[old].parent]) || (scalar[old] && !scalar[old]->number))) ++old;
+	};
+	auto const& after = candidate->Tags();
+	for (size_t i = 0; i < after.size(); ++i) {
+		auto const& tag = after[i];
+		if (added < inserted.size() && tag.span == inserted[added] && !tag.parent) {
+			++added;
+			auto parent = i;
+			while (i + 1 < after.size() && after[i + 1].parent == parent) ++i;
+			continue;
+		}
+		skip();
+		if (old == tags.size()) throw std::invalid_argument("unsafe_span");
+		auto const& original = tags[old];
+		if (tree->Slice(original.name) != candidate->Slice(tag.name) || (original.parent ? tag.parent != mapping[*original.parent] : tag.parent.has_value()) ||
+			tag.value.number != (scalar[old] ? scalar[old]->number : original.value.number)) throw std::invalid_argument("unsafe_span");
+		mapping[old++] = i;
+	}
+	skip();
+	if (old != tags.size() || added != inserted.size()) throw std::invalid_argument("unsafe_span");
+	return candidate->Source();
+}
+
 StructuredEdit::StructuredEdit(Snapshot source) : tree(std::move(source)) {
 	if (!tree) throw std::invalid_argument("foreign_node");
 }
@@ -912,6 +1177,7 @@ void StructuredEdit::Prepend(std::string_view name, double value) {
 
 std::string StructuredEdit::Apply() const {
 	auto const& source = tree->Source();
+	if (!patches.empty()) return ApplyPatches();
 	if (changes.empty() && additions.empty()) return source;
 	if (source.find('\0') != source.npos) throw std::invalid_argument("unsafe_span");
 	auto const& tags = tree->Tags();

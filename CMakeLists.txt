@@ -804,6 +804,7 @@ set(AEGISUB_CORE_SOURCES
     src/typesetting/path_metrics.cpp
     src/kasane_runtime.cpp
     src/kasane_inspection.cpp
+    src/ass/measure.cpp
     src/geometry/path_transform.cpp
     src/geometry/perspective_forward.cpp
     src/geometry/perspective_quad_geometry.cpp
@@ -1031,6 +1032,7 @@ set(AEGISUB_CORE_SOURCES
     src/automation/automation_lua_debug_backend.cpp
     src/automation/automation_lua_runtime.cpp
     src/automation/lua_ass.cpp
+    src/automation/lua_ass_measure.cpp
     src/automation/automation_mutation_journal.cpp
     src/automation/automation_runtime_journal.cpp
     src/automation/automation_script_collection.cpp
@@ -1482,7 +1484,7 @@ if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasa
     set(kasane_sdk "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk")
     set(kasane_sources src/secondary_subtitle_decoder.cpp src/kasane_runtime.cpp
         src/typesetting/path_metrics.cpp tests/tests/path_metrics.cpp
-        src/kasane_inspection.cpp tests/tests/kasane_inspection.cpp)
+        src/kasane_inspection.cpp src/ass/measure.cpp tests/tests/kasane_inspection.cpp)
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
     function(aegisub_stage_kasane target_name)

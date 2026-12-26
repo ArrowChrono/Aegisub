@@ -14,6 +14,12 @@
 
 unicode = require 'aegisub.unicode'
 
+describe 'graphemes', ->
+  it 'preserves clusters and embedded NUL', ->
+    s = 'é👩🏽‍💻🇨🇳' .. string.char 0
+    assert.is.equal 4, unicode.grapheme_len s
+    assert.same {'é', '👩🏽‍💻', '🇨🇳', string.char(0)}, [g for g in unicode.graphemes s]
+
 describe 'charwidth', ->
   it 'should return 1 for an ascii character', ->
     assert.is.equal 1, unicode.charwidth 'a'

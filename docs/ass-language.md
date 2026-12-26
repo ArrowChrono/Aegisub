@@ -184,6 +184,42 @@ aegisub.register_macro('Set initial blur', 'Set static blur to 1.2', set_blur)
 
 The macro decides cycling order and how to treat non-sequence values. The [runtime fixture](../tests/gui-automation/automation-neutral-runtime/fixtures/ass-cycles.lua) exercises the real loader and staged publication. Reparse after any external change to a line. Only the host owns commit, selection and undo.
 
+### Typed source edits and text units
+
+On hosts with `ass.tag`, create immutable commands and insert them into a single source snapshot. For example, to expand an existing rectangle from the left over 500 ms, use
+
+```lua
+local ass = require 'aegisub.ass'
+local doc = ass.parse([[甲{\clip(100,200,500,260)\blur1}乙]])
+local edit = doc:edit()
+local tag = ass.tag
+edit:replace(doc:find('clip'), {
+    tag.clip(100,200,100,260),
+    tag.transform(0,500,{tag.clip(100,200,500,260)})
+})
+local candidate = edit:apply()
+```
+
+- `clip` and `iclip` take ordered coordinates and allow zero extent. `pos(x,y)` and `move(x1,y1,x2,y2[,t1,t2])` take script coordinates. Times are increasing nonnegative event-relative integer milliseconds. `color(channel,r,g,b)` takes channels 1–4 and RGB bytes, writing BGR. `k`, `K`, `kf`, `ko` and `kt` take integer centiseconds. Numeric inputs must be finite and within signed 32-bit range.
+- `transform(t1,t2,children[,accel])` takes a nonempty array of interpolatable tags, including colors, alpha, size, scale, spacing, rotation, shear, blur, borders and shadows. One rectangle may appear last. Acceleration must be positive. Nested transforms, positioning, switches, drawing state and resets are rejected.
+- `ass.override(tags)` serializes a nonempty dense array of constructed commands in order, including the braces. It accepts no raw fragments, checks no event timing or style existence and does not evaluate the result. Check for `ass.override` to detect the extended constructors.
+
+```lua
+local block = ass.override{
+    tag.an(7), tag.pos(0,0), tag.bord(0), tag.shad(0),
+    tag.fscx(100), tag.fscy(100), tag.frz(0), tag.blur(1.3),
+    tag.clip(0,0,320,180), tag.p(1), tag.alpha(1,128)
+}
+```
+
+- `b` takes 0, 1 or an integer weight from 100 to 900. `i`, `u` and `s` take 0 or 1. `an` accepts integers 1–9 and `q` accepts 0–3. `fs` takes a positive absolute size. `fscx`, `fscy`, `bord`, `xbord`, `ybord`, `shad` and `blur` take nonnegative numbers. `fsp`, `fr`, `frx`, `fry`, `frz`, `fax`, `fay`, `xshad` and `yshad` accept signed numbers. `be` and `p` take nonnegative integers. `pbo` takes a signed integer.
+- `fn(family)` accepts a nonempty UTF-8 family up to 128 bytes, excluding the reset sentinel `0`. `r()` resets to the event style and `r(style)` names a style. Names cannot contain braces, backslashes, parentheses, commas, ASCII controls or surrounding spaces. Ambiguous command prefixes are refused.
+- `alpha(byte)` sets all channels and `alpha(channel,byte)` selects 1–4. `org(x,y)` supplies a static origin. `fad(in_ms,out_ms)` takes two nonnegative integer durations. `fade(a1,a2,a3,t1,t2,t3,t4)` takes three alpha bytes and four nondecreasing nonnegative integer event-relative times in milliseconds.
+- Construction does not authorize replacing the corresponding original tag. Drawing mode changes and style resets can reinterpret the rest of a line, so `p` and `r` are available only in newly serialized blocks.
+- `replace` takes a supported top-level tag and one command or an array. `insert_before` and `insert_after` take top-level tags or text units. `append(doc:block(i), commands)` targets an override block by its one-based source block index. The existing `blocks()` descriptions are informational. Use handles from the same parse. Typed edits refuse unknown tags, syntax diagnostics, disputed braces, overlapping replacements and conflicting deletions. They give no additional permission to change final properties.
+- `require('aegisub.unicode').graphemes(text)` yields original byte substrings and one-based ordinals. `grapheme_len(text)` counts clusters. Embedded NUL and malformed UTF-8 retain their byte ranges. The code point operations remain unchanged.
+- `doc:text_units()` returns handles with `raw`, zero-based byte `span` and `kind`. Kinds are `grapheme`, `hard_break` (`\N`), `soft_break` (`\n`), and `hard_space` (`\h`). Drawing data, comments and overrides contribute no units. A cluster split by markup raises `split_grapheme`. Uncertain drawing mode, damaged input and escaped braces are rejected. Unit insertions wrap supplied commands in braces. A soft break depends on wrap mode for display.
+
 ### Querying a staged subtitle
 
 Use the Auto4 subtitle object inside a running script. Row numbers are one-based and include headers and styles. Text offsets are zero-based UTF-8 bytes. Video time is an absolute integer in milliseconds. The query takes one explicit model name, `libass`, `VSFilter` or `VSFilterMod`. No video or renderer is required.
@@ -214,6 +250,31 @@ local copy = subs.ass_preview(index, 1, 1, 'blur', '3', 'libass', 'VSFilter')
 - `subs.ass_preview(index, start, length, name, argument, model [, model])` requires an editable invocation and an explicit set of distinct writable targets. Only `blur`, `bord` and `alpha` are available. Supply the ASS argument as a string. The host verifies a static final-property edit on the specified text range for every target. It returns a candidate string. The macro must recheck the input after any intervening edits and use normal `subs[index] = line` assignment to stage a chosen copy. Cancellation and undo follow the existing Auto4 transaction.
 
 These methods inspect pending style, header and dialogue changes. Single-row operations copy the definitions and one event. Read-only queries return owned values and their methods expire with the invocation. For bulk read-only analysis in C++, reuse a Workspace snapshot.
+
+### Measuring rendered events
+
+Use `subs.ass_measure(index, video_ms, options)` to read one staged dialogue or `subs.ass_measure_batch(requests, options)` to sample several. Each pair contains a one-based subtitle index and absolute video milliseconds. The serialized start is inclusive and the end exclusive. Transform times stay relative to the event. Measurement takes a fresh snapshot of pending headers, styles and events on each call. It works in read-only invocations and needs no paused frame. Saved methods expire with the invocation. Returned Lua tables survive cancellation.
+
+```lua
+local options = {
+    provider = 'vsfilter', bounds = {'ink', 'coverage'},
+    scene = 'track', coordinates = 'script',
+    output_width = 1920, output_height = 1080,
+    storage_width = 1920, storage_height = 1080
+}
+local result = subs.ass_measure(i, video_ms, options)
+local samples = subs.ass_measure_batch({{i, video_ms}, {j, video_ms}}, options)
+if result.coverage.state == 'ok' then
+    local b = result.coverage
+    return math.floor(b.left), math.floor(b.top), math.ceil(b.right), math.ceil(b.bottom)
+end
+```
+
+- Defaults are `provider='kasane'`, `bounds={'coverage'}`, `scene='track'` and `coordinates='script'`. Only measurement maps `vsfilter` to Kasane. Check `requested_provider` and `provider`. This alias leaves `ass_query` models, CSRI and desktop provider selection unchanged. There is no automatic fallback.
+- Supply all four dimensions for a full-frame viewport, or omit all four to use video storage dimensions and the display aspect at storage height. Without video, `canvas='playres'` explicitly chooses square pixels at script resolution. A complete LayoutRes pair supplies PlayRes only when both PlayRes fields are absent. Results include available `play_*`, `layout_*`, `output_*` and `storage_*` dimensions, `display_aspect`, `video_ms`, `scene`, `coordinates` and `fonts`. System font fallback can differ by renderer. Attached or transient fonts return `unsupported`.
+- Kasane measures the whole track with collision placement or a single event with `scene='isolated'`. Its optional `lines` counts layout lines. `line_bounds` lists the requested logical and ink boxes in layout order. `logical` is the pre-transform layout box (`pre_transform=true`). `ink` measures projected glyphs before clipping and effects. `coverage` measures nonzero source alpha after effects and clipping, before occlusion by other events. It requires Kasane event coverage support (ABI 1.4). libass supports only isolated coverage. Isolated positions can differ from track placement.
+- Each requested box has its own `state` and `reason`. Only `ok` supplies half-open floating-point edges in script units or, with `coordinates='output'`, output pixels. A successful layout can coexist with unsupported coverage. Check the required box before using it. Other states include `empty`, `inactive` (including comments), `unsupported`, `unavailable`, `missing_context` and `render_failed`.
+- A batch takes a dense array, groups matching frame requests and preserves order and independent duplicate results. Malformed options, non-dialogue indices or malformed pairs raise an error for the entire call. Cancellation is checked between frame groups. Existing scripts can continue using `aegisub.text_extents` for style-based extents. Check for measurement support before enabling renderer-dependent actions on older hosts.
 
 ## In-process host queries
 

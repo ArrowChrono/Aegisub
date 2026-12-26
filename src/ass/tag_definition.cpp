@@ -485,6 +485,17 @@ AbsoluteValue ParseAbsolute(std::string_view name, std::string_view raw) {
 	return {.argument = FormatAbsolute(name, *number), .number = number};
 }
 
+bool TagDefinition::Constructible() const {
+	return ReplaceableCompound() || Writable() || name == "fn" || name == "r" || name == "fs" || name == "fscx" || name == "fscy" ||
+		   name == "b" || name == "i" || name == "u" || name == "s" || name == "q" || name == "be" || name == "p" || name == "pbo" ||
+		   name == "org" || name == "fad" || name == "fade";
+}
+
+bool TagDefinition::ReplaceableCompound() const {
+	return name == "clip" || name == "iclip" || name == "pos" || name == "move" || name == "t" ||
+		   unit == "bgr" || writes == field::Karaoke;
+}
+
 std::optional<std::string> FormatValue(std::string_view name, double number) {
 	auto def = Lookup(name);
 	if (!def || !def->Writable() || !std::isfinite(number) || (number < 0 && def->scalar != ScalarType::Signed)) {

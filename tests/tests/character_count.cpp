@@ -41,6 +41,19 @@ TEST(lagi_character_count, grapheme_views_and_indices_share_byte_boundaries) {
 	}
 }
 
+TEST(lagi_character_count, incremental_graphemes_match_whole_input) {
+	std::string bytes = "é👩🏽‍💻🇨🇳🇯🇵\r\n";
+	bytes.append("\0\xff", 2);
+	std::string_view remaining = bytes;
+	for (auto expected : agi::unicode::graphemes(bytes)) {
+		auto next = agi::unicode::advance_graphemes(remaining, 1);
+		ASSERT_EQ(1u, next.count);
+		EXPECT_EQ(expected, remaining.substr(0, next.offset));
+		remaining.remove_prefix(next.offset);
+	}
+	EXPECT_TRUE(remaining.empty());
+}
+
 TEST(lagi_character_count, malformed_utf8_keeps_icu_replacement_boundaries) {
 	std::string text = "a\x80\x80" "b\xe2\x82";
 	EXPECT_EQ(5u, agi::CharacterCount(text, agi::IGNORE_NONE));

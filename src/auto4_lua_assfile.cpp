@@ -422,6 +422,12 @@ namespace Automation4 {
 				else if (strcmp(idx, "append") == 0) {
 					lua_pushcclosure(L, closure_wrapper_v<&LuaAssFile::ObjectAppend, false>, 1);
 				}
+				else if (strcmp(idx, "ass_measure") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssMeasure>>, 1);
+				}
+				else if (strcmp(idx, "ass_measure_batch") == 0) {
+					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssMeasureBatch>>, 1);
+				}
 				else if (strcmp(idx, "ass_query") == 0) {
 					lua_pushcclosure(L, exception_wrapper<closure_wrapper<&LuaAssFile::LuaAssQuery>>, 1);
 				}
