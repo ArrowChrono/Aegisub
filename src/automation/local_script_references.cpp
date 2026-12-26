@@ -1,7 +1,6 @@
 #include "local_script_references.h"
 
 #include <libaegisub/fs.h>
-#include <libaegisub/path.h>
 #include <libaegisub/split.h>
 #include <libaegisub/string_utils.h>
 
@@ -32,31 +31,6 @@ std::optional<LocalScriptLocation> ResolveLocalScriptReference(
 		return std::nullopt;
 	auto filename = base_directory / agi::fs::PathFromString(reference.filename);
 	return LocalScriptLocation{.base_directory = std::move(base_directory), .filename = std::move(filename)};
-}
-
-std::string SerializeLocalScriptReferences(
-	std::span<agi::fs::path const> filenames,
-	agi::Path const& paths,
-	agi::fs::path const& automation_directory) {
-	std::string result;
-	for (auto const& filename : filenames) {
-		if (!result.empty())
-			result += "|";
-
-		auto const filename_str = agi::fs::PathToString(filename);
-		auto const automation_relative = paths.MakeRelative(filename, automation_directory);
-		auto const subtitle_relative = paths.MakeRelative(filename, "?script");
-		auto const automation_relative_str = agi::fs::PathToGenericString(automation_relative);
-		auto const subtitle_relative_str = agi::fs::PathToGenericString(subtitle_relative);
-
-		if (automation_relative_str.size() <= filename_str.size() && automation_relative_str.size() <= subtitle_relative_str.size())
-			result += "$" + automation_relative_str;
-		else if (subtitle_relative_str.size() <= filename_str.size() && subtitle_relative_str.size() <= automation_relative_str.size())
-			result += "~" + subtitle_relative_str;
-		else
-			result += "/" + agi::fs::PathToGenericString(filename);
-	}
-	return result;
 }
 
 }

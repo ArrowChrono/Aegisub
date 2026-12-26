@@ -118,7 +118,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         phase = "document-order";
         var header = File.ReadAllLines(fixture).TakeWhile(line => !IsEvent(line)).ToList();
-        header.InsertRange(header.IndexOf("[V4+ Styles]"), ["[Aegisub Project Garbage]", "Automation Scripts: ~order.lua"]);
         string Row(string name, string start = "1.00", string end = "1.00", string style = "Default", string kind = "Dialogue") =>
             $"{kind}: 0,0:00:0{start},0:00:0{end},{style},{name},0,0,0,,{name}";
         string[] middle = [Row("comment", "3.00", "3.00", kind: "Comment"), Row("excluded", "4.00", "4.00", "Third"),
@@ -140,6 +139,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Start();
         int undo = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Edit", "Nothing to undo");
         int redo = ObservedWindowsCommand.FindMenuCommand(main, app.Id, "Edit", "Nothing to redo");
+        AutomationManager.Add(main, app, Path.GetDirectoryName(fixture)!, "order.lua");
         Command("Automation", "Arrange timing rows");
         Wait(() => Text(main).StartsWith('*') && Native.IsWindowEnabled(main), "Macro moved the point before the long row and selected three non-contiguous rows");
         void AssertRows(string name, string[] expected) => Require(SaveAs(name).Where(IsEvent).SequenceEqual(expected),

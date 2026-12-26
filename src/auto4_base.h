@@ -246,12 +246,10 @@ namespace Automation4 {
 	DEFINE_SIGNAL_ADDERS(ScriptsChanged, AddScriptChangeListener)
 	};
 
-	/// Manager for scripts specified by a subtitle file
+	/// Manager for scripts added manually to the current document
 	class LocalScriptManager final : public ScriptManager {
-		agi::Context *context;
 		agi::signal::Connection file_open_connection;
 
-		void SaveLoadedList();
 	public:
 		LocalScriptManager(agi::Context *context);
 		void Reload() override;

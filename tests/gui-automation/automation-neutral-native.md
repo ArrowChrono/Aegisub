@@ -42,7 +42,7 @@ and exported event files are explicit fixtures, independent of the driver.
 | `ProgressCancelRollsBack` | Lua stages the same changes and reports title, task, and progress while polling a bounded cancellation loop. The driver waits for the actual task text and clicks its Cancel button once. The complete event, selection, dirty-state, and undo comparisons repeat. |
 | `RuntimeFailureRollsBack` | Lua stages changes and raises a distinct error. The actual progress log must contain that error before the driver closes it. The complete rollback comparisons repeat. |
 | `UndoAndSave` | Exactly one ordinary Undo consumes the accepted macro entry. Save restores every original event field; validation/help/toggle revert. Another real Lua invocation inspects the restored data and presents its success acknowledgement. |
-| `ExportConfigurationAndExecution` | The real Export dialog edits the fixture filter's delimiter-rich UTF-8 prefix, integer, and boolean. The saved order overrides registration priority and skips an unavailable filter. The first export matches all expected event fields and preserves the comment. Saving the live document proves copy isolation and unchanged undo history. Reopening Export reconstructs the dialog from serialized accepted settings; the controls and a second identical export prove readback. After unloading the script and reopening the saved project, a third export verifies disk restoration. |
+| `ExportConfigurationAndExecution` | The real Export dialog edits the fixture filter's delimiter-rich UTF-8 prefix, integer, and boolean. The saved order overrides registration priority and skips an unavailable filter. The first export matches all expected event fields and preserves the comment. Saving the live document proves copy isolation and unchanged undo history. Reopening Export reconstructs the dialog from serialized accepted settings; the controls and a second identical export prove readback. After reopening the saved project, the driver explicitly adds the script before a third export verifies disk restoration. |
 | `SingleFilterSession` | A fresh project selects only Native Finalize. The same input and script run through `headless run` with a case-insensitive name. Require an empty Lua table, all four expected events, matching summary counts and identical ASS bytes. Also check summary-only runs, missing filters, mandatory configuration, unknown extensions and a locked target. |
 | `LegacyFilterNames` | Close the owner first, then load two scripts in each order. Verify the callback and parameter chosen by the same suffixed record, the unresolved pipe tokens and their ordinary save. |
 
@@ -63,7 +63,7 @@ the actual Lua diagnostic. Runtime artifacts may
 contain resolved fixture paths, while checked-in sources use repository-relative
 paths. No content hashes or integrity manifests are generated.
 
-The first project owns the local Lua script. A second project without a
+The driver adds the Lua script manually to the first project. A second project without a
 script reference uses the same registered filter. The configuration label
 reports the current project filename and Lua checks it again during the slow
 export. Both project frames must be disabled during configuration, file
@@ -72,20 +72,20 @@ While the second project runs the filter, the driver modifies the owner's ASS
 on disk. It checks that the reload prompt stays out of the running filter,
 cancels through the progress dialog and accepts the deferred prompt after
 both dialogs close. It checks the second project's save, closes that window
-first and verifies the owner's accepted settings. It never posts commands to
+first, explicitly adds the script again after the external reload and verifies the owner's accepted settings. It never posts commands to
 disabled frames. The reverse close order is exercised in LegacyFilterNames.
 
 The native host does not load startup autoload scripts or exercise the
 Workspace session guard. Modal disabling alone does not prove those contracts;
 the separate neutral runtime E2E owns those checks. Existing
-`local-script-references-native.cs` owns loading failure, metadata, manager
+`local-script-references-native.cs` covers inert metadata, manager
 add/remove/reload, feature publication, and reference save/reopen behavior.
 Dropdown and color controls retain nontrivial initial values here; their Lua
 readback is checked, but the native color picker is not manipulated.
 
 Ordinary Save As persists the selected names and Lua configuration. The driver
 opens a script-free document to unload the owner, then reopens the saved
-project and exports again. Every ASS export must omit project metadata.
+project, verifies that its macro is absent, adds the fixture through Automation Manager and exports again. Every ASS export must omit project metadata.
 
 ### Legacy name compatibility
 

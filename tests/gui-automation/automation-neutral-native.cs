@@ -441,6 +441,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var after = UndoItem();
         Require(after.Label == undo.Label && after.Enabled == undo.Enabled, "Export does not create subtitle undo history");
         CheckSecondProject();
+        Require(!Menu("Automation").Any(item => item.Label == "Native Neutral Validate"), "External reload clears the owner's manual script");
+        AutomationManager.Add(main, app!, documents, "runtime.lua");
         dialog = OpenExport("after-export.ass");
         var edits = Children(dialog).Where(h => PrivateDesktop.ClassName(h) == "Edit").Select(Text).ToArray();
         Write("export-restored-controls.json", new { edit_values = edits });
@@ -456,7 +458,9 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         OpenProject(Path.Combine(documents, "second.ass"));
         Require(!Menu("Automation").Any(item => item.Label == "Native Neutral Validate"), "Opening a script-free project removes the previous registration");
         OpenProject(saved);
-        Require(Menu("Automation").Count(item => item.Label == "Native Neutral Validate") == 1, "Reopening publishes one fresh script");
+        Require(!Menu("Automation").Any(item => item.Label == "Native Neutral Validate"), "Saved project cannot activate its script reference");
+        AutomationManager.Add(main, app!, documents, "runtime.lua");
+        Require(Menu("Automation").Count(item => item.Label == "Native Neutral Validate") == 1, "Manual loading publishes one fresh script");
         ExportTo(OpenExport("after-export.ass"), "export-reopened.ass", exported);
     }
     void CompareSingleFilter()
@@ -465,6 +469,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllLines(input, File.ReadLines(Path.Combine(documents, "fixture.ass"))
             .Select(line => line.StartsWith("Export Filters:", StringComparison.Ordinal) ? "Export Filters: Native Finalize" : line));
         OpenProject(input);
+        AutomationManager.Add(main, app!, documents, "runtime.lua");
         var expected = File.ReadAllLines(Path.Combine(documents, "expected-single.events"));
         ExportTo(OpenExport(null), "single-gui.ass", expected);
 
@@ -537,6 +542,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 line.StartsWith("Automation Scripts:", StringComparison.Ordinal) ? "Automation Scripts: " + scripts :
                 line.StartsWith("Export Filters:", StringComparison.Ordinal) ? selection + Environment.NewLine + settings : line));
             OpenProject(input);
+            AutomationManager.Add(main, app!, documents, reverse ? ["duplicate.lua", "runtime.lua"] : ["runtime.lua", "duplicate.lua"]);
             var events = reverse ? expected : expected.Select(line => line.Replace("final:", "stored:", StringComparison.Ordinal)).ToArray();
             ExportTo(OpenExport(null), name + "-export.ass", events);
             var saved = File.ReadAllLines(SaveAs(name + "-saved.ass"));
@@ -567,9 +573,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         exported = Events(File.ReadAllLines(Path.Combine(documents, "expected-export.events")));
         if (baseline.Length != 4 || accepted.Length != 4 || exported.Length != 4) throw new InvalidDataException("Expected event fixtures must each contain four complete events");
         var config = JsonNode.Parse("""
-            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Save UI State":true,"Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Automation":{"Autoload":"","Base":""}}}
+            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Save UI State":true,"Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Automation":{"Autoload":""}}}
             """)!;
-        config["Path"]!["Automation"]!["Base"] = documents;
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString(Json));
         AutomationTestProfile.WriteMenusWithoutClipboardValidation(profile, artifacts);
     }
@@ -582,6 +587,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(host, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         Wait(() => Native.IsWindowEnabled(main), "Host finishes opening its real Lua fixture");
+        AutomationManager.Add(main, app, documents, "runtime.lua");
     }
 }
 

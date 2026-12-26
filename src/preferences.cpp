@@ -1168,7 +1168,6 @@ void BuildBackupPage(OptionPage *p) {
 void BuildAutomationPage(OptionPage *p) {
 	auto general = p->PageSizer(_("General"));
 
-	p->OptionAdd(general, _("Base path"), "Path/Automation/Base");
 	p->OptionAdd(general, _("Include path"), "Path/Automation/Include");
 	p->OptionAdd(general, _("Auto-load path"), "Path/Automation/Autoload");
 

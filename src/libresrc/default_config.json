@@ -412,7 +412,6 @@
 		},
 		"Automation" : {
 			"Autoload" : "?user/automation/autoload/|?data/automation/autoload/",
-			"Base" : "?data/automation/",
 			"Include" : "?user/automation/include/|?data/automation/include/"
 		},
 		"Attachments" : "?script",

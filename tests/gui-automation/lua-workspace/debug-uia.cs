@@ -262,6 +262,12 @@ static int Run(string[] args)
             _ = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
         });
         main = AutomationElement.FromHandle(host.MainWindowHandle);
+        var scripts = new List<string> { entryScenario ? "workspace-entry-actions.lua" : "debug-actions.lua" };
+        if (scenario != "entry-missing") scripts.Add("kara-templater.lua");
+        if (scenario == "entry-ambiguous") scripts.Add("workspace-entry-duplicate.lua");
+        if (scenario == "files") scripts.Add("debug-file-macros.lua");
+        if (scenario == "jit") scripts.Add("debug-jit.lua");
+        AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, scenario == "entry-zh", scripts.ToArray());
         SaveEvidence(main, artifacts, "main-before-open");
         if (scenario is not ("basic" or "language" or "language-unavailable"))
         {
@@ -786,11 +792,6 @@ static int Run(string[] args)
             hashes[name] = Hash(source);
             File.Copy(source, Path.Combine(artifacts, name));
         }
-        var physical = File.ReadAllText(input);
-        const string before = "Automation Scripts: ~debug-actions.lua|~kara-templater.lua";
-        Ensure(physical.Split(before, StringSplitOptions.None).Length == 2, "ASS fixture has no unique Automation Scripts metadata to extend");
-        physical = physical.Replace(before, before + "|~debug-file-macros.lua", StringComparison.Ordinal);
-        File.WriteAllText(input, physical, new UTF8Encoding(false));
         hashes["files-prepared-input-ass"] = Hash(input);
         Ensure(EventLines(File.ReadAllText(input)).SequenceEqual(baseline), "File-scenario script metadata changed event baseline");
         Ensure(!File.Exists(Path.Combine(artifacts, "debug-noentry-loads.txt")), "No-entry loader marker predates GUI host startup");
@@ -1671,11 +1672,6 @@ static int Run(string[] args)
         File.Copy(source, destination);
         hashes["jit-fixture"] = Hash(source);
         hashes["jit-managed-initial"] = Hash(destination);
-        const string scripts = "Automation Scripts: ~debug-actions.lua|~kara-templater.lua";
-        var text = File.ReadAllText(input);
-        Ensure(text.Split(scripts, StringSplitOptions.None).Length == 2, "JIT input lacks its unique managed Automation Scripts declaration");
-        File.WriteAllText(input, text.Replace(scripts, scripts + "|~debug-jit.lua", StringComparison.Ordinal), new UTF8Encoding(false));
-        Ensure(EventLines(File.ReadAllText(input)).SequenceEqual(baseline), "Attaching the JIT fixture changed the seven-event ASS baseline");
         hashes["jit-input-initial"] = Hash(input);
     }
 
@@ -2170,20 +2166,13 @@ static void PrepareEntryInput(string input, string scenario)
 {
     var source = File.ReadAllText(input);
     const string template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template line notext,R1-LATE";
-    const string templaterScript = "|~kara-templater.lua";
-    Ensure(source.Split(template, StringSplitOptions.None).Length == 2
-        && source.Split(templaterScript, StringSplitOptions.None).Length == 2,
-        "Entry fixture has no unique template or templater script declaration");
+    Ensure(source.Split(template, StringSplitOptions.None).Length == 2, "Entry fixture has no unique template");
     var newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
     var filler = string.Concat(Enumerable.Range(1, 51).Select(index =>
         $"Dialogue: 0,0:00:00.00,0:00:00.50,Default,,0,0,0,skip,ignored-{index:D2}{newline}"));
     source = source.Replace(template, filler + template, StringComparison.Ordinal);
     if (scenario == "entry-once")
         source = source.Replace(template + newline, "", StringComparison.Ordinal);
-    if (scenario == "entry-missing")
-        source = source.Replace(templaterScript, "", StringComparison.Ordinal);
-    if (scenario == "entry-ambiguous")
-        source = source.Replace(templaterScript, templaterScript + "|~workspace-entry-duplicate.lua", StringComparison.Ordinal);
     File.WriteAllText(input, source, new UTF8Encoding(false));
 }
 

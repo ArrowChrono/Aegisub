@@ -33,11 +33,13 @@ media decoding. The secondary subtitle source is a valid ASS; its persisted
 path is checked in each autosave and again after recovery plus a second timer autosave, without
 claiming secondary video rendering coverage.
 
+Each document must open with an empty macro menu. The driver explicitly adds the three fixture scripts through Automation Manager before checking or invoking their macros.
+
 | Stable case | Required behavior |
 | --- | --- |
 | `AutosaveRelocatesSourceReferences` | Opens the source ASS, checks the exact native linked-file confirmation and three macros, then executes the local Lua macro. A real timer autosave must retain the edited dialogue and all other events; media, timecodes, keyframes, secondary subtitles, and local Lua paths must resolve to their original files. The base `$` Lua reference must remain exactly unchanged; all three retain order. |
 | `AutosavePreservesLiveDocumentAndHistory` | Checks the live filename, dirty state, and untouched source text. A second live macro edit must autosave without compounding relocation. One Undo must retain the first edit and dirty state; the second Undo must reach the saved revision and produce an autosave with every original event. One Redo must restore precisely the first edit and dirty state. Every later autosave must preserve the same original reference targets. Timestamp gating prevents earlier autosaves from satisfying these observations. |
-| `RecoveredAutosaveResolvesSourceReferences` | Discards only the live edit, opens the autosave from its recovery directory, checks the actual native linked-file paths and exact macros, executes the recovered local macro, and waits for a fresh real timer autosave of that recovered document. Its event data must contain the second edit; all five linked paths and all three script targets must still resolve to the original sources. |
+| `RecoveredAutosaveResolvesSourceReferences` | Discards only the live edit, opens the autosave from its recovery directory, checks the actual native linked-file paths and exact macros, executes the manually added macro, and waits for a fresh real timer autosave of that recovered document. Its event data must contain the second edit; all five linked paths and all three script targets must still resolve to the original sources. |
 | `DummyReferencesRemainOpaque` | Opens a separate document containing dummy audio and video references, checks the native confirmation, edits through Lua, and waits for its own timer autosave. Both complete dummy strings must remain exactly unchanged, alongside correct script references and events. Ends with normal owned-host shutdown and exit code zero. |
 
 The ASS fixture has two dialogue lines and one comment, distinct layers, timing,
@@ -60,7 +62,7 @@ unchanged source and destination contents. It retries in the source directory
 to check the original references after rollback, then saves a fresh copy in the
 recovery directory and checks the edited events and every reference target.
 Opening this copy through the native picker must show the original linked paths
-and all three Automation macros.
+and no macros until the driver adds the scripts.
 
 For the reverse direction, the probe opens the timer autosave, executes its
 local macro, and saves back to a new ASS in the source directory. It checks

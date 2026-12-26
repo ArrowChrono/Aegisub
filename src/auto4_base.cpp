@@ -37,7 +37,6 @@
 #include "automation/engine/automation_engine_registry.h"
 #include "automation/automation_live_host.h"
 #include "automation/automation_debug_service.h"
-#include "automation/local_script_references.h"
 #include "compat.h"
 #include "dialog_progress.h"
 #include "include/aegisub/context.h"
@@ -548,38 +547,17 @@ namespace Automation4 {
 	}
 
 	LocalScriptManager::LocalScriptManager(agi::Context *c)
-	: context(c)
-	, file_open_connection(c->GetCore().subsController->AddFileOpenListener(&LocalScriptManager::Reload, this))
+	: file_open_connection(c->GetCore().subsController->AddFileOpenListener([this] {
+		// Project references are metadata. Only explicitly added scripts belong to this session.
+		if (!scripts.empty()) RemoveAll();
+	}))
 	{
-		AddScriptChangeListener(&LocalScriptManager::SaveLoadedList, this);
 	}
 
 	void LocalScriptManager::Reload()
 	{
-		auto core = context->GetCore();
-		auto const& references = core.ass->Properties.automation_scripts;
-		if (references.empty() && scripts.empty())
-			return;
-		auto result = LoadLocalScripts(references, core.subsController->Filename().parent_path(),
-									   OPT_GET("Path/Automation/Base")->GetString());
-		ReplaceAll(WrapScriptInstances(std::move(result.scripts)));
-		for (auto const& diagnostic : result.diagnostics) {
-			if (diagnostic.error)
-				context->ShowError(diagnostic.message, "Automation");
-			else
-				context->ShowWarning(diagnostic.message, "Automation");
-		}
-	}
-
-	void LocalScriptManager::SaveLoadedList()
-	{
-		agi::fs::path autobasefn(OPT_GET("Path/Automation/Base")->GetString());
-		auto core = context->GetCore();
-		std::vector<agi::fs::path> filenames;
-		filenames.reserve(GetScripts().size());
-		for (auto const& script : GetScripts())
-			filenames.push_back(script->GetFilename());
-		core.ass->Properties.automation_scripts = SerializeLocalScriptReferences(filenames, *core.path, autobasefn);
+		for (auto const& script : scripts)
+			ScriptManager::Reload(script.get());
 	}
 
 	std::unique_ptr<Script> ScriptFactory::CreateFromFile(

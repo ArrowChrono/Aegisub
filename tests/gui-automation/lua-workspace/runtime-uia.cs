@@ -174,6 +174,7 @@ static int Run(string[] args)
             _ = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
         });
         var main = AutomationElement.FromHandle(host.MainWindowHandle);
+        AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, "runtime-actions.lua", "kara-templater.lua");
         SaveUiEvidence(main, artifacts, "main-before-open");
         Step("workspace-absent", () =>
         {
@@ -674,6 +675,7 @@ static int RunGeneratedHistory(string exe, string artifacts)
                 var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(caseDir, "ready.json"), host, TimeSpan.FromSeconds(15));
                 Ensure(ready.ProcessId == host.Id, $"{name} ready artifact belongs to another process");
                 var main = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
+                AutomationManager.Add(main.Current.NativeWindowHandle, host, caseDir, "generated-history-actions.lua", "kara-templater.lua");
                 InvokeMenu(main, host, "Generated History Select Code", TimeSpan.FromSeconds(8));
                 WaitUntil(() => HasSelectedEffect(main, "code once"), TimeSpan.FromSeconds(5), $"{name} code source was not selected");
                 InvokeMenu(main, host, "Open Code Line in Lua Workspace", TimeSpan.FromSeconds(8));

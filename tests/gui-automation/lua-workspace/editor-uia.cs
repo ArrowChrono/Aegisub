@@ -203,6 +203,7 @@ static int Run(string[] args)
             _ = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
         });
         var main = AutomationElement.FromHandle(host.MainWindowHandle);
+        AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, "metadata-mutations.lua");
     SaveNativeDialogEvidence(main, artifacts, "main-before-menu");
         Step("open-workspace", () =>
         {
@@ -1172,7 +1173,9 @@ static int RunWorkspaceUx(string exe, string artifacts)
         var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start GUI host {suffix}");
         var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(artifacts, "ready.json"), process, TimeSpan.FromSeconds(15));
         Ensure(ready.ProcessId == process.Id, $"ready.json belongs to another process for host {suffix}");
-        return (process, UiaDriver.WaitForMainWindow(process, TimeSpan.FromSeconds(15)));
+        var window = UiaDriver.WaitForMainWindow(process, TimeSpan.FromSeconds(15));
+        AutomationManager.Add(window.Current.NativeWindowHandle, process, artifacts, "metadata-mutations.lua");
+        return (process, window);
     }
 
     void Step(string name, Action action)
@@ -1241,6 +1244,7 @@ static int RunLanguageSettingsDiscovery(string exe, string artifacts)
             var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(artifacts, "ready.json"), host, TimeSpan.FromSeconds(15));
             Ensure(ready.ProcessId == host.Id, "ready.json belongs to another process");
             main = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
+            AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, "metadata-mutations.lua");
         });
         Step("open-preferences", () =>
         {
@@ -1380,6 +1384,7 @@ static int RunLanguageSettings(string exe, string artifacts)
             var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(artifacts, "ready.json"), host, TimeSpan.FromSeconds(15));
             Ensure(ready.ProcessId == host.Id, "ready.json belongs to another process");
             main = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
+            AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, "metadata-mutations.lua");
             configureButton = UiaDriver.FindEnabledInvokableButtonByAutomationId(main, "Item 5026", "Configure Aegisub")
                 ?? throw new InvalidOperationException("Main-window Configure Aegisub toolbar button is unavailable");
             Ensure(File.ReadAllBytes(input).SequenceEqual(File.ReadAllBytes(fixture)), "Host startup changed the subtitle fixture");
@@ -1934,6 +1939,7 @@ static int RunLanguage(string exe, string artifacts, bool tipsOnly)
             _ = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
         });
         main = AutomationElement.FromHandle(host.MainWindowHandle);
+        AutomationManager.Add(main.Current.NativeWindowHandle, host, artifacts, "metadata-mutations.lua");
         Step("open-ordinary-lua", () =>
         {
             var openTimer = Stopwatch.StartNew();

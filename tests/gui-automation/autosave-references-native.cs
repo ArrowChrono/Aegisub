@@ -54,6 +54,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             EnableAutosave();
             OpenFile(fixture, false); ReadLinkedDialog("source-linked", linked);
             Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("source.ass", StringComparison.Ordinal), "Source document opened");
+            LoadFixtures("source");
             AssertMacros("source-macros", Macro, "Autosave Base", "Autosave Absolute");
             Command("Automation", Macro);
             Wait(() => Text(main).StartsWith('*'), "Macro changed the live document");
@@ -101,6 +102,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 OpenFile(emptyFixture, true);
                 OpenFile(copy, false); ReadLinkedDialog("manual-linked", linked);
                 Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("manual-copy.ass", StringComparison.Ordinal), "Manual copy reopened");
+                LoadFixtures("manual");
                 AssertMacros("manual-macros", Macro, "Autosave Base", "Autosave Absolute");
                 OpenFile(emptyFixture, true);
             }
@@ -109,6 +111,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             phase = CaseNames[2];
             OpenFile(backup, false); ReadLinkedDialog("recovered-linked", linked);
             Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains(Path.GetFileName(backup), StringComparison.Ordinal), "Recovered autosave opened");
+            LoadFixtures("recovered");
             AssertMacros("recovered-macros", Macro, "Autosave Base", "Autosave Absolute");
             var recoveryEditStarted = DateTime.UtcNow;
             Command("Automation", Macro);
@@ -121,6 +124,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 OpenFile(emptyFixture, true);
                 OpenFile(roundtrip, false); ReadLinkedDialog("roundtrip-linked", linked);
                 Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("recovered-save.ass", StringComparison.Ordinal), "Returned copy reopened");
+                LoadFixtures("roundtrip");
                 AssertMacros("roundtrip-macros", Macro, "Autosave Base", "Autosave Absolute");
             }
             else
@@ -135,6 +139,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             OpenFile(dummyFixture, false);
             ReadLinkedDialog("dummy-linked", new() { ["Audio File"] = DummyAudio, ["Video File"] = DummyVideo });
             Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("dummy.ass", StringComparison.Ordinal), "Dummy document opened");
+            LoadFixtures("dummy");
             Command("Automation", Macro);
             Wait(() => Text(main).StartsWith('*'), "Dummy fixture edited");
             var dummyBackup = WaitForBackup("dummy.ass", editedEvents);
@@ -325,10 +330,9 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         if (Directory.Exists(backupDir) && Directory.EnumerateFileSystemEntries(backupDir).Any()) throw new InvalidOperationException("Use a fresh artifact directory; existing autosaves cannot be evidence for this run");
         foreach (var dir in new[] { Path.Combine(profile, "user"), scriptDir, baseDir, externalDir, backupDir }) Directory.CreateDirectory(dir);
         var config = JsonNode.Parse("""
-            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":2,"Save":true,"Save Every Seconds":2,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Auto":{"Save":""},"Automation":{"Autoload":"","Base":""}}}
+            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":2,"Save":true,"Save Every Seconds":2,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Auto":{"Save":""},"Automation":{"Autoload":""}}}
             """)!;
         config["Path"]!["Auto"]!["Save"] = backupDir;
-        config["Path"]!["Automation"]!["Base"] = baseDir;
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString(Json));
         AutomationTestProfile.WriteMenusWithoutClipboardValidation(profile, artifacts);
         File.WriteAllText(Path.Combine(scriptDir, "local.lua"), """
@@ -434,6 +438,11 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         isolation.VerifyWindow(button, app!);
         if (!Native.IsWindowEnabled(button)) throw new InvalidOperationException("Observed button is disabled: " + label);
         Action("button", label); Native.Post(button, 0xF5, 0, 0);
+    }
+    void LoadFixtures(string label)
+    {
+        AssertMacros(label + "-before-add");
+        AutomationManager.Add(main, app!, scriptDir, "local.lua", Path.Combine(baseDir, "base.lua"), Path.Combine(externalDir, "absolute.lua"));
     }
     void AssertMacros(string label, params string[] expected)
     {

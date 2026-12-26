@@ -25,7 +25,7 @@ catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 sealed class Scenario(string[] args, PrivateDesktop isolation)
 {
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    static readonly string[] CaseNames = ["ReferenceDiagnosticsInInputOrder", "TrimmedPrefixesPreserveLoadedOrder", "ManagerAddPublishesMacro", "ReloadUsesChangedLua", "ManagerRemovePublishesReferences", "SaveAndReopenReferences", "ReopenEmptyClearsMacros"];
+    static readonly string[] CaseNames = ["ReferencesStayInert", "ManualAddPreservesOrder", "ManagerAddPublishesMacro", "ReloadUsesChangedLua", "ManagerRemoveUnregistersMacro", "SaveAndReopenReferences", "ReopenEmptyClearsMacros"];
     readonly string artifacts = Path.GetFullPath(args[1]);
     readonly List<CheckResult> checks = [];
     Process? app;
@@ -46,52 +46,63 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         {
             Prepare(); Start();
             phase = CaseNames[0];
-            OpenFile(fixture, false);
-            ReadDiagnostics();
-            Wait(() => Text(main).Contains("references.ass", StringComparison.Ordinal) && Native.IsWindowEnabled(main), "Reference document finished opening");
-            phase = CaseNames[1]; OpenManager();
-            AssertRows("initial-manager", "Local Alpha", "Base Beta", "Absolute Gamma", "broken.lua", "unknown", "Tail Delta");
-            var initial = Rows();
-            Require(initial.All(row => row[0] == "L"), "All retained entries are local scripts");
-            Require(initial[3][3] == FailureDescription(), "Failed Lua remains in its original list position with its exact diagnostic");
-            Require(initial[4][3] == "File was not recognized as a script", "Unrecognized file remains in its original list position with the original description");
-            CloseManager(); AssertMacros("initial-menu", "Ref Alpha", "Ref Beta", "Ref Gamma", "Ref Delta");
+            OpenFile(fixture, true);
+            OpenManager(); AssertRows("initial-manager"); CloseManager(); AssertMacros("initial-menu");
+            Command("File", "Reload Automation scripts");
+            OpenManager(); AssertRows("reload-empty-manager"); CloseManager(); AssertMacros("reload-empty-menu");
 
-            phase = CaseNames[2]; OpenManager(); AddScript(Path.Combine(externalDir, "added.lua"));
-            AssertRows("after-add", "Local Alpha", "Base Beta", "Absolute Gamma", "broken.lua", "unknown", "Tail Delta", "Added Epsilon");
+            phase = CaseNames[1];
+            AutomationManager.Add(main, app!, scriptDir, "local.lua", Path.Combine(baseDir, "base.lua"), Path.Combine(externalDir, "absolute.lua"), "tail.lua");
+            OpenManager();
+            AssertRows("manual-manager", "Local Alpha", "Base Beta", "Absolute Gamma", "Tail Delta");
+            Require(Rows().All(row => row[0] == "L"), "All manually added entries are local scripts");
+            CloseManager(); AssertMacros("manual-menu", "Ref Alpha", "Ref Beta", "Ref Gamma", "Ref Delta");
+
+            phase = CaseNames[2]; AutomationManager.Add(main, app!, externalDir, "added.lua"); OpenManager();
+            AssertRows("after-add", "Local Alpha", "Base Beta", "Absolute Gamma", "Tail Delta", "Added Epsilon");
             CloseManager(); AssertMacros("after-add-menu", "Ref Alpha", "Ref Beta", "Ref Gamma", "Ref Delta", "Ref Epsilon");
 
             phase = CaseNames[3]; OpenManager();
             WriteLua(Path.Combine(scriptDir, "local.lua"), "Local Alpha Revised", "Ref Alpha Revised", "reloaded description");
             SelectRow("Local Alpha"); Click(manager, "Reload");
             Wait(() => Rows().Any(row => row[1] == "Local Alpha Revised"), "Reload consumed the changed Lua file");
-            AssertRows("after-reload", "Local Alpha Revised", "Base Beta", "Absolute Gamma", "broken.lua", "unknown", "Tail Delta", "Added Epsilon");
+            AssertRows("after-reload", "Local Alpha Revised", "Base Beta", "Absolute Gamma", "Tail Delta", "Added Epsilon");
             Require(Rows()[0][3] == "reloaded description", "Reload replaced the displayed script description");
             CloseManager(); AssertMacros("after-reload-menu", "Ref Alpha Revised", "Ref Beta", "Ref Gamma", "Ref Delta", "Ref Epsilon");
 
+            WriteLua(Path.Combine(scriptDir, "local.lua"), "Local Alpha Revised", "Ref Alpha Reloaded", "reload all");
+            Command("File", "Reload Automation scripts");
+            OpenManager();
+            Require(Rows()[0][3] == "reload all", "Reload All reads the manually selected file again");
+            CloseManager(); AssertMacros("reload-all-menu", "Ref Alpha Reloaded", "Ref Beta", "Ref Gamma", "Ref Delta", "Ref Epsilon");
+
             phase = CaseNames[4]; OpenManager();
-            RemoveScript("broken.lua"); RemoveScript("unknown"); RemoveScript("Tail Delta");
+            RemoveScript("Tail Delta");
             AssertRows("after-remove", "Local Alpha Revised", "Base Beta", "Absolute Gamma", "Added Epsilon");
-            CloseManager(); AssertMacros("after-remove-menu", "Ref Alpha Revised", "Ref Beta", "Ref Gamma", "Ref Epsilon");
+            CloseManager(); AssertMacros("after-remove-menu", "Ref Alpha Reloaded", "Ref Beta", "Ref Gamma", "Ref Epsilon");
 
             phase = CaseNames[5];
             var saved = Path.Combine(scriptDir, "saved.ass"); SaveAs(saved);
             var lines = File.ReadAllLines(saved);
             var reference = lines.Single(line => line.StartsWith("Automation Scripts: ", StringComparison.Ordinal));
-            Require(reference == "Automation Scripts: ~local.lua|$base.lua|~../external/absolute.lua|~../external/added.lua", "Saved ASS preserves loaded order and the shortest base-relative or script-relative references");
+            Require(reference == File.ReadLines(fixture).Single(line => line.StartsWith("Automation Scripts:", StringComparison.Ordinal)), "Manager edits preserve original script metadata including unknown references");
             Require(Events(lines).SequenceEqual(baselineEvents), "Manager changes preserve every event field and event order");
             File.WriteAllText(Path.Combine(artifacts, "saved-reference.json"), JsonSerializer.Serialize(new { reference, events = Events(lines) }, Json));
             OpenFile(emptyFixture, true); OpenManager(); AssertRows("between-reopen-empty"); CloseManager();
             OpenFile(saved, true); OpenManager();
-            AssertRows("reopened-manager", "Local Alpha Revised", "Base Beta", "Absolute Gamma", "Added Epsilon");
-            CloseManager(); AssertMacros("reopened-menu", "Ref Alpha Revised", "Ref Beta", "Ref Gamma", "Ref Epsilon");
+            AssertRows("reopened-manager");
+            CloseManager(); AssertMacros("reopened-menu");
             var roundtrip = Path.Combine(scriptDir, "roundtrip.ass"); SaveAs(roundtrip);
             var reopened = File.ReadAllLines(roundtrip);
             Require(reopened.Single(line => line.StartsWith("Automation Scripts: ", StringComparison.Ordinal)) == reference, "Reopen and a second Save As preserve the exact reference string");
             Require(Events(reopened).SequenceEqual(baselineEvents), "Reopen and a second Save As preserve all subtitle events");
 
-            phase = CaseNames[6]; OpenFile(emptyFixture, true); OpenManager(); AssertRows("final-empty-manager"); CloseManager();
+            phase = CaseNames[6]; AutomationManager.Add(main, app!, scriptDir, "local.lua");
+            OpenFile(emptyFixture, true); OpenManager(); AssertRows("final-empty-manager"); CloseManager();
             AssertMacros("final-empty-menu");
+            AutomationManager.Add(main, app!, externalDir, "added.lua");
+            var clean = Path.Combine(scriptDir, "clean.ass"); SaveAs(clean);
+            Require(!File.ReadLines(clean).Any(line => line.StartsWith("Automation Scripts:", StringComparison.Ordinal)), "Manual additions never create a script reference");
             Native.Post(main, 0x10, 0, 0);
             Require(app!.WaitForExit(10_000), "Host closes normally within ten seconds");
             Require(isolation.ExitCode(app) == 0, "Normal host exit code is zero");
@@ -149,7 +160,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var button = Children(parent).Single(h => PrivateDesktop.ClassName(h) == "Button" && Text(h).Replace("&", "", StringComparison.Ordinal) == label);
         isolation.VerifyWindow(button, app!);
         if (!Native.IsWindowEnabled(button)) throw new InvalidOperationException("Observed button is disabled: " + label);
-        Action("button", label); Native.Post(button, 0xF5, 0, 0);
+        Action("button", label); ObservedWindowsCommand.PostButtonClick(button, app!.Id);
     }
     void OpenManager()
     {
@@ -187,11 +198,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         ((SelectionItemPattern)rows[index].GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
         Wait(() => ((SelectionItemPattern)rows[index].GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected, "Requested manager row selected");
         Action("select-script", name);
-    }
-    void AddScript(string path)
-    {
-        Click(manager, "Add"); var picker = FileDialog("Add Automation script"); FillFileDialog(picker, path);
-        Wait(() => !Windows().Contains(picker) && Rows().Any(row => row[1] == "Added Epsilon"), "Add loaded the selected Lua file");
     }
     void RemoveScript(string name)
     {
@@ -235,33 +241,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Wait(() => File.Exists(path) && !Windows().Contains(picker), "Native Save As wrote output");
         Require(!Text(main).StartsWith('*'), "Native Save As clears document dirty state");
     }
-    string FailureDescription() => "Error initialising Lua script \"broken.lua\":\n\n    File \"" + Path.Combine(scriptDir, "broken.lua")
-        + "\", line 1\n<main>\n    File \"<C function>\", line -1\n?\nfixture-load-failure";
-    void ReadDiagnostics()
-    {
-        var expected = new[] {
-            "Automation Script referenced with unknown location specifier character.\nLocation specifier found: ?\nFilename specified: mystery.lua",
-            "Automation Script referenced could not be found.\nFilename specified: ~missing.lua\nSearched relative to: " + scriptDir + "\nResolved filename: " + Path.Combine(scriptDir, "missing.lua"),
-            "Failed to load Automation script '" + Path.Combine(scriptDir, "broken.lua") + "':\n" + FailureDescription(),
-            "The file was not recognised as an Automation script: " + Path.Combine(scriptDir, "unknown.txt")
-        };
-        var observed = new List<string>();
-        for (var index = 0; index < expected.Length; index++)
-        {
-            nint warning = 0;
-            Wait(() => { warning = Windows().SingleOrDefault(h => Text(h) == "Automation"); return warning != 0; }, "Expected ordered Automation diagnostic");
-            isolation.VerifyWindow(warning, app!);
-            var content = AutomationElement.FromHandle(warning).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "ContentText"))
-                ?? throw new InvalidOperationException("Observed Automation dialog has no ContentText");
-            if (content.Current.ProcessId != app!.Id) throw new InvalidOperationException("Diagnostic content no longer belongs to host");
-            var message = content.Current.Name.Replace("\r\n", "\n", StringComparison.Ordinal); observed.Add(message);
-            File.WriteAllText(Path.Combine(artifacts, "diagnostics.json"), JsonSerializer.Serialize(new { expected, observed }, Json));
-            Capture(warning, "diagnostic-" + (index + 1));
-            Require(message == expected[index], "Original diagnostic text and order at position " + (index + 1));
-            Click(warning, "OK");
-            Wait(() => !Windows().Contains(warning), "Acknowledged Automation diagnostic closed");
-        }
-    }
     void Capture(nint window, string label)
     {
         isolation.VerifyWindow(window, app!); ScreenCapture.SaveWindowPng(window, Path.Combine(artifacts, label + ".png"));
@@ -286,11 +265,14 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         baseDir = Path.Combine(artifacts, "automation-base", "nested"); externalDir = Path.Combine(artifacts, "external");
         foreach (var dir in new[] { Path.Combine(profile, "user"), scriptDir, baseDir, externalDir }) Directory.CreateDirectory(dir);
         var config = JsonNode.Parse("""
-            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Automation":{"Autoload":"","Base":""}}}
+            {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}},"Automation":{"Lua Workspace":{"Enable LuaLS":false}},"Path":{"Automation":{"Autoload":""}}}
             """)!;
-        config["Path"]!["Automation"]!["Base"] = baseDir;
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString(Json));
         AutomationTestProfile.WriteMenusWithoutClipboardValidation(profile, artifacts);
+        var menuPath = Path.Combine(profile, "user", "menu.json");
+        var menus = JsonNode.Parse(File.ReadAllText(menuPath))!;
+        menus["main/file"]!.AsArray().Add(new JsonObject { ["command"] = "am/reload" });
+        File.WriteAllText(menuPath, menus.ToJsonString(Json));
         WriteLua(Path.Combine(scriptDir, "local.lua"), "Local Alpha", "Ref Alpha", "original description");
         WriteLua(Path.Combine(baseDir, "base.lua"), "Base Beta", "Ref Beta", "base directory fixture");
         WriteLua(Path.Combine(externalDir, "absolute.lua"), "Absolute Gamma", "Ref Gamma", "absolute input fixture");
@@ -298,7 +280,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         WriteLua(Path.Combine(externalDir, "added.lua"), "Added Epsilon", "Ref Epsilon", "added through manager");
         File.WriteAllText(Path.Combine(scriptDir, "broken.lua"), "error('fixture-load-failure', 0)\n");
         File.WriteAllText(Path.Combine(scriptDir, "unknown.txt"), "This is deliberately not a recognized script format.\n");
-        var refs = "  |  ~local.lua  ||\t$base.lua\t| /" + Path.Combine(externalDir, "absolute.lua").Replace('\\', '/') + " |?mystery.lua| ~missing.lua |~broken.lua|~unknown.txt| ~tail.lua | ";
+        var refs = "|  ~local.lua  ||\t$base.lua\t| /" + Path.Combine(externalDir, "absolute.lua").Replace('\\', '/') + " |?mystery.lua| ~missing.lua |~broken.lua|~unknown.txt| ~tail.lua |";
         var document = """
             [Script Info]
             Title: Local Script References E2E

@@ -170,8 +170,6 @@ AutomationScriptLoadAttempt LoadAutomationScript(agi::fs::path const& filename, 
 												 std::shared_ptr<AutomationRuntimeServices> const& services = {});
 AutomationScriptLoadResult LoadAutoloadScripts(std::span<agi::fs::path const> directories,
 											   std::shared_ptr<AutomationRuntimeServices> const& services = {});
-AutomationScriptLoadResult LoadLocalScripts(std::string const& references, agi::fs::path const& subtitle_directory,
-											std::string const& automation_directory, std::shared_ptr<AutomationRuntimeServices> const& services = {});
 
 class AutomationScriptReloadGate {
 	struct State {

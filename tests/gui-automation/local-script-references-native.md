@@ -22,21 +22,18 @@ finishes and do not replace the executable during verification.
 
 | Case | Required behavior and evidence |
 | --- | --- |
-| `ReferenceDiagnosticsInInputOrder` | Opens an ASS containing whitespace, empty pipe segments, all three reference prefixes, an unknown prefix, a missing file, Lua initialization failure, and an unrecognized file. Checks the original warning/error messages in input order; `diagnostics.json` and four diagnostic PNGs retain their observed text and windows. |
-| `TrimmedPrefixesPreserveLoadedOrder` | Checks the exact ordered six rows, local flags, retained failed/unknown descriptions, and the exact successful macros. Sources occupy document, automation base, and external directories. |
+| `ReferencesStayInert` | Opens an ASS containing valid, malformed, missing and failing script references. Both open and Reload All must leave the manager and macro menu empty without diagnostics. The isolated File menu exposes the existing am/reload command. |
+| `ManualAddPreservesOrder` | Adds four scripts from different directories through the manager and checks their order, local flags and macros. |
 | `ManagerAddPublishesMacro` | Adds a fifth working script with the real Add/file dialog flow. Checks its appended list position and newly published macro. |
-| `ReloadUsesChangedLua` | Changes a physical Lua script's name, description, and macro; selects the original manager row and clicks Reload. Checks the changed row and exact menu contents, including removal of the old macro. |
-| `ManagerRemovePublishesReferences` | Removes failed, unrecognized, and the working tail script. Checks row removal, retained row order, and the exact retained macro set. |
-| `SaveAndReopenReferences` | Saves through the real Save As dialog, checks the exact reference string containing both `~` and `$` references and every subtitle event field, opens an empty ASS to clear the manager, reopens the saved ASS, and saves again. Checks the restored list/menu and reference/event roundtrip. |
-| `ReopenEmptyClearsMacros` | Opens the empty ASS again, checks no local rows and the explicit empty macro menu, then verifies normal host shutdown with exit code zero. |
+| `ReloadUsesChangedLua` | Changes a physical Lua script's name, description, and macro; selects the original manager row and clicks Reload. Checks the changed row and exact menu contents, then changes the script again and verifies Reload All. |
+| `ManagerRemoveUnregistersMacro` | Removes the tail script and checks the remaining rows and macros. |
+| `SaveAndReopenReferences` | Checks that Save As retains the original reference string and all events after manual edits. Reopening leaves the manager empty and a second save preserves the same data. |
+| `ReopenEmptyClearsMacros` | Manually adds a script, opens an empty ASS and checks that all local rows and macros disappear. Adding a script to this document and saving must leave script metadata absent. |
 
 Fixtures and the isolated English-language profile are generated inside the
 artifact directory. The ASS contains two dialogue lines plus a comment with
 Unicode, commas, override tags, distinct layers, times, actors, and an effect.
-The automation base has an extra directory level so script-relative references
-are observably shorter for sources beside the document. The `/` input reference
-is constructed at runtime and is expected to become a shorter `~` reference on
-save. No local machine paths are embedded in the checked-in scenario.
+The absolute reference is constructed at runtime. The fixture includes unknown prefixes and empty segments to detect accidental reserialization.
 
 `result.json` contains seven stable case names and individual assertions. A pass
 requires all seven cases to have successful nonempty evidence. The driver parses

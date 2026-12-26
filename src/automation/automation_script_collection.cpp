@@ -1,10 +1,8 @@
 #include "automation_script_collection.h"
 
 #include "engine/automation_engine_registry.h"
-#include "local_script_references.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/format.h>
 #include <libaegisub/fs.h>
 
 #include <exception>
@@ -125,33 +123,6 @@ AutomationScriptLoadResult LoadAutoloadScripts(std::span<agi::fs::path const> di
 		}
 	}
 	for (auto& future : futures) AppendLoadAttempt(result, future.get());
-	return result;
-}
-
-AutomationScriptLoadResult LoadLocalScripts(std::string const& references, agi::fs::path const& subtitle_directory,
-											std::string const& automation_directory, std::shared_ptr<AutomationRuntimeServices> const& services) {
-	AutomationScriptLoadResult result;
-	for (auto const& reference : ParseLocalScriptReferences(references)) {
-		auto location = ResolveLocalScriptReference(reference, subtitle_directory, automation_directory);
-		if (!location) {
-			result.diagnostics.push_back({.message = agi::format(
-											  "Automation Script referenced with unknown location specifier character.\n"
-											  "Location specifier found: %c\nFilename specified: %s",
-											  reference.location, reference.filename),
-										  .error = false});
-			continue;
-		}
-		if (!agi::fs::FileExists(location->filename)) {
-			result.diagnostics.push_back({.message = agi::format(
-											  "Automation Script referenced could not be found.\n"
-											  "Filename specified: %c%s\nSearched relative to: %s\nResolved filename: %s",
-											  reference.location, reference.filename, agi::fs::PathToString(location->base_directory),
-											  agi::fs::PathToString(location->filename)),
-										  .error = false});
-			continue;
-		}
-		AppendLoadAttempt(result, LoadAutomationScript(CanonicalScriptPath(location->filename), true, services));
-	}
 	return result;
 }
 

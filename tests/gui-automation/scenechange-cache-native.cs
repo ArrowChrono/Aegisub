@@ -430,9 +430,9 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var linked = Path.Combine(artifacts, "linked.kf.txt"); WriteKeyframes(linked, linkedFrames);
         var fixture = Path.Combine(artifacts, "linked-fixture.ass");
         var lines = File.ReadAllLines(Path.Combine(artifacts, "manual-before.ass")).ToList();
-        lines.Insert(lines.IndexOf("[Aegisub Project Garbage]") + 1, "Automation Scripts: ~inspect-keys.lua");
         File.WriteAllLines(fixture, lines.Select(line => line.StartsWith("Keyframes File: ", StringComparison.Ordinal) ? "Keyframes File: linked.kf.txt" : line), new UTF8Encoding(true));
         Menu("File", "Open Subtitles..."); FileDialog("Open subtitles file", fixture);
+        AutomationManager.Add(main, app!, artifacts, "inspect-keys.lua");
         Require(OwnershipState("linked-before", linkedFrames, linked), "Real ASS Open automatically loads its associated external keyframes");
         SwitchBackend("wwxd", "linked-to-wwxd");
         var linkedPreserved = OwnershipState("linked-after", linkedFrames, linked);

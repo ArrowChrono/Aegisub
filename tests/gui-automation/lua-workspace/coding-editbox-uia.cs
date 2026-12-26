@@ -183,6 +183,7 @@ static int Run(string[] args)
             var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(artifacts, "ready.json"), host, TimeSpan.FromSeconds(15));
             Ensure(ready.ProcessId == host.Id, "Ready PID mismatch");
             main = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
+            AutomationManager.Add(main.Current.NativeWindowHandle, host, Path.GetDirectoryName(input)!, "coding-editbox-actions.lua");
             SaveEvidence(main, artifacts, "initial");
         });
         Step("code-selection", () =>
@@ -973,6 +974,7 @@ static void RunDefaultShortcutContract(string exe, string artifacts, string fixt
         var ready = AutomationProtocol.WaitForReadyArtifact(Path.Combine(contractArtifacts, "ready.json"), host, TimeSpan.FromSeconds(15));
         Ensure(ready.ProcessId == host.Id, "Fresh-default ready PID mismatch");
         var main = UiaDriver.WaitForMainWindow(host, TimeSpan.FromSeconds(15));
+        AutomationManager.Add(main.Current.NativeWindowHandle, host, Path.GetDirectoryName(input)!, "coding-editbox-actions.lua");
         Select(main, host, "CodeA", "code once");
 
         var hotkeyPath = Path.Combine(profile, "user", "hotkey.json");

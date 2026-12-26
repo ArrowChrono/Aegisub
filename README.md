@@ -6,6 +6,16 @@ Changelogs: [Stable](https://arrowchrono.github.io/aegisite/changelog/), [Beta](
 
 See [Color themes](docs/color-themes.md) for theme files, preferences and SVG icon maintenance.
 
+## Local Automation scripts
+
+Opening or reloading a subtitle clears manually added scripts. To use a trusted
+script, open **Automation → Automation… → Add** and select its file. Global
+scripts in the configured autoload folders still load at startup.
+
+Aegisub keeps existing `Automation Scripts` entries as project metadata only.
+Saving in another directory adjusts document-relative paths to keep their
+targets. Adding or removing scripts in the manager leaves these entries alone.
+
 ## Development and building
 
 Aegisub uses C++20 and CMake, with bundled LuaJIT. Run commands from the
