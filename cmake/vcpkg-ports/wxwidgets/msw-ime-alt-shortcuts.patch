@@ -1,0 +1,23 @@
+--- a/src/msw/evtloop.cpp
++++ b/src/msw/evtloop.cpp
+@@ -135,7 +135,10 @@ void wxGUIEventLoop::ProcessMessage(WXMSG *msg)
+     // doesn't get all keyboard messages in wxKeyboardHook(): as we can't
+     // afford to ignore the keyboard event at Windows level, we ignore it here
+     // instead.
+-    if ( msg->message == WM_KEYDOWN && wxVKBlockedByKeyboardHook )
++    // Alt shortcuts arrive as WM_SYSKEYDOWN. Translating one already handled
++    // by wxEVT_CHAR_HOOK would also send WM_SYSCHAR to the menu bar.
++    if ( wxVKBlockedByKeyboardHook &&
++            (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN) )
+     {
+         if ( msg->wParam == wxVKBlockedByKeyboardHook )
+         {
+@@ -145,7 +148,7 @@ void wxGUIEventLoop::ProcessMessage(WXMSG *msg)
+         else
+         {
+             // This shouldn't normally happen.
+-            wxLogDebug("Unexpected WM_KEYDOWN for %x after hook blocked %x",
++            wxLogDebug("Unexpected key down for %x after hook blocked %x",
+                        static_cast<unsigned>(msg->wParam),
+                        static_cast<unsigned>(wxVKBlockedByKeyboardHook));
+         }

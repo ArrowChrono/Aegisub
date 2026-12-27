@@ -16,6 +16,7 @@ vcpkg_from_github(
         msw-propgrid-skip-preview-font.patch
         msw-stc-skip-calltip-animation.patch
         msw-accessible-during-destruction.patch
+        msw-ime-alt-shortcuts.patch
 )
 
 # Submodule dependencies

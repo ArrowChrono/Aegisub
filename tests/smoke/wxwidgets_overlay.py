@@ -11,6 +11,8 @@ from zipfile import ZipFile
 PATCHES = (
     "msw-propgrid-skip-preview-font.patch",
     "msw-stc-skip-calltip-animation.patch",
+    "msw-accessible-during-destruction.patch",
+    "msw-ime-alt-shortcuts.patch",
 )
 
 
@@ -23,7 +25,7 @@ def main(vcpkg):
     with ZipFile(BytesIO(archive)) as source:
         expected = {f.filename: source.read(f) for f in source.infolist() if not f.is_dir()}
 
-    # Keep the two patches and optional GL canvas as the only local changes.
+    # Keep the listed patches and optional GL canvas as the only local changes.
     first, end, rest = expected["portfile.cmake"].partition(b"\n)\n")
     if not end or b"\n    PATCHES\n" not in first:
         sys.exit("Upstream wxWidgets patch list changed. Review cmake/vcpkg-ports/README.md.")
