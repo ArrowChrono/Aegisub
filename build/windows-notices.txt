@@ -30,8 +30,8 @@ Bundled components
 
 WWXD (MIR.SceneChange 0.0.3) is included in Aegisub.Runtime or linked into
 Aegisub.exe for static builds. Xvid is provided by scenechange_xvid.dll 0.1.0.
-Corresponding source: https://github.com/MIRIMIRIM/SceneChangeSharp
-WWXD revision dc10c7d1debcdbe8c430665b00e2b01ef377abad, Xvid tag v0.1.0.
+Corresponding source: https://github.com/ArrowChrono/SceneChangeSharp
+WWXD revision 5b8be3cf7ada79085df726fd54a726c4c7576390, Xvid tag v0.1.0.
 
 Kasane.txt contains GPL version 3 for Kasane (GPL-3.0-or-later).
 Kasane-third-party.md includes the CSRI notice.
