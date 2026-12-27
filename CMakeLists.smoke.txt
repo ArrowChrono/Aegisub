@@ -340,9 +340,9 @@ if(HAVE_LSMASNATIVE)
     target_link_libraries(lsmas-provider-smoke PRIVATE aegisub_core libaegisub luajit)
 endif()
 
-if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
+if((HAVE_LSMASNATIVE OR HAVE_FFMS2) AND HAVE_SCENECHANGE)
     set(AEGISUB_SCENECHANGE_SMOKE_VIDEO "" CACHE FILEPATH
-        "Optional media fixture used by the LsmasNative/SceneChange integration smoke")
+        "Optional media fixture used by the SceneChange integration smoke")
     set(AEGISUB_SCENECHANGE_SMOKE_EXPECTED "" CACHE STRING
         "Comma-separated expected SceneChange keyframes for the integration smoke")
     set(AEGISUB_SCENECHANGE_SMOKE_BACKEND "wwxd-provider" CACHE STRING
@@ -353,7 +353,12 @@ if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
         tests/smoke/scenechange_provider_smoke.cpp
     )
     target_compile_features(scenechange-provider-smoke PRIVATE cxx_std_20)
-    aegisub_stage_runtime(scenechange-provider-smoke lsmasnative)
+    if(HAVE_LSMASNATIVE)
+        aegisub_stage_runtime(scenechange-provider-smoke lsmasnative)
+    endif()
+    if(HAVE_FFMS2)
+        aegisub_stage_runtime(scenechange-provider-smoke ffms2)
+    endif()
     aegisub_stage_runtime(scenechange-provider-smoke scenechange_xvid)
     target_compile_definitions(scenechange-provider-smoke PRIVATE CMAKE_BUILD)
     target_link_libraries(scenechange-provider-smoke PRIVATE aegisub_core libaegisub luajit)
@@ -377,7 +382,7 @@ if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
         set_tests_properties(
             scenechange_provider_smoke
             scenechange_provider_cancel_smoke
-            PROPERTIES LABELS "smoke;provider;scenechange;lsmas" RUN_SERIAL TRUE TIMEOUT 120)
+            PROPERTIES LABELS "smoke;provider;scenechange" RUN_SERIAL TRUE TIMEOUT 120)
     endif()
 endif()
 

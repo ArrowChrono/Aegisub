@@ -481,6 +481,7 @@
 			},
 			"FFmpegSource" : {
 				"Decoding Threads" : -1,
+				"Prompt for Scene Change" : true,
 				"Unsafe Seeking" : false
 			},
 			"LsmasNative" : {

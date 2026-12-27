@@ -9491,6 +9491,10 @@ msgstr "解码线程"
 msgid "Enable unsafe seeking"
 msgstr "允许可能不安全的定位"
 
+#: ../src/preferences.cpp:1300
+msgid "Ask to generate missing scene change keyframes"
+msgstr "缺少场景切换关键帧时询问是否生成"
+
 #: ../src/preferences.cpp:1193
 msgid "SceneChange backend"
 msgstr "SceneChange 后端"

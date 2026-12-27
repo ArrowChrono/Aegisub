@@ -1296,6 +1296,9 @@ void BuildAdvancedVideoPage(OptionPage *p) {
 
 	binder->AddInt(_("Decoding threads"), "Provider/Video/FFmpegSource/Decoding Threads", -1, INT_MAX);
 	binder->AddBool(_("Enable unsafe seeking"), "Provider/Video/FFmpegSource/Unsafe Seeking");
+#ifdef WITH_SCENECHANGE
+	binder->AddBool(_("Ask to generate missing scene change keyframes"), "Provider/Video/FFmpegSource/Prompt for Scene Change");
+#endif
 #endif
 
 #ifdef WITH_LSMASNATIVE

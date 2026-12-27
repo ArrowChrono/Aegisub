@@ -14,9 +14,11 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance" or "tracks" or "legacy" or "open-failure" or "corrupt" or "track-cancel"))
+if (args.Length is < 4 or > 5 || (args.Length == 5 && args[4] is not ("LsmasNative" or "FFmpegSource")) ||
+    (args[3] == "unsupported" && (args.Length != 5 || args[4] != "FFmpegSource")) ||
+    args[3] is not ("unsupported" or "decline" or "silent" or "decoders" or "cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance" or "tracks" or "legacy" or "open-failure" or "corrupt" or "track-cancel"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance|tracks|legacy|open-failure|corrupt|track-cancel");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance|tracks|legacy|open-failure|corrupt|track-cancel|decline|silent|decoders|unsupported [LsmasNative|FFmpegSource]");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[2]), isolation => new Scenario(args, isolation).Run()); }
@@ -26,6 +28,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
 {
     readonly string exe = Path.GetFullPath(args[0]), artifacts = Path.GetFullPath(args[2]);
     readonly string video = args[3] == "ownership" ? Path.GetFullPath(Path.Combine(args[2], Path.GetFileName(args[1]))) : Path.GetFullPath(args[1]);
+    string decoder = args.Length == 5 ? args[4] : "LsmasNative";
+    string CacheDecoder => decoder == "FFmpegSource" ? "ffms2" : "lsmas";
     readonly List<object> checks = [];
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     Process? app;
@@ -49,19 +53,31 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }, null, 180_000, Timeout.Infinite);
         File.Copy("tests/gui-automation/scenechange-cache-native.cs", Path.Combine(artifacts, "producer.cs"));
         Write("inputs.json", new {
-            scenario = args[3], backend = "wwxd",
+            scenario = args[3], decoder, backend = "wwxd",
             private_desktop = true, global_input = false, clipboard = false, total_timeout_seconds = 180
         });
         try
         {
             Start();
-            if (args[3] == "tracks") Tracks();
-            else GenerateAndReuse();
-            if (args[3] == "legacy") Legacy();
-            else if (args[3] == "maintenance") Maintenance();
-            else if (args[3] == "ownership") Ownership();
-            else if (args[3] is "open-failure" or "corrupt" or "track-cancel") FailedOpen();
-            else if (args[3] != "tracks") { StageSentinel(); if (args[3] == "cancel") Cancel(); else Publication(args[3] == "publication-cancel"); }
+            switch (args[3])
+            {
+                case "tracks": Tracks(); break;
+                case "decline": case "silent": PromptPolicy(); break;
+                default:
+                    GenerateAndReuse();
+                    switch (args[3])
+                    {
+                        case "legacy": Legacy(); break;
+                        case "maintenance": Maintenance(); break;
+                        case "ownership": Ownership(); break;
+                        case "decoders": ChangeDecoder(); break;
+                        case "unsupported": UnsupportedInput(); break;
+                        case "open-failure": case "corrupt": case "track-cancel": FailedOpen(); break;
+                        case "cancel": StageSentinel(); Cancel(); break;
+                        default: StageSentinel(); Publication(args[3] == "publication-cancel"); break;
+                    }
+                    break;
+            }
             Write("result.json", new { passed = true, checks }); return 0;
         }
         catch (Exception error)
@@ -183,6 +199,20 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var id = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Video", "Generate Scene Change Keyframes...");
         return Native.MenuEnabled(main, id);
     }
+    void UnsupportedInput()
+    {
+        var candidate = Path.Combine(Path.GetDirectoryName(video)!, "rgb555.nut");
+        Require(CanGenerate(), "Prior video can generate scene cuts");
+        Command("Open Video..."); FileDialog("Open video file", candidate);
+        Wait(() => {
+            if (Window("Generate keyframes?") != 0) throw new InvalidOperationException("Prompted on unsupported input");
+            return Native.IsWindowEnabled(main) && Progress() == 0 && Native.IsResponsive(main) && !CanGenerate();
+        }, "Switch to unsupported input disables generation", 30);
+        var lines = File.ReadAllLines(SaveAss("unsupported"));
+        var reference = lines.Single(line => line.StartsWith("Video File: ", StringComparison.Ordinal))[12..];
+        Require(Path.GetFullPath(reference, artifacts).Equals(candidate, StringComparison.OrdinalIgnoreCase) &&
+            !lines.Any(line => line.StartsWith("Keyframes File:", StringComparison.Ordinal)), "New video is active with no stale scene cache");
+    }
     void FailedOpen()
     {
         var cancel = args[3] == "track-cancel";
@@ -210,12 +240,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     void Legacy()
     {
         Command("Close Video"); Wait(() => !CanGenerate(), "Close before legacy cache lookup");
-        var legacy = cache.Replace("_lsmas_v0_wwxd.kf.txt", "_wwxd.kf.txt");
+        var legacy = cache.Replace($"_{CacheDecoder}_v0_wwxd.kf.txt", "_wwxd.kf.txt");
         File.Move(cache, legacy);
         OpenVideo();
-        Wait(() => Native.IsWindowEnabled(main) && Native.IsResponsive(main) && CanGenerate(), "Legacy cache opened", 30);
-        Require(OwnershipState("legacy-single", generated, legacy), "One LsmasNative stream can reuse its legacy file");
-        Command("Generate Scene Change Keyframes..."); Confirm(false, "regenerate");
+        if (decoder == "LsmasNative")
+        {
+            WaitForVideo();
+            Require(OwnershipState("legacy-single", generated, legacy), "One LsmasNative stream can reuse its legacy file");
+            Command("Generate Scene Change Keyframes...");
+        }
+        Confirm(false, "regenerate");
         Require(!Complete("regenerate") && Parse(legacy).SequenceEqual(generated), "Regeneration preserves legacy cache");
         Require(OwnershipState("new-single", generated, cache), "Regeneration binds the new stream-specific cache");
     }
@@ -243,16 +277,58 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Wait(() => Native.IsWindowEnabled(main) && Progress() == 0 && Native.IsResponsive(main) && CanGenerate(),
                 "Track ready for export", 30);
             Require(Window("Generate keyframes?") == 0, "No extra track prompt");
-            var file = Directory.GetFiles(directory, $"*_lsmas_v{index}_wwxd.kf.txt").Single();
+            var file = Directory.GetFiles(directory, $"*_{CacheDecoder}_v{index}_wwxd.kf.txt").Single();
             Require(Parse(file).SequenceEqual(expected[index]), "The stream-specific file contains the full expected vector");
             Require(OwnershipState(label, expected[index], file), "The selected track owns the active cuts and binding");
-            if (pass == 0) File.Copy(file, file.Replace("_lsmas_v0_wwxd.kf.txt", "_wwxd.kf.txt"));
+            if (pass == 0) File.Copy(file, file.Replace($"_{CacheDecoder}_v0_wwxd.kf.txt", "_wwxd.kf.txt"));
             Command("Close Video");
             Wait(() => !CanGenerate(), "Previous track closed");
         }
         Require(Directory.GetFiles(directory, "*.kf.txt").Length == 3, "Both track caches and the ambiguous legacy file survive track changes");
     }
-    nint Confirm(bool existing, string label)
+    void WaitForVideo()
+    {
+        // The file dialog closes before indexing. Querying wx menus while the
+        // decoder opens can block the UI thread until indexing completes.
+        Wait(() => {
+            if (Window("Generate keyframes?") != 0) throw new InvalidOperationException("Unexpected generation prompt");
+            return Native.IsWindowEnabled(main) && Progress() == 0 &&
+                Children(main).Any(h => PrivateDesktop.ClassName(h) == "wxGLCanvas" && Native.Height(h) >= 90) && Native.IsResponsive(main);
+        }, "Video display ready after indexing", 30);
+        Require(CanGenerate(), "Manual generation enabled");
+    }
+    void PromptPolicy()
+    {
+        OpenVideo();
+        if (args[3] == "decline" || decoder == "LsmasNative") Confirm(false, "decline", accept: false);
+        WaitForVideo();
+        Require(Window("Generate keyframes?") == 0 && !File.Exists(manifest), "No automatic scan or second prompt");
+        int[] index = Enumerable.Range(0, 167).Select(i => i * 12).ToArray();
+        Require(OwnershipState("index", index, ""), "Original FFV1 index remains active");
+        Command("Generate Scene Change Keyframes..."); Confirm(false, "manual");
+        Require(!Complete("manual"), "Manual generation succeeds after skipping automatic generation");
+        var file = Directory.GetFiles(Path.GetDirectoryName(manifest)!, $"*_{CacheDecoder}_v0_wwxd.kf.txt").Single();
+        Command("Close Video"); Wait(() => !CanGenerate(), "Video closed after manual generation");
+        OpenVideo();
+        WaitForVideo();
+        Require(OwnershipState("manual-reopen", [0, 500, 1000, 1500], file), "Cached cuts bypass the prompt setting");
+    }
+    void ChangeDecoder()
+    {
+        var first = cache;
+        WriteKeyframes(first, Sentinel);
+        var sub = SaveAss("previous-decoder");
+        isolation.Stop(app!); app!.Dispose(); app = null;
+        decoder = decoder == "FFmpegSource" ? "LsmasNative" : "FFmpegSource";
+        Start("other-decoder");
+        Menu("File", "Open Subtitles..."); FileDialog("Open subtitles file", sub);
+        Confirm(false, "new-decoder");
+        Require(!Complete("new-decoder"), "Other decoder has its own generation request");
+        var second = Directory.GetFiles(Path.GetDirectoryName(manifest)!, $"*_{CacheDecoder}_v0_wwxd.kf.txt").Single();
+        Require(Parse(first).SequenceEqual(Sentinel) && Parse(second).SequenceEqual(generated), "Decoder caches coexist");
+        Require(OwnershipState("decoder-switch", generated, second), "Linked ASS cannot restore the previous decoder's cache");
+    }
+    nint Confirm(bool existing, string label, bool accept = true)
     {
         nint prompt = 0;
         Wait(() => (prompt = Window("Generate keyframes?")) != 0, "SceneChange generation confirmation", 30);
@@ -261,15 +337,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Write(label + "-confirmation-uia.json", elements.Select(e => new { name = e.Current.Name, id = e.Current.AutomationId, type = e.Current.ControlType.ProgrammaticName, handle = e.Current.NativeWindowHandle }));
         var expected = existing ? "A cached SceneChange keyframe file already exists" : "No cached SceneChange keyframe file was found";
         Require(elements.Any(e => e.Current.Name.Contains(expected, StringComparison.Ordinal)), "Confirmation identifies " + (existing ? "existing cache" : "missing cache"));
-        var yes = elements.Single(e => e.Current.ControlType == ControlType.Button && e.Current.AutomationId == "CommandButton_6");
-        var button = (nint)yes.Current.NativeWindowHandle; isolation.VerifyWindow(button, app!);
-        Action("button", "Generate keyframes?/Yes"); Native.Post(button, 0xF5);
-        Wait(() => !Windows().Contains(prompt), "Generation confirmation accepted");
+        var choice = elements.Single(e => e.Current.ControlType == ControlType.Button && e.Current.AutomationId == (accept ? "CommandButton_6" : "CommandButton_7"));
+        var button = (nint)choice.Current.NativeWindowHandle; isolation.VerifyWindow(button, app!);
+        Action("button", accept ? "Generate keyframes?/Yes" : "Generate keyframes?/No"); Native.Post(button, 0xF5);
+        Wait(() => !Windows().Contains(prompt), "Generation confirmation dismissed");
+        if (!accept) return 0;
         nint progress = 0;
         Wait(() => (progress = Progress()) != 0, "Actual SceneChange progress dialog appeared");
         return progress;
     }
-    bool Complete(string label)
+    bool Complete(string label, bool expectError = false)
     {
         nint error = 0;
         var closedProgressLog = false;
@@ -281,8 +358,10 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             {
                 Capture(progress, label + "-progress-log"); Click(progress, "Close"); closedProgressLog = true;
             }
-            return progress == 0 && Native.IsWindowEnabled(main) && Native.IsResponsive(main);
-        }, "SceneChange operation reached explicit error or idle", 75);
+            // wx briefly enables the main frame between closing progress and
+            // showing the publication error. A locked destination must report it.
+            return !expectError && progress == 0 && Native.IsWindowEnabled(main) && Native.IsResponsive(main);
+        }, expectError ? "Publication error dialog appeared" : "SceneChange operation reached explicit error or idle", 75);
         if (error != 0)
         {
             Capture(error, label + "-error");
@@ -295,9 +374,9 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }
         Capture(main, label + "-idle"); return error != 0;
     }
-    void Start()
+    void Start(string phase = "host")
     {
-        var root = Path.Combine(artifacts, "host"); var profile = Path.Combine(root, "profile");
+        var root = Path.Combine(artifacts, phase); var profile = Path.Combine(artifacts, "host", "profile");
         Directory.CreateDirectory(Path.Combine(profile, "user"));
         if (args[3] == "ownership")
         {
@@ -312,9 +391,20 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 end)
                 """);
         }
-        File.WriteAllText(Path.Combine(profile, "user", "config.json"), """
-            {"Subtitle":{"Use STC":false},"Video":{"Provider":"LsmasNative","Open Audio":false},"Provider":{"SceneChange":{"Backend":"wwxd"}},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":0,"Save":false,"Save on Every Change":false}}}
-            """.Replace("\"Load Linked Files\":0", "\"Load Linked Files\":" + (args[3] is "ownership" or "tracks" ? 1 : 0)));
+        var settings = new Dictionary<string, object> { ["SceneChange"] = new { Backend = "wwxd" } };
+        if (args[3] == "silent") settings["Video"] = new { FFmpegSource = new Dictionary<string, bool> { ["Prompt for Scene Change"] = false } };
+        File.WriteAllText(Path.Combine(profile, "user", "config.json"), JsonSerializer.Serialize(new {
+            Subtitle = new Dictionary<string, bool> { ["Use STC"] = false },
+            Video = new Dictionary<string, object> { ["Provider"] = decoder, ["Open Audio"] = false },
+            Provider = settings,
+            App = new Dictionary<string, object> {
+                ["First Start"] = false, ["Language"] = "en_US",
+                ["Auto"] = new Dictionary<string, object> {
+                    ["Backup"] = false, ["Check For Updates"] = false, ["Save"] = false, ["Save on Every Change"] = false,
+                    ["Load Linked Files"] = args[3] is "ownership" or "tracks" or "decoders" ? 1 : 0
+                }
+            }
+        }));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root }) start.ArgumentList.Add(arg);
         app = isolation.Start(start, args[3]);
@@ -371,7 +461,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(!Complete("initial"), "Initial SceneChange generation succeeds without error");
         var directory = Path.GetDirectoryName(manifest)!;
         cache = Directory.GetFiles(directory, "*.kf.txt").Single();
-        Require(Path.GetFileName(cache).EndsWith("_wwxd.kf.txt", StringComparison.Ordinal), "Generated cache identity uses the selected wwxd backend");
+        Require(Path.GetFileName(cache).EndsWith($"_{CacheDecoder}_v0_wwxd.kf.txt", StringComparison.Ordinal), "Generated cache identity uses the selected wwxd backend");
         generated = Parse(cache);
         Require(generated.Length >= 4 && generated[0] == 0 && generated.SequenceEqual(generated.Distinct().Order()), "Real multi-scene scan publishes at least four ordered keyframes");
         Require(generated.SequenceEqual(Export("initial-memory")), "Initial published cache equals current in-memory keyframes");
@@ -389,7 +479,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(File.ReadAllBytes(cache).SequenceEqual(cacheBytes) && File.ReadAllBytes(manifest).SequenceEqual(manifestBytes), "Cache reuse preserves cache and manifest bytes");
         Command("Show Video Details"); nint details = 0;
         Wait(() => (details = Window("Video Details")) != 0, "Native Video Details opened");
-        Require(Children(details).Any(h => Text(h) == "LsmasNative"), "Actual loaded decoder is LsmasNative");
+        Require(Children(details).Any(h => Text(h) == decoder), "Actual loaded decoder is " + decoder);
         Capture(details, "decoder"); Click(details, "OK"); Wait(() => !Windows().Contains(details), "Video Details dismissed");
     }
     AutomationElement[] Elements(nint window) => AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
@@ -681,7 +771,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 Require(!Directory.GetFiles(Path.GetDirectoryName(cache)!, "*_tmp_*").Any(), "No stale temporary output exists before the publication-cancel operation");
             Command("Generate Scene Change Keyframes..."); var progress = Confirm(true, "blocked");
             if (cancelDuringPublication) CancelPublication(progress);
-            var error = Complete("blocked");
+            var error = Complete("blocked", expectError: true);
             var preserved = Preserved("after-blocked", cacheBytes, manifestBytes);
             var reported = Check(error, cancelDuringPublication
                 ? "Publication failure remains an explicit Error generating keyframes even when the progress runner is cancelled"

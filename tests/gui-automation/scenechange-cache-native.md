@@ -1,9 +1,9 @@
 # Native SceneChange cache transaction E2E
 
 Run from the repository root on Windows with .NET 10, the real wx Aegisub
-application, LsmasNative, and the WWXD SceneChange runtime. Keep the application's
-normal adjacent runtime layout; a GUI-test build without SceneChange DLLs cannot
-exercise this scenario. Each invocation needs a **new, empty** artifact directory
+application, and the requested video provider. Use the normal Aegisub.Runtime
+layout with built-in WWXD. The ownership scenario also requires the external
+Scxvid provider. Each invocation needs a **new, empty** artifact directory
 under `build-dir/artifacts`.
 
 ## Reproducible multi-scene fixture
@@ -46,6 +46,22 @@ user action or an assertion. Coordinate shared builds and native GUI runs with
 other sessions. A deliberately requested new generation after cancellation or
 release of the lock is a separate user operation, not a test retry.
 
+## Opening and decoder identity
+
+Append `FFmpegSource` or `LsmasNative` (default) after the mode. Use `scenes.mkv`
+for these checks. Its default FFV1 GOP has one index keyframe every 12 frames.
+
+- `decline` answers No to the single missing-cache question. `silent` sets
+  `Provider/Video/FFmpegSource/Prompt for Scene Change` to false. FFMS2 should
+  skip the question and LsmasNative should still ask. Both modes verify the
+  original index, a confirmed manual scan and prompt-free reuse after reopening.
+- `decoders` replaces the first decoder's cache with distinct cuts and saves
+  its ASS link. A second host opens the ASS with the other decoder in the same
+  profile. It must ask once, preserve the first file and bind its own results.
+- `unsupported FFmpegSource` replaces a supported clip with RGB555 and verifies
+  the disabled command and the new ASS video link. Prepare the second file
+  alongside `scenes.mkv` with `ffmpeg -nostdin -i scenes.mkv -frames:v 100 -pix_fmt rgb555le -c:v rawvideo -threads 1 rgb555.nut`.
+
 ## Track identity
 
 Use the four-segment 2,000-frame fixture as the first track. Add an alternating
@@ -54,7 +70,7 @@ black/white video stream with cuts every 400 frames and run the driver in
 opens must each offer generation. Reopening must recover the distinct vectors
 and saved ASS bindings without another prompt. An ambiguous legacy file must
 remain untouched. Run `legacy` on `scenes.mkv` to check single-stream reuse
-and regeneration under the new name.
+and regeneration under the new name. FFMS2 must ask even if the file exists.
 
 ```powershell
 ffmpeg -nostdin -i scenes.mkv -f lavfi -i 'nullsrc=s=640x360:r=25:d=80,geq=lum=16+219*(floor(N/400)-2*floor(N/800)):cb=128:cr=128' -map 0:v -map 1:v -c:v:0 copy -c:v:1 ffv1 -threads 2 two.mkv
@@ -82,7 +98,7 @@ the cache bytes and the exported keyframes without prompting for regeneration.
 
 ## Shared setup and independent observations
 
-All modes use a fresh isolated profile initially configured with `Video/Provider=LsmasNative`,
+The transaction modes use a fresh isolated profile with the selected decoder,
 `Provider/SceneChange/Backend=wwxd`, and automatic audio opening disabled.
 
 1. Open the real video through **Video → Open Video...** and accept the
@@ -95,8 +111,8 @@ All modes use a fresh isolated profile initially configured with `Video/Provider
    identical cache/manifest bytes, and identical exported in-memory keyframes.
    Cache modification time is deliberately not an oracle: successful reuse
    calls `Touch` for cache eviction accounting.
-4. Open **Show Video Details** and require its actual decoder field to be
-   `LsmasNative`, rather than trusting configuration alone.
+4. Open **Show Video Details** and compare its decoder field with the request.
+
 The transaction modes (`cancel`, `publication`, and `publication-cancel`) then:
 
 5. Replace the generated cache bytes with a legal, recognizable existing
@@ -109,7 +125,7 @@ The transaction modes (`cancel`, `publication`, and `publication-cancel`) then:
 
 No internal Project state, scene detector, or keyframe writer is stubbed or
 invoked directly. All scans and in-memory changes go through the real GUI
-commands and LsmasNative/SceneChange path. The full vectors, cache bytes, and
+commands and the shared SceneChange scanner. The full vectors, cache bytes, and
 manifest bytes are retained; there is no metadata filtering or partial-list
 oracle.
 

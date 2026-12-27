@@ -767,9 +767,7 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 		});
 
 #ifdef WITH_SCENECHANGE
-	std::optional<scenechange::KeyframeRequest> scenechange_request;
-	if (candidate->GetDecoderName() == "LsmasNative")
-		scenechange_request = candidate->PrepareSceneChangeKeyframes();
+	auto const scenechange_request = candidate->PrepareSceneChangeKeyframes();
 #endif
 	timecodes_file.clear();
 	keyframes_file.clear();
@@ -812,8 +810,11 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	video_provider->SetSubtitlesTimecodes(timecodes);
 	core.videoController->OnSubtitlesProviderReloaded();
 #ifdef WITH_SCENECHANGE
-	bool scenechange_keyframes_loaded = scenechange_request &&
-										TryLoadSceneChangeKeyframes(path, true, *scenechange_request) == CacheLoad::Published;
+	bool const prompt_if_missing = scenechange_request &&
+		(scenechange_request->GetDecoder() != scenechange::Decoder::FFMS2 ||
+		 OPT_GET("Provider/Video/FFmpegSource/Prompt for Scene Change")->GetBool());
+	bool const scenechange_keyframes_loaded = scenechange_request &&
+		TryLoadSceneChangeKeyframes(path, prompt_if_missing, *scenechange_request) == CacheLoad::Published;
 #else
 	bool scenechange_keyframes_loaded = false;
 #endif
@@ -907,8 +908,7 @@ void Project::CloseTimecodes() {
 Project::CacheLoad Project::TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
 														bool prompt_if_missing,
 														scenechange::KeyframeRequest const& request) {
-	if (!video_provider || video_provider->GetDecoderName() != "LsmasNative")
-		return CacheLoad::Missing;
+	if (!video_provider) return CacheLoad::Missing;
 
 	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_path, request);
 	auto load_path = cache_path;
@@ -992,11 +992,6 @@ bool Project::PromptAndGenerateSceneChangeKeyframes(scenechange::KeyframeRequest
 
 void Project::ReloadSceneChangeKeyframes() {
 	if (!video_provider || video_file.empty())
-		return;
-
-	// SceneChange backend is only meaningful for LsmasNative; other providers
-	// must not lose manually loaded keyframe files when this preference changes.
-	if (video_provider->GetDecoderName() != "LsmasNative")
 		return;
 
 	auto const request = video_provider->PrepareSceneChangeKeyframes();

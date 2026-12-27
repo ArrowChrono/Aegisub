@@ -431,12 +431,20 @@
 				"Size" : 42
 			}
 		},
+		"SceneChange" : {
+			"Backend" : "wwxd",
+			"Cache" : {
+				"Files" : 20,
+				"Size" : 42
+			}
+		},
 		"Video" : {
 			"Cache" : {
 				"Size" : 128
 			},
 			"FFmpegSource" : {
 				"Decoding Threads" : -1,
+				"Prompt for Scene Change" : true,
 				"Unsafe Seeking" : false
 			},
 			"LsmasNative" : {

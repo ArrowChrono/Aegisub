@@ -2,6 +2,7 @@
 #include "options.h"
 #include "scenechange_runtime_host.h"
 #include "video_provider_manager.h"
+#include "ui_services.h"
 
 #include <libaegisub/background_runner.h>
 #include <libaegisub/exception.h>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -184,8 +186,25 @@ void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_pref
 } // namespace
 
 int main(int argc, char **argv) {
+#ifdef WITH_LSMASNATIVE
+	std::string decoder = "LsmasNative";
+#else
+	std::string decoder = "FFmpegSource";
+#endif
+	bool cached = false;
+	bool native = false;
+	if (argc > 1 && std::string_view(argv[1]).starts_with("--decoder=")) {
+		decoder = argv[1] + std::string_view("--decoder=").size();
+		cached = decoder == "ffms2-cache";
+		native = decoder == "ffms2-native";
+		if (native || cached || decoder == "ffms2") decoder = "FFmpegSource";
+		else if (decoder == "lsmas") decoder = "LsmasNative";
+		else return 2;
+		--argc;
+		++argv;
+	}
 	if (argc < 3 || argc > 6) {
-		std::cerr << "usage: scenechange-provider-smoke <video> <output.kf.txt> "
+		std::cerr << "usage: scenechange-provider-smoke [--decoder=lsmas|ffms2|ffms2-cache|ffms2-native] <video> <output.kf.txt> "
 					 "[expected-frames] [scxvid|wwxd|wwxd-provider] [cancel-at]\n"
 					 "       scenechange-provider-smoke <video> <output-prefix> --prepared-switch\n";
 		return 2;
@@ -196,14 +215,24 @@ int main(int argc, char **argv) {
 		auto cleanup = agi::make_scope_exit([] { scenechange::SetBuiltinWwxdResolver(nullptr); });
 		auto video_path = agi::fs::PathFromString(argv[1]);
 		auto output_path = agi::fs::PathFromString(argv[2]);
+		agi::InlineBackgroundRunnerFactory runners;
+		auto runner = runners.Create({}, {});
 		auto provider = VideoProviderFactory::GetProviderWithPreferred(
-			video_path, {}, "LsmasNative", nullptr, {}, size_t{0});
-		if (!provider || provider->GetDecoderName() != "LsmasNative")
-			throw std::runtime_error("LsmasNative video provider did not open");
+			video_path, {}, decoder, runner.get(), {}, cached ? 16 * 1024 * 1024 : 0);
+		if (!provider || provider->GetDecoderName() != decoder || provider->HasFrameCache() != cached)
+			throw std::runtime_error("requested video decoder or cache mode did not open");
+		std::cout << "decoder=" << decoder << " cached=" << cached << '\n';
+		if (native && !provider->SetOutputMode(SourceFrameOutputMode::Native))
+			throw std::runtime_error("requested native playback mode is unavailable");
 		if (argc == 4 && std::string_view(argv[3]) == "--prepared-switch") {
 			RunPreparedSwitch(*provider, output_path);
 			return 0;
 		}
+		agi::Options options("", R"json({"Provider":{"SceneChange":{"Backend":"auto"}}})json", agi::Options::FLUSH_SKIP);
+		config::opt = &options;
+		auto reset_options = agi::make_scope_exit([] { config::opt = nullptr; });
+		if (argc >= 5 && std::string_view(argv[4]) == "scxvid")
+			options.Get("Provider/SceneChange/Backend")->SetString("scxvid");
 		auto const request = provider->PrepareSceneChangeKeyframes();
 		if (!request)
 			throw std::runtime_error("SceneChange keyframe generation is unavailable");
@@ -231,6 +260,19 @@ int main(int argc, char **argv) {
 		int64_t cancel_at = argc == 6 ? std::stoll(argv[5]) : 0;
 		if (cancel_at < 0 || cancel_at > provider->GetFrameCount())
 			throw std::invalid_argument("cancel-at is outside the video frame range");
+		VideoFrame before;
+		provider->GetFrame(0, before);
+		auto const color = provider->GetColorSpace();
+		auto read_native = [&] {
+			SourceFrame frame;
+			std::shared_ptr<void> owner;
+			if (!provider->GetNativeFrame(0, frame, owner) || !frame.IsValid())
+				throw std::runtime_error("cannot read native playback frame");
+			auto const& y = frame.planes[0];
+			if (y.stride <= 0) throw std::runtime_error("unexpected native plane stride");
+			return std::vector<uint8_t>(y.data, y.data + y.stride * y.height);
+		};
+		auto const native_before = native ? read_native() : std::vector<uint8_t>{};
 		Progress progress(cancel_at);
 		bool canceled = false;
 		try {
@@ -239,6 +281,16 @@ int main(int argc, char **argv) {
 		catch (agi::UserCancelException const&) {
 			canceled = true;
 		}
+		if (native && read_native() != native_before)
+			throw std::runtime_error("native playback changed after SceneChange");
+		VideoFrame after;
+		provider->GetFrame(provider->GetFrameCount() - 1, after);
+		provider->GetFrame(0, after);
+		if (before.width != after.width || before.height != after.height || color != provider->GetColorSpace())
+			throw std::runtime_error("playback metadata changed after SceneChange");
+		for (size_t y = 0; y < before.height; ++y)
+			if (std::memcmp(before.data.data() + y * before.pitch, after.data.data() + y * after.pitch, before.width * 4))
+				throw std::runtime_error("playback pixels changed after SceneChange");
 		if (cancel_at > 0) {
 			if (!canceled)
 				throw std::runtime_error("SceneChange scan ignored the requested cancellation");
@@ -248,7 +300,7 @@ int main(int argc, char **argv) {
 				65, 49, scenechange::kAllInputPixelFormats);
 			bool const odd_supported = odd.status == scenechange::BackendSelectionStatus::Selected;
 			std::string const odd_backend = scenechange::BackendName(odd.selected.backend);
-			if (odd_supported != (odd_backend.rfind("wwxd-", 0) == 0))
+			if (odd_supported != (odd_backend.starts_with("wwxd-")))
 				throw std::runtime_error("selected SceneChange backend returned an invalid odd-dimension capability");
 			std::cout << "backend=" << backend << '\n';
 			std::cout << "canceled-at=" << cancel_at << '\n';
@@ -260,7 +312,7 @@ int main(int argc, char **argv) {
 
 		auto list = agi::keyframe::Load(output_path);
 		auto const keyframes = list.Frames();
-		if (!std::is_sorted(keyframes.begin(), keyframes.end()))
+		if (!std::ranges::is_sorted(keyframes))
 			throw std::runtime_error("generated keyframes are not sorted");
 		if (argc >= 4 && !std::ranges::equal(keyframes, ParseExpected(argv[3])))
 			throw std::runtime_error("generated keyframes do not match the expected list");
@@ -268,7 +320,7 @@ int main(int argc, char **argv) {
 			65, 49, scenechange::kAllInputPixelFormats);
 		bool const odd_supported = odd.status == scenechange::BackendSelectionStatus::Selected;
 		std::string const odd_backend = scenechange::BackendName(odd.selected.backend);
-		if (odd_supported != (odd_backend.rfind("wwxd-", 0) == 0))
+		if (odd_supported != (odd_backend.starts_with("wwxd-")))
 			throw std::runtime_error("selected SceneChange backend returned an invalid odd-dimension capability");
 
 		std::cout << "backend=" << backend << '\n';

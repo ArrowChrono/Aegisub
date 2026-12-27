@@ -193,6 +193,13 @@ public:
 		return master->SetColorSpace(m);
 	}
 
+	[[nodiscard]] std::optional<scenechange::KeyframeRequest> PrepareSceneChangeKeyframes() const override {
+		return master->PrepareSceneChangeKeyframes();
+	}
+	void GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
+		agi::fs::path const& path, agi::ProgressSink *progress) override {
+		master->GenerateSceneChangeKeyframes(request, path, progress);
+	}
 	bool HasFrameCache() const override { return true; }
 	int GetFrameCount() const override             { return master->GetFrameCount(); }
 	int GetWidth() const override                  { return master->GetWidth(); }

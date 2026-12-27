@@ -35,6 +35,10 @@
 #ifdef WITH_FFMS2
 #include "ffms_color_metadata.h"
 #include "ffms_chroma_location.h"
+#ifdef WITH_SCENECHANGE
+#include "ffms_scenechange.h"
+#include "scenechange_scanner.h"
+#endif
 #include "ffms_native_format_info.h"
 #include "ffmpegsource_common.h"
 #include "include/aegisub/video_provider.h"
@@ -95,6 +99,7 @@ class FFmpegSourceVideoProvider final : public VideoProvider, FFmpegSourceProvid
 	agi::scoped_holder<FFMS_VideoSource*, void (FFMS_CC*)(FFMS_VideoSource*)> VideoSource;
 	const FFMS_VideoProperties *VideoInfo = nullptr; ///< video properties
 
+	int TrackNumber = -1;
 	int Width = -1;                 ///< width in pixels
 	int Height = -1;                ///< height in pixels
 	int CS = -1;                    ///< Reported colorspace of first frame
@@ -110,6 +115,9 @@ class FFmpegSourceVideoProvider final : public VideoProvider, FFmpegSourceProvid
 	int Flip = 0;                   ///< Flip metadata from FFMS2 when runtime/header support it
 	SourceFrameOutputMode OutputMode = SourceFrameOutputMode::Bgra8;
 	bool NativeOutputSupported = false;
+	// A failed scan restore leaves the decoder's actual format unknown. Never
+	// read it as a playback frame until a format request succeeds again.
+	bool PlaybackOutputReady = false;
 	agi::keyframe::List KeyFramesList;
 	agi::vfr::Framerate Timecodes;  ///< vfr object
 	std::string ColorSpace;         ///< Colorspace name
@@ -159,6 +167,11 @@ public:
 	bool SetOutputMode(SourceFrameOutputMode mode) override { return ConfigureOutputMode(mode); }
 	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return KeyFramesList; }
 	std::string GetDecoderName() const override    { return "FFmpegSource"; }
+#ifdef WITH_SCENECHANGE
+	[[nodiscard]] std::optional<scenechange::KeyframeRequest> PrepareSceneChangeKeyframes() const override;
+	void GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
+		agi::fs::path const& path, agi::ProgressSink *progress) override;
+#endif
 	bool WantsCaching() const override             { return true; }
 	bool HasAudio() const override                 { return has_audio; }
 };
@@ -267,11 +280,11 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 			throw VideoNotSupported(ErrInfo.Buffer);
 	}
 
+	auto cancel_indexer = agi::make_scope_exit([&] { ffms::CancelIndexing(Indexer); });
 	auto TrackList = GetTracksOfType(filename, Indexer, FFMS_TYPE_VIDEO);
 	if (TrackList.size() <= 0)
 		throw VideoNotSupported("no video tracks found");
 
-	int TrackNumber = -1;
 	if (TrackList.size() > 1) {
 		auto Selection = AskForTrackSelection(TrackList, FFMS_TYPE_VIDEO);
 		if (Selection == TrackSelection::None)
@@ -304,10 +317,13 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 		auto TrackMask = TrackSelection::None;
 		if (GetConfiguredFFmpegSourceIndexAllTracks() || GetConfiguredVideoOpenAudio())
 			TrackMask = TrackSelection::All;
-		Index = DoIndexing(Indexer, CacheName, TrackMask, GetErrorHandlingMode());
+		auto const handling = GetErrorHandlingMode();
+		cancel_indexer.release(); // DoIndexing consumes the FFMS indexer.
+		Index = DoIndexing(Indexer, CacheName, TrackMask, handling);
 	}
 	else {
 		ffms::CancelIndexing(Indexer);
+		cancel_indexer.release();
 	}
 
 	TouchAndCleanIndexCache(CacheName);
@@ -421,6 +437,60 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 		Timecodes = agi::vfr::Framerate(TimecodesVector);
 }
 
+#ifdef WITH_SCENECHANGE
+// FFMS2's gray conversion can expand limited-range YUV to full range. Keep
+// an existing 8-bit Y plane, or ask for planar YUV at the encoded size.
+int SceneLumaFormat(int native) {
+	if (native < 0) return -1;
+	for (auto const *name : {"gray", "yuv420p", "yuv422p", "yuv444p", "nv12"})
+		if (native == ffms::GetPixFmt(name)) return native;
+	for (auto const *name : {"yuv420p10le", "yuv422p10le", "yuv444p10le", "yuv420p12le", "yuv444p16le",
+					  "gray10le", "gray16le", "yuyv422", "uyvy422", "bgr0", "bgra", "rgba", "bgr24", "rgb24", "gbrp10le"})
+		if (native == ffms::GetPixFmt(name)) return ffms::GetPixFmt("yuv444p");
+	return -1;
+}
+
+std::optional<scenechange::KeyframeRequest> FFmpegSourceVideoProvider::PrepareSceneChangeKeyframes() const {
+	if (SceneLumaFormat(NativePixelFormat) < 0) return {};
+	auto formats = scenechange::kInputPixelFormatGray8Padded16;
+	if (GetFFMSNativeFormatIds().yuv420p >= 0) formats |= scenechange::kInputPixelFormatYuv420p8;
+	auto const selected = scenechange::SelectBackendForDimensions(Width, Height, formats, true);
+	if (selected.status != scenechange::BackendSelectionStatus::Selected) return {};
+	return scenechange::KeyframeRequest(selected.selected, scenechange::Decoder::FFMS2, TrackNumber);
+}
+
+void FFmpegSourceVideoProvider::GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
+	agi::fs::path const& path, agi::ProgressSink *progress) {
+	bool const gray = request.GetApi().provider.input_pixel_format == SCENECHANGE_PROVIDER_PIXEL_FORMAT_GRAY8_PADDED16;
+	int const target = gray ? SceneLumaFormat(NativePixelFormat) : GetFFMSNativeFormatIds().yuv420p;
+	if (target < 0) throw VideoDecodeError("Unsupported FFMS2 SceneChange input format.");
+	// Never change the input matrix/range override. OutputMode stays the playback
+	// mode while the worker borrows the decoder for the scan.
+	bool const change = !PlaybackOutputReady || OutputMode != SourceFrameOutputMode::Native || target != NativePixelFormat;
+	scenechange::Generate(request, Width, Height, GetFrameCount(), path, progress,
+		[&](int index, scenechange_provider_frame_buffer const& buffer) {
+			if (index == 0 && change) {
+				PlaybackOutputReady = false;
+				int const formats[] = {target, -1};
+				if (ffms::SetOutputFormatV2(VideoSource, formats, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo))
+					throw VideoDecodeError(std::string("Cannot configure FFMS2 for SceneChange: ") + ErrInfo.Buffer);
+			}
+			auto const *frame = ffms::GetFrame(VideoSource, index, &ErrInfo);
+			if (!frame) throw VideoDecodeError(std::string("FFMS2 SceneChange decode failed: ") + ErrInfo.Buffer);
+			if (frame->EncodedWidth != Width || frame->EncodedHeight != Height ||
+				frame->ScaledWidth != Width || frame->ScaledHeight != Height ||
+				frame->EncodedPixelFormat != NativePixelFormat || frame->ConvertedPixelFormat != target)
+				throw VideoDecodeError("FFMS2 returned an unexpected SceneChange frame size or format.");
+			for (int i = 0; i < buffer.plane_count; ++i)
+				ffms::CopyScenePlane(frame->Data[i], frame->Linesize[i], i ? Width / 2 : Width,
+					i ? Height / 2 : Height, buffer.planes[i]);
+		}, [&] {
+			if (!PlaybackOutputReady && !ConfigureOutputMode(OutputMode))
+				throw VideoDecodeError(std::string("Failed to restore FFMS2 playback output: ") + ErrInfo.Buffer);
+		});
+}
+#endif
+
 bool FFmpegSourceVideoProvider::ConfigureOutputMode(SourceFrameOutputMode mode) {
 	int target_format = -1;
 	if (mode == SourceFrameOutputMode::Native) {
@@ -435,7 +505,8 @@ bool FFmpegSourceVideoProvider::ConfigureOutputMode(SourceFrameOutputMode mode) 
 	}
 
 	const int target_formats[] = { target_format, -1 };
-	if (ffms::SetOutputFormatV2(VideoSource, target_formats, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo))
+	PlaybackOutputReady = ffms::SetOutputFormatV2(VideoSource, target_formats, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo) == 0;
+	if (!PlaybackOutputReady)
 		return false;
 
 	OutputMode = mode;
@@ -478,7 +549,7 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 
 	SourceFrameOutputMode const previous_mode = OutputMode;
 	bool restore_output_mode = previous_mode != SourceFrameOutputMode::Bgra8;
-	if (restore_output_mode && !ConfigureOutputMode(SourceFrameOutputMode::Bgra8))
+	if ((restore_output_mode || !PlaybackOutputReady) && !ConfigureOutputMode(SourceFrameOutputMode::Bgra8))
 		throw VideoDecodeError(std::string("Failed to switch FFmpegSource output to BGRA: ") + ErrInfo.Buffer);
 	auto restore_mode = agi::make_scope_exit([&] {
 		if (restore_output_mode)
@@ -520,6 +591,8 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 bool FFmpegSourceVideoProvider::GetNativeFrame(int n, SourceFrame& out, std::shared_ptr<void>& owner) {
 	if (OutputMode != SourceFrameOutputMode::Native)
 		return false;
+	if (!PlaybackOutputReady && !ConfigureOutputMode(OutputMode))
+		throw VideoDecodeError(std::string("Failed to restore FFmpegSource native output: ") + ErrInfo.Buffer);
 
 	n = std::clamp(n, 0, GetFrameCount() - 1);
 
