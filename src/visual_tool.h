@@ -27,6 +27,7 @@
 #include "subtitle_command_session.h"
 #include "ui_deadline_timer.h"
 #include "visual_geometry_link.h"
+#include "video_subtitle_preview.h"
 
 #include <libaegisub/owning_intrusive_list.h>
 #include <libaegisub/signal.h>
@@ -229,7 +230,10 @@ void SetSelectedOverride(std::string const& tag, std::string const& value);
 VisualToolBase(VideoDisplay *parent, agi::Context *context);
 
 void PreviewClip(bool rectangle);
-bool clip_bypassed = false;
+enum class ClipPreview : uint8_t { Inactive, Waiting, Active };
+ClipPreview clip_preview = ClipPreview::Inactive;
+PreviewLease preview_lease;
+bool ReleasePreview();
 
 public:
 enum class PreviewMode : uint8_t { Wire,

@@ -32,6 +32,7 @@
 #include "async_video_provider_host.h"
 #include "deadline_pacing_policy.h"
 #include "video_subtitle_sample_queue.h"
+#include "video_subtitle_preview.h"
 #include "video_subtitle_update_policy.h"
 
 #include <libaegisub/signal.h>
@@ -92,8 +93,12 @@ class VideoController final {
 	/// The video provider owned by the threaded frame source, or nullptr if no
 	/// video is open
 	AsyncVideoProvider *provider = nullptr;
-	std::unique_ptr<AssFile> subtitle_preview;
-	void const *preview_owner = nullptr;
+	bool preview_ready = false;
+	VideoSubtitlePreview preview;
+	void PrepareSubtitleChange();
+	AssFile const *PreviewDocument() const;
+	VideoSubtitlePreview::Request PreviewRequest(void const *owner) const { return {.document = PreviewDocument(), .owner = owner, .interaction = visual_subtitle_interaction}; }
+	VideoSubtitlePreview::Result SubmitPreview(VideoSubtitlePreview::Update update);
 	VideoSubtitleSampleQueue subtitle_samples;
 	[[nodiscard]] bool CanSampleSubtitles(VideoRenderPacket const& packet) const;
 	void StartSubtitleSample(std::function<VideoSubtitleSample()> work);
@@ -115,7 +120,7 @@ class VideoController final {
 	DeadlinePacingPolicy visual_subtitle_update_pacer{std::chrono::milliseconds(17)};
 	video_subtitle_update_policy::UpdateCoalescer pending_visual_subtitle_updates;
 	video_subtitle_update_policy::UpdateCoalescer final_visual_subtitle_updates;
-	bool visual_subtitle_interaction_active = false;
+	void const *visual_subtitle_interaction = nullptr;
 	std::uint64_t visual_subtitle_interaction_id = 0;
 
 	/// Time when playback was last started
@@ -260,19 +265,21 @@ public:
 	/// Drop cached render packets after external video render pipeline changes
 	void InvalidateRenderPacketCache();
 	void OnSubtitlesProviderReloaded();
+	/// Reload and direct interaction invalidate drafts synchronously. Commit and
+	/// video changes have their own row/provider listeners. Availability only
+	/// invites a retry after checking the tool lifetime, frame and request again.
 	DEFINE_SIGNAL_ADDERS(LayoutPreviewInvalidated, AddLayoutPreviewInvalidatedListener)
 	DEFINE_SIGNAL_ADDERS(SubtitlePreviewAvailable, AddSubtitlePreviewAvailableListener)
-	bool SubtitlePreviewBusy(void const *owner) const {
-		return (preview_owner && preview_owner != owner) || (owner != this && visual_subtitle_interaction_active);
-	}
-	/// Only the owner may replace or release its temporary subtitle track.
+	bool SubtitlePreviewBusy(void const *owner) const { return preview.Busy(PreviewRequest(owner)); }
+	/// Synchronous panel API. Deferred work must revalidate its source and request
+	/// before publishing, and release only the lease captured when it acquired it.
 	bool SetSubtitlePreview(void const *owner, std::unique_ptr<AssFile> copy);
-	bool OwnsSubtitlePreview(void const *owner) const { return owner && preview_owner == owner; }
+	PreviewLease SubtitlePreviewLease(void const *owner) const { return preview.Lease(owner); }
+	bool ReleaseSubtitlePreview(PreviewLease lease);
+	bool OwnsSubtitlePreview(void const *owner) const { return preview.Lease(owner).owner != nullptr; }
 	bool PreviewLineText(void const *owner, AssDialogue const& line, std::string const& text);
-	bool HasLayoutPreview() const { return preview_owner == this; }
-	static std::unique_ptr<AssFile> LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source);
-	/// Return true if the provider was asked to refresh the preview.
-	bool ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split = false, bool retain_source = false);
+	using PreviewUpdate = VideoSubtitlePreview::Result;
+	PreviewUpdate ShowLayoutPreview(void const *owner, VideoSubtitlePreview::Changes changes, bool split, bool retain_source, bool clip = false);
 	/// Re-fetch the current frame without seeking or restarting playback.
 	void RefreshCurrentFrame();
 	[[nodiscard]] bool UseFallbackRenderer() const noexcept { return use_fallback_renderer; }
@@ -286,7 +293,7 @@ public:
 		return true;
 	}
 	/// Begin coalescing subtitle-provider updates produced by a legacy visual tool.
-	std::uint64_t BeginVisualSubtitleInteraction();
+	std::uint64_t BeginVisualSubtitleInteraction(void const *owner);
 	/// Submit the final state; return its interaction id, or zero if none was submitted.
 	std::uint64_t EndVisualSubtitleInteraction();
 

@@ -31,8 +31,6 @@
 #include "audio_playback_section.h"
 
 #include "ass_dialogue.h"
-#include "ass/path_layout.h"
-#include "subtitle_grid_folding.h"
 #include "ass_file.h"
 #include "audio_controller.h"
 #include "compat.h"
@@ -126,8 +124,8 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	paused_prefetch_timer->Stop();
 	StopPlayback(true, false);
 	ResetVisualSubtitleInteraction();
-	subtitle_preview.reset();
-	preview_owner = nullptr;
+	preview_ready = false;
+	preview.Invalidate();
 	provider = new_provider;
 	SetUseFallbackRenderer(false);
 	presented_frame_n = -1;
@@ -139,149 +137,61 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	ResetPlaybackState();
 }
 
-void VideoController::OnSubtitlesProviderReloaded() {
-	// Project reloads the document directly, even if the video provider is unchanged.
+AssFile const *VideoController::PreviewDocument() const {
+	auto core = context->GetCore();
+	return preview_ready && provider && provider == core.project->VideoProvider() ? core.ass.get() : nullptr;
+}
+
+VideoController::PreviewUpdate VideoController::SubmitPreview(VideoSubtitlePreview::Update update) {
+	if (update.result == PreviewUpdate::Updated) {
+		PrepareSubtitleChange();
+		if (update.rows.empty()) provider->LoadSubtitles(update.track);
+		else provider->UpdateSubtitles(update.track, update.rows);
+	}
+	return update.result;
+}
+
+VideoController::PreviewUpdate VideoController::ShowLayoutPreview(void const *owner, VideoSubtitlePreview::Changes changes, bool split, bool retain_source, bool clip) {
+	return SubmitPreview(preview.Layout(PreviewRequest(owner), changes, split, retain_source, clip));
+}
+
+void VideoController::PrepareSubtitleChange() {
 	subtitle_samples.Cancel();
 	InvalidateRenderPacketCache();
-	subtitle_preview.reset();
-	preview_owner = nullptr;
+}
+
+void VideoController::OnSubtitlesProviderReloaded() {
+	// Project has loaded the document. Listeners may now publish a fresh copy.
+	PrepareSubtitleChange();
+	preview.Invalidate();
+	preview_ready = true;
 	LayoutPreviewInvalidated();
+	if (!preview.Copy() && !visual_subtitle_interaction) SubtitlePreviewAvailable();
+}
+
+bool VideoController::ReleaseSubtitlePreview(PreviewLease lease) {
+	if (SubmitPreview(preview.Release(PreviewDocument(), lease)) != PreviewUpdate::Updated) return false;
+	if (!visual_subtitle_interaction) SubtitlePreviewAvailable();
+	return true;
 }
 
 bool VideoController::SetSubtitlePreview(void const *owner, std::unique_ptr<AssFile> copy) {
-	if (!provider || provider != context->GetCore().project->VideoProvider() || !owner ||
-		(preview_owner && preview_owner != owner)) return false;
-	if (!copy && !preview_owner) return true;
-	if (copy && owner != this && visual_subtitle_interaction_active) return false;
-	subtitle_samples.Cancel();
-	InvalidateRenderPacketCache();
-	provider->LoadSubtitles(copy ? copy.get() : context->GetCore().ass.get());
-	preview_owner = copy ? owner : nullptr;
-	subtitle_preview = std::move(copy);
-	if (!preview_owner) SubtitlePreviewAvailable();
-	return true;
+	if (!copy) return owner && (!preview.Copy() || ReleaseSubtitlePreview(preview.Lease(owner)));
+	return SubmitPreview(preview.Replace(PreviewRequest(owner), std::move(copy))) == PreviewUpdate::Updated;
 }
 
 bool VideoController::PreviewLineText(void const *owner, AssDialogue const& line, std::string const& text) {
-	if (!provider || !owner || (preview_owner && owner != preview_owner) || line.Row < 0) return false;
-	auto update = [&](AssFile& file) -> AssDialogue * {
-		auto it = file.Events.begin();
-		std::ranges::advance(it, line.Row, file.Events.end());
-		if (it == file.Events.end() || it->Id != line.Id) return nullptr;
-		it->Text = text;
-		return &*it;
-	};
-	if (!subtitle_preview) {
-		auto copy = std::make_unique<AssFile>(*context->GetCore().ass);
-		auto row = copy->Events.begin();
-		for (auto const& original : context->GetCore().ass->Events) (row++)->Id = original.Id;
-		return update(*copy) && SetSubtitlePreview(owner, std::move(copy));
-	}
-	auto *row = update(*subtitle_preview);
-	if (!row) return false;
-	subtitle_samples.Cancel();
-	InvalidateRenderPacketCache();
-	provider->UpdateSubtitles(subtitle_preview.get(), row);
-	return true;
-}
-
-bool VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source) {
-	if (changes.empty()) return HasLayoutPreview() && SetSubtitlePreview(this, nullptr);
-	if (!provider || (preview_owner && preview_owner != this)) return false;
-	auto core = context->GetCore();
-
-	// Document commits invalidate the copy. In between, only the set of
-	// generated rows can change its structure. Restore skipped rows too.
-	if (subtitle_preview) {
-		auto it = subtitle_preview->Events.begin();
-		auto end = subtitle_preview->Events.end();
-		std::vector<AssDialogue const *> changed;
-		size_t index = 0;
-		auto update = [&](std::string const& text) {
-			if (it->Text.get() != text) {
-				it->Text = text;
-				changed.push_back(&*it);
-			}
-			++it;
-		};
-		bool stable = true;
-		for (auto const& line : core.ass->Events) {
-			bool const selected = index < changes.size() && line.Id == changes[index].id;
-			if (it == end || it->Id != line.Id || it->Comment != (line.Comment || (selected && split && !retain_source))) {
-				stable = false;
-				break;
-			}
-			if (!selected)
-				update(line.Text.get());
-			else {
-				auto const& change = changes[index++];
-				if (change.stack_layers) {
-					stable = false;
-					break;
-				}
-				auto const& texts = change.texts;
-				if (split) ++it;
-				for (auto const& text : texts) {
-					if (it == end || (split && it->Id >= 0)) {
-						stable = false;
-						break;
-					}
-					update(text);
-				}
-				if (!stable) break;
-			}
-		}
-		if (stable && it == end) {
-			if (changed.empty()) return false;
-			subtitle_samples.Cancel();
-			InvalidateRenderPacketCache();
-			provider->UpdateSubtitles(subtitle_preview.get(), changed);
-			return true;
-		}
-	}
-	return SetSubtitlePreview(this, LayoutPreviewCopy(*core.ass, changes, split, retain_source));
-}
-std::unique_ptr<AssFile> VideoController::LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source) {
-	auto copy = std::make_unique<AssFile>(file);
-	auto it = copy->Events.begin();
-	size_t index = 0;
-	int row = 0;
-	for (auto const& line : file.Events) {
-		it->Row = row++;
-		it->Id = line.Id;
-		auto current = it++;
-		if (index == changes.size() || line.Id != changes[index].id) continue;
-		auto const& change = changes[index++];
-		auto const& output = change.texts;
-		if (!split)
-			current->Text = output.front();
-		else {
-			current->Comment = !retain_source;
-			int layer = 0;
-			for (auto const& text : output) {
-				auto generated = std::make_unique<AssDialogue>(line);
-				generated->Text = text;
-				if (change.stack_layers) generated->Layer += layer++;
-				generated->Row = row++;
-				generated->Id = -row;
-				SubtitleGridFolding::StripMarkers(*copy, *generated);
-				copy->Events.insert(it, *generated.release());
-			}
-		}
-	}
-	return copy;
+	auto result = SubmitPreview(preview.Line(PreviewRequest(owner), line, text));
+	return result == PreviewUpdate::Updated || result == PreviewUpdate::Unchanged;
 }
 
 void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
-	bool const replacing_preview = static_cast<bool>(subtitle_preview);
-	subtitle_preview.reset();
-	preview_owner = nullptr;
-	subtitle_samples.Cancel();
-	if (!provider) return;
+	// Commit listeners refresh their own row borrows after this details callback.
+	bool const replacing_preview = preview.Copy() != nullptr;
+	preview.Invalidate();
+	PrepareSubtitleChange();
+	if (!provider || provider != context->GetCore().project->VideoProvider()) return;
 	auto core = context->GetCore();
-	ClearInspectionStepState();
-	ClearInteractiveSeekPreviewState();
-	ClearRecentRenderPacketCache();
 
 	if ((commit.type & AssFile::COMMIT_SCRIPTINFO) || commit.type == AssFile::COMMIT_NEW) {
 		auto new_matrix = core.ass->GetScriptInfo("YCbCr Matrix");
@@ -291,9 +201,9 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		}
 	}
 
-	auto const update_mode = video_subtitle_update_policy::SelectUpdateMode(
-		commit.type, commit.changed_lines);
-	if (visual_subtitle_interaction_active) {
+	auto const update_mode = replacing_preview ? video_subtitle_update_policy::UpdateMode::FullReload
+		: video_subtitle_update_policy::SelectUpdateMode(commit.type, commit.changed_lines);
+	if (visual_subtitle_interaction) {
 		AddSubtitleCommit(pending_visual_subtitle_updates, update_mode, commit.changed_lines);
 		AddSubtitleCommit(final_visual_subtitle_updates, update_mode, commit.changed_lines);
 		bool const allowed = visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now());
@@ -308,7 +218,7 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		return;
 	}
 
-	bool const incremental = !replacing_preview && update_mode == video_subtitle_update_policy::UpdateMode::IncrementalLines;
+	bool const incremental = update_mode == video_subtitle_update_policy::UpdateMode::IncrementalLines;
 	perf_trace::ObserveVideoUiDuration(
 		"video_controller.subtitle_update.immediate",
 		0.0,
@@ -324,13 +234,11 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		provider->LoadSubtitles(core.ass.get());
 }
 
-std::uint64_t VideoController::BeginVisualSubtitleInteraction() {
-	if (visual_subtitle_interaction_active)
+std::uint64_t VideoController::BeginVisualSubtitleInteraction(void const *owner) {
+	if (!owner) return 0;
+	if (visual_subtitle_interaction)
 		return visual_subtitle_interaction_id;
-	if (preview_owner && preview_owner != this) {
-		SetSubtitlePreview(preview_owner, nullptr);
-		LayoutPreviewInvalidated();
-	}
+	bool const interrupted = SubmitPreview(preview.Interrupt(PreviewDocument(), owner)) == PreviewUpdate::Updated;
 
 	visual_subtitle_update_timer->Stop();
 	pending_visual_subtitle_updates.Clear();
@@ -338,30 +246,29 @@ std::uint64_t VideoController::BeginVisualSubtitleInteraction() {
 	if (++visual_subtitle_interaction_id == 0)
 		++visual_subtitle_interaction_id;
 	visual_subtitle_update_pacer.Begin(DeadlinePacingPolicy::Clock::now());
-	visual_subtitle_interaction_active = true;
+	visual_subtitle_interaction = owner;
+	if (interrupted) LayoutPreviewInvalidated();
 	return visual_subtitle_interaction_id;
 }
 
 std::uint64_t VideoController::EndVisualSubtitleInteraction() {
-	if (!visual_subtitle_interaction_active)
+	if (!visual_subtitle_interaction)
 		return 0;
 
-	visual_subtitle_interaction_active = false;
-	if (!preview_owner) SubtitlePreviewAvailable();
+	visual_subtitle_interaction = nullptr;
 	visual_subtitle_update_timer->Stop();
 	visual_subtitle_update_pacer.Force(DeadlinePacingPolicy::Clock::now());
 	visual_subtitle_update_pacer.End();
 	pending_visual_subtitle_updates.Clear();
 	auto final_update = final_visual_subtitle_updates.Take();
-	if (final_update && provider) {
-		SubmitSubtitleUpdate(std::move(*final_update), 2);
-		return visual_subtitle_interaction_id;
-	}
-	return 0;
+	auto const id = final_update && provider ? visual_subtitle_interaction_id : 0;
+	if (id) SubmitSubtitleUpdate(std::move(*final_update), 2);
+	if (!preview.Copy()) SubtitlePreviewAvailable();
+	return id;
 }
 
 void VideoController::OnVisualSubtitleUpdateTimer() {
-	if (!visual_subtitle_interaction_active)
+	if (!visual_subtitle_interaction)
 		return;
 
 	auto const now = DeadlinePacingPolicy::Clock::now();
@@ -404,7 +311,7 @@ void VideoController::FlushPendingVisualSubtitleUpdate() {
 }
 
 void VideoController::FlushDueVisualSubtitleUpdateBeforeFrameRequest() {
-	if (!visual_subtitle_interaction_active || pending_visual_subtitle_updates.Empty())
+	if (!visual_subtitle_interaction || pending_visual_subtitle_updates.Empty())
 		return;
 
 	bool const allowed = visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now());
@@ -463,8 +370,8 @@ void VideoController::SubmitSubtitleUpdate(
 	PrepareVisualSubtitleUpdate(options);
 	// A clip tool may have rebuilt its wireframe copy since the paced update
 	// was queued. Live row pointers must never overwrite that copy on release.
-	if (subtitle_preview)
-		provider->LoadSubtitles(subtitle_preview.get(), std::move(options));
+	if (preview.Copy())
+		provider->LoadSubtitles(preview.Copy(), std::move(options));
 	else if (incremental)
 		provider->UpdateSubtitles(core.ass.get(), changed_lines, std::move(options));
 	else
@@ -477,7 +384,7 @@ void VideoController::ResetVisualSubtitleInteraction() noexcept {
 	visual_subtitle_update_pacer.End();
 	pending_visual_subtitle_updates.Clear();
 	final_visual_subtitle_updates.Clear();
-	visual_subtitle_interaction_active = false;
+	visual_subtitle_interaction = nullptr;
 }
 
 void VideoController::OnTimecodesChanged(agi::vfr::Framerate const&) {
@@ -1074,7 +981,7 @@ bool VideoController::IsSubtitleFrameCurrent(VideoRenderPacket const& packet) co
 
 bool VideoController::CanSampleSubtitles(VideoRenderPacket const& packet) const {
 	return !IsPlaying() && playback_mode == PlaybackMode::None && !playback_start_pending
-		&& interactive_seek_phase == InteractiveSeekPhase::None && !visual_subtitle_interaction_active
+		&& interactive_seek_phase == InteractiveSeekPhase::None && !visual_subtitle_interaction
 		&& !inspection_step_in_flight && !has_pending_inspection_step && IsSubtitleFrameCurrent(packet);
 }
 

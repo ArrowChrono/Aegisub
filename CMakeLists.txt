@@ -948,6 +948,7 @@ set(AEGISUB_CORE_SOURCES
     src/visual_guide_overlay.cpp
     src/visual_tool_cross_shared.cpp
     src/visual_tool_drag_snapshot.cpp
+    src/video_subtitle_preview.cpp
     src/visual_tool_motion_track_shared.cpp
     src/visual_tool_shear_policy.cpp
     src/visual_tool_shear_shared.cpp

@@ -79,7 +79,8 @@ VisualToolPath::~VisualToolPath() {
 	ending = true;
 	timer.Stop();
 	if (dragging) ReleaseGesture();
-	c->GetCore().videoController->ShowLayoutPreview({});
+	connections.clear();
+	ReleasePreview();
 	if (panel) {
 		panel->SetEvtHandlerEnabled(false);
 		panel->Hide();
@@ -176,6 +177,7 @@ void VisualToolPath::Exit() {
 	if (previous.tool == SavedVisualTool::None) previous.tool = SavedVisualTool::Cross;
 	ending = true;
 	timer.Stop();
+	waiting_for_preview = false;
 	apply->Disable();
 	parent->CallAfter([this, weak = std::weak_ptr(lifetime)] {
 		if (weak.expired() || parent->IsBeingDeleted()) return;
@@ -463,6 +465,9 @@ void VisualToolPath::SetToolbar(wxToolBar *toolbar) {
 	panel->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Preview(); }, timer.GetId());
 	connections.emplace_back(core.selectionController->AddSelectionListener([this] { DoRefresh(); }));
 	connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] { DoRefresh(); }));
+	connections.emplace_back(core.videoController->AddSubtitlePreviewAvailableListener([this] {
+		if (waiting_for_preview) DoRefresh();
+	}));
 	connections.emplace_back(core.project->AddVideoProviderListener([this](AsyncVideoProvider *provider) {
 		if (provider)
 			DoRefresh();
@@ -1683,6 +1688,7 @@ void VisualToolPath::OnGeometryLinkingChanged() {
 	}
 }
 void VisualToolPath::DoRefresh() {
+	waiting_for_preview = false;
 	split_preview.reset();
 	if (!apply || ending || publishing) return;
 	if (!dragging) {
@@ -1999,6 +2005,7 @@ bool VisualToolPath::GeneratesRows() const {
 bool VisualToolPath::Preview() {
 	if (!panel || ending || publishing || !SubtitleRowsReady()) return false;
 	timer.Stop();
+	waiting_for_preview = false;
 	apply->Disable();
 	changes.clear();
 	anchors.clear();
@@ -2069,13 +2076,19 @@ bool VisualToolPath::Preview() {
 	bool blocked = false;
 	if (parent->HasDrawingCanvas()) {
 		auto *line = core.selectionController->GetActiveLine();
-		auto preview = VideoController::LayoutPreviewCopy(*core.ass, visible, split, RetainSource());
+		auto preview = VideoSubtitlePreview::LayoutCopy(*core.ass, visible, split, RetainSource());
 		parent->DrawVirtualPreview(*preview, line ? line->Start.GetMillisecond() : 0);
 	}
+	else if (visible.empty())
+		requested = ReleasePreview();
 	else {
-		requested = core.videoController->ShowLayoutPreview(visible, split, RetainSource());
-		blocked = !visible.empty() && !core.videoController->HasLayoutPreview();
-		if (blocked) SetStatus(_("Another tool is previewing subtitles."));
+		using Update = VideoController::PreviewUpdate;
+		auto result = core.videoController->ShowLayoutPreview(this, visible, split, RetainSource());
+		requested = result == Update::Updated;
+		waiting_for_preview = result == Update::Busy;
+		blocked = waiting_for_preview || result == Update::Unavailable;
+		if (waiting_for_preview) SetStatus(_("Another tool is previewing subtitles."));
+		if (!blocked) preview_lease = core.videoController->SubtitlePreviewLease(this);
 	}
 	if (live_drag) changes.clear();
 	apply->Enable(!blocked && !dragging && !changes.empty());

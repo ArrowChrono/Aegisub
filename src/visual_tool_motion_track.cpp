@@ -169,11 +169,12 @@ VisualToolMotionTrack::~VisualToolMotionTrack() {
 	parent->Unbind(wxEVT_KILL_FOCUS, &VisualToolMotionTrack::OnFocusLost, this);
 	if (subtoolbar) subtoolbar->Unbind(wxEVT_TOOL, &VisualToolMotionTrack::OnSubTool, this);
 	preview_lifetime.reset();
+	connections.clear();
 	if (handle_latency) handle_latency->Cancel();
 	if (release_latency) release_latency->Cancel();
 	changed.Disconnect();
 	if (IsPerspectiveInteractionActive() || roi_controller.Active()) CancelGesture();
-	c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
+	ReleasePreview();
 	if (auto *box = dynamic_cast<VideoBox *>(parent->GetParent()); box && bar && !box->IsBeingDeleted()) {
 		// Removing either row can synchronously resize the other.
 		auto *toolbar = bar;
@@ -290,15 +291,21 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	});
 	end_tracking->SetToolTip(_("Release the entire tracked group and keep the subtitles as they are."));
 	timeline = new PlaneTrackingTimeline(*box, [this](int first, int last) { SetRange(first, last); });
-	connections.emplace_back(context->GetCore().videoController->AddSubtitlePreviewAvailableListener([this] {
-		if (!waiting_for_preview) return;
-		// The owner can release a preview while changing tools or starting a gesture.
-		agi::ui::MainAsyncIfAlive(preview_lifetime, [this] {
-			if (waiting_for_preview && SubtitleRowsReady() && mode == Mode::Layout) RefreshBar();
-		});
+	connections.emplace_back(context->GetCore().videoController->AddLayoutPreviewInvalidatedListener([this] {
+		++preview_revision;
+		previewed_plan.reset();
+		preview_lease = {};
+		perspective_plan.reset();
+		apply->Disable();
+		pending_preview.reset();
+		if (mode == Mode::Layout || (measure_mode && StaticMode())) pending_preview = mode;
 	}));
+	connections.emplace_back(context->GetCore().videoController->AddSubtitlePreviewAvailableListener([this] { RetryPreview(); }));
 	connections.emplace_back(context->GetCore().videoController->AddFramePresentedListener([this](int frame) {
 		if (timeline) timeline->SetFrame(frame);
+		// A seek or a provider's first presentation may supersede a queued retry.
+		if (pending_preview && !c->GetCore().videoController->SubtitlePreviewBusy(this))
+			RetryPreview();
 	}));
 	bar->SetMinSize(wxSize(1, bar->GetSizer()->CalcMin().y));
 	changed = editor->changed.Connect(&VisualToolMotionTrack::RefreshBar, this);
@@ -431,9 +438,10 @@ void VisualToolMotionTrack::ToggleLock() {
 }
 
 bool VisualToolMotionTrack::CanApply() const {
-	if (dragging || !c->GetCore().videoController->OwnsSubtitlePreview(this)) return false;
+	if (dragging || !preview_lease.owner || preview_lease != c->GetCore().videoController->SubtitlePreviewLease(this)) return false;
 	if (measure_mode) return perspective_plan && active_line && editor->IndependentLine(*active_line) && perspective_diagnostic.empty();
-	return mode == Mode::Layout && editor->CanApplyTrack() && previewed_plan == editor->plan_generation;
+	return mode == Mode::Layout && editor->applied_generation != editor->plan_generation
+		&& editor->CanApplyTrack() && previewed_plan == editor->plan_generation;
 }
 
 void VisualToolMotionTrack::Apply() {
@@ -534,7 +542,7 @@ void VisualToolMotionTrack::Run(PlaneAction action) {
 }
 
 void VisualToolMotionTrack::RefreshBar() {
-	if (!bar) return;
+	if (!bar || !preview_lifetime) return;
 	RefreshTrackingPreview();
 	auto snapshot = editor->CaptureForOverlay();
 	bool const running = editor->analyze_running_;
@@ -653,7 +661,7 @@ void VisualToolMotionTrack::RefreshBar() {
 		else if (editor->roi_changed) message = _("Region changed. Preview still uses the last track.");
 		else if (editor->plan_preview_ && !available) message = _("Position preview only (font not measured)");
 		else if (sampling && editor->CanApplyTrack()) message = _("Select Text box to edit or apply the current track.");
-		else if (waiting_for_preview) message = _("Another tool is previewing subtitles.");
+		else if (pending_preview == Mode::Layout) message = _("Another tool is previewing subtitles.");
 		else if (CanApply()) message = _("Ready to apply");
 		else if (layout && editor->CanApplyTrack() && editor->applied_generation != editor->plan_generation && !dragging)
 			message = _("Tracking preview unavailable.");
@@ -1290,31 +1298,59 @@ std::string VisualToolMotionTrack::UnreachableTargetDiagnostic() const {
 																perspective_no_feasible_metrics, perspective_decimal_places);
 }
 
+void VisualToolMotionTrack::RetryPreview() {
+	if (pending_preview != mode) return;
+	// Releases can occur inside a mode change. Never replay a saved candidate.
+	agi::ui::MainAsyncIfAlive(preview_lifetime, [this, generation = editor->plan_generation, revision = preview_revision] {
+		if (!SubtitleRowsReady() || revision != preview_revision || pending_preview != mode) return;
+		auto const frame = c->GetCore().videoController->GetPresentedFrameN();
+		if (frame < 0) return;
+		if (mode == Mode::Layout && generation == editor->plan_generation)
+			RefreshBar();
+		else if (StaticMode() && frame == frame_number && !IsPerspectiveInteractionActive()) {
+			UpdatePerspectivePreview();
+			RefreshBar();
+		}
+	});
+}
+
 void VisualToolMotionTrack::RefreshTrackingPreview() {
-	waiting_for_preview = false;
+	if (pending_preview == Mode::Layout) pending_preview.reset();
 	if (mode != Mode::Layout || editor->applied_generation == editor->plan_generation || !editor->CanApplyTrack()) {
-		if (previewed_plan || !StaticMode()) c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
+		if (previewed_plan || !StaticMode()) ReleasePreview();
 		previewed_plan.reset();
 		return;
 	}
 	auto core = c->GetCore();
-	if (previewed_plan == editor->plan_generation && core.videoController->OwnsSubtitlePreview(this)) return;
+	if (previewed_plan == editor->plan_generation && preview_lease.owner && preview_lease == core.videoController->SubtitlePreviewLease(this)) return;
 	previewed_plan.reset();
 	if (core.videoController->SubtitlePreviewBusy(this)) {
-		waiting_for_preview = true;
+		pending_preview = Mode::Layout;
 		return;
 	}
 	std::vector<AssDialogue *> outputs;
 	auto copy = editor->apply_source_.PreviewCopy(*core.ass, *editor->plan, core.project->Timecodes(), outputs);
 	if (!copy || !core.videoController->SetSubtitlePreview(this, std::move(copy))) {
-		core.videoController->SetSubtitlePreview(this, nullptr);
+		ReleasePreview();
 		return;
 	}
+	preview_lease = core.videoController->SubtitlePreviewLease(this);
 	previewed_plan = editor->plan_generation;
 }
 
+bool VisualToolMotionTrack::PreviewPerspectiveText(std::string const& text) {
+	auto& controller = c->GetCore().videoController;
+	if (!controller->PreviewLineText(this, *active_line, text)) {
+		if (controller->SubtitlePreviewBusy(this)) pending_preview = Mode::Perspective;
+		return false;
+	}
+	preview_lease = controller->SubtitlePreviewLease(this);
+	return true;
+}
+
 void VisualToolMotionTrack::ClearPerspectivePreview() {
-	if (StaticMode() && !IsPerspectiveInteractionActive()) c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
+	if (pending_preview == Mode::Perspective) pending_preview.reset();
+	if (StaticMode() && !IsPerspectiveInteractionActive()) ReleasePreview();
 	++preview_revision;
 	solver_diagnostic.clear();
 	perspective_plan.reset();
@@ -1329,9 +1365,9 @@ void VisualToolMotionTrack::FinishPerspectivePreview(unsigned long long revision
 	if (revision != preview_revision) return UpdatePerspectivePreview();
 	perspective_preview = solved.reachable;
 	if (solved.text && active_line && editor->IndependentLine(*active_line)) {
-		c->GetCore().videoController->PreviewLineText(this, *active_line, *solved.text);
+		PreviewPerspectiveText(*solved.text);
 	}
-	else c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
+	else ReleasePreview();
 	if (solved.error == perspective::SolverError::NoFeasibleCandidate) {
 		perspective_no_feasible_reason = solved.no_feasible_reason;
 		perspective_no_feasible_metrics = solved.no_feasible_metrics;
@@ -1348,7 +1384,7 @@ void VisualToolMotionTrack::UpdatePerspectivePreview(bool refit) {
 	if (!active_line || !editor->static_source || !quad.IsBound() || !quad.IsEditable()) return;
 	auto const target = perspective_creation ? std::optional{perspective_creation->preview} : quad.Target();
 	if (!target || (!perspective_creation && !quad.IsModified() && !(refit && editor->static_checkpoint)) || !perspective::ValidateQuad(*target)) {
-		c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
+		ReleasePreview();
 		return;
 	}
 	auto const context = CurrentPerspectiveApplyContext();
@@ -1381,7 +1417,7 @@ void VisualToolMotionTrack::UpdatePerspectivePreview(bool refit) {
 		editor->static_checkpoint = *target;
 		perspective_preview = planned.plan->ResultQuad();
 		if (measure_mode && !editor->IndependentLine(*active_line)) return;
-		if (measure_mode && !c->GetCore().videoController->PreviewLineText(this, *active_line, planned.plan->ReplacementText())) {
+		if (measure_mode && !PreviewPerspectiveText(planned.plan->ReplacementText())) {
 			solver_diagnostic = from_wx(_("Another tool is previewing subtitles."));
 			return;
 		}
@@ -1588,6 +1624,8 @@ void VisualToolMotionTrack::CancelPerspectiveInteraction(bool render) {
 	dragging = false;
 	if (parent->HasCapture())
 		parent->ReleaseMouse();
+	// Teardown only rolls back the gesture. The destructor releases the current track.
+	if (!preview_lifetime) return;
 	UpdatePerspectivePreview();
 	RefreshBar();
 	if (render)

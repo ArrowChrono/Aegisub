@@ -15,6 +15,7 @@
 #include "../../src/include/aegisub/video_provider.h"
 #include "../../src/video_frame.h"
 #include "../../src/video_provider_manager.h"
+#include "../../src/video_subtitle_preview.h"
 #include "../../src/visual_tool_render_snapshot.h"
 
 #include <libaegisub/background_runner.h>
@@ -1124,6 +1125,45 @@ TEST(ass_file_transient_fonts, explicit_reset_clears_transient_fonts) {
 
 	file.SetTransientFonts({});
 	EXPECT_FALSE(file.GetTransientFonts());
+}
+
+TEST(async_video_provider, preview_updates_visible_text_then_restores_document) {
+	auto file = MakeSubtitleFile("original");
+	auto renderer = std::make_unique<SampleOverlayProvider>();
+	auto *active = renderer.get();
+	EventRecorder recorder;
+	AsyncVideoProvider provider(std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()),
+		std::move(renderer), recorder);
+	VideoSubtitlePreview preview;
+	VideoSubtitlePreview::Request request{.document = &file, .owner = &recorder};
+	auto check = [&](std::string_view text) {
+		provider.CollectMemoryStats();
+		auto input = active->SerializedInput();
+		ASSERT_TRUE(input);
+		EXPECT_NE(std::string_view::npos, std::string_view(input->data(), input->size()).find(text));
+	};
+	using Result = VideoSubtitlePreview::Result;
+	auto& line = file.Events.front();
+	auto draft = preview.Line(request, line, "draft");
+	ASSERT_EQ(Result::Updated, draft.result);
+	ASSERT_TRUE(draft.rows.empty());
+	provider.LoadSubtitles(draft.track);
+	provider.RequestFrame(12, 500);
+	check("draft");
+	auto moved = preview.Line(request, line, "moved");
+	ASSERT_EQ(Result::Updated, moved.result);
+	ASSERT_EQ(1u, moved.rows.size());
+	ASSERT_EQ(draft.track, moved.track);
+	provider.UpdateSubtitles(moved.track, moved.rows);
+	check("moved");
+	EXPECT_EQ(Result::Unchanged, preview.Line(request, line, "moved").result);
+	auto restored = preview.Release(&file, preview.Lease(&recorder));
+	ASSERT_EQ(Result::Updated, restored.result);
+	ASSERT_EQ(&file, restored.track);
+	provider.LoadSubtitles(restored.track);
+	check("original");
+	EXPECT_EQ(3, active->renders);
+	EXPECT_EQ("original", line.Text.get());
 }
 
 TEST(async_video_provider, subtitle_identity_follows_submission_and_reused_payload) {

@@ -53,6 +53,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 aegisub::theme::VideoPalette const& VisualToolBase::Palette() const { return aegisub::theme::Themes().Current().video; }
 
@@ -65,7 +66,10 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 	connections.push_back(core.selectionController->AddActiveLineListener(&VisualToolBase::OnActiveLineChanged, this));
 	connections.push_back(core.videoController->AddSeekListener(&VisualToolBase::OnSeek, this));
 	connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] {
-		if (clip_bypassed && SubtitleRowsReady()) PreviewChanged();
+		if (clip_preview != ClipPreview::Inactive && SubtitleRowsReady()) PreviewChanged();
+	}));
+	connections.emplace_back(core.videoController->AddSubtitlePreviewAvailableListener([this] {
+		if (clip_preview == ClipPreview::Waiting && SubtitleRowsReady()) PreviewChanged();
 	}));
 	parent->Bind(wxEVT_KILL_FOCUS, &VisualToolBase::OnFocusLost, this);
 	parent->Bind(wxEVT_MOUSE_CAPTURE_LOST, &VisualToolBase::OnMouseCaptureLost, this);
@@ -77,6 +81,11 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 	parent->Bind(wxEVT_TIMER, &VisualToolBase::OnCommitIdResetTimer, this, commit_id_reset_timer_id);
 }
 
+bool VisualToolBase::ReleasePreview() {
+	auto lease = std::exchange(preview_lease, {});
+	return lease.owner && c->GetCore().videoController->ReleaseSubtitlePreview(lease);
+}
+
 void VisualToolBase::PreviewClip(bool rectangle) {
 	namespace pl = aegisub::path_layout;
 	auto& controller = c->GetCore().videoController;
@@ -85,8 +94,12 @@ void VisualToolBase::PreviewClip(bool rectangle) {
 			auto text = pl::BypassClip(*active_line, rectangle ? pl::ClipSlot::Rectangle : pl::ClipSlot::Vector);
 			if (text != active_line->Text.get()) {
 				pl::Change change{.id = active_line->Id, .source = active_line->GetEntryData(), .texts = {std::move(text)}};
-				controller->ShowLayoutPreview(std::span(&change, 1));
-				clip_bypassed = true;
+				auto result = controller->ShowLayoutPreview(this, std::span(&change, 1), false, false, true);
+				if (result == VideoController::PreviewUpdate::Updated || result == VideoController::PreviewUpdate::Unchanged) {
+					preview_lease = controller->SubtitlePreviewLease(this);
+					clip_preview = ClipPreview::Active;
+				}
+				else clip_preview = ClipPreview::Waiting;
 				return;
 			}
 		}
@@ -94,12 +107,13 @@ void VisualToolBase::PreviewClip(bool rectangle) {
 			geometry_error_message = error.what();
 		}
 	}
-	if (clip_bypassed) controller->ShowLayoutPreview({});
-	clip_bypassed = false;
+	clip_preview = ClipPreview::Inactive;
+	ReleasePreview();
 }
 
 VisualToolBase::~VisualToolBase() {
-	if (clip_bypassed) c->GetCore().videoController->ShowLayoutPreview({});
+	connections.clear();
+	ReleasePreview();
 	interaction_render_timer.Stop();
 	commit_id_reset_timer.Stop();
 	parent->Unbind(wxEVT_TIMER, &VisualToolBase::OnCommitIdResetTimer, this, commit_id_reset_timer_id);
@@ -175,7 +189,7 @@ void VisualToolBase::BeginInteractionPacing(int selection_count) {
 
 	parent->CancelReleaseToolFeedback();
 	interaction_render_pacer.Begin(DeadlinePacingPolicy::Clock::now());
-	auto const interaction_id = c->GetCore().videoController->BeginVisualSubtitleInteraction();
+	auto const interaction_id = c->GetCore().videoController->BeginVisualSubtitleInteraction(this);
 	parent->BeginToolPresentation(interaction_id);
 	interaction_trace_active = true;
 	perf_trace::ObserveVideoUiDuration("visual_tool.interaction_begin", 0.0, selection_count);
@@ -276,7 +290,7 @@ void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 	}
 
 	subtitle_rows_ready = true;
-	if (!needs_render && clip_bypassed) PreviewChanged();
+	if (!needs_render && clip_preview != ClipPreview::Inactive) PreviewChanged();
 	if (needs_render || interaction_cancelled) {
 		if (interaction_cancelled)
 			parent->RenderNow();

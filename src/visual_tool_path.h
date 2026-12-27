@@ -126,6 +126,7 @@ class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
 	std::optional<SplitPreview> split_preview;
 	std::vector<Change> changes;
 	std::vector<Point> anchors;
+	bool waiting_for_preview = false;
 	std::shared_ptr<int> lifetime = std::make_shared<int>();
 	wxDialog *panel = nullptr;
 	wxChoice *method = nullptr, *contour = nullptr, *units = nullptr, *spacing = nullptr, *reference = nullptr;

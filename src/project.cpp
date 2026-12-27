@@ -411,9 +411,9 @@ void Project::RefreshSubtitlesProvider(bool recreate_provider) {
 				core.ass->GetTransientFonts()
 			}));
 		}
-		core.videoController->OnSubtitlesProviderReloaded();
 		video_provider->SetSubtitlesTimecodes(timecodes);
 		video_provider->LoadSubtitles(core.ass.get());
+		core.videoController->OnSubtitlesProviderReloaded();
 		core.videoController->JumpToFrame(core.videoController->GetFrameN());
 	}
 	catch (agi::UserCancelException const&) {
@@ -790,6 +790,7 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	timecodes = opened_video.timecodes;
 	keyframes = summary != nullptr ? opened_video.keyframes : std::move(opened_video.keyframes);
 	video_provider->SetSubtitlesTimecodes(timecodes);
+	core.videoController->OnSubtitlesProviderReloaded();
 #ifdef WITH_SCENECHANGE
 	std::optional<scenechange::KeyframeRequest> scenechange_request;
 	if (video_provider->GetDecoderName() == "LsmasNative")

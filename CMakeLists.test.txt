@@ -242,6 +242,7 @@ if(GTEST_FOUND)
         tests/tests/video_render_routing.cpp
         tests/tests/vobsub_packet_stream.cpp
         tests/tests/video_subtitle_scene_cache.cpp
+        tests/tests/video_subtitle_preview.cpp
         tests/tests/video_renderer_placebo_source_frame.cpp
         tests/tests/mru.cpp
         tests/tests/option.cpp

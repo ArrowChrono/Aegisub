@@ -163,7 +163,9 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	wxComboBox *fit = nullptr;
 	wxComboBox *policy = nullptr;
 	std::optional<unsigned long long> previewed_plan;
-	bool waiting_for_preview = false;
+	std::optional<Mode> pending_preview;
+	bool PreviewPerspectiveText(std::string const& text);
+	void RetryPreview();
 	void RefreshTrackingPreview();
 	void CommitPerspective(bool nudge = false);
 	void ResetOutline(bool use_current);

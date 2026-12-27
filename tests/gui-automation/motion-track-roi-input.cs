@@ -365,17 +365,23 @@ int Run(PrivateDesktop? desktop)
                 SelectPlaneObject(mainHwnd, "Text box");
                 WaitButton("Apply tracking");
                 if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Preview changed the active line");
+                void RequireAppliedPlanDisabled()
+                {
+                    var button = AutomationElement.FromHandle(PlaneControl(mainHwnd, "Apply tracking"));
+                    if (button.Current.IsEnabled || button.Current.IsOffscreen)
+                        throw new InvalidOperationException("The applied plan must remain visible and disabled");
+                }
                 Click("Apply tracking");
                 var applyDeadline = Stopwatch.GetTimestamp() + 15 * Stopwatch.Frequency;
                 while (Native.ReadText(textBox) == before || UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
                     if (Stopwatch.GetTimestamp() >= applyDeadline || app.WaitForExit(50)) throw new TimeoutException("Apply must install the preview once and disable repeat publication");
+                RequireAppliedPlanDisabled();
                 var written = Native.ReadText(textBox);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(360(?:\.0+)?,360(?:\.0+)?\)"))
                     throw new InvalidOperationException("Tracked position lost the static translation: " + written);
                 EndTracking(false);
                 WaitButton("End tracking");
-                if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
-                    throw new InvalidOperationException("Cancelling End tracking re-enabled an already installed plan");
+                RequireAppliedPlanDisabled();
                 if (Native.ReadText(textBox) != written) throw new InvalidOperationException("Cancelling End tracking changed the applied subtitle");
                 DocumentUndo(textBox, staticUndo);
                 WaitButton("Update layout");
