@@ -14,9 +14,9 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance" or "tracks" or "legacy"))
+if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance" or "tracks" or "legacy" or "open-failure" or "corrupt" or "track-cancel"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance|tracks|legacy");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance|tracks|legacy|open-failure|corrupt|track-cancel");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[2]), isolation => new Scenario(args, isolation).Run()); }
@@ -60,6 +60,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             if (args[3] == "legacy") Legacy();
             else if (args[3] == "maintenance") Maintenance();
             else if (args[3] == "ownership") Ownership();
+            else if (args[3] is "open-failure" or "corrupt" or "track-cancel") FailedOpen();
             else if (args[3] != "tracks") { StageSentinel(); if (args[3] == "cancel") Cancel(); else Publication(args[3] == "publication-cancel"); }
             Write("result.json", new { passed = true, checks }); return 0;
         }
@@ -181,6 +182,30 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         var id = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Video", "Generate Scene Change Keyframes...");
         return Native.MenuEnabled(main, id);
+    }
+    void FailedOpen()
+    {
+        var cancel = args[3] == "track-cancel";
+        var candidate = Path.Combine(Path.GetDirectoryName(video)!, cancel ? "two.mkv" : "audio-only.mkv");
+        if (args[3] == "corrupt")
+        {
+            candidate = Path.Combine(artifacts, "invalid.mkv");
+            File.WriteAllText(candidate, "invalid media");
+        }
+        Require(CanGenerate(), "Generation enabled before candidate open");
+        Command("Open Video..."); FileDialog("Open video file", candidate);
+        if (cancel) ChooseTrack(-1);
+        else
+        {
+            nint error = 0;
+            Wait(() => (error = Window("Error loading file")) != 0, "Invalid candidate rejected");
+            Native.Post(Control(error, "OK"), 0xF5);
+        }
+        Wait(() => Native.IsWindowEnabled(main), "Original video active");
+        Require(OwnershipState("after-failure", generated, cache), "Opening failed without replacing cuts or binding");
+        Require(CanGenerate(), "Generation remains enabled for the previous video");
+        Command("Close Video");
+        Wait(() => !CanGenerate(), "Closing disables generation");
     }
     void Legacy()
     {

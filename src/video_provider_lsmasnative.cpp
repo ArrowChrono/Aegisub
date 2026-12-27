@@ -391,7 +391,7 @@ agi::vfr::Framerate BuildTimecodes(lsmas_handle_t *handle, lsmas_video_info_t co
     return agi::vfr::Framerate(ms);
 }
 
-LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::string const&, agi::BackgroundRunner *br, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) {
+LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::string const&, agi::BackgroundRunner *br, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) try {
     auto const& api = lsmas::GetApi();
     auto const filename_utf8 = agi::fs::PathToString(filename);
 
@@ -463,6 +463,9 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
 	keyframes = agi::keyframe::List(BuildKeyframes(handle));
 	timecodes = BuildTimecodes(handle, info);
     close_handle_on_error.release();
+}
+catch (agi::EnvironmentError const& error) {
+    throw VideoOpenError(error.GetMessage());
 }
 
 #ifdef WITH_SCENECHANGE

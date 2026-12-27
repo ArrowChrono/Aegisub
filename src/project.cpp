@@ -725,7 +725,6 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	}
 
 	auto const load_started = std::chrono::steady_clock::now();
-	can_generate_scene_change_keyframes = false;
 	// Candidate-first: the new provider is built into a local object so a
 	// failed open leaves the previous provider (and any session state)
 	// untouched.
@@ -767,6 +766,11 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 			return subtitle_availability.text;
 		});
 
+#ifdef WITH_SCENECHANGE
+	std::optional<scenechange::KeyframeRequest> scenechange_request;
+	if (candidate->GetDecoderName() == "LsmasNative")
+		scenechange_request = candidate->PrepareSceneChangeKeyframes();
+#endif
 	timecodes_file.clear();
 	keyframes_file.clear();
 	// Video-open listeners read Project::VideoName() and
@@ -785,6 +789,9 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	BeginVideoProviderRetirement();
 	WaitForLeaseDrain();
 	video_provider = std::move(candidate);
+#ifdef WITH_SCENECHANGE
+	can_generate_scene_change_keyframes = scenechange_request.has_value();
+#endif
 	CompleteVideoProviderRetirement();
 
 	AnnounceVideoProviderModified(video_provider.get());
@@ -805,10 +812,6 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	video_provider->SetSubtitlesTimecodes(timecodes);
 	core.videoController->OnSubtitlesProviderReloaded();
 #ifdef WITH_SCENECHANGE
-	std::optional<scenechange::KeyframeRequest> scenechange_request;
-	if (video_provider->GetDecoderName() == "LsmasNative")
-		scenechange_request = video_provider->PrepareSceneChangeKeyframes();
-	can_generate_scene_change_keyframes = scenechange_request.has_value();
 	bool scenechange_keyframes_loaded = scenechange_request &&
 										TryLoadSceneChangeKeyframes(path, true, *scenechange_request) == CacheLoad::Published;
 #else
@@ -858,6 +861,7 @@ void Project::CloseVideo() {
 	video_has_bitmap_subtitles = false;
 	video_has_pgs_subtitles = false;
 	video_has_vobsub_subtitles = false;
+	can_generate_scene_change_keyframes = false;
 	AnnounceVideoProviderModified(nullptr);
 	// Same barrier as DoLoadVideo: quiesce outstanding analysis batches
 	// before destroying the provider.
@@ -865,7 +869,6 @@ void Project::CloseVideo() {
 	WaitForLeaseDrain();
 	video_provider.reset();
 	CompleteVideoProviderRetirement();
-	can_generate_scene_change_keyframes = false;
 	SetPath(video_file, "?video", "", "");
 	core.ass->Properties.ar_mode = 0;
 	core.ass->Properties.ar_value = 0.0;

@@ -60,6 +60,14 @@ and regeneration under the new name.
 ffmpeg -nostdin -i scenes.mkv -f lavfi -i 'nullsrc=s=640x360:r=25:d=80,geq=lum=16+219*(floor(N/400)-2*floor(N/800)):cb=128:cr=128' -map 0:v -map 1:v -c:v:0 copy -c:v:1 ffv1 -threads 2 two.mkv
 ```
 
+## Failed opens
+
+Place `two.mkv` from the track test and an audio-only file next to `scenes.mkv`.
+Create the latter with `ffmpeg -nostdin -f lavfi -i anullsrc -t 1 -c:a flac audio-only.mkv`.
+Run `open-failure`, `corrupt` and `track-cancel` separately on `scenes.mkv`. The driver
+checks the Video menu before and after rejecting a candidate, exports the
+active cuts, saves the ASS binding and checks that closing disables generation.
+
 ## Cache maintenance
 
 Use the same command with a fresh artifact directory and mode `maintenance`.
