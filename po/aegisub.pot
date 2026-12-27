@@ -11107,11 +11107,11 @@ msgstr ""
 msgid "Outline color"
 msgstr ""
 
-#: ../src/subs_edit_ctrl_stc.cpp
+#: ../src/subs_edit_ctrl_stc.cpp ../src/dialog_match_style.cpp:76
 msgid "Shadow color"
 msgstr ""
 
-#: ../src/subs_edit_ctrl_stc.cpp
+#: ../src/subs_edit_ctrl_stc.cpp ../src/dialog_match_style.cpp:71 ../src/dialog_match_style.cpp:384
 msgid "Outline width"
 msgstr ""
 
@@ -11135,7 +11135,7 @@ msgstr ""
 msgid "Vertical shadow offset"
 msgstr ""
 
-#: ../src/subs_edit_ctrl_stc.cpp
+#: ../src/subs_edit_ctrl_stc.cpp ../src/dialog_match_style.cpp:72 ../src/dialog_match_style.cpp:394
 msgid "Gaussian blur"
 msgstr ""
 
@@ -13574,4 +13574,209 @@ msgstr ""
 #: ../src/visual_tool_motion_track.cpp:1683
 #, c-format
 msgid "#%d F%d delta (px) %s"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:39 ../src/dialog_match_style.cpp:347
+#: ../src/command/time.cpp:221
+msgid "Match Styles"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:45
+msgid "Reference line (all other selected lines are targets)"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:57
+msgid "Target size and distances (%)"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:70
+msgid "Visual size"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:73 ../src/dialog_match_style.cpp:395
+msgid "Edge blur passes"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:74
+msgid "Text and outline colors"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:75
+msgid "Text and outline opacity"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:77
+msgid "Shadow opacity"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:78 ../src/dialog_match_style.cpp:390
+msgid "Shadow offsets"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:80
+msgid "Reference and target samples (use the same set for shared height)"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:87
+msgid "Create new styles for compatible groups"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:109
+msgid "The selection changed. Reopen Match Styles."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:126 ../src/dialog_match_style.cpp:302
+msgid "Measuring representative text..."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:131 ../src/ass/style_match.cpp:635
+msgid "The selection, document or measurement environment changed. Preview again."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:140
+msgid "No changes"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:182 ../src/ass/style_match.cpp:237
+#: ../src/ass/style_match.cpp:397 ../src/typesetting/ink.cpp:249
+msgid "Invalid fields, ratio or selection."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:210
+#, c-format
+msgid "At this frame: %d"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:210
+msgid "No target lines at this frame."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:211
+#, c-format
+msgid "Whole script: %d lines, %d with overrides"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:227 ../src/dialog_match_style.cpp:243
+msgid "Preview again to see the current references."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:237
+msgid "Updating preview..."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:241
+msgid "Showing previous preview. Click Preview to update."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:250
+msgid "Another tool is previewing subtitles."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:357
+msgid "Use active line"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:360
+msgid "Target style"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:370
+msgid "Keep size"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:370
+msgid "Ink height"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:370
+msgid "Ink width"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:370
+msgid "Height + width"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:385
+msgid "Spacing"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp
+msgid "Also apply inline effects"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp
+msgid "Select target lines before checking. Only selected effects that cannot be stored in the style are written inline. Uncheck and recheck to update the selection."
+msgstr ""
+
+#: ../src/ass/style_match.cpp
+msgid "Select dialogue using the target style, then uncheck and recheck inline effects."
+msgstr ""
+
+#: ../src/ass/style_match.cpp
+msgid "Locked lines"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:389
+msgid "Opacity"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:391
+msgid "Vertical margin"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:394
+msgid "Compare sample glyphs"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:409
+msgid "Reference (cyan)"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:411
+msgid "Target (magenta)"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:416
+msgid "Sample selection"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp
+msgid "Samples come from the reference and selected target lines. Edit 3 to 12 samples separated by |. The first pair shows glyphs without outlines. White marks overlap."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:432
+msgid "Live preview"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:437
+msgid "Hold original"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:440
+msgid "Selected lines..."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:442
+msgid "Copy tags"
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:461 ../src/ass/style_match.cpp:404
+msgid "Select separate reference and target lines."
+msgstr ""
+
+#: ../src/dialog_match_style.cpp:514 ../src/ass/style_match.cpp:260
+#: ../src/ass/style_match.cpp:414
+msgid "Reference line changed."
+msgstr ""
+
+#: ../src/ass/style_match.cpp:284
+msgid "ASS styles cannot store these tags. Copy them into the target line to use them."
+msgstr ""
+
+#: ../src/command/time.cpp:220
+msgid "Match Styles..."
+msgstr ""
+
+#: ../src/command/time.cpp:222
+msgid "Match a shared style to the active line while keeping its font"
 msgstr ""

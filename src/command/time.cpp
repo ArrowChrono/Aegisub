@@ -215,6 +215,21 @@ struct time_align_subtitle_to_point : public validate_video_loaded {
 	}
 };
 
+struct typesetting_match_style final : public Command {
+	CMD_NAME("typesetting/match_style")
+	STR_MENU("Match Styles...")
+	STR_DISP("Match Styles")
+	STR_HELP("Match a shared style to the active line while keeping its font")
+	CMD_TYPE(COMMAND_VALIDATE)
+	bool Validate(const agi::Context *c) override {
+		auto core = c->GetCore();
+		auto line = core.selectionController->GetActiveLine();
+		return core.project->VideoProvider() && line && !line->Comment && line->End > line->Start &&
+			   line->Effect.get().empty() && !line->Text.get().empty();
+	}
+	void operator()(agi::Context *c) override { ShowMatchStyleDialog(c); }
+};
+
 struct typesetting_align_video final : time_align_subtitle_to_point {
 	CMD_NAME("typesetting/align_video")
 	STR_HELP("Align subtitle to video by key points")
@@ -380,6 +395,7 @@ namespace cmd {
 		reg(agi::make_unique<time_snap_start_video>());
 		reg(agi::make_unique<time_align_subtitle_to_point>());
 		reg(agi::make_unique<typesetting_align_video>());
+		reg(agi::make_unique<typesetting_match_style>());
 		reg(agi::make_unique<time_start_decrease>());
 		reg(agi::make_unique<time_start_increase>());
 	}

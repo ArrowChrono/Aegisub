@@ -264,6 +264,20 @@ void AssStyle::SwapFontState(AssStyle& other) noexcept {
 	data.swap(other.data);
 }
 
+void AssStyle::SwapMatchState(AssStyle& other) noexcept {
+	std::swap(fontsize, other.fontsize);
+	std::swap(scalex, other.scalex);
+	std::swap(spacing, other.spacing);
+	std::swap(primary, other.primary);
+	std::swap(secondary, other.secondary);
+	std::swap(outline, other.outline);
+	std::swap(shadow, other.shadow);
+	std::swap(outline_w, other.outline_w);
+	std::swap(shadow_w, other.shadow_w);
+	Margin.swap(other.Margin);
+	data.swap(other.data);
+}
+
 int AssStyle::AssToSsa(int ass_align) {
 	switch (ass_align) {
 		case 1:  return 1;

@@ -92,6 +92,8 @@ public:
 	/// Atomically exchange the font-related fields and serialized data with a staged style.
 	/// The remaining style fields must already be equivalent.
 	void SwapFontState(AssStyle& other) noexcept;
+	/// Preserve the definition identity and intrusive list links during publication.
+	void SwapMatchState(AssStyle& other) noexcept;
 
 	AssStyle();
 	AssStyle(std::string const& data, int version=1);

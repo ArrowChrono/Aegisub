@@ -170,6 +170,7 @@
         { "command" : "typesetting/vector_drawing" },
         { "command" : "typesetting/text_on_path" },
         { "command" : "typesetting/auto_blur" },
+        { "command" : "typesetting/match_style" },
         { "command" : "typesetting/align_video" }
     ],
     "main/timing" : [

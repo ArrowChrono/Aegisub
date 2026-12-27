@@ -840,6 +840,7 @@ set(AEGISUB_CORE_SOURCES
     src/geometry/drawing_svg.cpp
     src/geometry/layout_path.cpp
     src/typesetting/path_metrics.cpp
+    src/typesetting/ink.cpp
     src/kasane_runtime.cpp
     src/kasane_inspection.cpp
     src/ass/measure.cpp
@@ -869,6 +870,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/font_geometry.cpp
     src/ass/geometry_edit.cpp
     src/ass/path_layout.cpp
+    src/ass/style_match.cpp
     src/ass/geometry_source.cpp
     src/ass/syntax_tree.cpp
     src/ass/rewrite_policy.cpp
@@ -1321,6 +1323,7 @@ add_executable(Aegisub WIN32
     src/plane_editing_session.cpp
     src/plane_tracking_timeline.cpp
     src/dialog_auto_blur.cpp
+    src/dialog_match_style.cpp
     src/dialog_attachments.cpp
     src/dialog_automation.cpp
     src/dialog_autosave.cpp

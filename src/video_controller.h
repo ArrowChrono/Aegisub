@@ -91,7 +91,8 @@ class VideoController final {
 	/// The video provider owned by the threaded frame source, or nullptr if no
 	/// video is open
 	AsyncVideoProvider *provider = nullptr;
-	std::unique_ptr<AssFile> layout_preview;
+	std::unique_ptr<AssFile> subtitle_preview;
+	void const *preview_owner = nullptr;
 	VideoSubtitleSampleQueue subtitle_samples;
 	[[nodiscard]] bool CanSampleSubtitles(VideoRenderPacket const& packet) const;
 	void StartSubtitleSample(std::function<VideoSubtitleSample()> work);
@@ -259,6 +260,9 @@ public:
 	void InvalidateRenderPacketCache();
 	void OnSubtitlesProviderReloaded();
 	DEFINE_SIGNAL_ADDERS(LayoutPreviewInvalidated, AddLayoutPreviewInvalidatedListener)
+	/// Only the owner may replace or release its temporary subtitle track.
+	bool SetSubtitlePreview(void const *owner, std::unique_ptr<AssFile> copy);
+	bool HasLayoutPreview() const { return preview_owner == this; }
 	static std::unique_ptr<AssFile> LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source);
 	/// Return true if the provider was asked to refresh the preview.
 	bool ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split = false, bool retain_source = false);

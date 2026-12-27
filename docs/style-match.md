@@ -1,0 +1,65 @@
+# Match Styles
+
+Load video, activate a dialogue line and open **Typesetting → Match Styles**. The reference stays fixed while you seek, play or change the selection. **Use active line** picks a new reference. Choose the shared target style explicitly. Reopening the panel raises the same draft.
+
+VideoBox renders a temporary subtitle track on the original video. Dialogue keeps its timing and placement. By default the panel leaves all event text untouched. The frame count includes timed, non-comment references through event styles and named resets, counting each line once. Overrides may mask a change. When the count is zero, seek to a frame containing that style. While parameters change, the previous preview stays visible until the new result is ready. Apply is disabled during measurement. Turning off **Live preview** keeps the last preview available for comparison and application. After changing a parameter, click **Preview** to refresh it. **Hold original** temporarily restores the committed track. Close to discard the draft. **Apply** commits the shared definition and any authorized inline edits in one undo step. The definition affects references across the script, including the reference line if it uses the target style.
+
+To preview and write inline effects, select the intended dialogue, check the desired fields and enable **Also apply inline effects**. The report lists the locked line numbers. Only direct references to the target style qualify. Comments and the reference line are excluded. Seeking or changing the selection leaves the list fixed. Uncheck and recheck **Also apply inline effects** to replace the list. Changing the target, picking a reference or committing an edit clears authorization. Unsafe target overrides stop the batch.
+
+The panel copies **Gaussian blur** (`\blur`) and **Edge blur passes** (`\be`) without scaling. A zero reference clears the corresponding effect on lines where it is active. **Outline width** and **Shadow offsets** use the visual ratio. Equal, nonnegative axes update the shared style. Unequal axes or negative shadows use `\xbord` and `\ybord` or `\xshad` and `\yshad` on locked lines. Unchecking a field restores its original values in the next preview and keeps the selection locked. Use Undo to reverse a committed edit.
+
+For explicit line edits, select two or more lines and choose **Selected lines...**. In that separate dialog the active line supplies the initial reference and the other selected lines are targets. Choosing another reference resamples both fields from the selection across all styles.
+
+The reference and explicit line targets must each contain one static text segment with leading overrides and ordinary outline styles. Static position and alignment survive byte for byte. Resets, animation, drawings, effects, mixed override blocks, rotations and ambiguous commands stop the batch. Both libass and VSFilter must agree on the values. Adding the first inline font size can change VSFilter positioning. In that case leave size unchecked or create compatible new styles.
+
+## What changes
+
+Shared styles preserve the chosen typeface and weight. Choose ink height or width to fit an integer size. Matching both also adjusts horizontal scale. The percentage sets the desired visual ratio and scales outline, shadow and optional spacing. Vertical margin copies the effective edge margin. It cannot override positioning or event margins. With inline editing off, **Copy tags** still offers a complete override block such as `{\blur5}` for effects that the style cannot store. Paste it into the intended dialogue, checking for later overrides or resets. For centered and right-aligned text, nonzero spacing can move the ink. A manual `\fsp0` belongs before the last character, with spacing restored on subsequent lines. Check wrapping and shaping before editing.
+
+In the selected-line dialog the percentage scales the reference ink height, the two border axes, Gaussian blur and any enabled signed shadow offsets. The target keeps its font and horizontal and vertical scales. For example, 75% of a four-unit outline gives three units even at 130% vertical scale. The result describes ASS parameters in the same document. Nonuniform scaling, rasterization at small radii and different blur thresholds can change the appearance. Specify ScaledBorderAndShadow explicitly for these distances. Edge blur passes are copied as a separate integer. Color, transparency and shadow controls are independent. Shadow offsets start locked.
+
+New styles inherit the target definition, including margins and weight. Compatible final definitions share one new entry. Names start at `Matched`, then `Matched 2`, skipping existing definitions. Asymmetric outlines, negative or asymmetric shadow offsets and both kinds of blur remain inline. The entire script is checked for changed style references, including comments and unresolved names. This line workflow leaves existing definitions intact. An unsafe name or reference aborts the batch.
+
+## Measuring ink
+
+The panel takes up to 12 letters or digits from the fixed reference and from selected dialogue using the target style, in script order. It skips tags, drawings, comments, punctuation and ASS line breaks. If only one side has usable text, both fonts use those samples. When neither side has letters or digits, the fields start with `H|M|E`. For one or two glyphs the panel repeats the set evenly to meet the three-sample minimum. Expand **Compare sample glyphs** and click **Sample selection** to refresh after changing the selection. Changing the target style refreshes each automatically populated field and preserves manual edits. Browsing the grid leaves both fields intact. Separate 3–12 samples with a vertical bar. Keep a connected word together when shaping needs context. Use the same samples for both fonts to compare ink bounds, or specify different samples such as 山|田|中 and H|M|E for Han height versus Latin caps. For x-height try x|v|z. The panel superimposes the first samples at their ink centers. Cyan shows the reference, magenta shows the target and white shows overlap. This comparison provides no baseline or advance measurement. Samples never replace subtitle text.
+
+The private libass instance has a font scale of 1. It uses the video storage dimensions when available. Without video the canvas uses LayoutRes, then PlayRes, then 384 × 288. The playback renderer is never queried. Each sample renders separately, centered at integer script coordinates, without decorations, wrapping, outline, shadow or blur. Height spans the first through last rows containing character coverage of at least 32/255. A three-pixel guard rejects clipped samples. Every sample must have ink. The upper median suppresses isolated height outliers, without dropping individual samples.
+
+The read-only `ink::Meter::MeasureInk` API also reports width, area and density for one catalog-checked sample. Width and height use the tight 32/255 character bounds. Area sums the composited A8 coverage inside that box, including faint antialiasing, in equivalent opaque pixels. Density divides area by the box area, including internal spaces. Compare the same glyphs at matched heights. Density varies with glyph structure and does not select a weight or change the size search.
+
+The search checks integer sizes from 1 to 1000 near the bisection result, initial proportional estimate and current size. Acceptance requires an error within the larger of one output pixel or 2% of the goal. Candidates are ranked by residual, distance to the current size and then size. The winner is rendered again. An unreachable result is reported without changing size.
+
+Catalog coverage is algorithmic evidence only. The renderer's actual face and per-glyph shaping attribution remain unavailable. Default substitutions, fallback, missing or ambiguous glyphs, vertical fonts, missing runtime or catalog and unresolved transient font provenance leave size locked. See [embedded fonts](attachment-rendering.md). This measurement does not use the [Auto Blur](auto-blur.md) defocus calibration.
+
+Match Styles reads the active ASS line. The [video fitting study](style-fit-gate.md) explains why the application does not infer ASS styles from video.
+
+## Acceptance record
+
+Windows x64 RelWithDebInfo, libass 0.17.5, 2026-12-26.
+
+| Layer | Evidence and limits |
+| --- | --- |
+| Font selection | [StyleMatch](../tests/tests/style_match.cpp) checks Chinese–Japanese shared samples, Chinese–English caps and changing Latin text. With Arial and Han samples the catalog reported a required fallback and locked size while permitting outline changes. Returning to Latin samples permits measurement. A real Matroska attachment locks size even when the requested family differs. Clearing the set invalidates the preview and restores measurement. The isolated missing-runtime run also kept size 24 and applied outline 5. |
+| Coordinates | PlayRes 640 × 360, LayoutRes 960 × 540, storage 720 × 480, output 1440 × 1080 and pixel aspect 4/3 gave nominal outline distances of 4 × 4 with scaled borders and 5.33333 × 4.5 without. Both wrote two ASS units per axis and preserved position and vertical scale. Changing pixel aspect invalidated the preview. |
+| Publication | [Write and reload tests](../tests/tests/style_match.cpp) cover positioning, stale batches, unresolved named resets, bare resets, compatible style groups, save/reopen and single undo. The [candidate check](../src/ass/style_match.cpp) rereads both target interpretations. Earlier private-desktop saves without video, with libass and with CSRI/pf-xy-vsfilter_textsub produced identical dialogue entries. See [historical dialog timings](style-match-timings.md). |
+| Existing path metrics | No Kasane consumer changed. The local build lacked the optional SDK. The [conditional runtime tests](../tests/tests/path_metrics.cpp) require a separate SDK-enabled build. |
+
+### Reproduce the two environment checks
+
+Use PowerShell 7 from the repository root with FFmpeg, a libmatroska build and the standard Windows app-local runtime layout. The second process runs a copy of the executable with its top-level dependencies, leaving out the `runtimes` directory. Verify both tests actually pass. A skip indicates a missing fixture or an available runtime in the isolated process.
+
+```powershell
+$tmp = New-Item -ItemType Directory (Join-Path build-dir ([guid]::NewGuid().ToString()))
+$ass = Join-Path $tmp 'match.ass'
+$mkv = Join-Path $tmp 'fonts.mkv'
+Get-Content tests/fixtures/ass-language/restore.ass | Where-Object { $_ -notmatch '^(Dialogue:|Style: Alt,)' } | Set-Content -Encoding utf8 $ass
+Add-Content -Encoding utf8 $ass 'Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\bord5}Reference'
+Add-Content -Encoding utf8 $ass 'Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(100,100)\fs24}One'
+ffmpeg -v error -f lavfi -i color=size=640x360:duration=2 -i $ass -map 0:v -map 1:s -c:v libx264 -c:s copy -attach tests/fixtures/gdi-fonts/regular.ttf -metadata:s:t mimetype=application/x-truetype-font $mkv
+$env:AEGISUB_STYLE_MATCH_MKV = $mkv
+$bin = 'build-dir/RelWithDebInfo'
+& "$bin/gtest-run.exe" --gtest_filter=StyleMatchImport.AttachedFontLocksOnlySize
+Copy-Item "$bin/gtest-run.exe", "$bin/*.dll" $tmp
+& "$tmp/gtest-run.exe" --gtest_filter=StyleMatch.AttributeMatchWithoutRuntime
+```

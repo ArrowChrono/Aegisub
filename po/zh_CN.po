@@ -14417,3 +14417,312 @@ msgstr "沿路径排版(&P)…"
 
 msgid "Position selected subtitles along a temporary path"
 msgstr "沿临时路径排布选中的字幕"
+
+msgid "Invalid measurement canvas."
+msgstr "测量画布无效。"
+
+msgid "Cannot initialize the measurement library."
+msgstr "无法初始化测量库。"
+
+msgid "Invalid transient font."
+msgstr "临时字体无效。"
+
+msgid "Cannot initialize the measurement renderer."
+msgstr "无法初始化测量渲染器。"
+
+msgid "Failed to read measurement script."
+msgstr "无法读取测量脚本。"
+
+msgid "Use 3 to 12 representative samples separated by |."
+msgstr "请用 | 分隔 3 至 12 个代表字样。"
+
+msgid "Measurement requires plain single-line text."
+msgstr "测量需要单行纯文本。"
+
+msgid "Transient and system font ownership cannot be distinguished."
+msgstr "无法区分临时字体与系统字体的归属。"
+
+msgid "Font catalog unavailable."
+msgstr "字体目录不可用。"
+
+msgid "Unsupported font, size or scale."
+msgstr "不支持该字体、字号或缩放比例。"
+
+msgid "Invalid sample text."
+msgstr "样本文本无效。"
+
+msgid "Missing sample glyphs."
+msgstr "缺少样本字形。"
+
+msgid "Only the default font covers the sample."
+msgstr "仅默认字体覆盖样本。"
+
+msgid "The sample requires a fallback font."
+msgstr "样本需要回退字体。"
+
+msgid "Ambiguous sample font."
+msgstr "样本字体不明确。"
+
+msgid "Text is clipped or empty."
+msgstr "文本被裁切或为空。"
+
+msgid "Sample is clipped or empty."
+msgstr "样本被裁切或为空。"
+
+msgid "Select dialogue with positive duration and empty Effect."
+msgstr "请选择时长为正且特效栏为空的对白。"
+
+msgid "Only leading overrides and a single static text run are supported."
+msgstr "仅支持开头有覆写标签的单段静态文本。"
+
+msgid "Both rendering targets are required."
+msgstr "需要同时核验两个渲染目标。"
+
+msgid "Expected a resolved ordinary outline style shared by both targets."
+msgstr "两个渲染目标必须解析到相同的普通描边样式。"
+
+msgid "Unresolved, dynamic or ambiguous text."
+msgstr "文本无法解析、含动态效果或有歧义。"
+
+msgid "Cannot separate mixed or inexact overrides."
+msgstr "无法分离混合或不精确的覆写标签。"
+
+msgid "Unsupported command"
+msgstr "不支持的命令"
+
+msgid "Cannot separate mixed overrides."
+msgstr "无法分离混合覆写标签。"
+
+msgid "Rotated or ambiguous text is unsupported."
+msgstr "不支持旋转或有歧义的文本。"
+
+msgid "libass and VSFilter disagree about a style field."
+msgstr "libass 与 VSFilter 对样式字段的解释不同。"
+
+msgid "Unknown style value."
+msgstr "未知样式值。"
+
+msgid "Custom font weight cannot be measured."
+msgstr "无法测量自定义字重。"
+
+msgid "Invalid edge blur passes."
+msgstr "边缘模糊次数无效。"
+
+msgid "A combined tag also controls a locked field."
+msgstr "组合标签同时控制了已锁定的字段。"
+
+msgid "Text, alignment or positioning classification changed."
+msgstr "文本、对齐或定位分类已改变。"
+
+msgid "The requested value did not survive serialization."
+msgstr "序列化后未保留所需的值。"
+
+msgid "A locked value changed."
+msgstr "已锁定的值发生改变。"
+
+msgid "The source of a locked property changed."
+msgstr "已锁定属性的来源发生改变。"
+
+msgid "Invalid fields, ratio or selection."
+msgstr "字段、比例或选区无效。"
+
+msgid "Specify ScaledBorderAndShadow as yes or no."
+msgstr "请将 ScaledBorderAndShadow 设为 yes 或 no。"
+
+msgid "Select separate reference and target lines."
+msgstr "请分别选择参考行与目标行。"
+
+msgid "Reference line changed."
+msgstr "参考行已改变。"
+
+msgid "Catalog coverage only. Renderer face and shaped glyph ownership are unknown."
+msgstr "仅验证了字体目录覆盖情况。渲染器实际选用的字面和塑形后字形的归属未知。"
+
+msgid "libass unavailable. Font size remains locked."
+msgstr "libass 不可用。字号保持锁定。"
+
+msgid "Both blur and edge blur are active."
+msgstr "高斯模糊与边缘模糊同时生效。"
+
+msgid "Border rasterization can switch blur planes. VSFilter threshold 0.333333, libass blur range 0–100."
+msgstr "描边光栅化可能改变模糊作用平面。VSFilter 门槛为 0.333333，libass 模糊范围为 0–100。"
+
+msgid "Sample height (reference, current, fitted)"
+msgstr "样本高度（参考、当前、匹配后）"
+
+msgid "Outside tolerance. Size locked."
+msgstr "超出容差，字号已锁定。"
+
+msgid "Original text height"
+msgstr "原文高度"
+
+msgid "Size locked"
+msgstr "字号已锁定"
+
+msgid "Target selection changed."
+msgstr "目标选区已改变。"
+
+msgid "Style reference count changed."
+msgstr "样式引用数量已改变。"
+
+msgid "A style reference would change."
+msgstr "将改变已有样式引用。"
+
+msgid "Dialogue serialization changed the proposed edit."
+msgstr "对白序列化改变了预期的编辑结果。"
+
+msgid "The selection, document or measurement environment changed. Preview again."
+msgstr "选区、文档或测量环境已变化。请重新预览。"
+
+msgid "Match Styles"
+msgstr "样式匹配"
+
+msgid "Reference line (all other selected lines are targets)"
+msgstr "参考行（其他选中行均为目标）"
+
+msgid "Target size and distances (%)"
+msgstr "目标字号和距离比例 (%)"
+
+msgid "Visual size"
+msgstr "视觉字号"
+
+msgid "Edge blur passes"
+msgstr "边缘模糊次数"
+
+msgid "Text and outline colors"
+msgstr "文字与描边颜色"
+
+msgid "Text and outline opacity"
+msgstr "文字与描边不透明度"
+
+msgid "Shadow opacity"
+msgstr "阴影不透明度"
+
+msgid "Shadow offsets"
+msgstr "阴影偏移"
+
+msgid "Reference and target samples (use the same set for shared height)"
+msgstr "参考字样与目标字样（使用相同字样可共享高度基准）"
+
+msgid "Create new styles for compatible groups"
+msgstr "为属性兼容的各组新建样式"
+
+msgid "The selection changed. Reopen Match Styles."
+msgstr "选区已变化。请重新打开样式匹配。"
+
+msgid "No changes"
+msgstr "无变化"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "Match Styles..."
+msgstr "样式匹配…"
+
+msgid "Match a shared style to the active line while keeping its font"
+msgstr "以活动行为参考匹配共享样式，保留目标字体"
+
+msgid "At this frame: %d"
+msgstr "当前帧引用行数：%d"
+
+msgid "No target lines at this frame."
+msgstr "当前帧没有引用目标样式的字幕行。"
+
+msgid "Whole script: %d lines, %d with overrides"
+msgstr "全片共 %d 行引用，其中 %d 行含覆盖标签"
+
+msgid "Preview again to see the current references."
+msgstr "请重新预览以查看当前引用。"
+
+msgid "Another tool is previewing subtitles."
+msgstr "其他工具正在预览字幕。"
+
+msgid "Use active line"
+msgstr "使用活动行"
+
+msgid "Target style"
+msgstr "目标样式"
+
+msgid "Keep size"
+msgstr "保留字号"
+
+msgid "Ink height"
+msgstr "字高"
+
+msgid "Ink width"
+msgstr "字宽"
+
+msgid "Height + width"
+msgstr "字高和字宽"
+
+msgid "Opacity"
+msgstr "不透明度"
+
+msgid "Compare sample glyphs"
+msgstr "比较测量用字"
+
+msgid "Reference (cyan)"
+msgstr "参考（青色）"
+
+msgid "Target (magenta)"
+msgstr "目标（品红色）"
+
+msgid "Sample selection"
+msgstr "从选区取样"
+
+msgid "Samples come from the reference and selected target lines. Edit 3 to 12 samples separated by |. The first pair shows glyphs without outlines. White marks overlap."
+msgstr "从参考行和选中的目标行取样。可用 | 分隔 3 至 12 个样字。小图只比较第一对字形，白色表示重合。描边请看视频预览。"
+
+msgid "Also apply inline effects"
+msgstr "同时应用行内效果"
+
+msgid "Select target lines before checking. Only selected effects that cannot be stored in the style are written inline. Uncheck and recheck to update the selection."
+msgstr "请先选择目标行。只有已勾选且样式无法保存的效果才会写入行内。取消勾选后重新勾选可更新范围。"
+
+msgid "Select dialogue using the target style, then uncheck and recheck inline effects."
+msgstr "请选中使用目标样式的对白行，再取消勾选并重新勾选“同时应用行内效果”。"
+
+msgid "Locked lines"
+msgstr "已锁定行"
+
+msgid "Copy tags"
+msgstr "复制标签"
+
+msgid "Updating preview..."
+msgstr "正在更新预览…"
+
+msgid "Showing previous preview. Click Preview to update."
+msgstr "当前显示上次结果，点击“预览”更新。"
+
+msgid "Live preview"
+msgstr "实时预览"
+
+msgid "Hold original"
+msgstr "按住看原始"
+
+msgid "Selected lines..."
+msgstr "所选行…"
+
+msgid "Ambiguous style reference."
+msgstr "样式引用存在歧义。"
+
+msgid "ASS styles cannot store these tags. Copy them into the target line to use them."
+msgstr "ASS 样式无法保存这些标签。请点击“复制标签”并粘贴到目标行。"
+
+msgid "Vertical margin requires edge alignment without explicit positioning."
+msgstr "匹配垂直边距需要顶部或底部对齐，且参考行不能指定位置。"
+
+msgid "Unsupported style spacing."
+msgstr "不支持该样式间距。"
+
+msgid "Trailing spacing can shift centered or right-aligned text. Check \\fsp0 before the final character."
+msgstr "尾部间距可能使居中或右对齐的文字偏移。请检查末字前的 \\fsp0。"
+
+msgid "Measuring representative text..."
+msgstr "正在测量代表字样…"
+
+msgid "Nominal outline (X × Y)"
+msgstr "名义描边宽度（横向 × 纵向）"
+
+msgid "Outline crosses zero. Check the blur plane."
+msgstr "描边在零与非零之间切换，请核对模糊作用平面。"

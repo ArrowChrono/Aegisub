@@ -2083,15 +2083,19 @@ bool VisualToolPath::Preview() {
 		visible = shaded;
 	}
 	bool requested = false;
+	bool blocked = false;
 	if (parent->HasDrawingCanvas()) {
 		auto *line = core.selectionController->GetActiveLine();
 		auto preview = VideoController::LayoutPreviewCopy(*core.ass, visible, split, RetainSource());
 		parent->DrawVirtualPreview(*preview, line ? line->Start.GetMillisecond() : 0);
 	}
-	else
+	else {
 		requested = core.videoController->ShowLayoutPreview(visible, split, RetainSource());
+		blocked = !visible.empty() && !core.videoController->HasLayoutPreview();
+		if (blocked) SetStatus(_("Another tool is previewing subtitles."));
+	}
 	if (live_drag) changes.clear();
-	apply->Enable(!dragging && !changes.empty());
+	apply->Enable(!blocked && !dragging && !changes.empty());
 	return requested;
 }
 void VisualToolPath::Apply() {
