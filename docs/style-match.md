@@ -12,6 +12,24 @@ For explicit line edits, select two or more lines and choose **Selected lines...
 
 The reference and explicit line targets must each contain one static text segment with leading overrides and ordinary outline styles. Static position and alignment survive byte for byte. Resets, animation, drawings, effects, mixed override blocks, rotations and ambiguous commands stop the batch. Both libass and VSFilter must agree on the values. Adding the first inline font size can change VSFilter positioning. In that case leave size unchecked or create compatible new styles.
 
+## Replace selected glyphs
+
+With video loaded, select complete characters in the subtitle text editor and choose **Typesetting → Replace Selected Glyphs**. Type the replacement family name and adjust size and scale. **Match ink height** uses samples from the rest of the line and the selected characters. It needs usable letter or digit samples on both sides and measurable fonts.
+
+Inline mode writes only the font, size or scale changes needed for the selection and restores those fields if text follows. **Place replacement on a separate line** keeps the selected text in an ASS comment followed by one ideographic space per grapheme. The second event inherits timing, layer and style. It keeps the original alignment and writes font, size, scale and alignment overrides only where they differ from the style. Its position uses the placeholder advances, line alignment and the two font baselines. Adjust the horizontal and vertical offsets while looking at the video. Font fallback, automatic collision placement and renderer-specific metrics can shift the result. Use a static horizontal line without automatic wrapping for a split.
+
+## Measure and match screen text
+
+Press **K** and choose a measurement mode in the video toolbar.
+
+- Right-click a line or its label to copy coordinates, distance or an ASS tag. **Preview and apply tags...** opens the editable fields. The segment runs from the first endpoint to the second. Rotation uses the ASS sign convention. The shear suggestions assume a vertical edge for `\fax` and a horizontal edge for `\fay`. Check the result with the existing scale and rotation.
+- Choose **Match screen text** and drag around the visible lettering. The panel starts with the rectangle centre and alignment 5. With a compatible active line, it measures that line's text in its current font and suggests a size, horizontal scale and position corrected for the ink bounds. Draw another rectangle to measure again. Font identification, blur and outline detection are outside this measurement.
+- Enter text and outline colours manually in `&HBBGGRR&` format.
+
+Check only the fields you want. **Copy tags** copies the checked overrides. Position and movement are mutually exclusive. For complex lines, you can still copy the measured geometry and manually entered values. Applying requires one static text run with supported leading overrides. Animations, drawings, resets and explicit line breaks are unsupported.
+
+Both new panels use the normal video display. Turn off **Live preview** to update manually with **Preview**. Press and hold **Hold original** to see the committed track. **Apply** writes the displayed draft in one undo step. Closing discards it. After changing the active line or document, reopen the panel to capture a new target.
+
 ## What changes
 
 Shared styles preserve the chosen typeface and weight. Choose ink height or width to fit an integer size. Matching both also adjusts horizontal scale. The percentage sets the desired visual ratio and scales outline, shadow and optional spacing. Vertical margin copies the effective edge margin. It cannot override positioning or event margins. With inline editing off, **Copy tags** still offers a complete override block such as `{\blur5}` for effects that the style cannot store. Paste it into the intended dialogue, checking for later overrides or resets. For centered and right-aligned text, nonzero spacing can move the ink. A manual `\fsp0` belongs before the last character, with spacing restored on subsequent lines. Check wrapping and shaping before editing.

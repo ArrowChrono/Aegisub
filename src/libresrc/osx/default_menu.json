@@ -171,6 +171,7 @@
         { "command" : "typesetting/text_on_path" },
         { "command" : "typesetting/auto_blur" },
         { "command" : "typesetting/match_style" },
+        { "command" : "typesetting/replace_glyph" },
         { "command" : "typesetting/align_video" }
     ],
     "main/timing" : [

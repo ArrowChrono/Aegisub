@@ -243,6 +243,32 @@ void Verify(Line const& src, Line const& candidate, Values const& wanted) {
 		Require(protectedTags(a) == protectedTags(b), prefix + _("The source of a locked property changed."));
 	}
 }
+void AppendSamples(std::string const& text, std::vector<std::string>& samples) {
+	for (auto glyph : agi::unicode::graphemes(text)) {
+		size_t offset = 0;
+		if (!u_isalnum(agi::unicode::next(glyph, offset))) continue;
+		samples.emplace_back(glyph);
+		if (samples.size() == 12) break;
+	}
+}
+std::string JoinSamples(std::vector<std::string> const& samples) {
+	std::string result;
+	// Repeat the entire short set to preserve equal weights in the median.
+	int copies = samples.size() == 1 ? 3 : samples.size() == 2 ? 2
+															   : 1;
+	for (int i = 0; i < copies; ++i) {
+		for (auto const& glyph : samples) {
+			if (!result.empty()) result += '|';
+			result += glyph;
+		}
+	}
+	return result;
+}
+}
+std::string PlainMatchSamples(std::string const& text) {
+	std::vector<std::string> samples;
+	AppendSamples(text, samples);
+	return JoinSamples(samples);
 }
 std::pair<std::string, std::string> MatchSamples(AssFile& file, int reference, std::optional<int> target,
 												 std::set<AssDialogue *> const& selected, std::string source) {
@@ -263,29 +289,11 @@ std::pair<std::string, std::string> MatchSamples(AssFile& file, int reference, s
 			if (text[i] == '\\' && agi::ass::ClassifyTextEscape(text[i + 1]) != agi::ass::TextEscape::Unrecognized)
 				text[++i] = ' ';
 		}
-		for (auto glyph : agi::unicode::graphemes(text)) {
-			size_t offset = 0;
-			if (!u_isalnum(agi::unicode::next(glyph, offset))) continue;
-			samples.emplace_back(glyph);
-			if (samples.size() == 12) break;
-		}
+		AppendSamples(text, samples);
 	}
-	auto join = [](auto const& samples) {
-		std::string result;
-		// Repeat the entire short set to preserve equal weights in the median.
-		int copies = samples.size() == 1 ? 3 : samples.size() == 2 ? 2
-																   : 1;
-		for (int i = 0; i < copies; ++i) {
-			for (auto const& glyph : samples) {
-				if (!result.empty()) result += '|';
-				result += glyph;
-			}
-		}
-		return result;
-	};
-	if (source.empty()) source = join(from.empty() ? to : from);
+	if (source.empty()) source = JoinSamples(from.empty() ? to : from);
 	if (source.empty()) source = "H|M|E";
-	return {source, to.empty() ? source : join(to)};
+	return {source, to.empty() ? source : JoinSamples(to)};
 }
 MatchSource::MatchSource(AssFile& file, MatchRequest const& options)
 	: request(options), script(file, {}), styles(file.Styles.begin(), file.Styles.end()),

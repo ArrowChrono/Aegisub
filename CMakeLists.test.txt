@@ -119,6 +119,7 @@ if(GTEST_FOUND)
         tests/tests/ass_drawing.cpp
         tests/tests/ass_path_layout.cpp
         tests/tests/style_match.cpp
+        tests/tests/typesetting_assist.cpp
         tests/tests/ass_file_app.cpp
         tests/tests/ass_dialogue.cpp
         tests/tests/ass_tag_definition.cpp

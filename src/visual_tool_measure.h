@@ -22,6 +22,7 @@ class VisualToolMeasure final : public VisualToolBase {
 		DraggingSecondEndpoint,
 		DraggingLine,
 	};
+	std::shared_ptr<void> menu_lifetime = std::make_shared<char>();
 	std::shared_ptr<VisualGuideController> controller;
 	wxToolBar *toolbar = nullptr;
 	Interaction interaction = Interaction::None;
@@ -29,6 +30,9 @@ class VisualToolMeasure final : public VisualToolBase {
 	std::optional<VisualGuide> original_guide;
 	std::optional<VisualGuide> preview_guide;
 	VisualGuidePoint drag_start_point;
+	enum { line_id = 1450, rectangle_id };
+	int mode = line_id;
+	std::optional<VisualGuide> rectangle;
 	int clear_button = wxID_NONE;
 
 	[[nodiscard]] std::optional<VisualGuidePoint> CurrentGuidePoint(bool clamp) const;
@@ -56,4 +60,5 @@ public:
 	void SetToolbar(wxToolBar *toolbar) override;
 	/// Removes the selected measurement guide; false when nothing was removed.
 	bool RemoveSelectedGuide();
+	bool GuideMenu(wxPoint point);
 };

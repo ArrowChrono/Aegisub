@@ -158,6 +158,30 @@ bool VideoController::SetSubtitlePreview(void const *owner, std::unique_ptr<AssF
 	provider->LoadSubtitles(copy ? copy.get() : context->GetCore().ass.get());
 	preview_owner = copy ? owner : nullptr;
 	subtitle_preview = std::move(copy);
+	if (!preview_owner) SubtitlePreviewAvailable();
+	return true;
+}
+
+bool VideoController::PreviewLineText(void const *owner, AssDialogue const& line, std::string const& text) {
+	if (!provider || !owner || (preview_owner && owner != preview_owner) || line.Row < 0) return false;
+	auto update = [&](AssFile& file) -> AssDialogue * {
+		auto it = file.Events.begin();
+		std::ranges::advance(it, line.Row, file.Events.end());
+		if (it == file.Events.end() || it->Id != line.Id) return nullptr;
+		it->Text = text;
+		return &*it;
+	};
+	if (!subtitle_preview) {
+		auto copy = std::make_unique<AssFile>(*context->GetCore().ass);
+		auto row = copy->Events.begin();
+		for (auto const& original : context->GetCore().ass->Events) (row++)->Id = original.Id;
+		return update(*copy) && SetSubtitlePreview(owner, std::move(copy));
+	}
+	auto *row = update(*subtitle_preview);
+	if (!row) return false;
+	subtitle_samples.Cancel();
+	InvalidateRenderPacketCache();
+	provider->UpdateSubtitles(subtitle_preview.get(), row);
 	return true;
 }
 
@@ -323,6 +347,7 @@ std::uint64_t VideoController::EndVisualSubtitleInteraction() {
 		return 0;
 
 	visual_subtitle_interaction_active = false;
+	if (!preview_owner) SubtitlePreviewAvailable();
 	visual_subtitle_update_timer->Stop();
 	visual_subtitle_update_pacer.Force(DeadlinePacingPolicy::Clock::now());
 	visual_subtitle_update_pacer.End();

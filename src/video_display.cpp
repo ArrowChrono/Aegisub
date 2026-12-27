@@ -2612,13 +2612,15 @@ void VideoDisplay::OnMouseWheel(wxMouseEvent& event) {
 	}
 }
 
-void VideoDisplay::OnContextMenu(wxContextMenuEvent&) {
+void VideoDisplay::OnContextMenu(wxContextMenuEvent& event) {
 	// Right-click is the usual "get me out of this mode" gesture, and opening a
 	// menu mid-session would strand the pick armed behind it.
 	if (point_selection) {
 		FinishPointSelection(true, true);
 		return;
 	}
+	if (auto *measure = dynamic_cast<VisualToolMeasure *>(tool.get()); measure && measure->SubtitleRowsReady()
+		&& event.GetPosition() != wxDefaultPosition && measure->GuideMenu(ScreenToClient(event.GetPosition()))) return;
 	if (!context_menu) context_menu = menu::GetMenu("video_context", (wxID_HIGHEST + 1) + 9000, con);
 	// Show the pointer for the menu even under a tool that hides it, then hand
 	// the canvas back; PopupMenu returns once the menu closes.

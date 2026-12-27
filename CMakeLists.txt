@@ -871,6 +871,7 @@ set(AEGISUB_CORE_SOURCES
     src/ass/geometry_edit.cpp
     src/ass/path_layout.cpp
     src/ass/style_match.cpp
+    src/typesetting/assist.cpp
     src/ass/geometry_source.cpp
     src/ass/syntax_tree.cpp
     src/ass/rewrite_policy.cpp
@@ -1324,6 +1325,7 @@ add_executable(Aegisub WIN32
     src/plane_tracking_timeline.cpp
     src/dialog_auto_blur.cpp
     src/dialog_match_style.cpp
+    src/dialog_typesetting_assist.cpp
     src/dialog_attachments.cpp
     src/dialog_automation.cpp
     src/dialog_autosave.cpp

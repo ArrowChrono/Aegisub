@@ -13780,3 +13780,69 @@ msgstr ""
 #: ../src/command/time.cpp:222
 msgid "Match a shared style to the active line while keeping its font"
 msgstr ""
+
+msgid "Replace Selected Glyphs..."
+msgstr ""
+
+msgid "Replace Selected Glyphs"
+msgstr ""
+
+msgid "Preview a replacement font inline or on a separate subtitle line"
+msgstr ""
+
+msgid "Choose a static single line with one text run and simple overrides."
+msgstr ""
+
+msgid "Select the characters to replace in the subtitle editor."
+msgstr ""
+
+msgid "Unable to measure the replacement position."
+msgstr ""
+
+msgid "The target changed. Reopen the panel."
+msgstr ""
+
+msgid "Click Preview to update."
+msgstr ""
+
+msgid "Copy only. Select a static single line to apply."
+msgstr ""
+
+msgid "Place replacement on a separate line"
+msgstr ""
+
+msgid "Replacement font"
+msgstr ""
+
+msgid "Horizontal offset"
+msgstr ""
+
+msgid "Vertical offset"
+msgstr ""
+
+msgid "Invalid numeric value."
+msgstr ""
+
+msgid "Invalid coordinates."
+msgstr ""
+
+msgid "Use &HBBGGRR& for colors."
+msgstr ""
+
+msgid "Select at least one field."
+msgstr ""
+
+msgid "Match screen text"
+msgstr ""
+
+msgid "Preview and apply tags..."
+msgstr ""
+
+msgid "Measuring..."
+msgstr ""
+
+msgid "Match ink height"
+msgstr ""
+
+msgid "Tracking preview unavailable."
+msgstr ""

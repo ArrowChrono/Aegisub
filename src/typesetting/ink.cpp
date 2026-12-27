@@ -201,7 +201,8 @@ struct Meter::State {
 				}
 		}
 		auto sum = std::accumulate(coverage.begin(), coverage.end(), uint64_t{});
-		*metrics = {.width = width, .height = height, .area = sum / 255., .density = sum / (255. * width * height), .coverage = std::move(coverage)};
+		*metrics = {.width = width, .height = height, .area = sum / 255., .density = sum / (255. * width * height), .coverage = std::move(coverage),
+					.left = left, .top = top};
 		return height;
 	}
 	int Median(AssStyle const& style, std::vector<std::string> const& samples, Axis axis) {

@@ -34,6 +34,7 @@ struct InkMetrics {
 	int width, height;
 	double area, density;
 	std::vector<unsigned char> coverage;
+	int left = 0, top = 0;
 };
 enum class Axis : unsigned char { Height,
 								  Width };

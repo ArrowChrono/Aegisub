@@ -7,6 +7,7 @@ namespace agi {
 class BackgroundRunner;
 }
 namespace aegisub::ass {
+[[nodiscard]] std::string PlainMatchSamples(std::string const& text);
 [[nodiscard]] std::pair<std::string, std::string> MatchSamples(AssFile& file, int reference, std::optional<int> target,
 															   std::set<AssDialogue *> const& selected, std::string source = {});
 struct MatchRequest {

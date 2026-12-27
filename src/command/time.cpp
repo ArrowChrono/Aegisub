@@ -215,6 +215,14 @@ struct time_align_subtitle_to_point : public validate_video_loaded {
 	}
 };
 
+struct typesetting_replace_glyph final : validate_video_loaded {
+	CMD_NAME("typesetting/replace_glyph")
+	STR_MENU("Replace Selected Glyphs...")
+	STR_DISP("Replace Selected Glyphs")
+	STR_HELP("Preview a replacement font inline or on a separate subtitle line")
+	void operator()(agi::Context *c) override { ShowGlyphReplacement(c); }
+};
+
 struct typesetting_match_style final : public Command {
 	CMD_NAME("typesetting/match_style")
 	STR_MENU("Match Styles...")
@@ -396,6 +404,7 @@ namespace cmd {
 		reg(agi::make_unique<time_align_subtitle_to_point>());
 		reg(agi::make_unique<typesetting_align_video>());
 		reg(agi::make_unique<typesetting_match_style>());
+		reg(agi::make_unique<typesetting_replace_glyph>());
 		reg(agi::make_unique<time_start_decrease>());
 		reg(agi::make_unique<time_start_increase>());
 	}

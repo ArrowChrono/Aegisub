@@ -14726,3 +14726,69 @@ msgstr "名义描边宽度（横向 × 纵向）"
 
 msgid "Outline crosses zero. Check the blur plane."
 msgstr "描边在零与非零之间切换，请核对模糊作用平面。"
+
+msgid "Replace Selected Glyphs..."
+msgstr "补字…"
+
+msgid "Replace Selected Glyphs"
+msgstr "补字"
+
+msgid "Preview a replacement font inline or on a separate subtitle line"
+msgstr "预览行内换字体或拆行补字的效果"
+
+msgid "Choose a static single line with one text run and simple overrides."
+msgstr "请选择只有一段文本且仅含简单标签的静态单行字幕。"
+
+msgid "Select the characters to replace in the subtitle editor."
+msgstr "请先在字幕编辑框中选中要补的字。"
+
+msgid "Unable to measure the replacement position."
+msgstr "无法测量补字位置。"
+
+msgid "The target changed. Reopen the panel."
+msgstr "目标已改变，请重新打开面板。"
+
+msgid "Click Preview to update."
+msgstr "请点击预览更新画面。"
+
+msgid "Copy only. Select a static single line to apply."
+msgstr "仅可复制。请选择静态单行字幕后应用。"
+
+msgid "Place replacement on a separate line"
+msgstr "拆行补字"
+
+msgid "Replacement font"
+msgstr "补字字体"
+
+msgid "Horizontal offset"
+msgstr "水平偏移"
+
+msgid "Vertical offset"
+msgstr "垂直偏移"
+
+msgid "Invalid numeric value."
+msgstr "数值无效。"
+
+msgid "Invalid coordinates."
+msgstr "坐标无效。"
+
+msgid "Use &HBBGGRR& for colors."
+msgstr "请用 &HBBGGRR& 格式填写颜色。"
+
+msgid "Select at least one field."
+msgstr "请至少选择一项。"
+
+msgid "Match screen text"
+msgstr "匹配屏幕字"
+
+msgid "Preview and apply tags..."
+msgstr "预览并应用标签…"
+
+msgid "Measuring..."
+msgstr "正在测量…"
+
+msgid "Match ink height"
+msgstr "匹配字形高度"
+
+msgid "Tracking preview unavailable."
+msgstr "无法生成跟踪预览。"

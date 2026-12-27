@@ -82,6 +82,7 @@ class VideoController final {
 	/// A frame was presented by the video display (new frame number).
 	agi::signal::Signal<int> FramePresented;
 	agi::signal::Signal<> LayoutPreviewInvalidated;
+	agi::signal::Signal<> SubtitlePreviewAvailable;
 	/// Aspect ratio was changed (type, value)
 	agi::signal::Signal<AspectRatio, double> ARChange;
 
@@ -260,8 +261,14 @@ public:
 	void InvalidateRenderPacketCache();
 	void OnSubtitlesProviderReloaded();
 	DEFINE_SIGNAL_ADDERS(LayoutPreviewInvalidated, AddLayoutPreviewInvalidatedListener)
+	DEFINE_SIGNAL_ADDERS(SubtitlePreviewAvailable, AddSubtitlePreviewAvailableListener)
+	bool SubtitlePreviewBusy(void const *owner) const {
+		return (preview_owner && preview_owner != owner) || (owner != this && visual_subtitle_interaction_active);
+	}
 	/// Only the owner may replace or release its temporary subtitle track.
 	bool SetSubtitlePreview(void const *owner, std::unique_ptr<AssFile> copy);
+	bool OwnsSubtitlePreview(void const *owner) const { return owner && preview_owner == owner; }
+	bool PreviewLineText(void const *owner, AssDialogue const& line, std::string const& text);
 	bool HasLayoutPreview() const { return preview_owner == this; }
 	static std::unique_ptr<AssFile> LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source);
 	/// Return true if the provider was asked to refresh the preview.

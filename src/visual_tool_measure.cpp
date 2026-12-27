@@ -1,4 +1,9 @@
 #include "visual_tool_measure.h"
+#include "dialog_typesetting_assist.h"
+#include "typesetting/assist.h"
+#include "video_controller.h"
+#include <wx/menu.h>
+#include <cmath>
 
 #include "format.h"
 #include "include/aegisub/context.h"
@@ -64,6 +69,7 @@ VisualToolMeasure::VisualToolMeasure(VideoDisplay *parent, agi::Context *context
 }
 
 VisualToolMeasure::~VisualToolMeasure() {
+	menu_lifetime.reset();
 	CancelInteraction(false);
 	if (toolbar)
 		toolbar->Unbind(wxEVT_TOOL, &VisualToolMeasure::OnSubTool, this);
@@ -92,7 +98,7 @@ void VisualToolMeasure::BeginInteraction(wxMouseEvent&) {
 		return;
 
 	auto const viewport = parent->GetVisualGuideViewport();
-	if (auto hit = parent->HitTestGuides(mouse_pos, controller->CaptureView(), viewport, kHitTolerance)) {
+	if (auto hit = parent->HitTestGuides(mouse_pos, controller->CaptureView(), viewport, kHitTolerance); mode == line_id && hit) {
 		std::optional<VisualGuide> guide;
 		{
 			auto const snapshot = controller->CaptureView();
@@ -152,7 +158,7 @@ void VisualToolMeasure::UpdateInteraction() {
 	if (interaction == Interaction::CreatingMeasurement) {
 		auto point = CurrentGuidePoint(true);
 		if (point && preview_guide)
-			preview_guide->second = SnapVisualGuideMeasurementPoint(
+			preview_guide->second = mode == rectangle_id ? *point : SnapVisualGuideMeasurementPoint(
 				preview_guide->first, *point, shift_down);
 		return;
 	}
@@ -188,11 +194,18 @@ void VisualToolMeasure::FinishInteraction() {
 	if (interaction == Interaction::None)
 		return;
 
+	bool match = false;
 	if (interaction == Interaction::CreatingMeasurement && preview_guide) {
 		auto const viewport = parent->GetVisualGuideViewport();
 		auto const first = VisualGuideToCanvas(preview_guide->first, viewport);
 		auto const second = VisualGuideToCanvas(preview_guide->second, viewport);
-		if ((first - second).SquareLen() > kHitTolerance * kHitTolerance) {
+		if (mode == rectangle_id) {
+			if (std::abs(first.X() - second.X()) > kHitTolerance && std::abs(first.Y() - second.Y()) > kHitTolerance) {
+				rectangle = preview_guide;
+				match = true;
+			}
+		}
+		else if ((first - second).SquareLen() > kHitTolerance * kHitTolerance) {
 			preview_guide->id.clear();
 			if (auto id = controller->Add(*preview_guide))
 				controller->Select(*id);
@@ -209,6 +222,7 @@ void VisualToolMeasure::FinishInteraction() {
 	if (parent->HasCapture())
 		parent->ReleaseMouse();
 	parent->SetFocus();
+	if (match) ShowScreenTextMatch(c, *rectangle, true);
 }
 
 void VisualToolMeasure::CancelInteraction(bool render) {
@@ -270,8 +284,14 @@ bool VisualToolMeasure::OnKeyDown(wxKeyEvent& event) {
 }
 
 bool VisualToolMeasure::RemoveSelectedGuide() {
-	if (!controller)
-		return false;
+	if (mode != line_id) {
+		if (!rectangle) return false;
+		rectangle.reset();
+		CloseScreenTextMatch(c);
+		parent->RenderToolFeedback();
+		return true;
+	}
+	if (!controller) return false;
 
 	auto const view = controller->CaptureView();
 	if (!view.selected_id)
@@ -289,6 +309,15 @@ bool VisualToolMeasure::RemoveSelectedGuide() {
 void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 	VisualGuideOverlay overlay;
 	auto const& viewport = parent->GetVisualGuideViewport();
+	if (mode != line_id) {
+		auto const& box = preview_guide ? preview_guide : rectangle;
+		if (box) {
+			context.SetLineColour(Palette().highlight_primary, 1, 2);
+			context.SetFillColour(Palette().primary, 0);
+			context.DrawRectangle(VisualGuideToCanvas(box->first, viewport), VisualGuideToCanvas(box->second, viewport));
+		}
+		return;
+	}
 	if (preview_guide) {
 		auto const style = MakeOverlayStyle(Palette());
 		overlay.DrawGuide(context, viewport, *preview_guide, true, style);
@@ -307,10 +336,15 @@ void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 
 void VisualToolMeasure::OnSubTool(wxCommandEvent& event) {
 	if (!SubtitleRowsReady()) return;
-	if (event.GetId() == clear_button && controller) {
-		CancelInteraction();
-		controller->Clear();
+	CancelInteraction();
+	if (event.GetId() == clear_button) {
+		rectangle.reset();
+		CloseScreenTextMatch(c);
+		if (controller) controller->Clear();
 	}
+	else if (event.GetId() == line_id || event.GetId() == rectangle_id)
+		mode = event.GetId();
+	parent->RenderToolFeedback();
 }
 
 void VisualToolMeasure::SetToolbar(wxToolBar *new_toolbar) {
@@ -323,13 +357,66 @@ void VisualToolMeasure::SetToolbar(wxToolBar *new_toolbar) {
 	toolbar->Bind(wxEVT_TOOL, &VisualToolMeasure::OnSubTool, this);
 	int const icon_size = GetVideoUiIconSize(toolbar, OPT_GET("App/Toolbar Icon Size")->GetInt());
 	toolbar->SetToolBitmapSize(wxSize(icon_size, icon_size));
+	auto add = [&](int id, wxString const& label, wxBitmap const& bitmap) {
+		toolbar->AddRadioTool(id, label, wxBitmapBundle::FromBitmap(bitmap), wxNullBitmap, label);
+	};
+	add(line_id, _("Measure"), CMD_ICON_GET(visual_measure, wxLayout_Default, icon_size));
+	add(rectangle_id, _("Match screen text"), CMD_ICON_GET(visual_clip, wxLayout_Default, icon_size));
+	toolbar->AddSeparator();
 	clear_button = toolbar->AddTool(
 							  wxID_ANY, _("Clear all guides"),
 							  wxBitmapBundle::FromBitmap(CMD_ICON_GET(delete_button, wxLayout_Default, icon_size)),
 							  _("Remove all visual guides"))
 					   ->GetId();
 	toolbar->Realize();
+	toolbar->ToggleTool(mode, true);
 	toolbar->Show(true);
+}
+
+bool VisualToolMeasure::GuideMenu(wxPoint point) {
+	if (!controller || mode != line_id || dragging) return false;
+	auto view = controller->CaptureView();
+	auto hit = parent->HitTestGuides({static_cast<float>(point.x), static_cast<float>(point.y)}, view, parent->GetVisualGuideViewport(), kHitTolerance);
+	if (!hit) return false;
+	auto const *found = FindGuide(view, hit.id);
+	if (!found) return false;
+	auto guide = *found;
+	auto m = CalculateVisualGuideMetrics(guide);
+	using aegisub::typesetting::Number;
+	auto pair = [](double x, double y) { return Number(x) + "," + Number(y); };
+	auto a = pair(guide.first.x, guide.first.y), b = pair(guide.second.x, guide.second.y);
+	auto center = pair((guide.first.x + guide.second.x) / 2, (guide.first.y + guide.second.y) / 2);
+	wxMenu menu;
+	std::vector<std::string> values;
+	auto add = [&](std::string value) {
+		menu.Append(1500 + static_cast<int>(values.size()), to_wx(value));
+		values.push_back(std::move(value));
+	};
+	menu.Append(1499, _("Preview and apply tags..."));
+	menu.AppendSeparator();
+	add("\\pos(" + center + ")");
+	add("\\pos(" + a + ")");
+	add("\\pos(" + b + ")");
+	add("\\move(" + a + "," + b + ")");
+	add("\\frz" + Number(-m.angle_horizontal));
+	if (m.delta_y) add("\\fax" + Number(m.shear_x));
+	if (m.delta_x) add("\\fay" + Number(m.shear_y));
+	menu.AppendSeparator();
+	add(a);
+	add(b);
+	add(center);
+	add(pair(m.delta_x, m.delta_y));
+	add(Number(m.distance));
+	auto const generation = view.generation;
+	std::weak_ptr<void> lifetime = menu_lifetime;
+	auto result = parent->GetPopupMenuSelectionFromUser(menu, point);
+	if (lifetime.expired() || !SubtitleRowsReady() || !c->GetCore().project->VideoProvider()
+		|| mode != line_id || generation != controller->CaptureView().generation) return true;
+	if (result == 1499)
+		ShowScreenTextMatch(c, guide, false);
+	else if (result >= 1500 && static_cast<size_t>(result - 1500) < values.size())
+		SetClipboard(values[result - 1500]);
+	return true;
 }
 
 void VisualToolMeasure::OnFileChanged() { CancelInteraction(false); }
