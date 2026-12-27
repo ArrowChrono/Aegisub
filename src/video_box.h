@@ -93,7 +93,9 @@ public:
 		bool isDetached,
 		agi::Context *context);
 	void SyncToContextState();
-	void ShowVisualToolRow(wxWindow *bar, bool show);
+	// The box owns both wx children. A tool borrows its rows until removal.
+	void ShowVisualToolRow(wxWindow *row, bool show);
+	void RemoveVisualToolRow(wxWindow *row);
 	void SyncSecondarySubtitleStripVisibility();
 	void SetSecondarySubtitlePresentationAvailable(bool available);
 	void PrepareForDetachedClose();

@@ -137,7 +137,7 @@ int Run(PrivateDesktop? desktop)
             }
         }
         Native.ShowWindow(mainHwnd, 4);
-        if (!Native.SetWindowPos(mainHwnd, 0, 20, 20, 1400, 950, 0x0050))
+        if (!Native.SetWindowPos(mainHwnd, 0, 20, 20, draftHistory ? 1800 : 1400, draftHistory ? 1250 : 950, 0x0050))
             throw new InvalidOperationException("Could not position main window");
         Thread.Sleep(1200);
         if (toolbarOnly)
@@ -221,6 +221,7 @@ int Run(PrivateDesktop? desktop)
         }
         if (draftHistory)
         {
+            Dispatch("plane-rows", 0, 0);
             Dispatch("draft-history", 0, 0);
             if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                 throw new InvalidOperationException("Draft history changed the saved document or modified flag");
@@ -229,7 +230,8 @@ int Run(PrivateDesktop? desktop)
             return 0;
         }
         var failures = new List<string>();
-        var staticUndo = layoutFirst ? ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo") : 0;
+        // The label follows the focused draft after the first menu refresh.
+        var undoCommand = tracking ? ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo") : 0;
         ActivateTracking(main, app, toolbar, desktop, layoutCanvas: layoutFirst ? canvas : 0);
         if (tracking)
         {
@@ -248,8 +250,21 @@ int Run(PrivateDesktop? desktop)
                     .Where(Native.IsWindowVisible).Select(h => Native.ClassName(h) + " " + Native.Title(h)));
                 throw new TimeoutException("Missing tracking action " + label);
             }
-            void PlaneCommand(string action) => ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id,
-                ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Plane Test", action));
+            void PostCommand(int id)
+            {
+                // wx validates commands on menu open. A previous popup can leave
+                // the main menu disabled for the mode that was active then.
+                var menu = Native.GetMenu(mainHwnd);
+                var position = Enumerable.Range(0, Native.GetMenuItemCount(menu)).Single(i =>
+                    Native.GetMenuState(Native.GetSubMenu(menu, i), id, 0) != uint.MaxValue);
+                var submenu = Native.GetSubMenu(menu, position);
+                Native.Send(mainHwnd, 0x0117, submenu, position); // WM_INITMENUPOPUP
+                var state = Native.GetMenuState(submenu, id, 0);
+                Native.Send(mainHwnd, 0x0125, submenu, 0); // WM_UNINITMENUPOPUP
+                if ((state & 3) != 0) throw new InvalidOperationException("Unavailable menu command " + id);
+                ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, id);
+            }
+            void PlaneCommand(string action) => PostCommand(ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Plane Test", action));
             void ClickButton(AutomationElement button)
             {
                 var hwnd = new nint(button.Current.NativeWindowHandle);
@@ -257,13 +272,13 @@ int Run(PrivateDesktop? desktop)
                 ObservedWindowsCommand.PostButtonClick(hwnd, app.Id);
             }
             void Click(string label) => ClickButton(WaitButton(label));
-            void DocumentUndo(nint control, int command)
+            void DocumentUndo(nint control)
             {
                 var point = new Point(8, 8);
                 Native.Mouse(control, 0x0201, point, 1);
                 Native.Mouse(control, 0x0202, point, 0);
                 if (Native.Focus(control) != control) throw new InvalidOperationException("Subtitle editor did not receive focus");
-                ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, command);
+                PostCommand(undoCommand);
             }
             void Confirm(AutomationElement dialog, bool yes)
             {
@@ -280,7 +295,7 @@ int Run(PrivateDesktop? desktop)
                 else Native.Send(handle, 0x0466, id, 0); // TDM_CLICK_BUTTON
                 WaitForDialogClose(handle, app);
             }
-            void MoreAction(string label)
+            void MoreAction(string label, string? option = null, Action? beforeEnter = null, bool disabled = false)
             {
                 var more = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h) && Native.ClassName(h) == "Button"
                     && Native.Title(h) is "More" or "More actions");
@@ -291,27 +306,43 @@ int Run(PrivateDesktop? desktop)
                 {
                     if (Stopwatch.GetTimestamp() >= deadline || app.WaitForExit(15)) throw new TimeoutException("Menu navigation failed for " + label);
                 }
-                nint popup;
-                while ((popup = desktop.Windows(app).SingleOrDefault(h => Native.IsWindowVisible(h) && Native.ClassName(h) == "#32768")) == 0)
-                    CheckDeadline();
-                desktop.VerifyWindow(popup, app);
-                var menu = Native.Send(popup, 0x01E1, 0, 0); // MN_GETHMENU
-                var count = Native.GetMenuItemCount(menu);
-                int selected = Enumerable.Range(0, count).Single(i => {
-                    var text = new StringBuilder(128);
-                    return Native.GetMenuString(menu, i, text, text.Capacity, 0x400) > 0 && text.ToString() == label;
-                });
-                if ((Native.GetMenuState(menu, selected, 0x400) & 3) != 0) throw new InvalidOperationException(label + " is disabled");
-                int Highlighted() => Enumerable.Range(0, count).FirstOrDefault(i => (Native.GetMenuState(menu, i, 0x400) & 0x80) != 0, -1);
-                for (int step = 0; step < count && Highlighted() != selected; ++step)
+                nint Highlight(string name, nint parent)
                 {
-                    var before = Highlighted();
-                    if (!Native.PostMessage(popup, 0x100, 0x28, 1) || !Native.PostMessage(popup, 0x101, 0x28, unchecked((int)0xC0000001)))
-                        throw new InvalidOperationException("Cannot move through More actions");
-                    while (Highlighted() == before || Highlighted() < 0) CheckDeadline();
+                    nint popup;
+                    while ((popup = desktop.Windows(app).SingleOrDefault(h => h != parent && Native.IsWindowVisible(h) && Native.ClassName(h) == "#32768")) == 0)
+                        CheckDeadline();
+                    desktop.VerifyWindow(popup, app);
+                    var menu = Native.Send(popup, 0x01E1, 0, 0); // MN_GETHMENU
+                    var count = Native.GetMenuItemCount(menu);
+                    int selected = Enumerable.Range(0, count).Single(i => {
+                        var text = new StringBuilder(128);
+                        return Native.GetMenuString(menu, i, text, text.Capacity, 0x400) > 0 && text.ToString() == name;
+                    });
+                    if (((Native.GetMenuState(menu, selected, 0x400) & 3) != 0) != disabled)
+                        throw new InvalidOperationException("Wrong enabled state for " + name);
+                    if (disabled) return popup;
+                    int Highlighted() => Enumerable.Range(0, count).FirstOrDefault(i => (Native.GetMenuState(menu, i, 0x400) & 0x80) != 0, -1);
+                    for (int step = 0; step < count && Highlighted() != selected; ++step)
+                    {
+                        var before = Highlighted();
+                        if (!Native.PostMessage(popup, 0x100, 0x28, 1) || !Native.PostMessage(popup, 0x101, 0x28, unchecked((int)0xC0000001)))
+                            throw new InvalidOperationException("Cannot move through More actions");
+                        while (Highlighted() == before || Highlighted() < 0) CheckDeadline();
+                    }
+                    if (Highlighted() != selected) throw new InvalidOperationException("Cannot highlight " + name);
+                    return popup;
                 }
-                if (Highlighted() != selected || !Native.PostMessage(popup, 0x100, 0x0D, 1))
-                    throw new InvalidOperationException("Cannot activate " + label);
+                var root = Highlight(label, 0);
+                var target = root;
+                if (option != null)
+                {
+                    if (!Native.PostMessage(root, 0x100, 0x27, 1)) throw new InvalidOperationException("Cannot expand " + label);
+                    target = Highlight(option, root);
+                }
+                beforeEnter?.Invoke();
+                if (!Native.IsWindowVisible(target) || !Native.PostMessage(target, 0x100, disabled ? 0x1B : 0x0D, 1))
+                    throw new InvalidOperationException("Cannot finish " + label);
+                while (Native.IsWindowVisible(root)) CheckDeadline();
             }
             void EndTracking(bool accept)
             {
@@ -331,12 +362,86 @@ int Run(PrivateDesktop? desktop)
                 Native.Send(combo, 0x0100, key, 1);
                 Native.Send(combo, 0x0101, key, 1);
             }
+            static (int Width, int Height) Size(nint control) => Native.GetClientRect(control, out var bounds)
+                ? (bounds.Right, bounds.Bottom) : throw new InvalidOperationException("Cannot measure plane control");
+            var startButton = PlaneControl(mainHwnd, "Start tracking");
+            var bar = Native.GetParent(startButton);
+            desktop.VerifyWindow(bar, app);
+            var wide = Size(bar);
+            var narrow = Size(startButton).Width + 8;
+            var originalCanvas = Size(canvas);
+            void ResizeBar(int pixels)
+            {
+                if (!Native.SetWindowPos(bar, 0, 0, 0, pixels, wide.Height, 0x0016) || Size(bar).Width != pixels)
+                    throw new InvalidOperationException("Cannot resize the plane toolbar");
+            }
+            void RecordRow(string step)
+            {
+                var visible = Native.Children(bar).Where(Native.IsWindowVisible).ToArray();
+                var coverage = Native.Children(mainHwnd).SingleOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == "Tracking coverage");
+                File.AppendAllText(Path.Combine(artifacts, "toolbar.ndjson"), JsonSerializer.Serialize(new {
+                    step, dpi = Native.GetDpiForWindow(bar), width = Size(bar).Width, height = Size(bar).Height, canvasWidth = Size(canvas).Width, canvasHeight = Size(canvas).Height,
+                    timeline = coverage == 0 ? 0 : Size(coverage).Height,
+                    buttons = visible.Where(h => Native.ClassName(h) == "Button").Select(h => new { label = Native.Title(h), selected = Native.Send(h, 0x00F0, 0, 0) == 1 }),
+                    choices = visible.Where(h => Native.ClassName(h) == "ComboBox").Select(Native.ReadText)
+                }) + Environment.NewLine);
+            }
+            if (args[4] == "--track")
+            {
+                var toggle = PlaneControl(mainHwnd, "Defocus");
+                var choice = Native.Children(bar).Single(h => Native.ClassName(h) == "ComboBox" && Native.ReadText(h) == "Position only");
+                RecordRow("sampling");
+                ResizeBar(narrow);
+                RecordRow("narrow");
+                if (Native.IsWindowVisible(startButton)) throw new InvalidOperationException("Start tracking overflows the narrow toolbar");
+                MoreAction("Defocus");
+                MoreAction("Model", "Similarity");
+                PlaneMode(main, "Static perspective");
+                RecordRow("static");
+                PlaneMode(main, "Motion Track");
+                RecordRow("sampling again");
+                ResizeBar(wide.Width);
+                RecordRow("restored");
+                if (!Native.IsWindowVisible(toggle) || Native.Send(toggle, 0x00F0, 0, 0) != 1 || !Native.IsWindowVisible(choice)
+                    || Native.ReadText(choice) != "Similarity" || Size(canvas) != originalCanvas)
+                    throw new InvalidOperationException("Toolbar lost a folded selection or changed the canvas");
+                Choose("Similarity", 0x24);
+                Native.Send(toggle, 0x00F5, 0, 0);
+            }
             Drag(canvas, new(200, 60), [new(250, 110)], new(320, 180), true);
             if (args[4] == "--unbind") PlaneCommand("select-all");
             Click("Start tracking");
             WaitButton("Apply tracking");
             if (Native.Send(PlaneControl(mainHwnd, "All frames"), 0x00F0, 0, 0) != 1)
                 throw new InvalidOperationException("Tracking did not enter text layout");
+            if (args[4] == "--track")
+            {
+                RecordRow("layout");
+                var coverage = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h) && Native.Title(h) == "Tracking coverage");
+                var height = Size(coverage).Height;
+                for (int cycle = 0; cycle < 2; ++cycle)
+                {
+                    PlaneMode(main, "Static perspective");
+                    RecordRow("static with track");
+                    if (Native.IsWindowVisible(coverage)) throw new InvalidOperationException("Static mode kept the timeline");
+                    PlaneMode(main, "Motion Track");
+                    RecordRow("layout again");
+                    if (!Native.IsWindowVisible(coverage) || Size(coverage).Height != height || Size(canvas) != originalCanvas)
+                        throw new InvalidOperationException("Reattaching the timeline changed the video layout");
+                }
+                ResizeBar(narrow);
+                MoreAction("Lock target view", beforeEnter: () => {
+                    // Rebuild the plan inside the native popup's nested event loop.
+                    ResizeBar(wide.Width * 3);
+                    Choose("Smoothing off", 0x28);
+                    if (!Native.Children(bar).Any(h => Native.ClassName(h) == "ComboBox" && Native.ReadText(h) == "Smooth +/- 1"))
+                        throw new InvalidOperationException("Smoothing did not change during the popup");
+                });
+                if (!Native.Children(bar).Any(h => Native.IsWindowVisible(h) && Native.Title(h) == "Lock target view"))
+                    throw new InvalidOperationException("Stale menu action locked a replacement plan");
+                Choose("Smooth +/- 1", 0x24);
+                ResizeBar(wide.Width);
+            }
             if (layoutFirst) {
                 var textBox = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
                     && Native.ClassName(h).Contains("Edit", StringComparison.OrdinalIgnoreCase)
@@ -383,10 +488,10 @@ int Run(PrivateDesktop? desktop)
                 WaitButton("End tracking");
                 RequireAppliedPlanDisabled();
                 if (Native.ReadText(textBox) != written) throw new InvalidOperationException("Cancelling End tracking changed the applied subtitle");
-                DocumentUndo(textBox, staticUndo);
+                DocumentUndo(textBox);
                 WaitButton("Update layout");
                 if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Undo tracking must restore the static edit");
-                DocumentUndo(textBox, staticUndo);
+                DocumentUndo(textBox);
                 var deadlineUndo = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
                 while (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                     if (Stopwatch.GetTimestamp() >= deadlineUndo || app.WaitForExit(50)) throw new TimeoutException("Undo static edit");
@@ -618,6 +723,11 @@ int Run(PrivateDesktop? desktop)
             WaitButton("Restore view");
             if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
                 throw new InvalidOperationException("Invalid outline must disable Apply");
+            ResizeBar(narrow);
+            RecordRow("locked and rejected");
+            MoreAction("Apply tracking", disabled: true);
+            ResizeBar(wide.Width);
+            WaitButton("Restore view");
             Drag(canvas, new(320, 280), [], new(320, 370), false);
             WaitButton("Apply tracking");
             Drag(canvas, new(320, 345), [new(325, 340)], new(332, 335), false);
@@ -634,7 +744,6 @@ int Run(PrivateDesktop? desktop)
                 && Native.ClassName(h).Contains("Edit", StringComparison.OrdinalIgnoreCase)
                 && Native.ReadText(h).Contains("ROI must not edit this line", StringComparison.Ordinal));
             var initial = Native.ReadText(editor);
-            var undo = ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo");
             Native.Send(editor, 0x00B1, initial.Length, initial.Length);
             foreach (char ch in "XYZ") Native.Send(editor, 0x0102, ch, 1);
             var translated = Native.ReadText(editor);
@@ -665,7 +774,7 @@ int Run(PrivateDesktop? desktop)
             Click("Reset choices");
             SelectPlaneObject(mainHwnd, "Text box");
             WaitButton("Apply tracking");
-            DocumentUndo(editor, undo);
+            DocumentUndo(editor);
             WaitButton("Update layout");
             if (Native.ReadText(editor) != initial) throw new InvalidOperationException("Undo did not restore the translation");
             if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
@@ -1019,6 +1128,8 @@ static class Native
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint window, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern nint GetMenu(nint window);
+    [DllImport("user32.dll")] public static extern nint GetSubMenu(nint menu, int position);
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(nint menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(nint menu, int item, StringBuilder text, int capacity, uint flags);
     [DllImport("user32.dll")] public static extern uint GetMenuState(nint menu, int item, uint flags);
@@ -1026,6 +1137,8 @@ static class Native
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(nint window, ref Point point);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] public static extern nint GetParent(nint window);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] public static extern bool GetClientRect(nint window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool ShowWindow(nint window, int command);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);

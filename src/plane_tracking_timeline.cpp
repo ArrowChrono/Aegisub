@@ -34,9 +34,8 @@ void PlaneTrackingTimeline::SetTrack(std::shared_ptr<Snapshot const> track,
 	}
 	interval = selection;
 	Enable(editable);
-	bool const visible = snapshot != nullptr;
-	if (IsShown() != visible) box.ShowVisualToolRow(this, visible);
 	SetFrame(frame);
+	box.ShowVisualToolRow(this, snapshot != nullptr);
 }
 
 void PlaneTrackingTimeline::SetFrame(int frame) {
@@ -55,6 +54,14 @@ PlaneTrackingTimeline::PlaneTrackingTimeline(VideoBox& owner, std::function<void
 	: wxPanel(&owner, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxWANTS_CHARS), box(owner), select_range(std::move(select)) {
 	Hide();
 	SetMinSize(wxSize(1, FromDIP(26) + GetCharHeight()));
+	Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+		SetMinSize(wxSize(1, FromDIP(26) + GetCharHeight()));
+		event.Skip();
+	});
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+		if (!event.IsShown()) CancelDrag();
+		event.Skip();
+	});
 	SetLabel(_("Tracking coverage"));
 	SetToolTip(_("Green: tracked. Amber: held. Red: missing. Gray: outside tracking. Drag between fixed frames to repair the current line or choose Retrack range. Use arrows for the start and Shift+arrows for the end."));
 	SetBackgroundStyle(wxBG_STYLE_PAINT);

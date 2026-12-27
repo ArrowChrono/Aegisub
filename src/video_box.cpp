@@ -206,18 +206,20 @@ VideoBox::VideoBox(
 	connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Grid, [this] { UpdateTimeBoxes(); }));
 }
 
-void VideoBox::ShowVisualToolRow(wxWindow *bar, bool show) {
-	if (closing || IsBeingDeleted() || !GetSizer()) return;
+void VideoBox::ShowVisualToolRow(wxWindow *row, bool show) {
 	auto *sizer = GetSizer();
+	if (closing || IsBeingDeleted() || !sizer || row->IsBeingDeleted()) return;
+	// Sizer membership is authoritative even while a parent is hidden.
+	if ((row->GetContainingSizer() == sizer) == show) return;
 	int const height = videoDisplay->GetClientSize().GetHeight();
 	int const before = sizer->CalcMin().GetHeight();
 	if (show) {
-		sizer->Insert(1, bar, 0, wxEXPAND);
-		bar->Show();
+		sizer->Insert(1, row, 0, wxEXPAND);
+		row->Show();
 	}
 	else {
-		bar->Hide();
-		sizer->Detach(bar);
+		sizer->Detach(row);
+		row->Hide();
 	}
 	// In the main window the splitter owns the height available to the video.
 	// Growing the top-level window would only give more space to the grid.
@@ -225,6 +227,12 @@ void VideoBox::ShowVisualToolRow(wxWindow *bar, bool show) {
 		context->GetUI().frame->UpdateEditGridSplitterForContentChange();
 	else
 		RelayoutAfterSecondarySubtitleStripChange(height, sizer->CalcMin().GetHeight() - before);
+}
+
+void VideoBox::RemoveVisualToolRow(wxWindow *row) {
+	if (!row || closing || IsBeingDeleted()) return;
+	ShowVisualToolRow(row, false);
+	row->Destroy();
 }
 
 void VideoBox::SyncToContextState() {

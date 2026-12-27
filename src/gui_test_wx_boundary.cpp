@@ -59,8 +59,10 @@
 #include "status_sink.h"
 #include "subtitle_grid_folding.h"
 #include "transient_font_set.h"
+#include "video_box.h"
 #include "video_controller.h"
 #include "video_display.h"
+#include "visual_tool_bar.h"
 #include "visual_guide_overlay.h"
 #include "visual_tool.h"
 #include "visual_tool_drag.h"
@@ -77,6 +79,7 @@
 #include <wx/dcclient.h>
 #include <wx/dcmemory.h>
 #include <wx/scrolbar.h>
+#include <wx/sizer.h>
 #include <wx/debug.h>
 #include <wx/eventfilter.h>
 #include <wx/filename.h>
@@ -1188,6 +1191,39 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static void CheckPlaneRows(agi::Context& context, VideoDisplay& display) {
+		auto& box = dynamic_cast<VideoBox&>(*display.GetParent());
+		cmd::call("video/tool/drag", &context);
+		auto const count = box.GetSizer()->GetItemCount();
+		auto const canvas = display.GetClientSize();
+		for (bool measure : {false, true}) {
+			display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, measure));
+			auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display.CurrentTool());
+			auto& bar = *tool.bar;
+			box.ShowVisualToolRow(&bar, true);
+			box.ShowVisualToolRow(tool.timeline, false);
+			if (box.GetSizer()->GetItemCount() != count + 1 || display.GetClientSize() != canvas)
+				throw std::runtime_error("Duplicate plane row or unexpected canvas resize");
+			if (tool.apply->IsShown() != measure) throw std::runtime_error("Unexpected perspective Apply visibility");
+			if (!display.freeSize) {
+				display.SetWindowZoom(1.5);
+				auto const zoomed = display.GetClientSize();
+				if (zoomed != wxSize(960, 720))
+					throw std::runtime_error("Unexpected canvas at 150% zoom: " + std::to_string(zoomed.x) + "x" + std::to_string(zoomed.y));
+				display.SetWindowZoom(1.0);
+			}
+			// Exercise the DPI handler with a label wider than the whole row.
+			tool.redraw->SetLabel(wxString('W', bar.GetClientSize().x));
+			wxDPIChangedEvent dpi(wxSize(96, 96), wxSize(144, 144));
+			bar.ProcessWindowEvent(dpi);
+			if (tool.redraw->IsShown() || tool.apply->IsShown() != measure)
+				throw std::runtime_error("Long label displaced the primary plane action");
+			cmd::call("video/tool/drag", &context);
+			if (box.GetSizer()->GetItemCount() != count || display.GetClientSize() != canvas)
+				throw std::runtime_error("Removing the plane row left a gap");
+		}
+	}
+
 	static void CheckDraftHistory(agi::Context& context, VideoDisplay& display) {
 		auto core = context.GetCore();
 		auto& history = *core.subsController;
@@ -1859,6 +1895,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						frame.Move(*saved_position);
 						saved_position.reset();
 					}
+					else if (kind == "plane-rows") CheckPlaneRows(context, *display);
 					else if (kind == "draft-history") CheckDraftHistory(context, *display);
 					else if (kind == "plane-history") {
 						auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display->CurrentTool());

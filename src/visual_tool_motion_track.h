@@ -87,7 +87,9 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	wxButton *reset = nullptr;
 	wxButton *repair = nullptr;
 	wxButton *undo = nullptr;
-	wxButton *more = nullptr;
+	void CreateTrackingControls();
+	void CreatePerspectiveControls();
+	void CreateLayoutControls();
 	double agreement = 1.0;
 	void ShowActions();
 	std::optional<aegisub::motion_track::FrameInterval> interval;
@@ -214,7 +216,6 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	void CancelGesture();
 	wxButton *update = nullptr;
 	wxStaticText *status = nullptr;
-	agi::signal::Connection changed;
 	void RefreshBar();
 	void ShowOutputSettings();
 	aegisub::visual_motion_track::RoiController roi_controller;
