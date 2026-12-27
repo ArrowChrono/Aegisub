@@ -303,10 +303,11 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	bar->SetMinSize(wxSize(1, bar->GetSizer()->CalcMin().y));
 	changed = editor->changed.Connect(&VisualToolMotionTrack::RefreshBar, this);
 	if (StaticMode())
-		RebindPerspective(SelectedLineMatchesSource() && editor->edits.QuadEditor().IsModified()
-			? PerspectiveRebindMode::PreserveTarget : PerspectiveRebindMode::AcceptCurrent, true);
+		RebindPerspective(PerspectiveRebindMode::KeepIfModified, true);
 	if (initial_quad && editor->edits.QuadEditor().IsEditable()) {
+		auto before = CaptureOutline();
 		auto error = editor->edits.QuadEditor().ReplaceTarget(*initial_quad);
+		RecordOutline(before);
 		if (error == perspective::PerspectiveQuadEditError::None) UpdatePerspectivePreview();
 		else perspective_diagnostic = LocalizedQuadEditError(error);
 		initial_quad.reset();
@@ -331,8 +332,7 @@ void VisualToolMotionTrack::SelectMode(Mode next) {
 		ClearPerspectivePreview();
 	}
 	mode = next;
-	if (StaticMode()) RebindPerspective(SelectedLineMatchesSource() && editor->edits.QuadEditor().IsModified()
-		? PerspectiveRebindMode::PreserveTarget : PerspectiveRebindMode::AcceptCurrent);
+	if (StaticMode()) RebindPerspective(PerspectiveRebindMode::KeepIfModified);
 	RefreshBar();
 	parent->SetFocus();
 	parent->Render();
@@ -352,6 +352,61 @@ void VisualToolMotionTrack::UpdateSettings() {
 	OPT_SET("Tool/Motion Track/Direction")->SetInt(editor->direction);
 	OPT_SET("Tool/Motion Track/Model")->SetInt(editor->model);
 	RefreshBar();
+}
+
+DraftHistoryTarget *VisualToolMotionTrack::FocusedDraftHistory() {
+	if (!measure_mode && mode != Mode::Layout) return nullptr;
+	auto *focus = wxWindow::FindFocus();
+	if (!focus) return nullptr;
+	if (focus == parent || focus == timeline || (bar && (focus == bar || bar->IsDescendant(focus)))
+		|| (subtoolbar && (focus == subtoolbar || subtoolbar->IsDescendant(focus)))) return this;
+	return nullptr;
+}
+
+wxString VisualToolMotionTrack::HistoryLabel(bool forward) const {
+	if (measure_mode) return forward ? _("Redo perspective edit") : _("Undo perspective edit");
+	return forward ? _("Redo tracking edit") : _("Undo tracking edit");
+}
+
+bool VisualToolMotionTrack::CanStepHistory(bool forward) const {
+	if (!SubtitleRowsReady() || dragging || IsPerspectiveInteractionActive() || editor->analyze_running_) return false;
+	if (measure_mode)
+		return outlines.CanStep(forward) && active_line
+			&& editor->edits.QuadEditor().IsEditable() && SelectedLineMatchesSource();
+	return mode == Mode::Layout && editor->session && !editor->stale_layout
+		&& !editor->edits.HasRejected() && editor->edits.CanStepHistory(forward);
+}
+
+VisualToolMotionTrack::Outline VisualToolMotionTrack::CaptureOutline() const {
+	return {.target = editor->edits.QuadEditor().CaptureTarget(), .anchor = perspective_edge_anchor, .checkpoint = editor->static_checkpoint};
+}
+
+void VisualToolMotionTrack::RecordOutline(Outline before, bool nudge) {
+	if (!measure_mode) return;
+	if (editor->edits.QuadEditor().MatchesTarget(before.target) && before.anchor == perspective_edge_anchor) return;
+	if (!nudge || !commit_id_reset_timer.IsRunning()) outlines.Record(before);
+	if (nudge) commit_id_reset_timer.StartOnce(500);
+	else commit_id_reset_timer.Stop();
+}
+
+void VisualToolMotionTrack::StepHistory(bool forward) {
+	if (!CanStepHistory(forward)) return;
+	if (!measure_mode) {
+		editor->edits.StepHistory(forward);
+		editor->RefreshPlan();
+		return;
+	}
+	commit_id_reset_timer.Stop();
+	auto saved = outlines.Step(forward, CaptureOutline());
+	if (editor->edits.QuadEditor().RestoreTarget(saved->target) != perspective::PerspectiveQuadEditError::None)
+		throw std::logic_error("Cannot restore a captured perspective target");
+	perspective_edge_anchor = best_fit ? perspective::PerspectiveEdgeAnchor::None : saved->anchor;
+	editor->static_checkpoint = saved->checkpoint;
+	perspective_diagnostic.clear();
+	UpdatePerspectivePreview();
+	UpdateMagnifier();
+	RefreshBar();
+	parent->Render();
 }
 
 void VisualToolMotionTrack::UndoRepair() {
@@ -383,8 +438,11 @@ bool VisualToolMotionTrack::CanApply() const {
 
 void VisualToolMotionTrack::Apply() {
 	if (!SubtitleRowsReady() || !CanApply()) return;
-	if (measure_mode) CommitPerspective();
-	else editor->Apply();
+	if (!measure_mode) return editor->Apply();
+	auto const expected = perspective_plan->ReplacementText();
+	UpdatePerspectivePreview();
+	if (CanApply() && perspective_plan->ReplacementText() == expected) CommitPerspective();
+	else RefreshBar();
 }
 
 void VisualToolMotionTrack::CommitPerspective(bool nudge) {
@@ -406,7 +464,9 @@ void VisualToolMotionTrack::CommitPerspective(bool nudge) {
 		auto const outline = editor->edits.QuadEditor();
 		perspective_diagnostic = editor->ApplyStatic(*capture, plan, command_session);
 		if (!nudge) command_session.ResetCommitId();
+		if (!editor->static_source || perspective_diagnostic.empty()) outlines.Clear();
 		if (perspective_diagnostic.empty()) {
+			if (measure_mode) commit_id_reset_timer.Stop();
 			if (nudge) commit_id_reset_timer.StartOnce(500);
 			if (active_line && active_line->Id == plan.LineId() && SelectedLineMatchesSource()) {
 				auto const fit_message = aegisub::plane_edit::DescribePerspectiveFit(plan, *outline.Target());
@@ -435,7 +495,7 @@ bool VisualToolMotionTrack::CanRun(PlaneAction action) const {
 	switch (action) {
 		case PlaneAction::Repair:
 		case PlaneAction::Timeline: return editor->edits.HasOutline() && !editor->stale_layout;
-		case PlaneAction::Undo: return editor->edits.CanUndoRepair();
+		case PlaneAction::Undo: return !editor->stale_layout && editor->edits.CanUndoRepair();
 		case PlaneAction::Lock: return editor->edits.HasOutline() && parent->CanLockPlaneView();
 		case PlaneAction::Previous:
 		case PlaneAction::Next: return !editor->issues.empty();
@@ -1116,7 +1176,11 @@ bool VisualToolMotionTrack::OnKeyDown(wxKeyEvent& event) {
 		}
 		else if (StaticMode() && editor->edits.QuadEditor().IsEditable()) {
 			if (editor->static_checkpoint && !perspective_plan) {
-				(void)editor->edits.QuadEditor().ReplaceTarget(*editor->static_checkpoint);
+				auto before = CaptureOutline();
+				auto error = editor->edits.QuadEditor().ReplaceTarget(*editor->static_checkpoint);
+				if (error != perspective::PerspectiveQuadEditError::None) throw std::logic_error("Cannot restore perspective checkpoint");
+				RecordOutline(before);
+				perspective_diagnostic.clear();
 				UpdatePerspectivePreview();
 				RefreshBar();
 			}
@@ -1362,6 +1426,7 @@ void VisualToolMotionTrack::BeginPerspectiveInteraction(perspective::Perspective
 			if (auto const anchor = EdgeAnchorForHandle(handle);
 				anchor != perspective::PerspectiveEdgeAnchor::None) {
 				if (best_fit) return;
+				auto before = CaptureOutline();
 				perspective_edge_anchor =
 					perspective_edge_anchor == anchor
 						? perspective::PerspectiveEdgeAnchor::None
@@ -1370,14 +1435,17 @@ void VisualToolMotionTrack::BeginPerspectiveInteraction(perspective::Perspective
 				UpdatePerspectivePreview();
 				if (!measure_mode) CommitPerspective();
 				RefreshBar();
+				RecordOutline(before);
 				c->ShowStatus(DescribeEdgeAnchor(perspective_edge_anchor));
 				parent->Render();
 				return;
 			}
 		}
 		if (handle != perspective::PerspectiveQuadHandle::None) {
+			auto before = CaptureOutline();
 			auto const error = editor->edits.BeginDrag(CurrentGestureContext(frame), handle, *point);
 			if (error == perspective::PerspectiveQuadEditError::None) {
+				gesture_start = before;
 				dragging = true;
 				if (!parent->HasCapture()) parent->CaptureMouse();
 				return;
@@ -1389,6 +1457,7 @@ void VisualToolMotionTrack::BeginPerspectiveInteraction(perspective::Perspective
 		return;
 	}
 
+	gesture_start = CaptureOutline();
 	perspective_creation = PerspectiveCreationGesture {
 		.context = CurrentGestureContext(frame),
 		.anchor = *point,
@@ -1482,6 +1551,8 @@ void VisualToolMotionTrack::FinishPerspectiveInteraction() {
 			}
 		}
 	}
+	if (gesture_start) RecordOutline(*gesture_start);
+	gesture_start.reset();
 	perspective_creation.reset();
 	dragging = false;
 	if (parent->HasCapture())
@@ -1512,6 +1583,7 @@ void VisualToolMotionTrack::CancelPerspectiveInteraction(bool render) {
 			c->ShowStatus(perspective_diagnostic);
 		}
 	}
+	gesture_start.reset();
 	perspective_creation.reset();
 	dragging = false;
 	if (parent->HasCapture())
@@ -1577,6 +1649,8 @@ bool VisualToolMotionTrack::SelectedLineMatchesSource() const {
 }
 
 void VisualToolMotionTrack::ClearPerspectiveBinding() {
+	outlines.Clear();
+	commit_id_reset_timer.Stop();
 	CancelPerspectiveInteraction(false);
 	editor->edits.QuadEditor().Clear();
 	editor->static_source.reset();
@@ -1595,12 +1669,22 @@ void VisualToolMotionTrack::RebindPerspective(
 		ClearPerspectivePreview();
 		return;
 	}
-	if (!SelectedLineMatchesSource()) editor->SaveStaticOutline();
+	bool const same_source = SelectedLineMatchesSource();
+	if (!same_source) {
+		outlines.Clear();
+		commit_id_reset_timer.Stop();
+		editor->SaveStaticOutline();
+	}
+	// Redraw leaves an empty target. Preserve it while the same measured
+	// line owns history, even though IsModified() is false.
+	bool preserve = same_source && (mode == PerspectiveRebindMode::PreserveTarget
+		|| (mode == PerspectiveRebindMode::KeepIfModified && editor->edits.QuadEditor().IsModified())
+		|| (measure_mode && (outlines.CanUndo() || outlines.CanRedo())));
 	auto const *selected = c->GetCore().selectionController->GetActiveLine();
 	if (auto id = editor->edits.TemporaryLine(); id && (!selected || selected->Id != *id)) {
 		editor->edits.EndTemporary();
 		editor->static_source.reset();
-		mode = PerspectiveRebindMode::AcceptCurrent;
+		preserve = false;
 	}
 	perspective_diagnostic.clear();
 
@@ -1632,7 +1716,7 @@ void VisualToolMotionTrack::RebindPerspective(
 		return;
 	}
 	if (!active_line) {
-		if (SelectedLineMatchesSource()) {
+		if (same_source) {
 			keep_off_frame();
 			return;
 		}
@@ -1646,7 +1730,7 @@ void VisualToolMotionTrack::RebindPerspective(
 		// OnFrameChanged runs while the previous frame's active_line is still
 		// cached; a capture time outside the event means the seek just left
 		// the line's display range.
-		if (SelectedLineMatchesSource()
+		if (same_source
 			&& captured.error == perspective::PerspectivePlanError::StateEvaluationFailed
 			&& captured.state_error == perspective::AssStateError::InvalidCaptureTime) {
 			keep_off_frame();
@@ -1657,7 +1741,7 @@ void VisualToolMotionTrack::RebindPerspective(
 	}
 
 	std::optional<perspective::Quad> tracked_target;
-	if (mode == PerspectiveRebindMode::AcceptCurrent && editor->session && !editor->stale_layout
+	if (!preserve && editor->session && !editor->stale_layout
 		&& !editor->apply_source_.Applied() && !editor->edits.TemporaryLine()) {
 		if (auto index = editor->apply_source_.BoundIndex(active_line); index && active_line == selected) {
 			auto target = editor->TargetAt(*index, frame_number);
@@ -1672,21 +1756,10 @@ void VisualToolMotionTrack::RebindPerspective(
 	}
 	bool const editable =
 		captured.source->apply_blocker == perspective::AssApplyBlocker::None;
-	perspective::PerspectiveQuadEditError bind_error =
-		perspective::PerspectiveQuadEditError::InvalidSource;
-	switch (mode) {
-		case PerspectiveRebindMode::PreserveTarget:
-			bind_error = editor->edits.QuadEditor().RefreshCurrent(
-				captured.source->current_quad, editable);
-			break;
-		case PerspectiveRebindMode::AcceptCurrent:
-			editor->static_checkpoint.reset();
-			bind_error = editor->edits.QuadEditor().Bind(
-				captured.source->current_quad,
-				editable,
-				captured.source->current_quad.has_value());
-			break;
-	}
+	auto& quad = editor->edits.QuadEditor();
+	auto const& current = captured.source->current_quad;
+	if (!preserve) editor->static_checkpoint.reset();
+	auto const bind_error = preserve ? quad.RefreshCurrent(current, editable) : quad.Bind(current, editable, current.has_value());
 	if (bind_error != perspective::PerspectiveQuadEditError::None) {
 		set_diagnostic(from_wx(_("Perspective Quad could not bind the evaluated geometry.")));
 		return;
@@ -1696,7 +1769,7 @@ void VisualToolMotionTrack::RebindPerspective(
 		auto error = editor->edits.QuadEditor().ReplaceTarget(*tracked_target);
 		if (error != perspective::PerspectiveQuadEditError::None) perspective_diagnostic = LocalizedQuadEditError(error);
 	}
-	else if (editor->IndependentLine(*active_line) && mode == PerspectiveRebindMode::AcceptCurrent) {
+	else if (!preserve && editor->IndependentLine(*active_line)) {
 		auto saved = editor->static_outlines.extract(active_line->Id);
 		if (editable && !saved.empty() && editor->MatchesStatic(saved.mapped().source)) {
 			auto error = editor->edits.QuadEditor().ReplaceTarget(saved.mapped().target);
@@ -1778,6 +1851,7 @@ bool VisualToolMotionTrack::NudgeFine(perspective::Vec2 direction) {
 
 bool VisualToolMotionTrack::NudgePerspective(perspective::Vec2 delta) {
 	perspective_diagnostic.clear();
+	auto before = CaptureOutline();
 	// Nudging into the coordinate limit is the common rejection here, and a
 	// keypress that does nothing at all reads as a dead hotkey.
 	if (auto const error = editor->edits.QuadEditor().Nudge(delta);
@@ -1788,6 +1862,7 @@ bool VisualToolMotionTrack::NudgePerspective(perspective::Vec2 delta) {
 		parent->Render();
 		return false;
 	}
+	RecordOutline(before, true);
 	UpdateMagnifier();
 	UpdatePerspectivePreview();
 	if (!measure_mode) CommitPerspective(true);
@@ -1799,6 +1874,7 @@ bool VisualToolMotionTrack::NudgePerspective(perspective::Vec2 delta) {
 void VisualToolMotionTrack::ResetOutline(bool use_current) {
 	if (!active_line || !editor->edits.QuadEditor().IsEditable()) return;
 	CancelPerspectiveInteraction(false);
+	auto before = CaptureOutline();
 	editor->static_checkpoint.reset();
 	if (use_current) {
 		(void)editor->edits.QuadEditor().UseCurrent();
@@ -1806,6 +1882,7 @@ void VisualToolMotionTrack::ResetOutline(bool use_current) {
 	else (void)editor->edits.QuadEditor().DropTarget();
 	perspective_diagnostic.clear();
 	perspective_edge_anchor = perspective::PerspectiveEdgeAnchor::None;
+	RecordOutline(before);
 	UpdatePerspectivePreview();
 	RefreshBar();
 	parent->SetFocus();
@@ -1832,15 +1909,8 @@ void VisualToolMotionTrack::OnFileChanged() {
 		return;
 	}
 
-	if (command_session.IsLocalCommitInProgress()) {
-		RebindPerspective(PerspectiveRebindMode::AcceptCurrent);
-		return;
-	}
-
-	bool const preserve_target = editor->edits.QuadEditor().IsModified() && SelectedLineMatchesSource();
-	RebindPerspective(preserve_target
-		? PerspectiveRebindMode::PreserveTarget
-		: PerspectiveRebindMode::AcceptCurrent);
+	RebindPerspective(command_session.IsLocalCommitInProgress()
+		? PerspectiveRebindMode::AcceptCurrent : PerspectiveRebindMode::KeepIfModified);
 }
 
 void VisualToolMotionTrack::OnFrameChanged() {
@@ -1851,7 +1921,7 @@ void VisualToolMotionTrack::OnFrameChanged() {
 	// animated geometry is already read-only, so an edited target must survive
 	// seeks instead of being discarded.
 	if (StaticMode())
-		RebindPerspective(editor->edits.QuadEditor().IsModified() ? PerspectiveRebindMode::PreserveTarget : PerspectiveRebindMode::AcceptCurrent);
+		RebindPerspective(PerspectiveRebindMode::KeepIfModified);
 }
 
 void VisualToolMotionTrack::OnLineChanged() {
@@ -1860,9 +1930,7 @@ void VisualToolMotionTrack::OnLineChanged() {
 	if (!StaticMode()) return RefreshBar();
 	locked = false;
 	interval.reset();
-	RebindPerspective(SelectedLineMatchesSource()
-		? PerspectiveRebindMode::PreserveTarget
-		: PerspectiveRebindMode::AcceptCurrent);
+	RebindPerspective(PerspectiveRebindMode::PreserveTarget);
 }
 
 void VisualToolMotionTrack::OnCoordinateSystemsChanged() {

@@ -1,5 +1,6 @@
 #include <main.h>
 #include "drawing/document.h"
+#include "editing/draft_history.h"
 #include "geometry/layout_path.h"
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,29 @@
 #include <numbers>
 using namespace aegisub::drawing;
 using namespace agi::ass::drawing;
+
+TEST(drawing_document, draft_history_bounds_branch_and_handoff) {
+	aegisub::editing::DraftHistory<int> history;
+	EXPECT_FALSE(history.Undo(0));
+	EXPECT_FALSE(history.Redo(0));
+	for (int i = 0; i < 101; ++i) history.Record(i);
+	int current = 101;
+	for (int i = 100; i >= 1; --i) {
+		auto previous = history.Undo(current);
+		ASSERT_EQ(i, previous);
+		current = *previous;
+	}
+	EXPECT_FALSE(history.CanUndo());
+	auto resumed = std::move(history);
+	resumed.RecordIfChanged(current, current);
+	EXPECT_EQ(2, resumed.Redo(current));
+	resumed.Record(2);
+	EXPECT_FALSE(resumed.CanRedo());
+	EXPECT_EQ(2, resumed.Undo(42));
+	resumed.Clear();
+	EXPECT_FALSE(resumed.CanRedo());
+	EXPECT_FALSE(resumed.CanUndo());
+}
 
 TEST(drawing_document, live_group_matches_fresh_evaluation_across_edits) {
 	LiveGroup live;
@@ -88,19 +112,18 @@ TEST(drawing_document, snap_respects_open_contours_and_optional_inflections_and_
 
 TEST(drawing_document, history_and_constraints) {
 	auto p = ParseAssOpen("m 0 0 b 1 1 3 4 5 4 7 4 9 0 10 0");
-	DrawingDocument doc;
-	doc.Apply({Layer(p)});
-	EXPECT_EQ(Handle::Symmetric, doc.Layers().front().handles.at(1));
-	auto next = doc.Layers();
-	next.front().MoveHandle(1, false, {.x = 8, .y = 5}, false);
-	doc.Apply(next);
-	EXPECT_TRUE(SamePoint(doc.Layers().front().path.commands[1].p2, {2, 3}));
-	EXPECT_TRUE(doc.Undo());
-	EXPECT_TRUE(SamePoint(doc.Layers().front().path.commands[1].p2, {3, 4}));
-	EXPECT_TRUE(doc.Redo());
-	EXPECT_TRUE(doc.Undo());
-	doc.Apply({});
-	EXPECT_FALSE(doc.Redo());
+	aegisub::editing::DraftHistory<Layer> history;
+	Layer current(p);
+	EXPECT_EQ(Handle::Symmetric, current.handles.at(1));
+	history.Record(current);
+	current.MoveHandle(1, false, {.x = 8, .y = 5}, false);
+	EXPECT_TRUE(SamePoint(current.path.commands[1].p2, {2, 3}));
+	current = history.Undo(current).value();
+	EXPECT_TRUE(SamePoint(current.path.commands[1].p2, {3, 4}));
+	current = history.Redo(current).value();
+	current = history.Undo(current).value();
+	history.Record(current);
+	EXPECT_FALSE(history.CanRedo());
 }
 TEST(drawing_document, local_geometry_and_empty_difference) {
 	auto box = MakeShape({.kind = ShapeKind::Rectangle});
@@ -193,17 +216,16 @@ TEST(drawing_document, live_difference_keeps_operands_and_history) {
 	auto box = MakeShape({});
 	auto second = TransformPath(box, {.dx = 40});
 	box.commands.insert(box.commands.end(), second.commands.begin(), second.commands.end());
-	DrawingDocument doc;
-	doc.Apply({Layer::Group(box, Operation::Difference)});
-	auto edited = doc.Layers();
-	ASSERT_EQ(2u, edited.front().children.size());
-	edited.front().children.back().path = TransformPath(second, {.dx = 20});
-	doc.Apply(edited);
+	aegisub::editing::DraftHistory<Layer> history;
+	auto current = Layer::Group(box, Operation::Difference);
+	history.Record(current);
+	ASSERT_EQ(2u, current.children.size());
+	current.children.back().path = TransformPath(second, {.dx = 20});
 	Rect bounds;
-	ASSERT_TRUE(TryGetBounds(doc.Layers().front().Evaluate(), bounds));
+	ASSERT_TRUE(TryGetBounds(current.Evaluate(), bounds));
 	EXPECT_DOUBLE_EQ(60, bounds.width);
-	ASSERT_TRUE(doc.Undo());
-	ASSERT_TRUE(TryGetBounds(doc.Layers().front().Evaluate(), bounds));
+	current = history.Undo(current).value();
+	ASSERT_TRUE(TryGetBounds(current.Evaluate(), bounds));
 	EXPECT_DOUBLE_EQ(40, bounds.width);
 	EXPECT_THROW(Layer::Group(second, Operation::Union), std::invalid_argument);
 }
@@ -222,13 +244,13 @@ TEST(drawing_document, ordered_boolean_keeps_each_operand_editable) {
 	auto operands = a;
 	for (auto const *part : {&b, &hole})
 		operands.commands.insert(operands.commands.end(), part->commands.begin(), part->commands.end());
-	DrawingDocument doc;
-	doc.Apply({Layer::Group(operands, std::vector{Operation::Union, Operation::Difference})});
+	aegisub::editing::DraftHistory<Layer> history;
+	auto current = Layer::Group(operands, std::vector{Operation::Union, Operation::Difference});
 	auto covers = [](PathData const& p, double x) {
 		auto probe = TransformPath(MakeShape({.width = 1, .height = 1}), {.dx = x, .dy = 5});
 		return !Combine({p, probe}, Operation::Intersection).empty();
 	};
-	auto output = doc.Layers().front().Evaluate();
+	auto output = current.Evaluate();
 	for (auto const& p : {output, ParseAss(SerializeAssFilled(output))}) {
 		EXPECT_TRUE(covers(p, 5));
 		EXPECT_FALSE(covers(p, 25));
@@ -236,16 +258,15 @@ TEST(drawing_document, ordered_boolean_keeps_each_operand_editable) {
 		EXPECT_FALSE(covers(p, 35));
 		EXPECT_TRUE(covers(p, 42));
 	}
-	auto edited = doc.Layers();
-	ASSERT_EQ(3u, edited.front().children.size());
-	edited.front().children.back().path = TransformPath(hole, {.dx = 7});
-	doc.Apply(std::move(edited));
-	EXPECT_TRUE(covers(doc.Layers().front().Evaluate(), 35));
-	EXPECT_FALSE(covers(doc.Layers().front().Evaluate(), 42));
-	ASSERT_TRUE(doc.Undo());
-	EXPECT_FALSE(covers(doc.Layers().front().Evaluate(), 35));
-	ASSERT_TRUE(doc.Redo());
-	EXPECT_FALSE(covers(doc.Layers().front().Evaluate(), 42));
+	history.Record(current);
+	ASSERT_EQ(3u, current.children.size());
+	current.children.back().path = TransformPath(hole, {.dx = 7});
+	EXPECT_TRUE(covers(current.Evaluate(), 35));
+	EXPECT_FALSE(covers(current.Evaluate(), 42));
+	current = history.Undo(current).value();
+	EXPECT_FALSE(covers(current.Evaluate(), 35));
+	current = history.Redo(current).value();
+	EXPECT_FALSE(covers(current.Evaluate(), 42));
 	EXPECT_THROW(Layer::Group(operands, std::vector{Operation::Union}), std::invalid_argument);
 }
 TEST(drawing_document, symmetric_tangent_and_crossing_regions_survive_projection) {

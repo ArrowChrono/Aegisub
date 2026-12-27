@@ -67,7 +67,8 @@
 #include "../video_color_pick.h"
 #include "../video_controller.h"
 #include "../video_display.h"
-#include "../visual_tool_path.h"
+#include "../draft_history_target.h"
+#include "../visual_tool.h"
 
 #include <libaegisub/address_of_adaptor.h>
 #include <libaegisub/character_count.h>
@@ -1945,74 +1946,74 @@ struct edit_line_split_video final : public validate_video_and_sel_nonempty {
 	}
 };
 
-VisualToolPath *focused_path_tool(const agi::Context *c) {
-	auto *display = c->GetUI().videoDisplay;
-	auto *tool = display ? dynamic_cast<VisualToolPath *>(display->CurrentTool()) : nullptr;
-	return tool && tool->HasDraftFocus() ? tool : nullptr;
-}
-
-struct edit_redo final : public Command {
-	CMD_NAME("edit/redo")
-	CMD_ICON(redo_button)
-	STR_HELP("Redo last undone action")
+template<bool Forward>
+struct edit_history : Command {
 	CMD_TYPE(COMMAND_VALIDATE | COMMAND_DYNAMIC_NAME)
 
-	wxString StrMenu(const agi::Context *c) const override {
-		if (focused_path_tool(c)) return _("Redo path edit");
-		auto core = c->GetCore();
-		return core.subsController->IsRedoStackEmpty() ?
-			_("Nothing to &redo") :
-			fmt_tl("&Redo %s", to_wx(core.subsController->GetRedoDescription()));
-	}
-	wxString StrDisplay(const agi::Context *c) const override {
-		if (focused_path_tool(c)) return _("Redo path edit");
-		auto core = c->GetCore();
-		return core.subsController->IsRedoStackEmpty() ?
-			_("Nothing to redo") :
-			fmt_tl("Redo %s", to_wx(core.subsController->GetRedoDescription()));
+	static DraftHistoryTarget *FocusedDraft(const agi::Context *c) {
+		for (auto *focus = wxWindow::FindFocus(); focus; focus = focus->GetParent()) {
+			if (auto *target = dynamic_cast<DraftHistoryTarget *>(focus)) return target;
+			if (focus->IsTopLevel()) break;
+		}
+		auto *display = c->GetUI().videoDisplay;
+		auto *tool = display ? display->CurrentTool() : nullptr;
+		return tool ? tool->FocusedDraftHistory() : nullptr;
 	}
 
+	static wxTextEntryBase *EditableText() {
+		auto *text = focused_text_control();
+		return text && text->IsEditable() ? text : nullptr;
+	}
+
+	static wxString Label(const agi::Context *c, bool menu) {
+		if (auto *draft = FocusedDraft(c)) {
+			if (EditableText()) return Forward ? _("Redo") : _("Undo");
+			return draft->HistoryLabel(Forward);
+		}
+		auto& subs = *c->GetCore().subsController;
+		if constexpr (Forward) {
+			if (subs.IsRedoStackEmpty()) return menu ? _("Nothing to &redo") : _("Nothing to redo");
+			auto name = to_wx(subs.GetRedoDescription());
+			return menu ? fmt_tl("&Redo %s", name) : fmt_tl("Redo %s", name);
+		}
+		if (subs.IsUndoStackEmpty()) return menu ? _("Nothing to &undo") : _("Nothing to undo");
+		auto name = to_wx(subs.GetUndoDescription());
+		return menu ? fmt_tl("&Undo %s", name) : fmt_tl("Undo %s", name);
+	}
+
+	wxString StrMenu(const agi::Context *c) const override { return Label(c, true); }
+	wxString StrDisplay(const agi::Context *c) const override { return Label(c, false); }
+
 	bool Validate(const agi::Context *c) override {
-		if (auto *tool = focused_path_tool(c)) return tool->CanStepHistory(true);
-		return !c->GetCore().subsController->IsRedoStackEmpty();
+		if (auto *draft = FocusedDraft(c)) {
+			if (auto *text = EditableText()) return Forward ? text->CanRedo() : text->CanUndo();
+			return draft->CanStepHistory(Forward);
+		}
+		auto& subs = *c->GetCore().subsController;
+		return Forward ? !subs.IsRedoStackEmpty() : !subs.IsUndoStackEmpty();
 	}
 
 	void operator()(agi::Context *c) override {
-		if (auto *tool = focused_path_tool(c)) return tool->StepHistory(true);
-		c->GetCore().subsController->Redo();
+		if (auto *draft = FocusedDraft(c)) {
+			if (auto *text = EditableText()) return Forward ? text->Redo() : text->Undo();
+			return draft->StepHistory(Forward);
+		}
+		auto& subs = *c->GetCore().subsController;
+		if constexpr (Forward) subs.Redo();
+		else subs.Undo();
 	}
 };
 
-struct edit_undo final : public Command {
+struct edit_redo final : edit_history<true> {
+	CMD_NAME("edit/redo")
+	CMD_ICON(redo_button)
+	STR_HELP("Redo last undone action")
+};
+
+struct edit_undo final : edit_history<false> {
 	CMD_NAME("edit/undo")
 	CMD_ICON(undo_button)
 	STR_HELP("Undo last action")
-	CMD_TYPE(COMMAND_VALIDATE | COMMAND_DYNAMIC_NAME)
-
-	wxString StrMenu(const agi::Context *c) const override {
-		if (focused_path_tool(c)) return _("Undo path edit");
-		auto core = c->GetCore();
-		return core.subsController->IsUndoStackEmpty() ?
-			_("Nothing to &undo") :
-			fmt_tl("&Undo %s", to_wx(core.subsController->GetUndoDescription()));
-	}
-	wxString StrDisplay(const agi::Context *c) const override {
-		if (focused_path_tool(c)) return _("Undo path edit");
-		auto core = c->GetCore();
-		return core.subsController->IsUndoStackEmpty() ?
-			_("Nothing to undo") :
-			fmt_tl("Undo %s", to_wx(core.subsController->GetUndoDescription()));
-	}
-
-	bool Validate(const agi::Context *c) override {
-		if (auto *tool = focused_path_tool(c)) return tool->CanStepHistory(false);
-		return !c->GetCore().subsController->IsUndoStackEmpty();
-	}
-
-	void operator()(agi::Context *c) override {
-		if (auto *tool = focused_path_tool(c)) return tool->StepHistory(false);
-		c->GetCore().subsController->Undo();
-	}
 };
 
 struct edit_revert final : public Command {

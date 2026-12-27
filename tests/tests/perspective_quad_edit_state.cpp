@@ -24,6 +24,26 @@ void ExpectQuad(Quad const& expected, Quad const& actual) {
 }
 }
 
+TEST(perspective_quad_edit_state, history_restores_empty_target_and_handle_without_rebinding) {
+	PerspectiveQuadEditState state;
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.Bind(TestQuad(), true));
+	auto empty = state.CaptureTarget();
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.UseCurrent());
+	state.CycleHandle(false);
+	auto selected = state.SelectedHandle();
+	auto original = state.CaptureTarget();
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.BeginGesture(selected, *state.SelectedPoint()));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.UpdateGesture({.x = 2, .y = 3}));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.CancelGesture());
+	EXPECT_TRUE(state.MatchesTarget(original));
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.RestoreTarget(empty));
+	EXPECT_FALSE(state.Target());
+	ASSERT_EQ(PerspectiveQuadEditError::None, state.RestoreTarget(original));
+	EXPECT_EQ(selected, state.SelectedHandle());
+	ExpectQuad(TestQuad(), *state.Target());
+	EXPECT_FALSE(state.IsModified());
+}
+
 TEST(perspective_quad_edit_state, bind_keeps_current_optional_and_target_explicit) {
 	PerspectiveQuadEditState state;
 	auto invalid = TestQuad();

@@ -7,7 +7,8 @@
 #include "typesetting/path_metrics.h"
 #include "visual_tool.h"
 #include "visual_tool_vector_clip_shared.h"
-#include <deque>
+#include "draft_history_target.h"
+#include "editing/draft_history.h"
 #include <wx/timer.h>
 #include <wx/weakref.h>
 class wxToggleButton;
@@ -16,7 +17,8 @@ class wxChoice;
 class wxCheckBox;
 class wxButton;
 class wxTextCtrl;
-class VisualToolPath final : public VisualToolBase {
+class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
+	friend class GuiTestWxBoundary;
 	using Mode = aegisub::visual_vector_clip::Mode;
 	using Point = agi::ass::drawing::Point;
 	using PathData = agi::ass::drawing::PathData;
@@ -64,14 +66,13 @@ class VisualToolPath final : public VisualToolBase {
 	std::shared_ptr<PathData const> original_curves;
 	using Operation = aegisub::drawing::Operation;
 	std::optional<std::vector<Operation>> combination;
-	aegisub::drawing::DrawingDocument document;
 	std::vector<aegisub::drawing::Handle> constraints;
 	std::optional<aegisub::drawing::LiveGroup> live_group;
 	bool live_motion_pending = false;
 	PathData OutputPath();
 	std::optional<aegisub::drawing::Preset> custom_shape;
 	struct Snapshot {
-		PathData path;
+		std::shared_ptr<PathData const> path;
 		wxString source;
 		int contour;
 		bool reverse;
@@ -89,8 +90,7 @@ class VisualToolPath final : public VisualToolBase {
 	// inspector, document listeners or borrowed subtitle rows survive the switch.
 	struct SuspendedDraft {
 		Snapshot state;
-		std::deque<Snapshot> undo, redo;
-		aegisub::drawing::DrawingDocument document;
+		aegisub::editing::DraftHistory<Snapshot> history;
 		aegisub::visual_vector_clip::NodeSelection selected;
 		std::optional<aegisub::drawing::Preset> preset;
 		Mode mode;
@@ -109,7 +109,7 @@ class VisualToolPath final : public VisualToolBase {
 	std::unique_ptr<SuspendedDraft> origin;
 	void SwitchEditor(std::optional<aegisub::drawing::ReferenceCopy> copy);
 	void ResumeDraft(SuspendedDraft state);
-	std::deque<Snapshot> undo, redo;
+	aegisub::editing::DraftHistory<Snapshot> history;
 	std::optional<Snapshot> gesture;
 	Snapshot CaptureDraft() const;
 	void RestoreDraft(Snapshot state);
@@ -175,9 +175,11 @@ class VisualToolPath final : public VisualToolBase {
 	bool ReturnToSource();
 	void LoadReference(aegisub::drawing::ReferenceCopy copy, bool excluded = false);
 	wxStockCursor GetIdleCursor() const override { return mode == Mode::Drag ? wxCURSOR_ARROW : wxCURSOR_CROSS; }
-	bool HasDraftFocus() const;
-	bool CanStepHistory(bool forward) const;
-	void StepHistory(bool forward);
+	bool HasDraftFocus();
+	DraftHistoryTarget *FocusedDraftHistory() override;
+	wxString HistoryLabel(bool forward) const override;
+	bool CanStepHistory(bool forward) const override;
+	void StepHistory(bool forward) override;
 	static char const *ModeCommand(Mode mode, bool drawing);
 	void DeleteSelection();
 	void SetToolbar(wxToolBar *) override;

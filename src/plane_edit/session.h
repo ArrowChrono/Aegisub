@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../editing/draft_history.h"
 #include "../geometry/perspective_quad_edit_state.h"
 #include "../motion_track/session.h"
 #include "../video_analysis/frame.h"
@@ -61,12 +62,18 @@ class PlaneEditSession {
 	};
 
 	private:
-	struct RepairUndo {
+	enum class Action : std::uint8_t { Layout, Repair, UndoRepair };
+	struct Edit {
 		int id;
-		motion_track::RepairKeys previous;
+		Action action;
+		std::optional<motion_track::TrackTransform> layout;
+		std::optional<int> binding_frame;
+		std::map<int, std::optional<perspective::Quad>> keys;
 	};
 	std::vector<Line> lines;
-	std::vector<RepairUndo> history;
+	editing::DraftHistory<Edit> history;
+	void Exchange(Edit& edit);
+	[[nodiscard]] Edit const *LastRepair() const;
 	// The accepted layout and repairs stay on the line throughout a temporary edit.
 	std::optional<int> temporary_line;
 	perspective::PerspectiveQuadEditState quad_editor;
@@ -103,7 +110,11 @@ class PlaneEditSession {
 	bool BindFrame(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, motion_track::SimilarityChannels channels = {});
 	void SetLayout(size_t index, motion_track::TrackTransform layout, std::optional<int> binding_frame);
 	void SetRepair(size_t index, motion_track::RepairKeys keys);
-	[[nodiscard]] bool CanUndoRepair() const { return !history.empty(); }
+	[[nodiscard]] bool CanUndoRepair() const { return LastRepair() != nullptr; }
+	[[nodiscard]] bool CanStepHistory(bool forward) const { return history.CanStep(forward); }
+	bool StepHistory(bool forward);
+	void ClearHistory() { history.Clear(); }
+	void ForgetLineHistory(int id);
 	bool UndoRepair();
 	[[nodiscard]] std::optional<perspective::Quad> TargetAt(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair = true, motion_track::SimilarityChannels channels = {}) const;
 	// Stage only the candidate. The host accepts it after checking the output plan.

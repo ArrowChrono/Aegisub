@@ -981,6 +981,36 @@ TEST(plane_edit_session, frame_edits_preserve_neighbors_and_range_interpolation)
 	check({40, 41, 42, 25, 20});
 }
 
+TEST(plane_edit_session, selective_repair_undo_is_reversible_and_follows_line_ids) {
+	aegisub::plane_edit::PlaneEditSession session;
+	session.Bind({17, 42});
+	RepairKeys repair{{5, {}}};
+	repair.at(5)[0].x = 3;
+	session.SetRepair(0, repair);
+	session.SetLayout(0, {}, 8);
+	session.SetLayout(0, {}, 8);
+	session.Bind({42, 17});
+	ASSERT_TRUE(session.UndoRepair());
+	EXPECT_FALSE(session.UndoRepair());
+	EXPECT_TRUE(session.At(1).repairs.empty());
+	EXPECT_EQ(8, session.At(1).binding_frame);
+	ASSERT_TRUE(session.StepHistory(false));
+	EXPECT_EQ(3, session.At(1).repairs.at(5)[0].x);
+	EXPECT_TRUE(session.CanUndoRepair());
+	ASSERT_TRUE(session.StepHistory(true));
+	EXPECT_TRUE(session.At(1).repairs.empty());
+	EXPECT_EQ(8, session.At(1).binding_frame);
+	ASSERT_TRUE(session.StepHistory(false));
+	ASSERT_TRUE(session.StepHistory(false));
+	EXPECT_FALSE(session.At(1).layout);
+	session.SetLayout(0, {}, 3);
+	EXPECT_FALSE(session.StepHistory(true));
+	session.Bind({42});
+	EXPECT_FALSE(session.CanUndoRepair());
+	ASSERT_TRUE(session.StepHistory(false));
+	EXPECT_FALSE(session.StepHistory(false));
+}
+
 TEST(plane_edit_session, repair_keeps_endpoints_and_undo_follows_remaining_line) {
 	using namespace aegisub::plane_edit;
 	auto track = SnapshotWithSamples(TrackModel::Translation, {OkSample(0, 0, 0), OkSample(1, 5, 0), OkSample(2, 10, 0)});

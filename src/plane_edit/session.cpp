@@ -3,6 +3,7 @@
 #include "../video_analysis/local_features.h"
 
 #include <algorithm>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -41,7 +42,7 @@ void PlaneEditSession::Bind(std::vector<int> const& ids) {
 	for (auto& line : lines) {
 		if (auto it = order.find(line.id); it != order.end()) next[it->second] = std::move(line);
 	}
-	std::erase_if(history, [&](auto const& edit) { return !order.contains(edit.id); });
+	history.EraseIf([&](Edit const& edit) { return !order.contains(edit.id); });
 	if (temporary_line && !order.contains(*temporary_line)) EndTemporary();
 	lines = std::move(next);
 }
@@ -60,6 +61,8 @@ bool PlaneEditSession::DiscardDraft(size_t index) {
 
 void PlaneEditSession::ResetLayout(size_t index) {
 	auto& line = lines.at(index);
+	if (line.layout || line.binding_frame)
+		history.Record({.id = line.id, .action = Action::Layout, .layout = line.layout, .binding_frame = line.binding_frame});
 	line.layout.reset();
 	line.binding_frame.reset();
 	line.rejected.reset();
@@ -190,24 +193,73 @@ bool PlaneEditSession::BindFrame(size_t index, MotionTrackSnapshot const& track,
 
 void PlaneEditSession::SetLayout(size_t index, TrackTransform layout, std::optional<int> binding_frame) {
 	auto& line = lines.at(index);
+	if (line.layout && line.layout->matrix == layout.matrix && line.binding_frame == binding_frame) return;
+	history.Record({.id = line.id, .action = Action::Layout, .layout = line.layout, .binding_frame = line.binding_frame});
 	line.layout = layout;
 	line.binding_frame = binding_frame;
 }
 
 void PlaneEditSession::SetRepair(size_t index, RepairKeys keys) {
 	auto& line = lines.at(index);
-	history.push_back({.id = line.id, .previous = std::move(line.repairs)});
+	Edit edit{.id = line.id, .action = Action::Repair};
+	for (auto const& [frame, prior] : line.repairs) {
+		auto it = keys.find(frame);
+		if (it == keys.end() || !std::ranges::equal(prior, it->second, [](Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; }))
+			edit.keys.emplace(frame, prior);
+	}
+	for (auto const& [frame, value] : keys)
+		if (!line.repairs.contains(frame)) edit.keys.emplace(frame, std::nullopt);
+	if (edit.keys.empty()) return;
+	history.Record(std::move(edit));
 	line.repairs = std::move(keys);
 }
 
+void PlaneEditSession::Exchange(Edit& edit) {
+	auto line = std::ranges::find(lines, edit.id, &Line::id);
+	if (line == lines.end()) throw std::logic_error("Edit lost its plane binding");
+	if (edit.action == Action::Layout) {
+		line->layout.swap(edit.layout);
+		line->binding_frame.swap(edit.binding_frame);
+		return;
+	}
+	for (auto& [frame, value] : edit.keys) {
+		auto old = line->repairs.extract(frame);
+		if (value) line->repairs.emplace(frame, *value);
+		value = old.empty() ? std::nullopt : std::optional{old.mapped()};
+	}
+}
+
+PlaneEditSession::Edit const *PlaneEditSession::LastRepair() const {
+	// Each selective undo cancels the nearest preceding unmatched repair.
+	int skipped = 0;
+	for (auto const& edit : history.Applied() | std::views::reverse) {
+		if (edit.action == Action::UndoRepair) ++skipped;
+		if (edit.action != Action::Repair) continue;
+		if (!skipped) return &edit;
+		--skipped;
+	}
+	return nullptr;
+}
+
 bool PlaneEditSession::UndoRepair() {
-	if (history.empty()) return false;
-	auto& last = history.back();
-	auto line = std::ranges::find(lines, last.id, &Line::id);
-	if (line == lines.end()) throw std::logic_error("Repair lost its plane binding");
-	line->repairs = std::move(last.previous);
-	history.pop_back();
+	auto const *last = LastRepair();
+	if (!last) return false;
+	auto inverse = *last;
+	inverse.action = Action::UndoRepair;
+	Exchange(inverse);
+	history.Record(std::move(inverse));
 	return true;
+}
+
+bool PlaneEditSession::StepHistory(bool forward) {
+	return history.StepWith(forward, [this](Edit& edit) {
+		Exchange(edit);
+		return std::move(edit);
+	});
+}
+
+void PlaneEditSession::ForgetLineHistory(int id) {
+	history.EraseIf([id](Edit const& edit) { return edit.id == id; });
 }
 
 std::optional<Quad> PlaneEditSession::TargetAt(size_t index, MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair, SimilarityChannels channels) const {

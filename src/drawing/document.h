@@ -1,7 +1,6 @@
 #pragma once
 #include "geometry/drawing_ops.h"
 #include <libaegisub/cajun/elements.h>
-#include <memory>
 #include <optional>
 namespace aegisub::drawing {
 enum class Handle : uint8_t { Corner,
@@ -25,15 +24,4 @@ struct Preset {
 };
 json::Object SavePreset(PathData const& path, std::optional<Shape> const& shape);
 Preset ReadPreset(json::Object const& entry);
-using LayersList = std::vector<Layer>;
-class DrawingDocument {
-	std::vector<std::shared_ptr<LayersList const>> history{std::make_shared<LayersList const>()};
-	size_t cursor = 0;
-
-	public:
-	[[nodiscard]] LayersList const& Layers() const { return *history[cursor]; }
-	void Apply(LayersList layers);
-	bool Undo();
-	bool Redo();
-};
 }

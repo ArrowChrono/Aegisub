@@ -95,12 +95,12 @@ void VisualToolPath::Focus() {
 	units->SetFocus();
 }
 VisualToolPath::Snapshot VisualToolPath::CaptureDraft() const {
-	return {.path = path, .source = source, .contour = contour->GetSelection(), .reverse = reverse, .pen_handle = pen_handle, .svg = svg, .original_curves = original_curves, .combination = combination, .constraints = constraints, .output = units->GetSelection(), .primitive = primitive, .radius = corner ? corner->GetValue() : wxString{}, .target = drawing_target};
+	return {.path = std::make_shared<PathData const>(path), .source = source, .contour = contour->GetSelection(), .reverse = reverse, .pen_handle = pen_handle, .svg = svg, .original_curves = original_curves, .combination = combination, .constraints = constraints, .output = units->GetSelection(), .primitive = primitive, .radius = corner ? corner->GetValue() : wxString{}, .target = drawing_target};
 }
 
 void VisualToolPath::RestoreDraft(Snapshot state) {
 	drawing_target = std::move(state.target);
-	path = std::move(state.path);
+	path = *state.path;
 	source = std::move(state.source);
 	reverse = state.reverse;
 	pen_handle = state.pen_handle;
@@ -124,7 +124,7 @@ void VisualToolPath::RecordEdit(Snapshot state) {
 		auto const& b = *primitive;
 		return a.kind == b.kind && a.width == b.width && a.height == b.height && a.sides == b.sides && std::ranges::equal(a.radii, b.radii, [](Point u, Point v) { return SamePoint(u, v, 0); });
 	};
-	bool geometry_changed = state.combination != combination || !SamePath(state.path, path);
+	bool geometry_changed = state.combination != combination || !SamePath(*state.path, path);
 	if (geometry_changed && original_curves == state.original_curves) original_curves.reset();
 	if (state.original_curves == original_curves && state.target == drawing_target && same_shape() && !geometry_changed && state.constraints == constraints && state.svg == svg && state.reverse == reverse && state.source == source) return;
 	if (svg && state.svg == svg && geometry_changed) {
@@ -133,47 +133,36 @@ void VisualToolPath::RecordEdit(Snapshot state) {
 		DoRefresh();
 	}
 	if (!drawing_mode && constraints.size() != path.commands.size()) constraints.clear();
-	if (drawing_mode) {
-		using aegisub::drawing::Layer;
-		auto layer = combination ? Layer::Group(path, *combination) : Layer(path);
-		if (constraints.size() != layer.handles.size()) constraints = layer.handles;
-		layer.handles = constraints;
-		document.Apply({std::move(layer)});
-		state.path = {};
-		state.constraints.clear();
-	}
-	undo.push_back(std::move(state));
-	if (undo.size() > 100) undo.pop_front();
-	redo.clear();
+	if (drawing_mode && constraints.size() != path.commands.size())
+		constraints = aegisub::drawing::Layer(path).handles;
+	history.Record(std::move(state));
 }
 
-bool VisualToolPath::HasDraftFocus() const {
+wxString VisualToolPath::HistoryLabel(bool forward) const {
+	return forward ? _("Redo path edit") : _("Undo path edit");
+}
+
+DraftHistoryTarget *VisualToolPath::FocusedDraftHistory() {
 	auto *focus = wxWindow::FindFocus();
-	return !ending && focus && (focus == parent || (tools && (focus == tools.get() || tools->IsDescendant(focus))) || (panel && panel->IsDescendant(focus) && (focus == status || !dynamic_cast<wxTextCtrl *>(focus))));
+	if (ending || !focus) return nullptr;
+	if (focus == parent || (tools && (focus == tools.get() || tools->IsDescendant(focus)))
+		|| (panel && panel->IsDescendant(focus))) return this;
+	return nullptr;
+}
+
+bool VisualToolPath::HasDraftFocus() {
+	auto *text = dynamic_cast<wxTextCtrl *>(wxWindow::FindFocus());
+	return FocusedDraftHistory() && (!text || !text->IsEditable());
 }
 
 bool VisualToolPath::CanStepHistory(bool forward) const {
-	return !ending && !publishing && !dragging && !gesture && !(forward ? redo : undo).empty();
+	return !ending && !publishing && !dragging && !gesture && history.CanStep(forward);
 }
 
 void VisualToolPath::StepHistory(bool forward) {
 	if (!CanStepHistory(forward)) return;
-	auto& from = forward ? redo : undo;
-	auto& to = forward ? undo : redo;
-	auto current = CaptureDraft();
-	if (drawing_mode) {
-		current.path = {};
-		current.constraints.clear();
-		if (!(forward ? document.Redo() : document.Undo())) throw std::logic_error("Drawing history out of sync");
-	}
-	to.push_back(std::move(current));
-	auto state = std::move(from.back());
-	from.pop_back();
-	if (drawing_mode && !document.Layers().empty()) {
-		state.path = document.Layers().front().path;
-		state.constraints = document.Layers().front().handles;
-	}
-	RestoreDraft(std::move(state));
+	auto saved = history.Step(forward, CaptureDraft());
+	RestoreDraft(std::move(*saved));
 }
 
 bool VisualToolPath::ReturnToSource() {
@@ -360,7 +349,8 @@ void VisualToolPath::SetToolbar(wxToolBar *toolbar) {
 		gap = field(_("Additional spacing"));
 	}
 	auto history_key = [this](wxKeyEvent& e) {
-		if (!HasDraftFocus() || !e.CmdDown() || !OnKeyDown(e)) e.Skip();
+		if (!HasDraftFocus() || !e.CmdDown()) return e.Skip();
+		if (!hotkey::check_exact(GetHotkeyContext(), c, e) && !OnKeyDown(e)) e.Skip();
 	};
 	panel->Bind(wxEVT_CHAR_HOOK, history_key);
 	status = new wxTextCtrl(panel, wxID_ANY, {}, wxDefaultPosition, panel->FromDIP(wxSize(320, 74)),
@@ -540,9 +530,7 @@ size_t VisualToolPath::LocalCaret() const {
 	return agi::IndexOfCharacter(line->Text.get(), range->first);
 }
 void VisualToolPath::ResumeDraft(SuspendedDraft saved) {
-	undo = std::move(saved.undo);
-	redo = std::move(saved.redo);
-	document = std::move(saved.document);
+	history = std::move(saved.history);
 	units->SetSelection(saved.state.output);
 	if (drawing_mode) {
 		shape->SetSelection(saved.shape);
@@ -617,9 +605,7 @@ void VisualToolPath::SwitchEditor(std::optional<aegisub::drawing::ReferenceCopy>
 		}
 		draft.preset = std::move(custom_shape);
 		draft.selected = std::move(selected);
-		draft.document = std::move(document);
-		draft.undo = std::move(undo);
-		draft.redo = std::move(redo);
+		draft.history = std::move(history);
 	}
 	// SetTool destroys this instance. Use only local values after this point.
 	display->SetTool(std::move(next));
@@ -784,8 +770,8 @@ void VisualToolPath::OnContextMenu(wxContextMenuEvent& event) {
 	}
 	if (pick) menu.Append(remove, _("Remove point"));
 	menu.AppendSeparator();
-	menu.Append(wxID_UNDO, _("Undo path edit"))->Enable(CanStepHistory(false));
-	menu.Append(wxID_REDO, _("Redo path edit"))->Enable(CanStepHistory(true));
+	menu.Append(wxID_UNDO, HistoryLabel(false))->Enable(CanStepHistory(false));
+	menu.Append(wxID_REDO, HistoryLabel(true))->Enable(CanStepHistory(true));
 	auto weak = std::weak_ptr(lifetime);
 	int action = parent->GetPopupMenuSelectionFromUser(menu, pos);
 	if (weak.expired() || ending || action == wxID_NONE) return;
@@ -1121,7 +1107,7 @@ VisualToolPath::Point VisualToolPath::Snap(Point p, std::optional<size_t> append
 	snap_guide.reset();
 	if (!snap || !snap->GetValue() || (placing_shape && shift_down)) return p;
 	// A shape under construction must not attract its own next update.
-	auto const& reference = gesture && placing_shape ? gesture->path : path;
+	auto const& reference = gesture && placing_shape ? *gesture->path : path;
 	std::optional<Point> anchor;
 	if (append_at && *append_at && mode == Mode::Line && !shift_down && !pen_handle) anchor = End(path.commands[*append_at - 1]);
 	vc::NodeSelection const none;
@@ -1183,7 +1169,7 @@ void VisualToolPath::PlaceShape() {
 	Rect tight;
 	if (!TryGetBounds(local, tight)) throw std::invalid_argument("Empty shape");
 	path = TransformPath(std::move(local), {.dx = from.x - tight.x, .dy = from.y - tight.y});
-	if (gesture ? gesture->path.empty() : contour->GetCount() == 0) primitive = preset;
+	if (gesture ? gesture->path->empty() : contour->GetCount() == 0) primitive = preset;
 }
 void VisualToolPath::Start() {
 	auto& cmds = path.commands;
@@ -1345,7 +1331,7 @@ void VisualToolPath::Update(bool final) {
 	}
 	else if (placing_shape) {
 		PlaceShape();
-		auto const& prior = final ? before : gesture->path;
+		auto const& prior = final ? before : *gesture->path;
 		path.commands.insert(path.commands.begin(), prior.commands.begin(), prior.commands.end());
 		if (combination) {
 			auto count = std::ranges::count(path.commands, PathVerb::MoveTo, &PathCommand::verb);
@@ -1515,7 +1501,7 @@ void VisualToolPath::OnMouseEvent(wxMouseEvent& e) {
 
 void VisualToolPath::UpdateGesture(bool final) {
 	try {
-		if (final && placing_shape) before = gesture->path;
+		if (final && placing_shape) before = *gesture->path;
 		live_motion_pending = false;
 		Update(final);
 		if (final) {
@@ -1557,11 +1543,7 @@ bool VisualToolPath::OnKeyDown(wxKeyEvent& e) {
 		Exit();
 		return true;
 	}
-	if (e.CmdDown() && !e.AltDown() && (key == 'Z' || key == 'Y')) {
-		StepHistory(key == 'Y' || e.ShiftDown());
-		return true;
-	}
-	return false;
+	return HandleHistoryKey(e);
 }
 
 void VisualToolPath::DeleteSelection() {
@@ -1790,7 +1772,8 @@ std::vector<VisualToolPath::Change> VisualToolPath::Compute(wxString& report) {
 					case 5: text = pl::ReplaceLocalDrawing(file, row, LocalCaret(), output); break;
 					default: throw std::logic_error("Unknown drawing target");
 				}
-				result.push_back({.id = row.Id, .source = row.GetEntryData(), .texts = {std::move(text)}});
+				if (GeneratesRows() || text != row.Text.get())
+					result.push_back({.id = row.Id, .source = row.GetEntryData(), .texts = {std::move(text)}});
 			}
 			catch (std::invalid_argument const& error) {
 				report = wxString::Format(_("Line %d cannot be written. %s"), row.Row + 1, to_wx(std::string(error.what())));
@@ -2099,7 +2082,7 @@ bool VisualToolPath::Preview() {
 	return requested;
 }
 void VisualToolPath::Apply() {
-	if (!apply->IsEnabled() || changes.empty() || dragging || publishing) return;
+	if (!SubtitleRowsReady() || !apply->IsEnabled() || changes.empty() || dragging || gesture || publishing) return;
 	auto core = c->GetCore();
 	auto& file = *core.ass;
 	auto& selection = *core.selectionController;

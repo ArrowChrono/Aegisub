@@ -107,23 +107,4 @@ Preset ReadPreset(json::Object const& entry) {
 	}
 	return result;
 }
-void DrawingDocument::Apply(LayersList layers) {
-	auto snapshot = std::make_shared<LayersList const>(std::move(layers));
-	history.resize(cursor + 1);
-	history.push_back(std::move(snapshot));
-	if (history.size() > 101)
-		history.erase(history.begin());
-	else
-		++cursor;
-}
-bool DrawingDocument::Undo() {
-	if (!cursor) return false;
-	--cursor;
-	return true;
-}
-bool DrawingDocument::Redo() {
-	if (cursor + 1 == history.size()) return false;
-	++cursor;
-	return true;
-}
 }

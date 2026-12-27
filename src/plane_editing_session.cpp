@@ -94,6 +94,7 @@ PlaneEditingSession::PlaneEditingSession(agi::Context *c)
 		  std::erase_if(static_outlines, [&](auto const& item) {
 			  return type == AssFile::COMMIT_NEW || !MatchesStatic(item.second.source);
 		  });
+		  if (type == AssFile::COMMIT_NEW) edits.ClearHistory();
 		  if (static_source && (type == AssFile::COMMIT_NEW || !MatchesStatic(static_source->fingerprint))) {
 			  edits.QuadEditor().Clear();
 			  static_source.reset();
@@ -435,6 +436,7 @@ void PlaneEditingSession::Analyze() {
 			diagnostic = from_wx(_("Correct the subtitle corners before applying."));
 		}
 	}
+	edits.ClearHistory();
 	edits.QuadEditor().Clear();
 	static_source.reset();
 	static_checkpoint.reset();
@@ -596,7 +598,10 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 					 _("Motion Track"), wxYES_NO, context->GetUI().parent) != wxYES ||
 		pending_session_clear_ || generation != plan_generation ||
 		!MotionTrackSourceIsCurrent(*core.ass, apply_source_.Snapshot(), core.project->Timecodes())) return;
-	if (session->AcceptInterval(candidate)) completion = Completion::Rebuild;
+	if (session->AcceptInterval(candidate)) {
+		edits.ClearHistory();
+		completion = Completion::Rebuild;
+	}
 }
 bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 										  std::vector<AssDialogue *>& targets) {
@@ -636,7 +641,7 @@ bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 }
 
 bool PlaneEditingSession::CanApplyTrack() const {
-	return session && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
+	return session && applied_generation != plan_generation && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
 		&& plan && plan->can_publish()
 		&& apply_source_.BoundIndex(context->GetCore().selectionController->GetActiveLine()).has_value();
 }
@@ -761,6 +766,7 @@ bool PlaneEditingSession::InstallApplyPlan(MotionTrackApplyPlan const& output, s
 		throw std::logic_error("Motion Apply requires its wx row-borrow owner");
 	frame->RetireSubtitleRowBorrows();
 	prepared->Install();
+	edits.ClearHistory();
 	applied_generation = plan_generation;
 	core.selectionController->InstallSelection(selection);
 	auto const save_generation = core.subsController->InstallMotionTrackHistory(std::move(history));
@@ -927,6 +933,7 @@ void PlaneEditingSession::CaptureOutlines(std::vector<AssDialogue *> const& targ
 	auto const& fps = context->GetCore().project->Timecodes();
 	for (size_t i = 0; i < targets.size(); ++i) {
 		if (!dirty.empty() && !dirty[i]) continue;
+		if (!dirty.empty()) edits.ForgetLineHistory(targets[i]->Id);
 		auto const& line = *targets[i];
 		auto const [start, end] = GetAssDialogueTimesForOutput(line.Start, line.End, AssTimeOutputMode::LegacyRounding);
 		FrameInterval const frames{.first = fps.FrameAtTime(start, agi::vfr::Time::START), .last = fps.FrameAtTime(end, agi::vfr::Time::END)};

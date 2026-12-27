@@ -89,6 +89,13 @@ class PerspectiveQuadEditState {
 	PerspectiveQuadEditError StartGesture(PerspectiveQuadHandle handle, Vec2 point, Quad const& outline);
 
 public:
+	struct TargetSnapshot {
+		std::optional<Quad> target;
+		PerspectiveQuadHandle selected;
+	};
+	[[nodiscard]] TargetSnapshot CaptureTarget() const { return {.target = target, .selected = selected_handle}; }
+	[[nodiscard]] bool MatchesTarget(TargetSnapshot const& snapshot) const;
+	[[nodiscard]] PerspectiveQuadEditError RestoreTarget(TargetSnapshot const& snapshot);
 	[[nodiscard]] PerspectiveQuadEditError Bind(
 		std::optional<Quad> current,
 		bool is_editable,

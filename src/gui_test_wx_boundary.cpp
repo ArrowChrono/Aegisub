@@ -65,6 +65,7 @@
 #include "visual_tool.h"
 #include "visual_tool_drag.h"
 #include "visual_tool_motion_track.h"
+#include "visual_tool_path.h"
 #include "plane_tracking_timeline.h"
 
 #include <libaegisub/cajun/reader.h>
@@ -1187,6 +1188,150 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static void CheckDraftHistory(agi::Context& context, VideoDisplay& display) {
+		auto core = context.GetCore();
+		auto& history = *core.subsController;
+		auto& selection = *core.selectionController;
+		auto snapshot = [&] {
+			return std::tuple{history.GetDocumentRevision(), history.IsModified(), history.IsUndoStackEmpty(),
+				history.GetRedoDescription(), selection.GetSortedSelectionIds(), selection.GetActiveLine()->GetEntryData()};
+		};
+		selection.GetActiveLine()->Actor = "Draft redo probe";
+		core.ass->Commit("draft redo probe", AssFile::COMMIT_DIAG_META);
+		history.Undo();
+		if (history.IsRedoStackEmpty()) throw std::runtime_error("Missing document redo fixture");
+		auto before = snapshot();
+		auto check = [&](bool undo, bool redo) {
+			if (snapshot() != before || history.IsRedoStackEmpty()) throw std::runtime_error("Draft changed document history");
+			if (cmd::get("edit/undo")->Validate(&context) != undo || cmd::get("edit/redo")->Validate(&context) != redo)
+				throw std::runtime_error("Unexpected draft command availability");
+		};
+		auto key = [&](int code) {
+			wxKeyEvent event(wxEVT_CHAR_HOOK);
+			event.m_keyCode = code;
+			event.SetControlDown(code == 'Z' || code == 'Y');
+			event.SetEventObject(&display);
+			if (!display.ProcessWindowEvent(event)) throw std::runtime_error("Draft shortcut escaped canvas");
+		};
+		auto drag = [&](Vector2D origin, bool cancel) {
+			auto start = display.CurrentTool()->FromScriptCoords(origin);
+			auto send = [&](wxEventType type, int offset) {
+				wxMouseEvent mouse(type);
+				mouse.SetPosition({wxRound(start.X()) + offset, wxRound(start.Y()) + (dynamic_cast<VisualToolPath *>(display.CurrentTool()) ? offset : 0)});
+				mouse.SetLeftDown(type != wxEVT_LEFT_UP);
+				mouse.SetEventObject(&display);
+				display.ProcessWindowEvent(mouse);
+			};
+			send(wxEVT_LEFT_DOWN, 0);
+			if (!display.HasCapture()) throw std::runtime_error("Draft drag missed its handle");
+			send(wxEVT_MOTION, 10);
+			if (cancel) key(WXK_ESCAPE);
+			else send(wxEVT_LEFT_UP, 20);
+			if (display.HasCapture()) throw std::runtime_error("Draft drag kept capture");
+		};
+		for (bool drawing : {true, false}) {
+			if (drawing) display.SetTool(std::make_unique<VisualToolPath>(&display, &context, true));
+			else display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, true));
+			display.SetFocus();
+			check(false, false);
+			key('Y');
+			if (drawing) {
+				auto& tool = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+				tool.corner->SetFocus();
+				tool.corner->WriteText(wxS("1"));
+				cmd::call("edit/undo", &context);
+				if (tool.corner->GetValue() != wxS("0")) throw std::runtime_error("Inspector lost native undo");
+				cmd::call("typesetting/vector_drawing/shape", &context);
+			}
+			Vector2D origin = drawing ? Vector2D(160, 160) : Vector2D(320, 345);
+			display.SetFocus();
+			drag(origin, true);
+			check(false, false);
+			drag(origin, false);
+			display.SetFocus();
+			check(true, false);
+			key('Z');
+			check(false, true);
+			key('Z');
+			check(false, true);
+			key(WXK_F8);
+			check(true, false);
+			cmd::call("edit/undo", &context);
+			check(false, true);
+			cmd::call("edit/redo", &context);
+			check(true, false);
+			if (!drawing) {
+				auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display.CurrentTool());
+				auto& quad = tool.editor->edits.QuadEditor();
+				auto valid = tool.CaptureOutline();
+				if (!valid.checkpoint || !valid.target.target) throw std::runtime_error("Missing reachable checkpoint");
+				auto invalid = *valid.target.target;
+				invalid[0] = invalid[1];
+				if (quad.ReplaceTarget(invalid) != perspective::PerspectiveQuadEditError::None)
+					throw std::runtime_error("Cannot stage invalid outline");
+				tool.RecordOutline(valid);
+				tool.UpdatePerspectivePreview();
+				auto rejected = quad.CaptureTarget();
+				key(WXK_ESCAPE);
+				if (!quad.MatchesTarget(valid.target)) throw std::runtime_error("Escape missed the checkpoint");
+				key('Z');
+				if (!quad.MatchesTarget(rejected)) throw std::runtime_error("Undo skipped the rejected outline");
+				key('Y');
+				tool.ResetOutline(false);
+				tool.OnFileChanged();
+				tool.OnCoordinateSystemsChanged();
+				if (quad.HasTarget()) throw std::runtime_error("Refresh discarded Redraw");
+				key('Z');
+				if (!quad.MatchesTarget(valid.target)) throw std::runtime_error("Refresh lost the prior outline");
+				check(true, true);
+			}
+		}
+		cmd::call("video/tool/drag", &context);
+		context.GetUI().subsEditBox->FocusEditControl();
+		cmd::call("edit/redo", &context);
+		if (selection.GetActiveLine()->Actor.get() != "Draft redo probe") throw std::runtime_error("Document redo was lost");
+		cmd::call("edit/undo", &context);
+		if (snapshot() != before) throw std::runtime_error("Document undo failed to restore the fixture");
+
+		auto document = [&] {
+			std::vector<std::string> rows;
+			for (auto const& line : core.ass->Events) rows.push_back(line.GetEntryData());
+			return std::tuple{rows, selection.GetSortedSelectionIds(), selection.GetActiveLine()->Id, history.IsModified()};
+		};
+		auto baseline = document();
+		for (bool drawing : {true, false}) {
+			if (drawing) {
+				display.SetTool(std::make_unique<VisualToolPath>(&display, &context, true));
+				auto& tool = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+				tool.LoadReference({.path = aegisub::drawing::MakeShape({})});
+				tool.Apply();
+			}
+			else {
+				display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, true));
+				drag(Vector2D(320, 345), false);
+				dynamic_cast<VisualToolMotionTrack&>(*display.CurrentTool()).Apply();
+			}
+			if (history.IsUndoStackEmpty() || !history.IsRedoStackEmpty() || document() == baseline)
+				throw std::runtime_error(drawing ? "Drawing Apply failed" : "Perspective Apply failed");
+			cmd::call("video/tool/drag", &context);
+			context.GetUI().subsEditBox->FocusEditControl();
+			cmd::call("edit/undo", &context);
+			if (!history.IsUndoStackEmpty() || document() != baseline) throw std::runtime_error("Apply was not one reversible edit");
+		}
+
+		selection.GetActiveLine()->Text = R"({\clip(m 20 20 l 320 20 320 320 20 320)}Clip)";
+		core.ass->Commit("vector clip fixture", AssFile::COMMIT_DIAG_TEXT);
+		auto clipped = document();
+		cmd::call("video/tool/vector_clip", &context);
+		cmd::call("video/tool/vector_clip/drag", &context);
+		drag(Vector2D(20, 20), false);
+		if (document() == clipped) throw std::runtime_error("Vector clip did not commit on release");
+		cmd::call("edit/undo", &context);
+		if (document() != clipped) throw std::runtime_error("Vector clip drag was not one direct edit");
+		cmd::call("edit/undo", &context);
+		if (document() != baseline) throw std::runtime_error("Vector clip fixture was not restored");
+	}
+
 	static void CheckActorRescan(agi::Context& context) {
 		auto& ass = *context.GetCore().ass;
 		auto& row = ass.Events.front();
@@ -1714,6 +1859,16 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						frame.Move(*saved_position);
 						saved_position.reset();
 					}
+					else if (kind == "draft-history") CheckDraftHistory(context, *display);
+					else if (kind == "plane-history") {
+						auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display->CurrentTool());
+						tool.timeline->SetFocus();
+						if (!tool.timeline->HasFocus()) throw std::runtime_error("Timeline missing focus for repair undo");
+						cmd::call("edit/undo", &context);
+						if (!tool.CanRun(PlaneAction::Undo)) throw std::runtime_error("Undo did not restore the repair");
+						cmd::call("edit/redo", &context);
+						if (tool.CanRun(PlaneAction::Undo)) throw std::runtime_error("Redo left a consumed repair");
+					}
 					else if (kind == "plane-timeline-keys") {
 						auto *tool = dynamic_cast<VisualToolMotionTrack *>(display->tool.get());
 						if (!tool || !tool->interval) throw std::runtime_error("Expected a selected repair range");
@@ -1723,6 +1878,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						shortcut.SetEventObject(display);
 						display->ProcessWindowEvent(shortcut);
 						if (!tool->timeline->HasFocus()) throw std::runtime_error("Plane shortcut did not focus the timeline");
+						if (tool->FocusedDraftHistory() != tool) throw std::runtime_error("Timeline did not claim draft history");
 						auto const original = *tool->interval;
 						auto adjust = [&](int key, bool shift, int first, int last) {
 							wxKeyEvent event(wxEVT_KEY_DOWN);

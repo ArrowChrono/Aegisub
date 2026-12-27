@@ -1,6 +1,8 @@
 #pragma once
 
 #include "visual_tool.h"
+#include "draft_history_target.h"
+#include "editing/draft_history.h"
 #include "perspective_apply_plan.h"
 #include "perf_trace.h"
 #include "plane_edit/session.h"
@@ -32,7 +34,7 @@ enum class PlaneAction { Settings,
 						 Reset,
 						 Analyze };
 
-class VisualToolMotionTrack final : public VisualToolBase {
+class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTarget {
 	friend class GuiTestWxBoundary;
 	agi::Context *context;
 	PlaneEditingSession *editor;
@@ -40,6 +42,19 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	enum class Mode { Perspective, Sample, Layout };
 	Mode mode = Mode::Perspective;
 	bool measure_mode;
+	struct Outline {
+		perspective::PerspectiveQuadEditState::TargetSnapshot target;
+		perspective::PerspectiveEdgeAnchor anchor;
+		std::optional<perspective::Quad> checkpoint;
+	};
+	aegisub::editing::DraftHistory<Outline> outlines;
+	std::optional<Outline> gesture_start;
+	Outline CaptureOutline() const;
+	void RecordOutline(Outline before, bool nudge = false);
+	DraftHistoryTarget *FocusedDraftHistory() override;
+	bool CanStepHistory(bool forward) const override;
+	void StepHistory(bool forward) override;
+	wxString HistoryLabel(bool forward) const override;
 	std::optional<perspective::Quad> initial_quad;
 	bool StaticMode() const { return mode == Mode::Perspective; }
 	void SelectMode(Mode next);
@@ -88,6 +103,7 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void UpdateSettings();
 	bool ShouldRefreshOnAnyExternalCommit() const override { return true; }
 	enum class PerspectiveRebindMode {
+		KeepIfModified,
 		PreserveTarget,
 		AcceptCurrent,
 	};

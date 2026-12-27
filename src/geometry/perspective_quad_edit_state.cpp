@@ -305,6 +305,16 @@ PerspectiveQuadEditError PerspectiveQuadEditState::RefreshCurrent(
 	return PerspectiveQuadEditError::None;
 }
 
+bool PerspectiveQuadEditState::MatchesTarget(TargetSnapshot const& snapshot) const {
+	return target.has_value() == snapshot.target.has_value() && (!target || SameQuad(*target, *snapshot.target));
+}
+
+PerspectiveQuadEditError PerspectiveQuadEditState::RestoreTarget(TargetSnapshot const& snapshot) {
+	auto error = snapshot.target ? ReplaceTarget(*snapshot.target) : DropTarget();
+	if (error == PerspectiveQuadEditError::None) selected_handle = snapshot.selected;
+	return error;
+}
+
 PerspectiveQuadEditError PerspectiveQuadEditState::ReplaceTarget(
 	Quad const& replacement) {
 	if (!bound)

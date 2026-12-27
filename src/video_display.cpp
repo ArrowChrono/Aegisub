@@ -86,7 +86,7 @@
 #include "gl_wrap.h"
 #include "visual_tool.h"
 #include "visual_tool_measure.h"
-#include "visual_tool_path.h"
+#include "draft_history_target.h"
 #include "visual_tool_motion_track.h"
 #include "visual_tool_scale.h"
 #include "visual_tool_shear.h"
@@ -2743,9 +2743,8 @@ bool VideoDisplay::DispatchToolKey(wxKeyEvent& event) {
 	if (!tool || !tool->SubtitleRowsReady()) return false;
 	// Captured Escape must always finish the gesture before a mode change.
 	if (HasCapture() && event.GetKeyCode() == WXK_ESCAPE) return tool->OnKeyDown(event);
-	// Give explicit path bindings precedence over local history and paste defaults.
-	if (auto *path = dynamic_cast<VisualToolPath *>(tool.get()))
-		return hotkey::check_exact(path->GetHotkeyContext(), con, event) || path->OnKeyDown(event);
+	if (auto *draft = tool->FocusedDraftHistory())
+		return hotkey::check_exact(tool->GetHotkeyContext(), con, event) || draft->HandleHistoryKey(event) || tool->OnKeyDown(event);
 	return tool->OnKeyDown(event) || hotkey::check_exact(tool->GetHotkeyContext(), con, event);
 }
 

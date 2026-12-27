@@ -47,6 +47,7 @@ struct Placement;
 struct Transform;
 }
 
+struct DraftHistoryTarget;
 class AssDialogue;
 class AssStyle;
 class VideoDisplay;
@@ -246,6 +247,7 @@ Vector2D FromScriptCoords(Vector2D point) const;
 	// Stuff called by VideoDisplay
 virtual void OnMouseEvent(wxMouseEvent& event) = 0;
 virtual bool IgnoresMouseBoundaryEvents() const noexcept { return false; }
+virtual DraftHistoryTarget *FocusedDraftHistory() { return nullptr; }
 	/// Return true when the tool consumed a keyboard event.
 virtual bool OnKeyDown(wxKeyEvent&) { return false; }
 	/// Apply a keyboard nudge. Return true when the tool applied the change.
