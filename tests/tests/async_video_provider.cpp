@@ -1480,7 +1480,7 @@ TEST(async_video_provider, scenechange_task_failure_takes_priority_over_runner_e
 		agi::make_unique<FakeSubtitlesProvider>(),
 		AsyncVideoProviderEventSink{});
 	FailingAfterTaskBackgroundRunner runner;
-	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider});
+	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider}, scenechange::Decoder::Lsmas, 0);
 
 	EXPECT_THROW({
 		try {
@@ -1500,7 +1500,7 @@ TEST(async_video_provider, scenechange_runner_error_propagates_after_task_succes
 		agi::make_unique<FakeSubtitlesProvider>(),
 		AsyncVideoProviderEventSink{});
 	FailingAfterTaskBackgroundRunner runner;
-	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider});
+	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider}, scenechange::Decoder::Lsmas, 0);
 
 	EXPECT_THROW({
 		try {
@@ -1522,7 +1522,7 @@ TEST(async_video_provider, scenechange_runner_error_takes_priority_over_task_can
 		agi::make_unique<FakeSubtitlesProvider>(),
 		AsyncVideoProviderEventSink{});
 	FailingAfterTaskBackgroundRunner runner;
-	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider});
+	scenechange::KeyframeRequest const request(scenechange::Api{.backend = scenechange::Api::Backend::WwxdProvider}, scenechange::Decoder::Lsmas, 0);
 
 	EXPECT_THROW({
 		try {
@@ -1550,13 +1550,15 @@ TEST(async_video_provider, scenechange_generation_uses_prepared_api_snapshot_on_
 		++prepare_count;
 		EXPECT_NE(caller_thread, std::this_thread::get_id());
 		EXPECT_FALSE(async->PrepareSceneChangeKeyframes());
-		return scenechange::KeyframeRequest(selected);
+		return scenechange::KeyframeRequest(selected, scenechange::Decoder::Lsmas, prepare_count, false);
 	};
 	fake->generate_scenechange_keyframes = [&](scenechange::KeyframeRequest const& request) {
 		EXPECT_NE(caller_thread, std::this_thread::get_id());
 		EXPECT_FALSE(async->PrepareSceneChangeKeyframes());
 		EXPECT_EQ(scenechange::Api::Backend::ScxvidProvider, request.GetApi().backend);
 		EXPECT_STREQ("scxvid", request.GetCacheToken());
+		EXPECT_EQ(1, request.GetStream());
+		EXPECT_FALSE(request.CanUseLegacyCache());
 		auto commit = request.GetApi().provider.commit_written_frame;
 		ASSERT_NE(nullptr, commit);
 		EXPECT_EQ(SCENECHANGE_PROVIDER_OK, commit(nullptr, &generated_result, nullptr, 0));
@@ -1579,6 +1581,7 @@ TEST(async_video_provider, scenechange_generation_uses_prepared_api_snapshot_on_
 	ASSERT_TRUE(newer_request);
 	EXPECT_EQ(scenechange::Api::Backend::WwxdProvider, newer_request->GetApi().backend);
 	EXPECT_STREQ("wwxd", newer_request->GetCacheToken());
+	EXPECT_EQ(2, newer_request->GetStream());
 
 	provider.GenerateSceneChangeKeyframes(*request, "keyframes.txt", nullptr);
 

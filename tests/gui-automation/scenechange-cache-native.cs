@@ -14,9 +14,9 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance"))
+if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance" or "tracks" or "legacy"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance|tracks|legacy");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[2]), isolation => new Scenario(args, isolation).Run()); }
@@ -54,10 +54,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         });
         try
         {
-            Start(); GenerateAndReuse();
-            if (args[3] == "maintenance") Maintenance();
+            Start();
+            if (args[3] == "tracks") Tracks();
+            else GenerateAndReuse();
+            if (args[3] == "legacy") Legacy();
+            else if (args[3] == "maintenance") Maintenance();
             else if (args[3] == "ownership") Ownership();
-            else { StageSentinel(); if (args[3] == "cancel") Cancel(); else Publication(args[3] == "publication-cancel"); }
+            else if (args[3] != "tracks") { StageSentinel(); if (args[3] == "cancel") Cancel(); else Publication(args[3] == "publication-cancel"); }
             Write("result.json", new { passed = true, checks }); return 0;
         }
         catch (Exception error)
@@ -82,16 +85,17 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     }
     void Wait(Func<bool> predicate, string description, int seconds = 10)
     {
+        Win32Exception? lastWindowError = null;
         var watch = Stopwatch.StartNew();
         while (watch.ElapsedMilliseconds < seconds * 1000)
         {
             isolation.VerifyCurrent();
             if (app is { HasExited: true }) throw new InvalidOperationException("Host exited: " + description);
             try { if (predicate()) return; }
-            catch (Win32Exception error) when (error.NativeErrorCode == 1400) { }
+            catch (Win32Exception error) when (error.NativeErrorCode == 1400) { lastWindowError = error; }
             Thread.Sleep(30);
         }
-        throw new TimeoutException(description);
+        throw new TimeoutException(description, lastWindowError);
     }
     string Text(nint window) => isolation.ReadText(window, app!);
     nint[] Children(nint window) => Native.Children(window).Where(Native.IsWindowVisible).ToArray();
@@ -158,6 +162,71 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         Command("Open Video..."); FileDialog("Open video file", video);
     }
+    void ChooseTrack(int index)
+    {
+        nint dialog = 0;
+        Wait(() => (dialog = Window("Choose video track")) != 0, "Native video track choice");
+        if (index >= 0)
+        {
+            var tracks = Children(dialog).Where(h => Text(h).StartsWith("Track ", StringComparison.Ordinal)).ToArray();
+            Require(tracks.Length == 2, "Two different video streams are offered");
+            isolation.VerifyWindow(tracks[index], app!);
+            Native.Post(tracks[index], 0xF5);
+            Wait(() => Native.Send(tracks[index], 0xF0) == 1, "Requested track is checked");
+        }
+        Click(dialog, index < 0 ? "Cancel" : "OK");
+        Wait(() => !Windows().Contains(dialog), "Track dialog dismissed");
+    }
+    bool CanGenerate()
+    {
+        var id = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Video", "Generate Scene Change Keyframes...");
+        return Native.MenuEnabled(main, id);
+    }
+    void Legacy()
+    {
+        Command("Close Video"); Wait(() => !CanGenerate(), "Close before legacy cache lookup");
+        var legacy = cache.Replace("_lsmas_v0_wwxd.kf.txt", "_wwxd.kf.txt");
+        File.Move(cache, legacy);
+        OpenVideo();
+        Wait(() => Native.IsWindowEnabled(main) && Native.IsResponsive(main) && CanGenerate(), "Legacy cache opened", 30);
+        Require(OwnershipState("legacy-single", generated, legacy), "One LsmasNative stream can reuse its legacy file");
+        Command("Generate Scene Change Keyframes..."); Confirm(false, "regenerate");
+        Require(!Complete("regenerate") && Parse(legacy).SequenceEqual(generated), "Regeneration preserves legacy cache");
+        Require(OwnershipState("new-single", generated, cache), "Regeneration binds the new stream-specific cache");
+    }
+    void Tracks()
+    {
+        var directory = Path.GetDirectoryName(manifest)!;
+        int[][] expected = [[0, 500, 1000, 1500], [0, 400, 800, 1200, 1600]];
+        for (int pass = 0; pass < 4; ++pass)
+        {
+            var index = pass % 2;
+            bool reused = pass >= 2;
+            var label = (reused ? "reopen-" : "generate-") + index;
+            if (pass == 3)
+            {
+                // The ASS refers to track zero. Choose track one during linked open.
+                Menu("File", "Open Subtitles..."); FileDialog("Open subtitles file", Path.Combine(artifacts, "generate-0.ass"));
+            }
+            else OpenVideo();
+            ChooseTrack(index);
+            if (!reused)
+            {
+                Confirm(false, label);
+                Require(!Complete(label), "Track scan succeeded");
+            }
+            Wait(() => Native.IsWindowEnabled(main) && Progress() == 0 && Native.IsResponsive(main) && CanGenerate(),
+                "Track ready for export", 30);
+            Require(Window("Generate keyframes?") == 0, "No extra track prompt");
+            var file = Directory.GetFiles(directory, $"*_lsmas_v{index}_wwxd.kf.txt").Single();
+            Require(Parse(file).SequenceEqual(expected[index]), "The stream-specific file contains the full expected vector");
+            Require(OwnershipState(label, expected[index], file), "The selected track owns the active cuts and binding");
+            if (pass == 0) File.Copy(file, file.Replace("_lsmas_v0_wwxd.kf.txt", "_wwxd.kf.txt"));
+            Command("Close Video");
+            Wait(() => !CanGenerate(), "Previous track closed");
+        }
+        Require(Directory.GetFiles(directory, "*.kf.txt").Length == 3, "Both track caches and the ambiguous legacy file survive track changes");
+    }
     nint Confirm(bool existing, string label)
     {
         nint prompt = 0;
@@ -187,7 +256,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             {
                 Capture(progress, label + "-progress-log"); Click(progress, "Close"); closedProgressLog = true;
             }
-            return progress == 0 && Native.IsWindowEnabled(main);
+            return progress == 0 && Native.IsWindowEnabled(main) && Native.IsResponsive(main);
         }, "SceneChange operation reached explicit error or idle", 75);
         if (error != 0)
         {
@@ -220,7 +289,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), """
             {"Subtitle":{"Use STC":false},"Video":{"Provider":"LsmasNative","Open Audio":false},"Provider":{"SceneChange":{"Backend":"wwxd"}},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":0,"Save":false,"Save on Every Change":false}}}
-            """.Replace("\"Load Linked Files\":0", "\"Load Linked Files\":" + (args[3] == "ownership" ? 1 : 0)));
+            """.Replace("\"Load Linked Files\":0", "\"Load Linked Files\":" + (args[3] is "ownership" or "tracks" ? 1 : 0)));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root }) start.ArgumentList.Add(arg);
         app = isolation.Start(start, args[3]);
@@ -612,6 +681,25 @@ static class Native
 {
     delegate bool Callback(nint window, nint data);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern nint GetMenu(nint window);
+    [DllImport("user32.dll")] static extern nint GetSubMenu(nint menu, int position);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(nint menu);
+    [DllImport("user32.dll")] static extern uint GetMenuState(nint menu, uint item, uint flags);
+    public static bool IsResponsive(nint window) => SendMessage(window, 0, 0, 0, 0x22, 100, out _) != 0;
+    public static bool MenuEnabled(nint window, int id)
+    {
+        var bar = GetMenu(window);
+        var popup = Enumerable.Range(0, GetMenuItemCount(bar)).Select(i => GetSubMenu(bar, i))
+            .Single(m => GetMenuState(m, (uint)id, 0) != uint.MaxValue);
+        Send(window, 0x117, popup);
+        try
+        {
+            var state = GetMenuState(popup, (uint)id, 0);
+            if (state == uint.MaxValue) throw new InvalidOperationException("Video menu item disappeared");
+            return (state & 3) == 0;
+        }
+        finally { Send(window, 0x125, popup); }
+    }
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out Rect rect);
     public static int Height(nint window) { if (!GetWindowRect(window, out var rect)) throw new Win32Exception(Marshal.GetLastPInvokeError()); return rect.Bottom - rect.Top; }
     [DllImport("user32.dll")] static extern bool EnumChildWindows(nint parent, Callback callback, nint data);

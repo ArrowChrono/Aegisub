@@ -46,6 +46,20 @@ user action or an assertion. Coordinate shared builds and native GUI runs with
 other sessions. A deliberately requested new generation after cancellation or
 release of the lock is a separate user operation, not a test retry.
 
+## Track identity
+
+Use the four-segment 2,000-frame fixture as the first track. Add an alternating
+black/white video stream with cuts every 400 frames and run the driver in
+`tracks` mode with the resulting file. Both tracks are opened twice. The first
+opens must each offer generation. Reopening must recover the distinct vectors
+and saved ASS bindings without another prompt. An ambiguous legacy file must
+remain untouched. Run `legacy` on `scenes.mkv` to check single-stream reuse
+and regeneration under the new name.
+
+```powershell
+ffmpeg -nostdin -i scenes.mkv -f lavfi -i 'nullsrc=s=640x360:r=25:d=80,geq=lum=16+219*(floor(N/400)-2*floor(N/800)):cb=128:cr=128' -map 0:v -map 1:v -c:v:0 copy -c:v:1 ffv1 -threads 2 two.mkv
+```
+
 ## Cache maintenance
 
 Use the same command with a fresh artifact directory and mode `maintenance`.

@@ -122,8 +122,10 @@ struct SceneChangeKeyframeCacheManifestEntry {
 };
 
 agi::fs::path GetSceneChangeKeyframeCacheFilename(agi::fs::path const& filename,
-	std::string const& backend_cache_token) {
-	return aegisub::provider_index_cache::BuildFilename(filename, scene_cache, { backend_cache_token });
+	scenechange::KeyframeRequest const& request) {
+	auto const decoder = request.GetDecoder() == scenechange::Decoder::Lsmas ? "lsmas" : "ffms2";
+	return aegisub::provider_index_cache::BuildFilename(filename, scene_cache,
+		{decoder, "v" + std::to_string(request.GetStream()), request.GetCacheToken()});
 }
 
 // True when path is a file produced under the SceneChange keyframe cache dir.
@@ -617,7 +619,18 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 	}
 
 	if (!timecodes.empty()) LoadTimecodes(timecodes);
-	if (!keyframes.empty()) LoadKeyframes(keyframes);
+	// Scene caches are derived from the selected stream. An ASS may still point
+	// at a cache from another track, decoder, or backend.
+#ifdef WITH_SCENECHANGE
+	if (IsSceneChangeKeyframeCachePath(keyframes)) {
+		if (!loaded_video && video_provider && video == video_file)
+			ReloadSceneChangeKeyframes();
+		UpdateRelativePaths(keyframes_file);
+		keyframes.clear();
+	}
+#endif
+	if (!keyframes.empty() && (video.empty() || video == video_file))
+		LoadKeyframes(keyframes);
 
 	if (audio != audio_file) {
 		if (audio.empty())
@@ -894,33 +907,41 @@ Project::CacheLoad Project::TryLoadSceneChangeKeyframes(agi::fs::path const& vid
 	if (!video_provider || video_provider->GetDecoderName() != "LsmasNative")
 		return CacheLoad::Missing;
 
-	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_path, request.GetCacheToken());
+	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_path, request);
+	auto load_path = cache_path;
 	std::optional<agi::keyframe::List> loaded;
 	try {
 		// FileExists also returns false for inaccessible and non-regular paths.
 		// Only a genuine miss should restore the provider's list on reload.
-		agi::fs::Size(cache_path);
-		loaded = agi::keyframe::Load(cache_path);
+		try {
+			agi::fs::Size(load_path);
+		}
+		catch (agi::fs::FileNotFound const&) {
+			if (!request.CanUseLegacyCache()) throw;
+			load_path = aegisub::provider_index_cache::BuildFilename(video_path, scene_cache, {request.GetCacheToken()});
+			agi::fs::Size(load_path);
+		}
+		loaded = agi::keyframe::Load(load_path);
 	}
 	catch (agi::fs::FileNotFound const&) {
 		if (!prompt_if_missing) return CacheLoad::Missing;
 	}
 	catch (agi::keyframe::Error const& err) {
-		LOG_W("project/scenechange") << "Invalid keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
-		RemoveSceneChangeKeyframeCacheFile(cache_path);
+		LOG_W("project/scenechange") << "Invalid keyframe cache " << agi::fs::PathToString(load_path) << ": " << err.GetMessage();
+		if (load_path == cache_path) RemoveSceneChangeKeyframeCacheFile(load_path);
 		if (!prompt_if_missing) return CacheLoad::Failed;
 	}
 	catch (agi::Exception const& err) {
-		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(load_path) << ": " << err.GetMessage();
 		return CacheLoad::Failed;
 	}
 	catch (std::exception const& err) {
-		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.what();
+		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(load_path) << ": " << err.what();
 		return CacheLoad::Failed;
 	}
 	if (loaded) {
-		PublishKeyframes(cache_path, std::move(*loaded));
-		MaintainSceneChangeCache(cache_path, video_path);
+		PublishKeyframes(load_path, std::move(*loaded));
+		MaintainSceneChangeCache(load_path, video_path);
 		return CacheLoad::Published;
 	}
 
@@ -1006,7 +1027,7 @@ bool Project::GenerateSceneChangeKeyframes() {
 	if (!request)
 		return false;
 
-	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_file, request->GetCacheToken());
+	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_file, *request);
 	return PromptAndGenerateSceneChangeKeyframes(*request, cache_path, agi::fs::FileExists(cache_path));
 #else
 	return false;

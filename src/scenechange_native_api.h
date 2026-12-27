@@ -71,11 +71,20 @@ inline char const *CacheTokenForBackend(Api::Backend backend) noexcept {
 	return backend == Api::Backend::ScxvidProvider ? "scxvid" : "wwxd";
 }
 
+enum class Decoder : uint8_t { Lsmas, FFMS2 };
+
 class KeyframeRequest {
 	Api api;
+	Decoder decoder;
+	int stream;
+	bool single_video;
 
 	public:
-	explicit KeyframeRequest(Api const& selected) noexcept : api(selected) {}
+	KeyframeRequest(Api const& selected, Decoder decoder, int stream, bool single_video = false) noexcept
+	: api(selected), decoder(decoder), stream(stream), single_video(single_video) {}
+	[[nodiscard]] Decoder GetDecoder() const noexcept { return decoder; }
+	[[nodiscard]] int GetStream() const noexcept { return stream; }
+	[[nodiscard]] bool CanUseLegacyCache() const noexcept { return decoder == Decoder::Lsmas && single_video; }
 	[[nodiscard]] char const *GetCacheToken() const noexcept { return CacheTokenForBackend(api.backend); }
 	[[nodiscard]] Api const& GetApi() const noexcept { return api; }
 };

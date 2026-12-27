@@ -281,6 +281,8 @@ SourceFrameGeometry BuildGeometry(lsmas_video_frame_props_t const& props) {
 
 class LsmasVideoProvider final : public VideoProvider {
     lsmas_handle_t *handle = nullptr;
+    int stream_index = -1;
+    int video_tracks = 0;
     lsmas_video_info_t info = {};
     lsmas_video_frame_props_t first_props = {};
     SourceFrameColorMetadata color;
@@ -393,7 +395,7 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
     auto const& api = lsmas::GetApi();
     auto const filename_utf8 = agi::fs::PathToString(filename);
 
-    int stream_index = lsmas_provider::SelectTrack(filename, lsmas_provider::TrackType::Video, choice_sink);
+    stream_index = lsmas_provider::SelectTrack(filename, lsmas_provider::TrackType::Video, choice_sink, nullptr, &video_tracks);
     if (stream_index < 0)
         throw VideoNotSupported("no video tracks found");
 
@@ -523,7 +525,7 @@ std::optional<scenechange::KeyframeRequest> LsmasVideoProvider::PrepareSceneChan
 	auto const selection = SelectSceneChangeBackend(info);
     if (selection.status != scenechange::BackendSelectionStatus::Selected)
         return {};
-	return scenechange::KeyframeRequest(selection.selected);
+	return scenechange::KeyframeRequest(selection.selected, scenechange::Decoder::Lsmas, stream_index, video_tracks == 1);
 }
 
 void LsmasVideoProvider::GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
