@@ -493,7 +493,7 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 		con->videoController->AddPrepareVisualSubtitleUpdateListener(&VideoDisplay::PrepareToolPresentation, this),
 		con->project->AddVideoProviderListener(&VideoDisplay::OnVideoProviderChanged, this),
 		con->project->AddTimecodesListener([this] { ForgetSubtitlePresentation(); }),
-		con->videoController->AddARChangeListener(&VideoDisplay::UpdateSize, this),
+		con->videoController->AddARChangeListener([this] { UpdateSize(); }),
 		con->ass->AddCommitListener(&VideoDisplay::OnSubtitlesCommit, this),
 	});
 	if (auto controller = c->GetUI().visualGuideController) {
@@ -516,6 +516,15 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 	Bind(wxEVT_PAINT, &VideoDisplay::OnPaint, this);
 	Bind(wxEVT_ERASE_BACKGROUND, &VideoDisplay::OnEraseBackground, this);
 	Bind(wxEVT_IDLE, &VideoDisplay::OnIdle, this);
+	wheel_resize_fallback.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+		if (wheel_resize) {
+			ApplyWheelResize();
+		}
+		else {
+			// The layout is complete but playback hasn't painted the new canvas.
+			Render();
+		}
+	});
 	Bind(wxEVT_SIZE, &VideoDisplay::OnSizeEvent, this);
 	Bind(wxEVT_CONTEXT_MENU, &VideoDisplay::OnContextMenu, this);
 	Bind(wxEVT_ENTER_WINDOW, &VideoDisplay::OnMouseEvent, this);
@@ -960,6 +969,7 @@ void VideoDisplay::OnRendererBackendChanged(agi::OptionValue const&) {
 }
 
 void VideoDisplay::ApplyVideoProvider(AsyncVideoProvider *provider) {
+	CancelWheelResize();
 	if (point_selection && point_selection->subtitle_point) FinishPointSelection(true, true);
 	ResetToolPresentation();
 	CancelReleaseToolFeedback();
@@ -1517,9 +1527,58 @@ wxImage VideoDisplay::GetFrameImage(bool raw) {
 	return GetBgraFallbackImage(con, frame_number, frame_time, raw);
 }
 
+namespace {
+constexpr int WheelResizeIntervalMs = 50;
+}
+
+void VideoDisplay::QueueWheelResize() {
+	// Preview in the existing canvas until input stops. Allow one more
+	// interval for a playback frame before committing a stalled resize.
+	wheel_resize = WheelResize{
+		.due = std::chrono::steady_clock::now() + std::chrono::milliseconds(WheelResizeIntervalMs)
+	};
+	if (con->videoController->IsPlaying() && wheel_resize_fallback.StartOnce(2 * WheelResizeIntervalMs) && UpdateVideoSize()) {
+		PositionVideo(false);
+	}
+}
+
+void VideoDisplay::CancelWheelResize() {
+	wheel_resize.reset();
+	wheel_resize_fallback.Stop();
+}
+
+void VideoDisplay::ApplyWheelResize() {
+	perf_trace::VideoUiDurationScope trace("video_display.wheel_layout");
+	// A preview can arrive just before the fallback timer wins the race
+	// with idle. In either case, let the next packet draw at the new size.
+	bool const wait_for_frame = wheel_resize->previewed && con->videoController->IsPlaying();
+	UpdateSize(!wait_for_frame);
+	if (wait_for_frame && !wheel_resize_fallback.StartOnce(WheelResizeIntervalMs)) {
+		Render();
+	}
+}
+
 void VideoDisplay::OnIdle(wxIdleEvent&) {
-	if (con->videoController->IsPlaying())
+	bool const playing = con->videoController->IsPlaying();
+	if (wheel_resize) {
+		// Idle drains queued wheel input, but a playback tick may already
+		// have requested the next frame. Give it priority until the timeout.
+		bool const between_frames = wheel_resize->previewed
+			&& con->videoController->GetFrameN() == con->videoController->GetPresentedFrameN()
+			&& std::chrono::steady_clock::now() >= wheel_resize->due;
+		if (!playing || !wheel_resize_fallback.IsRunning() || between_frames) {
+			ApplyWheelResize();
+		}
+	}
+	else if (!playing && wheel_resize_fallback.IsRunning()) {
+		// Playback stopped between layout and the first frame at the new size.
+		wheel_resize_fallback.Stop();
+		Render();
+	}
+
+	if (playing) {
 		CancelReleaseToolFeedback();
+	}
 	// Playback owns its feedback cadence. Paused feedback may wait for a Final,
 	// but is promoted once that short release window ends.
 	if (IsToolFeedbackReady()) {
@@ -1554,6 +1613,33 @@ void VideoDisplay::TraceRenderState(char const *phase) const {
 
 	int const flags = (con->videoController->IsPlaying() ? 1 : 0) | (IsVisualToolInteracting() ? 2 : 0) | (has_pending_packet ? 4 : 0) | (pending_packet_deferred_for_visual_interaction ? 8 : 0) | (render_in_progress ? 16 : 0) | (render_requested ? 32 : 0) | (tool_feedback_dirty ? 64 : 0) | (render_scheduled ? 128 : 0);
 	perf_trace::ObserveVideoUiDuration(phase, 0.0, render_request_trace_sequence, flags);
+}
+
+void VideoDisplay::OnPresentation(bool swapped, bool new_frame) {
+	if (swapped && !wheel_resize && wheel_resize_fallback.IsRunning()) {
+		wheel_resize_fallback.Stop();
+	}
+
+	char const *stage = "display_overlay_present";
+	if (new_frame) {
+		if (drawing_background) {
+			return;
+		}
+		stage = swapped ? "display_present" : "display_swap_failed";
+		if (swapped && wheel_resize) {
+			wheel_resize->previewed = true;
+			perf_trace::ObserveVideoUiDuration("video_display.zoom_preview", 0.0, viewport_width, viewport_height);
+		}
+	}
+	else if (!swapped || !has_displayed_packet) {
+		return;
+	}
+	aegisub::async_video_trace::ObservePipelineEvent({
+		.stage = stage,
+		.version = displayed_packet.delivery_version,
+		.delivery_class = displayed_packet.delivery_class,
+		.visual_interaction_id = displayed_packet.visual_interaction_id,
+		.frame = displayed_packet.frame_number});
 }
 
 void VideoDisplay::ScheduleRender() {
@@ -2201,10 +2287,8 @@ void VideoDisplay::DoRender() try {
 			release_tool_feedback_timer->Stop();
 	}
 	render_trace.SetDetails(presented_new_frame ? 1 : 0, swapped ? 1 : 0);
-	if (swapped && !presented_new_frame && has_displayed_packet)
-		aegisub::async_video_trace::ObservePipelineEvent({.stage = "display_overlay_present", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
+	OnPresentation(swapped, presented_new_frame);
 	if (presented_new_frame && !drawing_background) {
-		aegisub::async_video_trace::ObservePipelineEvent({.stage = swapped ? "display_present" : "display_swap_failed", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
 		if (zoom_preview)
 			zoom_preview->OnFramePresented(presented_frame_number);
 		FramePresented(presented_frame_number);
@@ -2289,7 +2373,7 @@ void VideoDisplay::DrawOverscanMask(VideoOverlayDrawContext& target, float horiz
 }
 
 
-void VideoDisplay::PositionVideo() {
+void VideoDisplay::PositionVideo(bool request_render) {
 	CancelReleaseToolFeedback();
 	auto provider = con->project->VideoProvider();
 	if ((!provider && !drawing_background) || !IsShownOnScreen()) return;
@@ -2342,12 +2426,16 @@ void VideoDisplay::PositionVideo() {
 	}
 
 	InvalidateSceneCache();
-	Render();
+	if (request_render) {
+		Render();
+	}
 }
 
-void VideoDisplay::UpdateSize() {
+bool VideoDisplay::UpdateVideoSize() {
 	auto provider = con->project->VideoProvider();
-	if ((!provider && !drawing_background) || !IsShownOnScreen()) return;
+	if ((!provider && !drawing_background) || !IsShownOnScreen()) {
+		return false;
+	}
 
 	if (provider)
 		videoSize.Set(provider->GetWidth(), provider->GetHeight());
@@ -2357,6 +2445,15 @@ void VideoDisplay::UpdateSize() {
 	if (con->videoController->GetAspectRatioType() != AspectRatio::Default)
 		videoSize.SetWidth(videoSize.GetHeight() * con->videoController->GetAspectRatioValue());
 
+	return true;
+}
+
+void VideoDisplay::UpdateSize(bool request_render) {
+	bool const wheel_zoom = wheel_resize.has_value();
+	CancelWheelResize();
+	if (!UpdateVideoSize()) {
+		return;
+	}
 	wxEventBlocker blocker(this);
 	if (freeSize) {
 		wxWindow *top = GetParent();
@@ -2376,12 +2473,12 @@ void VideoDisplay::UpdateSize() {
 		SetMaxClientSize(videoSize / scale_factor);
 
 		if (auto frame = con->GetUI().frame)
-			frame->UpdateEditGridSplitterForContentChange();
+			frame->UpdateEditGridSplitterForContentChange(wheel_zoom ? this : nullptr);
 		else
 			LayoutContainingSizers();
 	}
 
-	PositionVideo();
+	PositionVideo(request_render);
 }
 
 void VideoDisplay::LayoutContainingSizers() {
@@ -2579,7 +2676,12 @@ void VideoDisplay::OnMouseWheel(wxMouseEvent& event) {
 					dir = -1;
 					[[fallthrough]];
 				case SCALE_VIDEO:
-					SetWindowZoom(zoomValue + dir * kVideoZoomStep * wheel_steps);
+					// Apply every notch, but only move the editor and grid once the
+					// input queue drains. On MSW, CallAfter can run between wheel
+					// messages while WM_PAINT is still waiting for the whole burst.
+					if (wheel_steps != 0 && SetZoomValue(zoomValue + (dir * kVideoZoomStep * wheel_steps))) {
+						QueueWheelResize();
+					}
 					break;
 
 				case ZOOM_VIDEO_REV:
@@ -2783,15 +2885,24 @@ void VideoDisplay::FinishPointSelection(bool cancelled, bool notify) {
 	}
 }
 
-void VideoDisplay::SetZoom(double value) {
-	if (value == 0) return;
-	zoomValue = std::max(value, .125);
-	size_t selIndex = zoomValue / .125 - 1;
-	if (selIndex < zoomBox->GetCount())
+bool VideoDisplay::SetZoomValue(double value) {
+	if (value == 0) {
+		return false;
+	}
+	zoomValue = std::max(value, kVideoZoomStep);
+	size_t const selIndex = (zoomValue / kVideoZoomStep) - 1;
+	if (selIndex < zoomBox->GetCount()) {
 		zoomBox->SetSelection(selIndex);
+	}
 	zoomBox->ChangeValue(fmt_wx("%g%%", zoomValue * 100.));
 	con->ass->Properties.video_zoom = zoomValue;
-	UpdateSize();
+	return true;
+}
+
+void VideoDisplay::SetZoom(double value) {
+	if (SetZoomValue(value)) {
+		UpdateSize();
+	}
 }
 
 void VideoDisplay::SetZoomFromBox(wxCommandEvent &) {
@@ -3017,6 +3128,7 @@ Vector2D VideoDisplay::GetMousePosition() const {
 }
 
 void VideoDisplay::Unload() {
+	CancelWheelResize();
 	if (point_selection && point_selection->subtitle_point) FinishPointSelection(true, true);
 	CancelReleaseToolFeedback();
 	ResetRenderers();

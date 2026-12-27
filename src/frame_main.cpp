@@ -93,6 +93,7 @@
 #include <wx/sysopt.h>
 
 #ifdef _WIN32
+#include <wx/region.h>
 #include <dbt.h>
 #include <windows.h>
 #include <wtsapi32.h>
@@ -881,7 +882,6 @@ int FrameMain::UpdateEditGridSplitterMinimumPosition() {
 	for (wxWindow *window = editAreaPanel; window; window = window->GetParent())
 		window->InvalidateBestSize();
 
-	editAreaPanel->Layout();
 	int minPosition = editAreaPanel->GetBestSize().GetHeight();
 	editAreaPanel->SetMinSize(wxSize(-1, minPosition));
 	edit_grid_splitter_minimum_position = minPosition;
@@ -902,13 +902,47 @@ void FrameMain::UpdateEditGridSplitterMinimum() {
 		editGridSplitter->SetSashPosition(targetPosition);
 		updating_edit_grid_splitter_sash = false;
 	}
+
+	// Lay out at the final sash height. Moving the editor at the old height
+	// first forces a second native resize of every child during video zoom.
+	editAreaPanel->Layout();
 }
 
-void FrameMain::UpdateEditGridSplitterForContentChange() {
-	UpdateEditGridSplitterMinimum();
-	if (MainSizer)
-		MainSizer->Layout();
-	Layout();
+void FrameMain::UpdateEditGridSplitterForContentChange([[maybe_unused]] wxWindow *resizing_video) {
+	auto layout = [this] {
+		UpdateEditGridSplitterMinimum();
+		if (MainSizer != nullptr) {
+			MainSizer->Layout();
+		}
+		Layout();
+	};
+
+#ifdef __WXMSW__
+	if (resizing_video != nullptr && editGridSplitter != nullptr
+		&& ::IsWindowVisible(editGridSplitter->GetHandle()) != FALSE) {
+		// Otherwise Windows copies the old video pixels into the moving
+		// controls and exposes the editor before its children resize.
+		auto *const splitter = editGridSplitter->GetHandle();
+		{
+			::SendMessageW(splitter, WM_SETREDRAW, FALSE, 0);
+			auto restore = agi::make_scope_exit([splitter] {
+				::SendMessageW(splitter, WM_SETREDRAW, TRUE, 0);
+			});
+			layout();
+		}
+
+		// The video renderer owns the next frame. Leave the canvas out of
+		// the repaint so it cannot present the previous frame a second time.
+		wxRegion controls(editGridSplitter->GetClientRect());
+		auto canvas = resizing_video->GetScreenRect();
+		canvas.SetPosition(editGridSplitter->ScreenToClient(canvas.GetPosition()));
+		controls.Subtract(canvas);
+		::RedrawWindow(splitter, nullptr, static_cast<HRGN>(controls.GetHRGN()),
+			RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+		return;
+	}
+#endif
+	layout();
 }
 
 void FrameMain::StatusTimeout(wxString text,int ms) {

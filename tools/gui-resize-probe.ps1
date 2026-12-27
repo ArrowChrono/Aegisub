@@ -15,8 +15,14 @@ MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
 Metadata edits actor, effect and comment controls. Use -RowCount 10000 with
 -MetadataActors Repeated or Distinct to compare rescans. Steps counts the stable
 actor replacements in addition to fixed maximum-width transitions.
-Use -VerifyGridSurface for the same check on other inputs, including undo and
+Use -VerifyGridSurface for pixel checks on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
+Use -Mode Video -VerifyVideoZoom to check that a burst of wheel inputs restores
+the attached canvas size without presenting successive layouts over a stale editor.
+Use -VerifyPlaybackZoom to include the paused check, measure playback gaps and
+verify that the editor moves between frames after previewing intermediate zoom levels.
+Use -VerifyZoomSurface in a separate run to sample the zoom box, splitter and editor
+while the attached video shrinks. Pixel reads affect timing.
 .EXAMPLE
 pwsh -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend native -TextCase Ass -Artifacts build-dir/perf/region
 python tools/summarize-grid-probe.py build-dir/perf/region --samples -o build-dir/perf/region/summary.json
@@ -48,6 +54,9 @@ param(
     [switch] $AssertContainerPaintPolicy,
     [switch] $AssertEditorPaintPolicy,
     [switch] $VerifyVideoRepaint,
+    [switch] $VerifyVideoZoom,
+    [switch] $VerifyPlaybackZoom,
+    [switch] $VerifyZoomSurface,
     [switch] $AssertNoRedundantVideoRender,
     [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
     [ValidateSet('wx', 'native')] [string] $Backend = 'wx',
@@ -94,6 +103,10 @@ if ($AssertContainerPaintPolicy -and ($DetachedVideo -or $DisableCompositingAtCr
 }
 if ($VerifyVideoRepaint -and ($Mode -ne 'Video' -or $WithoutTrace)) {
     throw 'The repaint verification requires Video mode with tracing.'
+}
+if ($VerifyPlaybackZoom -or $VerifyZoomSurface) { $VerifyVideoZoom = $true }
+if ($VerifyVideoZoom -and ($Mode -ne 'Video' -or $DetachedVideo -or $WithoutTrace -or $PlainTextEditor -or $gridProbe)) {
+    throw 'Video zoom verification requires traced, attached Video mode with STC and the Resize scenario.'
 }
 if ($VerifyGridSurface -and $DetachedVideo) { throw 'Grid surface verification requires the main window.' }
 if ($VerifyLayoutTransition -and (!$Diagnostics -or $DetachedVideo)) { throw 'Layout transition verification requires main-window diagnostics.' }
@@ -189,6 +202,8 @@ public sealed class ResizeProbeDesktop : IDisposable {
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int GetScrollInfo(IntPtr window, int bar, ref ScrollInfo info);
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int InvalidateRect(IntPtr window, IntPtr rect, int erase);
     [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr GetDCEx(IntPtr window, IntPtr region, uint flags);
+    [DllImport("gdi32.dll", ExactSpelling = true)] static extern int GetPixel(IntPtr dc, int x, int y);
     [DllImport("user32.dll", ExactSpelling = true)] static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("user32.dll", ExactSpelling = true)] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll", ExactSpelling = true)] public static extern uint GetDpiForWindow(IntPtr window);
@@ -620,6 +635,102 @@ public sealed class ResizeProbeDesktop : IDisposable {
             throw new TimeoutException("UI did not respond within two seconds");
         return watch.Elapsed.TotalMilliseconds;
     }
+    public void PlayVideo(long canvas) {
+        var parent = GetParent(new IntPtr(canvas));
+        var bar = Array.Find(Windows(), w => w.Visible && w.Parent == parent.ToInt64() && w.Class == "ToolbarWindow32" &&
+            w.Bounds.Right - w.Bounds.Left > w.Bounds.Bottom - w.Bounds.Top);
+        // The first video toolbar command is Play, as in video-presentation-probe.ps1.
+        if (bar == null) throw new InvalidOperationException("Video toolbar not found");
+        if (PostMessageW(parent, 0x111, new UIntPtr(5000), new IntPtr(bar.Handle)) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Playback command failed");
+    }
+    static void PostZoom(IntPtr window, int[] steps, int gapMs) {
+        if (GetWindowRect(window, out var bounds) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetWindowRect failed");
+        // WM_MOUSEWHEEL uses screen coordinates. Queue all inputs before waiting for paint.
+        var point = new IntPtr((bounds.Left + 100) | ((bounds.Top + 80) << 16));
+        for (int i = 0; i < steps.Length; ++i) {
+            if (i > 0 && gapMs > 0) Thread.Sleep(gapMs);
+            var delta = new UIntPtr(unchecked((uint)(steps[i] * 120 << 16)));
+            if (PostMessageW(window, 0x020A, delta, point) == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "WM_MOUSEWHEEL failed");
+        }
+    }
+    public void ZoomAndWait(long canvas, long grid, long editor, int[] steps, int width, int height, int gapMs = 0) {
+        var window = new IntPtr(canvas);
+        PostZoom(window, steps, gapMs);
+        var timer = Stopwatch.StartNew();
+        while (true) {
+            WaitForPaint(grid, editor, 15);
+            var size = Client(canvas);
+            if (size.Right == width && size.Bottom == height && GetUpdateRect(window, out _, 0) == 0) return;
+            if (timer.ElapsedMilliseconds > 5000)
+                throw new TimeoutException($"Expected zoom to {width}x{height}, got {size.Right}x{size.Bottom}");
+        }
+    }
+    // Sample the private host's existing pixels, including child windows.
+    // Printing controls would paint over precisely the artifacts under test.
+    public int CheckZoomSurface(long canvas, long editor, long grid, int width, int height) {
+        int samples = 0;
+        OnDesktop(() => {
+            var windows = Windows();
+            var parent = GetParent(new IntPtr(canvas)).ToInt64();
+            var combo = Array.Find(windows, w => w.Parent == parent && w.Class == "ComboBox" && w.Visible);
+            var table = Array.Find(windows, w => w.Handle == grid);
+            var text = Array.Find(windows, w => w.Handle == editor);
+            if (combo == null || table == null || text == null) throw new InvalidOperationException("Missing zoom controls");
+            var origin = windows[0].Bounds;
+            int[] ReadSurface(int dx, int dy) {
+                var dc = GetDCEx(MainWindow, IntPtr.Zero, 3); // DCX_WINDOW | DCX_CACHE, without child clipping
+                if (dc == IntPtr.Zero) throw new InvalidOperationException("Cannot read the private window surface");
+                try {
+                    int Read(int x, int y) {
+                        int pixel = GetPixel(dc, x - origin.Left, y - origin.Top);
+                        if (pixel == -1) throw new InvalidOperationException("Unavailable zoom surface pixel");
+                        return pixel;
+                    }
+                    int barX = combo.Bounds.Left + dx;
+                    int barY = (combo.Bounds.Top + combo.Bounds.Bottom) / 2 + dy;
+                    int textY = (text.Bounds.Top + text.Bounds.Bottom) / 2;
+                    int gridX = table.Bounds.Left + width / 2;
+                    int gridY = table.Bounds.Top + dy;
+                    // Read each neighbour first. Once it has moved, its companion
+                    // must not show black video pixels or the grey panel background.
+                    return new[] {
+                        Read(barX - 3, barY), Read(barX + 6, barY),
+                        Read(gridX, gridY + 8), Read(gridX, gridY - 2),
+                        Read(text.Bounds.Left + dx + 26, textY), Read(text.Bounds.Right - 30, textY)
+                    };
+                } finally { ReleaseDC(MainWindow, dc); }
+            }
+            var target = ReadSurface(0, 0);
+            // The GPU video plane can leave the previous toolbar pixels in
+            // the GDI backing store. Shrink to a fresh position one notch
+            // above the reference on the 640 x 360 fixture.
+            const int dx = 640 / 8, dy = 360 / 8;
+            ZoomAndWait(canvas, grid, editor, new[] {4}, width + 4 * dx, height + 4 * dy);
+            var previous = ReadSurface(dx, dy);
+            for (int i = 0; i < target.Length; i += 2) {
+                if (previous[i] == target[i]) throw new InvalidOperationException($"Indistinguishable zoom references at pair {i / 2}: {target[i]:X6}");
+            }
+            PostZoom(new IntPtr(canvas), new[] {-3}, 0);
+            var timer = Stopwatch.StartNew();
+            var artifacts = new HashSet<string>();
+            string[] regions = { "zoom box", "splitter", "editor right edge" };
+            while (true) {
+                var pixels = ReadSurface(dx, dy);
+                ++samples;
+                for (int i = 0; i < target.Length; i += 2) {
+                    if (pixels[i] == target[i] && pixels[i + 1] != target[i + 1]) artifacts.Add(regions[i / 2]);
+                }
+                if (pixels.AsSpan().SequenceEqual(target)) break;
+                if (timer.ElapsedMilliseconds > 3000) throw new TimeoutException("Zoom surface did not settle");
+                Thread.Sleep(1);
+            }
+            if (artifacts.Count != 0) throw new InvalidOperationException("Transient stale pixels in " + string.Join(", ", artifacts));
+            ZoomAndWait(canvas, grid, editor, new[] {-1}, width, height);
+        }, 15);
+        return samples;
+    }
     public void InvalidateVideo() {
         var canvases = Array.FindAll(Windows(), window => window.Class == "wxGLCanvas");
         if (canvases.Length != 1) throw new InvalidOperationException("Expected exactly one video canvas");
@@ -647,13 +758,13 @@ public sealed class ResizeProbeDesktop : IDisposable {
         long ticks = Stopwatch.GetTimestamp();
         return ticks / Stopwatch.Frequency * 1000000000L + ticks % Stopwatch.Frequency * 1000000000L / Stopwatch.Frequency;
     }
-    public static void WriteVideo(string path) {
+    public static void WriteVideo(string path, int frames) {
         using (var output = new BinaryWriter(File.Create(path))) {
             output.Write(System.Text.Encoding.ASCII.GetBytes("YUV4MPEG2 W640 H360 F24:1 Ip A1:1 C420jpeg\n"));
             var y = new byte[640 * 360]; var uv = new byte[640 * 360 / 4];
             for (int i = 0; i < y.Length; ++i) y[i] = (byte)(32 + i % 192);
             Array.Fill(uv, (byte)128);
-            for (int frame = 0; frame < 24; ++frame) {
+            for (int frame = 0; frame < frames; ++frame) {
                 output.Write(System.Text.Encoding.ASCII.GetBytes("FRAME\n"));
                 output.Write(y); output.Write(uv); output.Write(uv);
             }
@@ -730,7 +841,7 @@ $arguments = [Collections.Generic.List[string]]::new()
 $arguments.AddRange([string[]]@('--gui-test', 'host', '--profile-dir', $profile, '--artifacts', $hostOutput, '--open', $fixturePath))
 if ($Mode -eq 'Video') {
     $mediaPath = Join-Path $outputPath 'fixture.y4m'
-    [ResizeProbeDesktop]::WriteVideo($mediaPath)
+    [ResizeProbeDesktop]::WriteVideo($mediaPath, ($VerifyPlaybackZoom ? 96 : 24))
     $arguments.AddRange([string[]]@('--open', $mediaPath))
 } elseif ($Mode -ne 'Empty') {
     $mediaPath = Join-Path $outputPath 'fixture.wav'
@@ -892,6 +1003,40 @@ try {
         if ($repaintWatch.Elapsed.TotalSeconds -ge 2) { throw 'The video repaint verification exceeded two seconds.' }
         $repaintEndNs = [ResizeProbeDesktop]::ClockNs()
     }
+    if ($VerifyVideoZoom) {
+        $canvas = @($finalWindows | Where-Object { $_.Class -eq 'wxGLCanvas' -and $_.Visible })
+        $box = $finalWindows | Where-Object Text -eq 'SubsEditBox'
+        $editor = @($finalWindows | Where-Object { $_.Parent -eq $box.Handle -and $_.Text -eq 'stcwindow' -and $_.Visible })
+        if ($canvas.Count -ne 1 -or $editor.Count -ne 1) { throw 'Expected an attached canvas and an STC editor.' }
+        $grid = $session.GridWindow()
+        $previousDpi = [ResizeProbeDesktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
+        if (!$previousDpi) { throw 'Could not enable physical coordinates for the probe.' }
+        try {
+            $size = $session.Client($canvas[0].Handle)
+            # Four 12.5% steps on the 640x360 fixture, then a burst that reverses direction.
+            $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(4), $size.Right + 320, $size.Bottom + 180)
+            $zoomStartNs = [ResizeProbeDesktop]::ClockNs()
+            $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(-1,-1,1,-1,-1,-1), $size.Right, $size.Bottom)
+            $zoomEndNs = [ResizeProbeDesktop]::ClockNs()
+            if ($VerifyZoomSurface) {
+                $samples = $session.CheckZoomSurface($canvas[0].Handle, $editor[0].Handle, $grid, $size.Right, $size.Bottom)
+                $result.zoom_surface = @{ status = 'passed'; samples = $samples }
+            }
+            if ($VerifyPlaybackZoom) {
+                $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(8), $size.Right + 640, $size.Bottom + 360)
+                $session.PlayVideo($canvas[0].Handle)
+                Start-Sleep -Milliseconds 300
+                $playZoomStartNs = [ResizeProbeDesktop]::ClockNs()
+                # Reverse briefly while shrinking. Queued wheel steps must supersede a ready layout.
+                $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(-1,-1,-1,1,-1,-1,-1,-1,-1,-1), $size.Right, $size.Bottom, 24)
+                $playZoomEndNs = [ResizeProbeDesktop]::ClockNs()
+                # The canvas may resize between frames. Observe three more frame
+                # periods at 24 fps without counting them towards resize latency.
+                Start-Sleep -Milliseconds 125
+                $playObservationEndNs = [ResizeProbeDesktop]::ClockNs()
+            }
+        } finally { $null = [ResizeProbeDesktop]::SetThreadDpiAwarenessContext($previousDpi) }
+    }
     $session.Close()
     $entries = @()
     if (!$WithoutTrace) {
@@ -934,6 +1079,89 @@ try {
         $result.video_repaint = @{ paints = $paintCount; swaps = $swapCount; elapsed_ms = ($repaintEndNs - $repaintStartNs) / 1e6 }
         if ($paintCount -lt 1 -or $swapCount -lt 1) { throw 'An explicit video invalidation did not repaint and present the paused frame.' }
         $result.video_repaint.status = 'passed'
+    }
+    if ($VerifyVideoZoom) {
+        $zoom = @($allEntries | Where-Object { $_.t_monotonic_ns -ge $zoomStartNs -and $_.t_monotonic_ns -le $zoomEndNs -and $_.name -eq 'video_ui_duration' })
+        $paints = 0
+        $swaps = 0
+        $unpainted = 0
+        $maxUnpainted = 0
+        foreach ($entry in $zoom) {
+            if ($entry.payload.phase -eq 'subs_edit_stc.paint') {
+                ++$paints
+                $unpainted = 0
+            }
+            if ($entry.payload.phase -eq 'video_display.swap' -and $entry.payload.detail_a -eq 1) {
+                ++$swaps
+                ++$unpainted
+                $maxUnpainted = [Math]::Max($maxUnpainted, $unpainted)
+            }
+        }
+        $result.video_zoom = @{ editor_paints = $paints; swaps = $swaps; max_swaps_between_paints = $maxUnpainted }
+        if (!$paints -or !$swaps) { throw 'Zoom did not repaint both the editor and video.' }
+        if ($maxUnpainted -gt 1) { throw "Video presented $maxUnpainted times without an intervening editor paint during zoom." }
+    }
+    if ($VerifyPlaybackZoom) {
+        $playZoom = @($allEntries | Where-Object { $_.t_monotonic_ns -ge $playZoomStartNs -and $_.t_monotonic_ns -le $playObservationEndNs })
+        $frames = @($playZoom | Where-Object { $_.payload.stage -eq 'display_present' })
+        $resizes = @($playZoom | Where-Object { $_.payload.phase -eq 'subs_edit_box.resize.native' })
+        $cached = @($playZoom | Where-Object { $_.payload.stage -eq 'display_overlay_present' })
+        $previews = @($playZoom | Where-Object { $_.payload.phase -eq 'video_display.zoom_preview' })
+        # Include a stall that starts before the first wheel message.
+        $previous = $allEntries | Where-Object { $_.payload.stage -eq 'display_present' -and $_.t_monotonic_ns -lt $playZoomStartNs } | Select-Object -Last 1
+        if (!$previous -or $previous.payload.frame -le 0) { throw 'Playback did not advance before zoom.' }
+        $maxGap = 0L
+        $skipped = 0
+        foreach ($frame in $frames) {
+            $maxGap = [Math]::Max($maxGap, [long]($frame.t_monotonic_ns - $previous.t_monotonic_ns))
+            $skipped += [Math]::Max(0, [int]($frame.payload.frame - $previous.payload.frame - 1))
+            $previous = $frame
+        }
+        $result.playback_zoom = @{
+            frames = @($frames | ForEach-Object { $_.payload.frame })
+            preview_widths = @($previews | ForEach-Object { $_.payload.detail_a })
+            skipped_frames = $skipped
+            max_frame_gap_ms = $maxGap / 1e6
+            cached_presents = $cached.Count
+            editor_resizes = $resizes.Count
+            elapsed_ms = ($playZoomEndNs - $playZoomStartNs) / 1e6
+            observation_ms = ($playObservationEndNs - $playZoomStartNs) / 1e6
+        }
+        if ($resizes.Count -ne 1) { throw "Expected one editor resize during playback zoom, got $($resizes.Count)." }
+        $resizeNs = $resizes[-1].t_monotonic_ns
+        $before = $frames | Where-Object { $_.t_monotonic_ns -lt $resizeNs } | Select-Object -Last 1
+        $after = $frames | Where-Object { $_.t_monotonic_ns -ge $resizeNs } | Select-Object -First 1
+        if (!$before) { throw 'No new frame was shown before the editor moved.' }
+        if (!$after) { throw 'No playback frame was presented at the final zoom.' }
+        $result.playback_zoom.final_frame_gap_ms = ($after.t_monotonic_ns - $before.t_monotonic_ns) / 1e6
+        $received = $playZoom | Where-Object {
+            $_.payload.stage -eq 'display_receive' -and $_.payload.frame -eq $after.payload.frame -and
+            $_.t_monotonic_ns -le $after.t_monotonic_ns
+        } | Select-Object -Last 1
+        if (!$received) { throw 'Missing delivery for the first frame at the final size.' }
+        $result.playback_zoom.final_frame_display_ms = ($after.t_monotonic_ns - $received.t_monotonic_ns) / 1e6
+        if ($received.t_monotonic_ns -lt $resizeNs) { throw 'The final layout blocked an already delivered playback frame.' }
+        $layouts = @($playZoom | Where-Object { $_.payload.phase -eq 'video_display.wheel_layout' })
+        if ($layouts.Count -ne 1) { throw "Expected one wheel layout during playback zoom, got $($layouts.Count)." }
+        $result.playback_zoom.final_layout_ms = $layouts[0].payload.duration_ms
+        $layoutStartNs = $layouts[0].t_monotonic_ns - $layouts[0].payload.duration_ms * 1e6
+        if ($layoutStartNs -lt $before.t_monotonic_ns -or $layouts[0].t_monotonic_ns -gt $received.t_monotonic_ns) {
+            throw 'The wheel layout did not fit between presentation and the next frame delivery.'
+        }
+        # A stalled decoder may need one cached repaint at the final size.
+        if ($cached.Count -gt 1) { throw 'Zoom repeatedly presented the previous frame during playback.' }
+        $intermediate = $previews | Where-Object {
+            $_.t_monotonic_ns -lt $resizes[0].t_monotonic_ns -and
+            $_.payload.detail_a -gt $size.Right -and $_.payload.detail_a -lt ($size.Right + 640)
+        }
+        if (!$intermediate) { throw 'No playback frame previewed an intermediate zoom before the editor moved.' }
+        $resized = $playZoom | Where-Object { $_.t_monotonic_ns -ge $resizeNs }
+        $present = $resized | Where-Object { $_.payload.stage -in 'display_present', 'display_overlay_present' } | Select-Object -First 1
+        $painted = $resized | Where-Object { $_.t_monotonic_ns -lt $present.t_monotonic_ns }
+        if (!($painted | Where-Object { $_.payload.phase -eq 'subs_edit_stc.paint' }) -or
+            !($painted | Where-Object { $_.name -eq 'subtitle/grid/host_frame' })) {
+            throw 'The final zoom was presented before the editor and subtitle grid repainted.'
+        }
     }
     if ($AssertNoRedundantVideoRender) {
         $beforeCanvas = @($initialWindows | Where-Object Class -eq 'wxGLCanvas')

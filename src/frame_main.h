@@ -149,8 +149,9 @@ public:
 	/// @param video -1: leave unchanged; 0: hide; 1: show
 	/// @param audio -1: leave unchanged; 0: hide; 1: show
 	void SetDisplayMode(int showVid, int showAudio, bool drawing_canvas = false);
-	/// Recalculate the edit/grid splitter after edit area contents change size
-	void UpdateEditGridSplitterForContentChange();
+	/// Recalculate the edit/grid splitter after edit area contents change size.
+	/// A wheel zoom presents its own video canvas after the controls repaint.
+	void UpdateEditGridSplitterForContentChange(wxWindow *resizing_video = nullptr);
 
 	/// Update the window title to reflect current filename and modified state
 	void UpdateTitle();

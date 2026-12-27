@@ -46,6 +46,7 @@
 
 #include "vector2d.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -58,6 +59,7 @@
 #include <wx/cursor.h>
 #include "video/window_host.h"
 #include <wx/image.h>
+#include <wx/timer.h>
 
 
 // Prototypes
@@ -177,6 +179,12 @@ class VideoDisplay final : public VideoWindowHost {
 
 	/// The current zoom level, where 1.0 = 100%
 	double zoomValue;
+	struct WheelResize {
+		std::chrono::steady_clock::time_point due;
+		bool previewed = false;
+	};
+	std::optional<WheelResize> wheel_resize;
+	wxTimer wheel_resize_fallback;
 	/// The current content zoom level inside the base viewport
 	double contentZoomValue = 1.0;
 	/// Current content pan in units relative to the base viewport height
@@ -316,10 +324,15 @@ class VideoDisplay final : public VideoWindowHost {
 	wxImage CaptureGLImage(IVideoRenderer& renderer, IVideoRenderer *overlay, int width, int height);
 	wxImage CapturePacketImage(VideoRenderPacket const& packet);
 
+	void QueueWheelResize();
+	void CancelWheelResize();
+	void ApplyWheelResize();
+	bool UpdateVideoSize();
 	/// @brief Set the size of the display based on the current zoom and video resolution
-	void UpdateSize();
-	void PositionVideo();
+	void UpdateSize(bool request_render = true);
+	void PositionVideo(bool request_render = true);
 	void RefreshVideoScale();
+	bool SetZoomValue(double value);
 	/// Set the zoom level to that indicated by the dropdown
 	void SetZoomFromBox(wxCommandEvent&);
 	/// Set the zoom level to that indicated by the text
@@ -345,6 +358,7 @@ class VideoDisplay final : public VideoWindowHost {
 	void OnReleaseToolFeedbackTimer();
 	void TraceRenderRequest(int kind);
 	void TraceRenderState(char const *phase) const;
+	void OnPresentation(bool swapped, bool new_frame);
 	void ScheduleRender();
 	void DoRender();
 	void LayoutContainingSizers();
