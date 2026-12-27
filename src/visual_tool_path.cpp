@@ -11,10 +11,7 @@
 #include "compat.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/hotkey.h"
-#include <libaegisub/hotkey.h>
 #include "include/aegisub/context_ui.h"
-#include "libresrc/libresrc.h"
-#include "options.h"
 #include "project.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
@@ -54,7 +51,6 @@ namespace {
 using Mode = vc::Mode;
 constexpr int base = wxID_HIGHEST + 320;
 constexpr float handle_radius = 6;
-constexpr Mode modes[] = {Mode::Drag, Mode::Line, Mode::Bicubic, Mode::Convert, Mode::Insert, Mode::Freehand, Mode::FreehandSmooth};
 using vc::Control;
 using vc::SamePath;
 Point End(PathCommand const& cmd) { return cmd.verb == PathVerb::CubicTo ? cmd.p3 : cmd.p1; }
@@ -73,7 +69,8 @@ std::pair<size_t, size_t> Range(PathData const& path, int selected) {
 }
 }
 VisualToolPath::VisualToolPath(VideoDisplay *display, agi::Context *context, bool drawing)
-	: VisualToolBase(display, context), previous(DetectVisualTool(display)), drawing_mode(drawing) {}
+	: VisualToolBase(display, context), previous(DetectVisualTool(display)), drawing_mode(drawing),
+	  tools(*this, drawing ? aegisub::path_tools::Tool::Drawing : aegisub::path_tools::Tool::Text) {}
 VisualToolPath::~VisualToolPath() {
 	lifetime.reset();
 	ending = true;
@@ -86,9 +83,7 @@ VisualToolPath::~VisualToolPath() {
 		panel->Hide();
 		panel->Destroy();
 	}
-	parent->Unbind(wxEVT_KEY_DOWN, &VisualToolPath::OnCanvasKeyDown, this);
 	parent->Unbind(wxEVT_CONTEXT_MENU, &VisualToolPath::OnContextMenu, this);
-	if (tools) tools->Unbind(wxEVT_TOOL, &VisualToolPath::OnSubTool, this);
 }
 void VisualToolPath::Focus() {
 	panel->Show();
@@ -146,7 +141,8 @@ wxString VisualToolPath::HistoryLabel(bool forward) const {
 DraftHistoryTarget *VisualToolPath::FocusedDraftHistory() {
 	auto *focus = wxWindow::FindFocus();
 	if (ending || !focus) return nullptr;
-	if (focus == parent || (tools && (focus == tools.get() || tools->IsDescendant(focus)))
+	auto *bar = tools.Get();
+	if (focus == parent || (bar && (focus == bar || bar->IsDescendant(focus)))
 		|| (panel && panel->IsDescendant(focus))) return this;
 	return nullptr;
 }
@@ -194,67 +190,13 @@ void VisualToolPath::Exit() {
 		RestoreVisualTool(parent, c, previous);
 	});
 }
-char const *VisualToolPath::ModeCommand(Mode m, bool drawing) {
-	switch (m) {
-		case Mode::Drag: return drawing ? "typesetting/vector_drawing/select" : "typesetting/text_on_path/select";
-		case Mode::Line: return drawing ? "typesetting/vector_drawing/pen" : "typesetting/text_on_path/line";
-		case Mode::Bicubic: return drawing ? "typesetting/vector_drawing/bicubic" : "typesetting/text_on_path/bicubic";
-		case Mode::Convert: return drawing ? "typesetting/vector_drawing/convert" : "typesetting/text_on_path/convert";
-		case Mode::Insert: return drawing ? "typesetting/vector_drawing/insert" : "typesetting/text_on_path/insert";
-		case Mode::Freehand: return drawing ? "typesetting/vector_drawing/freehand" : "typesetting/text_on_path/freehand";
-		case Mode::FreehandSmooth: return drawing ? "typesetting/vector_drawing/freehand_smooth" : "typesetting/text_on_path/freehand_smooth";
-		case Mode::Move:
-			if (drawing) return "typesetting/vector_drawing/shape";
-			break;
-		case Mode::Remove: break;
-	}
-	throw std::invalid_argument("Unsupported path tool mode");
-}
-
-void VisualToolPath::UpdateTooltips() {
-	if (!tools) return;
-	auto update = [&](Mode m) {
-		int id = base + static_cast<int>(m);
-		auto *button = tools->FindById(id);
-		if (!button) return;
-		auto key = hotkey::get_hotkey_str_first(GetHotkeyContext(), ModeCommand(m, drawing_mode));
-		auto help = button->GetLabel();
-		if (!key.empty()) help += wxS(" (") + to_wx(key) + wxS(")");
-		tools->SetToolShortHelp(id, help);
-	};
-	for (auto m : modes) update(m);
-	if (drawing_mode) update(Mode::Move);
-}
-
 void VisualToolPath::SetToolbar(wxToolBar *toolbar) {
-	if (!toolbar) return;
-	if (tools) tools->Unbind(wxEVT_TOOL, &VisualToolPath::OnSubTool, this);
-	tools = toolbar;
-	int size = GetVideoUiIconSize(toolbar, OPT_GET("App/Toolbar Icon Size")->GetInt());
-	tools->SetToolBitmapSize({size, size});
-#define PATH_ICON(name) wxBitmapBundle::FromBitmap(CMD_ICON_GET(visual_vector_clip_##name, wxLayout_Default, size))
-	auto add_tool = [&](Mode m, wxString const& label, wxBitmapBundle const& icon) {
-		tools->AddCheckTool(base + static_cast<int>(m), label, icon, wxNullBitmap, label);
-	};
-	add_tool(Mode::Drag, _("Drag"), PATH_ICON(drag));
-	add_tool(Mode::Line, drawing_mode ? _("Pen") : _("Line"), PATH_ICON(line));
-	if (drawing_mode) add_tool(Mode::Move, _("Shape"), PATH_ICON(move));
-	add_tool(Mode::Bicubic, _("Bicubic"), PATH_ICON(bicubic));
-	tools->AddSeparator();
-	add_tool(Mode::Convert, _("Convert"), PATH_ICON(convert));
-	add_tool(Mode::Insert, _("Insert point"), PATH_ICON(insert));
-	tools->AddSeparator();
-	add_tool(Mode::Freehand, _("Freehand"), PATH_ICON(freehand));
-	add_tool(Mode::FreehandSmooth, _("Freehand smooth"), PATH_ICON(freehand_smooth));
-#undef PATH_ICON
-	tools->Realize();
-	tools->Show();
-	tools->Bind(wxEVT_TOOL, &VisualToolPath::OnSubTool, this);
-	SetSubMode(static_cast<int>(mode));
-	UpdateTooltips();
+	tools.Attach(*toolbar);
+	if (!SupportsPreview()) {
+		toolbar->Realize();
+		toolbar->Show();
+	}
 	if (panel) return;
-	connections.emplace_back(hotkey::inst->AddHotkeyChangeListener(&VisualToolPath::UpdateTooltips, this));
-	parent->Bind(wxEVT_KEY_DOWN, &VisualToolPath::OnCanvasKeyDown, this);
 	parent->Bind(wxEVT_CONTEXT_MENU, &VisualToolPath::OnContextMenu, this);
 	panel = new wxDialog(wxGetTopLevelParent(parent), wxID_ANY, drawing_mode ? _("Vector Drawing") : _("Text on Path"), wxDefaultPosition, wxDefaultSize,
 						 wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
@@ -478,23 +420,16 @@ void VisualToolPath::SetToolbar(wxToolBar *toolbar) {
 	PositionDraftDialog(*panel, c);
 	panel->Show();
 }
-void VisualToolPath::OnSubTool(wxCommandEvent& e) {
-	if (!SetSubMode(e.GetId() - base)) e.Skip();
-}
 bool VisualToolPath::SetSubMode(int value) {
-	if (!tools || value < 0 || value >= vc::kModeCount ||
-		(std::ranges::find(modes, static_cast<Mode>(value)) == std::end(modes) && !(drawing_mode && value == static_cast<int>(Mode::Move)))) return false;
-	if (!dragging) {
-		mode = static_cast<Mode>(value);
-		if (mode != Mode::Line && pen_handle) {
-			pen_handle.reset();
-			parent->RenderToolFeedback();
-		}
+	auto previous_mode = mode;
+	if (!tools.Select(value, mode)) return false;
+	if (mode != Mode::Line) pen_handle.reset();
+	if (previous_mode != mode) {
+		snap_guide.reset();
 		parent->RefreshCursor();
+		if (panel && !gesture) parent->RenderToolFeedback();
 	}
-	for (auto m : modes) tools->ToggleTool(base + static_cast<int>(m), m == mode);
-	if (drawing_mode) tools->ToggleTool(base + static_cast<int>(Mode::Move), mode == Mode::Move);
-	return !dragging;
+	return true;
 }
 void VisualToolPath::OnPathAction(wxCommandEvent& event) {
 	if (ending || dragging) return;
@@ -1106,18 +1041,17 @@ void VisualToolPath::ProcessGeometry() {
 	}
 }
 VisualToolPath::Point VisualToolPath::Snap(Point p, std::optional<size_t> append_at) {
-	snap_guide.reset();
-	if (!snap || !snap->GetValue() || (placing_shape && shift_down)) return p;
-	// A shape under construction must not attract its own next update.
-	auto const& reference = gesture && placing_shape ? *gesture->path : path;
-	std::optional<Point> anchor;
-	if (append_at && *append_at && mode == Mode::Line && !shift_down && !pen_handle) anchor = End(path.commands[*append_at - 1]);
-	vc::NodeSelection const none;
-	snap_guide = vc::SnapTarget(reference, Display(p), video_res / script_res, script_res, snap_settings, append_at ? none : selected, anchor);
-	if (!snap_guide) return p;
-	auto target = snap_guide->position;
-	snap_guide->position = FromScriptCoords(target);
-	return Script(target);
+	auto target = vc::UpdateSnap(snap_guide, snap && snap->GetValue() && !(placing_shape && shift_down), [&] {
+		// A shape under construction must not attract its own next update.
+		auto const& reference = gesture && placing_shape ? *gesture->path : path;
+		std::optional<Point> anchor;
+		if (append_at && *append_at && mode == Mode::Line && !shift_down && !pen_handle) anchor = End(path.commands[*append_at - 1]);
+		vc::NodeSelection const none;
+		return vc::SnapTarget(reference, Display(p), video_res / script_res, script_res, snap_settings, append_at ? none : selected, anchor);
+	});
+	if (!target) return p;
+	snap_guide->position = FromScriptCoords(*target);
+	return Script(*target);
 }
 void VisualToolPath::RoundRectangle(double radius) {
 	aegisub::drawing::Shape preset{.width = bounds.width, .height = bounds.height};
@@ -1133,7 +1067,6 @@ void VisualToolPath::PlaceShape() {
 	aegisub::drawing::Shape preset{.kind = static_cast<aegisub::drawing::ShapeKind>(shape->GetSelection())};
 	if ((mouse_pos - drag_start).SquareLen() > 9) {
 		if (shift_down) {
-			snap_guide.reset();
 			double side = std::max(std::abs(to.x - from.x), std::abs(to.y - from.y));
 			to = {.x = from.x + std::copysign(side, to.x - from.x), .y = from.y + std::copysign(side, to.y - from.y)};
 		}
@@ -1425,6 +1358,7 @@ void VisualToolPath::Update(bool final) {
 }
 bool VisualToolPath::InterruptGesture(bool release_capture) {
 	if (!dragging) return false;
+	snap_guide.reset();
 	live_motion_pending = false;
 	live_group.reset();
 	CancelInteraction(release_capture);
@@ -1527,11 +1461,6 @@ void VisualToolPath::UpdateGesture(bool final) {
 	}
 	// Wireframe and unchanged (e.g. rounded) geometry have no packet to wait for.
 	parent->RenderToolFeedback();
-}
-
-// Some canvas key events reach wxEVT_KEY_DOWN without a preceding char hook.
-void VisualToolPath::OnCanvasKeyDown(wxKeyEvent& e) {
-	if (ending || !SubtitleRowsReady() || !parent->DispatchToolKey(e)) e.Skip();
 }
 
 bool VisualToolPath::OnKeyDown(wxKeyEvent& e) {

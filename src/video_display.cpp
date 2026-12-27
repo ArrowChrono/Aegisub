@@ -510,6 +510,7 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 	connections.push_back(aegisub::theme::Themes().Subscribe(aegisub::theme::Domain::Video | aegisub::theme::Domain::Appearance, [render_if_active_display] {
 		render_if_active_display();
 	}));
+	connections.emplace_back(OPT_SUB("App/Toolbar Icon Size", [this](agi::OptionValue const&) { RefreshVideoScale(); }));
 	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [render_if_active_display](agi::OptionValue const&) { render_if_active_display(); }));
 
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -529,7 +530,7 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 	Bind(wxEVT_CONTEXT_MENU, &VideoDisplay::OnContextMenu, this);
 	Bind(wxEVT_ENTER_WINDOW, &VideoDisplay::OnMouseEvent, this);
 	Bind(wxEVT_CHAR_HOOK, &VideoDisplay::OnKeyDown, this);
-	Bind(wxEVT_KEY_DOWN, &VideoDisplay::OnCapturedKeyDown, this);
+	Bind(wxEVT_KEY_DOWN, &VideoDisplay::OnCanvasKeyDown, this);
 	Bind(wxEVT_LEAVE_WINDOW, &VideoDisplay::OnMouseLeave, this);
 	Bind(wxEVT_LEFT_DCLICK, &VideoDisplay::OnMouseEvent, this);
 	Bind(wxEVT_LEFT_DOWN, &VideoDisplay::OnMouseEvent, this);
@@ -2493,8 +2494,9 @@ namespace {
 constexpr int preview_button = wxID_HIGHEST + 615;
 }
 void VideoDisplay::ConfigureToolBar() {
-	tool->SetToolbar(toolBar);
 	toolBar->Unbind(wxEVT_TOOL, &VideoDisplay::OnPreviewMenu, this, preview_button);
+	toolBar->ClearTools();
+	tool->SetToolbar(toolBar);
 	if (!tool->SupportsPreview()) return;
 	int size = GetVideoUiIconSize(toolBar, OPT_GET("App/Toolbar Icon Size")->GetInt());
 	toolBar->AddTool(preview_button, _("Preview"), wxBitmapBundle::FromBitmap(CMD_ICON_GET(visual_preview, wxLayout_Default, size)), _("Preview"));
@@ -2518,7 +2520,6 @@ void VideoDisplay::OnPreviewMenu(wxCommandEvent&) {
 }
 void VideoDisplay::RefreshVideoScale() {
 	if (tool && toolBar) {
-		toolBar->ClearTools();
 		ConfigureToolBar();
 		LayoutContainingSizers();
 	}
@@ -2732,14 +2733,14 @@ void VideoDisplay::OnContextMenu(wxContextMenuEvent& event) {
 }
 
 void VideoDisplay::OnKeyDown(wxKeyEvent &event) {
-	if (point_selection && event.GetKeyCode() == WXK_ESCAPE) {
-		FinishPointSelection(true, true);
-		return;
-	}
 	if (!DispatchToolKey(event)) hotkey::check("Video", con, event);
 }
 
 bool VideoDisplay::DispatchToolKey(wxKeyEvent& event) {
+	if (point_selection && event.GetKeyCode() == WXK_ESCAPE) {
+		FinishPointSelection(true, true);
+		return true;
+	}
 	if (!tool || !tool->SubtitleRowsReady()) return false;
 	// Captured Escape must always finish the gesture before a mode change.
 	if (HasCapture() && event.GetKeyCode() == WXK_ESCAPE) return tool->OnKeyDown(event);
@@ -2748,9 +2749,13 @@ bool VideoDisplay::DispatchToolKey(wxKeyEvent& event) {
 	return tool->OnKeyDown(event) || hotkey::check_exact(tool->GetHotkeyContext(), con, event);
 }
 
-void VideoDisplay::OnCapturedKeyDown(wxKeyEvent& event) {
-	if (event.GetKeyCode() == WXK_ESCAPE && HasCapture() && tool && tool->SubtitleRowsReady() && tool->OnKeyDown(event))
-		return;
+void VideoDisplay::OnCanvasKeyDown(wxKeyEvent& event) {
+	// wx can deliver a keydown without a char hook. A handled hook suppresses
+	// the keydown. Keep video and global commands out of captured gestures.
+	if (HasCapture()) {
+		if ((event.GetKeyCode() == WXK_ESCAPE || GetToolSubMode() >= 0) && DispatchToolKey(event)) return;
+	}
+	else if (DispatchToolKey(event) || hotkey::check_exact("Video", con, event)) return;
 	event.Skip();
 }
 
@@ -2931,6 +2936,7 @@ VisualGuideHit VideoDisplay::HitTestGuides(Vector2D point, VisualGuideSnapshotVi
 }
 
 void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
+	if (tool && tool->IsInteracting()) tool->InterruptGesture(true);
 	ResetToolPresentation();
 	CancelReleaseToolFeedback();
 	// Set the tool first to prevent repeated initialization from VideoDisplay::Render
@@ -2943,7 +2949,6 @@ void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
 
 	// Hide the tool bar first to eliminate unecessary size changes
 	toolBar->Show(false);
-	toolBar->ClearTools();
 	ConfigureToolBar();
 
 	// Update size as the new typesetting tool may have changed the subtoolbar size

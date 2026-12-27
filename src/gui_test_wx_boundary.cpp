@@ -77,6 +77,9 @@
 #include "visual_tool_drag.h"
 #include "visual_tool_motion_track.h"
 #include "visual_tool_path.h"
+#include "include/aegisub/hotkey.h"
+#include <libaegisub/hotkey.h>
+#include <wx/toolbar.h>
 #include "plane_tracking_timeline.h"
 
 #include <libaegisub/cajun/reader.h>
@@ -1614,7 +1617,118 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		}
 	};
 
+	static void ClickPathButton(wxToolBar& bar, int index) {
+		RECT bounds{};
+		auto hwnd = bar.GetHandle();
+		if (!::SendMessageW(hwnd, TB_GETRECT, bar.GetToolByPos(index)->GetId(), reinterpret_cast<LPARAM>(&bounds)))
+			throw std::runtime_error("Missing native path button");
+		auto point = MAKELPARAM((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
+		::SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point);
+		::SendMessageW(hwnd, WM_LBUTTONUP, 0, point);
+	}
+
+	static void CheckPathModes(agi::Context& context, VideoDisplay& display) {
+		using Mode = aegisub::visual_vector_clip::Mode;
+		auto& bar = *display.toolBar;
+		for (auto prefix : {"video/tool/vector_clip/", "typesetting/vector_drawing/", "typesetting/text_on_path/"}) {
+			bool const clip = std::string_view(prefix) == "video/tool/vector_clip/";
+			bool const drawing = std::string_view(prefix) == "typesetting/vector_drawing/";
+			if (clip) cmd::call("video/tool/vector_clip", &context);
+			else display.SetTool(std::make_unique<VisualToolPath>(&display, &context, drawing));
+			auto const scope = display.CurrentTool()->GetHotkeyContext();
+			if (scope != (clip ? "Visual Vector Clip" : drawing ? "Vector Drawing" : "Text on Path"))
+				throw std::runtime_error("Wrong path hotkey context");
+			if (bar.GetToolsCount() != (clip ? 12u : drawing ? 11u : 9u)) throw std::runtime_error("Wrong path toolbar length");
+			if (clip) ClickPathButton(bar, 10); // Snapping must stay checked independently of the mode.
+			auto check = [&](int index) {
+				for (int i = 0; i < (drawing ? 10 : 9); ++i) {
+					auto *button = bar.GetToolByPos(i);
+					if (!button->IsSeparator() && !!::SendMessageW(bar.GetHandle(), TB_ISBUTTONCHECKED, button->GetId(), 0) != (i == index))
+						throw std::runtime_error("Path modes are not mutually exclusive");
+				}
+				if (clip && !bar.GetToolState(bar.GetToolByPos(10)->GetId())) throw std::runtime_error("Lost snapping");
+			};
+			int pos = 0;
+			auto select = [&](Mode mode, char const *suffix) {
+				auto name = std::string(prefix) + suffix;
+				auto *button = bar.GetToolByPos(pos);
+				if (button->IsSeparator() || !button->GetNormalBitmapBundle().IsOk() || button->GetShortHelp().empty())
+					throw std::runtime_error("Missing button for " + name);
+				cmd::call(name, &context);
+				if (!cmd::get(name)->IsActive(&context) || display.GetToolSubMode() != static_cast<int>(mode))
+					throw std::runtime_error("Wrong command state for " + name);
+				check(pos);
+				ClickPathButton(bar, pos);
+				check(pos++);
+			};
+			select(Mode::Drag, clip ? "drag" : "select");
+			select(Mode::Line, drawing ? "pen" : "line");
+			if (clip || drawing) select(Mode::Move, clip ? "move" : "shape");
+			select(Mode::Bicubic, "bicubic");
+			if (!clip && !bar.GetToolByPos(pos++)->IsSeparator()) throw std::runtime_error("Missing segment separator");
+			select(Mode::Convert, "convert");
+			select(Mode::Insert, "insert");
+			if (clip) select(Mode::Remove, "remove");
+			else if (!bar.GetToolByPos(pos++)->IsSeparator()) throw std::runtime_error("Missing freehand separator");
+			select(Mode::Freehand, "freehand");
+			select(Mode::FreehandSmooth, "freehand_smooth");
+			auto *icon_size = OPT_SET("App/Toolbar Icon Size");
+			auto original_size = icon_size->GetInt();
+			auto old_bitmap = bar.GetToolBitmapSize();
+			icon_size->SetInt(original_size == 16 ? 24 : 16);
+			if (bar.GetToolBitmapSize() == old_bitmap) throw std::runtime_error("Path icon scale did not change");
+			check(pos - 1);
+			icon_size->SetInt(original_size);
+			check(pos - 1);
+			ClickPathButton(bar, 0);
+			check(0);
+			auto const name = std::string(prefix) + (drawing ? "pen" : "line");
+			auto original = hotkey::inst->GetHotkeyMap();
+			auto bindings = original;
+			bindings.erase(name);
+			for (auto code : {WXK_F6, WXK_F7, WXK_NONE}) {
+				auto keys = bindings;
+				if (code != WXK_NONE) keys.emplace(name, agi::hotkey::Combo(scope, name, hotkey::keypress_to_str(code, 0)));
+				hotkey::inst->SetHotkeyMap(std::move(keys));
+				auto help = bar.GetToolByPos(1)->GetShortHelp();
+				if (help.Contains(wxS("F6")) != (code == WXK_F6) || help.Contains(wxS("F7")) != (code == WXK_F7))
+					throw std::runtime_error("Stale path shortcut for " + name);
+				wxKeyEvent event(code == WXK_F6 ? wxEVT_CHAR_HOOK : wxEVT_KEY_DOWN);
+				event.m_keyCode = code == WXK_NONE ? WXK_F7 : code;
+				event.SetEventObject(&display);
+				if (display.ProcessWindowEvent(event) != (code != WXK_NONE)) throw std::runtime_error("Wrong path key dispatch for " + name);
+				check(code == WXK_NONE ? 0 : 1);
+				ClickPathButton(bar, 0);
+			}
+			hotkey::inst->SetHotkeyMap(std::move(original));
+			if (clip) continue;
+
+			auto& draft = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+			auto rectangle = aegisub::drawing::MakeShape({});
+			draft.LoadReference({.path = rectangle});
+			display.SetFocus();
+			for (auto code : {WXK_DELETE, WXK_NUMPAD_DELETE}) {
+				draft.selected.emplace(1, 1);
+				wxKeyEvent event(code == WXK_DELETE ? wxEVT_CHAR_HOOK : wxEVT_KEY_DOWN);
+				event.m_keyCode = code;
+				event.SetEventObject(&display);
+				if (!display.ProcessWindowEvent(event) || draft.path.commands.size() + 1 != rectangle.commands.size())
+					throw std::runtime_error("Delete did not remove one path node");
+				cmd::call("edit/undo", &context);
+				if (!aegisub::visual_vector_clip::SamePath(rectangle, draft.path)) throw std::runtime_error("Delete escaped draft history");
+			}
+			display.BeginPointSelection("path-test", 1, false, [](auto const&, int, bool) {});
+			wxKeyEvent escape(wxEVT_KEY_DOWN);
+			escape.m_keyCode = WXK_ESCAPE;
+			escape.SetEventObject(&display);
+			if (!display.ProcessWindowEvent(escape) || display.point_selection || draft.ending)
+				throw std::runtime_error("Escape closed the draft instead of cancelling point selection");
+		}
+		cmd::call("video/tool/drag", &context);
+	}
+
 	static void CheckDraftHistory(agi::Context& context, VideoDisplay& display) {
+		CheckPathModes(context, display);
 		auto core = context.GetCore();
 		auto& history = *core.subsController;
 		auto& selection = *core.selectionController;
@@ -1639,7 +1753,8 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			event.SetEventObject(&display);
 			if (!display.ProcessWindowEvent(event)) throw std::runtime_error("Draft shortcut escaped canvas");
 		};
-		auto drag = [&](Vector2D origin, bool cancel) {
+		enum class Finish : uint8_t { Release, Escape, FocusLoss, CaptureLoss, Switch };
+		auto drag = [&](Vector2D origin, Finish finish) {
 			auto start = display.CurrentTool()->FromScriptCoords(origin);
 			auto send = [&](wxEventType type, int offset) {
 				wxMouseEvent mouse(type);
@@ -1651,8 +1766,20 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			send(wxEVT_LEFT_DOWN, 0);
 			if (!display.HasCapture()) throw std::runtime_error("Draft drag missed its handle");
 			send(wxEVT_MOTION, 10);
-			if (cancel) key(WXK_ESCAPE);
-			else send(wxEVT_LEFT_UP, 20);
+			if (display.GetToolSubMode() >= 0) {
+				auto& bar = *display.toolBar;
+				int id = bar.GetToolByPos(1)->GetId();
+				bar.ToggleTool(id, true);
+				wxCommandEvent click(wxEVT_TOOL, id);
+				click.SetEventObject(&bar);
+				if (!bar.ProcessWindowEvent(click) || bar.GetToolState(id)) throw std::runtime_error("Mode changed during drag");
+			}
+			if (finish == Finish::Escape) key(WXK_ESCAPE);
+			if (finish == Finish::FocusLoss) ::SendMessageW(display.GetHandle(), WM_KILLFOCUS, 0, 0);
+			if (finish == Finish::CaptureLoss && !::ReleaseCapture()) throw std::runtime_error("Capture loss failed");
+			if (finish == Finish::Switch) cmd::call("video/tool/clip", &context);
+			if (finish != Finish::Release && display.HasCapture()) throw std::runtime_error("Interrupted drag kept capture");
+			send(wxEVT_LEFT_UP, 20);
 			if (display.HasCapture()) throw std::runtime_error("Draft drag kept capture");
 		};
 		for (bool drawing : {true, false}) {
@@ -1671,9 +1798,9 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			}
 			Vector2D origin = drawing ? Vector2D(160, 160) : Vector2D(320, 345);
 			display.SetFocus();
-			drag(origin, true);
+			drag(origin, Finish::Escape);
 			check(false, false);
-			drag(origin, false);
+			drag(origin, Finish::Release);
 			display.SetFocus();
 			check(true, false);
 			key('Z');
@@ -1749,7 +1876,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			}
 			else {
 				display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, true));
-				drag(Vector2D(320, 345), false);
+				drag(Vector2D(320, 345), Finish::Release);
 				dynamic_cast<VisualToolMotionTrack&>(*display.CurrentTool()).Apply();
 			}
 			if (history.IsUndoStackEmpty() || !history.IsRedoStackEmpty() || document() == baseline)
@@ -1763,12 +1890,46 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		selection.GetActiveLine()->Text = R"({\clip(m 20 20 l 320 20 320 320 20 320)}Clip)";
 		core.ass->Commit("vector clip fixture", AssFile::COMMIT_DIAG_TEXT);
 		auto clipped = document();
+		for (auto finish : {Finish::Escape, Finish::FocusLoss, Finish::CaptureLoss, Finish::Switch}) {
+			cmd::call("video/tool/vector_clip", &context);
+			cmd::call("video/tool/vector_clip/drag", &context);
+			drag(Vector2D(20, 20), finish);
+			if (document() != clipped) throw std::runtime_error("Interrupted vector clip published an edit");
+		}
 		cmd::call("video/tool/vector_clip", &context);
 		cmd::call("video/tool/vector_clip/drag", &context);
-		drag(Vector2D(20, 20), false);
+		drag(Vector2D(20, 20), Finish::Release);
 		if (document() == clipped) throw std::runtime_error("Vector clip did not commit on release");
 		cmd::call("edit/undo", &context);
 		if (document() != clipped) throw std::runtime_error("Vector clip drag was not one direct edit");
+		for (bool apply : {false, true}) {
+			ClickPathButton(*display.toolBar, 9);
+			wxTheApp->ProcessPendingEvents(); // The clip hands the copy off after the toolbar event.
+			auto& drawing = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+			auto original = drawing.path;
+			for (auto finish : {Finish::Escape, Finish::FocusLoss, Finish::CaptureLoss}) {
+				drag(Vector2D(20, 20), finish);
+				if (!aegisub::visual_vector_clip::SamePath(original, drawing.path) || document() != clipped)
+					throw std::runtime_error("Interrupted drawing did not restore the copied clip");
+			}
+			drag(Vector2D(20, 20), Finish::Release);
+			auto moved = drawing.path;
+			if (aegisub::visual_vector_clip::SamePath(original, moved) || document() != clipped) throw std::runtime_error("Drawing drag escaped its draft");
+			display.SetFocus();
+			key('Z');
+			if (!aegisub::visual_vector_clip::SamePath(original, drawing.path) || document() != clipped) throw std::runtime_error("Copy Undo failed");
+			key('Y');
+			if (!aegisub::visual_vector_clip::SamePath(moved, drawing.path) || document() != clipped) throw std::runtime_error("Copy Redo failed");
+			if (apply) drawing.Apply();
+			else key(WXK_ESCAPE);
+			wxTheApp->ProcessPendingEvents();
+			if (!cmd::get("video/tool/vector_clip/drag")->IsActive(&context)) throw std::runtime_error("Clip mode not restored");
+			if (apply) {
+				if (document() == clipped) throw std::runtime_error("Copied drawing Apply failed");
+				cmd::call("edit/undo", &context);
+			}
+			if (document() != clipped) throw std::runtime_error("Copied drawing left document edits");
+		}
 		cmd::call("edit/undo", &context);
 		if (document() != baseline) throw std::runtime_error("Vector clip fixture was not restored");
 	}

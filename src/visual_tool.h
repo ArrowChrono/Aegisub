@@ -124,7 +124,6 @@ bool retired_interaction_pending = false;
 virtual void RetireDerivedSubtitleRowBorrows() noexcept {}
 bool CancelInteraction(bool release_capture);
 void OnFocusLost(wxFocusEvent& event);
-virtual bool InterruptGesture(bool release_capture) { return false; }
 void CaptureGesture();
 void ReleaseGesture();
 using GeometryEditKind = aegisub::visual_geometry::EditKind;
@@ -265,6 +264,8 @@ void RenderReadyInteractionFrame();
 [[nodiscard]] bool IsFinishingLocalInteractionCommit() const noexcept {
 	return !IsInteracting() && interaction_render_pacer.IsActive() && command_session.IsLocalCommitInProgress();
 }
+	/// Roll back a captured gesture before replacing the tool or losing focus.
+	virtual bool InterruptGesture(bool release_capture) { return false; }
 	/// Select a tool-specific sub-mode. Return true when applied.
 	virtual bool SetSubMode(int /*mode*/) { return false; }
 	/// Current sub-mode, or -1 when the tool has none.

@@ -19,6 +19,14 @@ def generate():
             if not help_text:
                 raise ValueError(f"{path.relative_to(ROOT)}: missing literal STR_HELP for {name[1]}")
             entries[name[1]] = help_text[1]
+        # Path modes use the display string when their detailed help is omitted.
+        translated = rf"wxTRANSLATE\(\s*({STRING})\s*\)"
+        for mode in re.finditer(
+            rf"\.(?:clip|drawing|text)\s*=\s*\{{\s*\.id\s*=\s*({STRING})\s*,\s*"
+            rf"\.display\s*=\s*{translated}(?:\s*,\s*\.help\s*=\s*{translated})?",
+            source,
+        ):
+            entries[mode[1]] = mode[3] or mode[2]
         for group in re.finditer(
             rf"COMMAND_GROUP\(\s*\w+\s*,\s*({STRING})\s*,\s*{STRING}\s*,\s*{STRING}\s*,\s*({STRING})\s*\)",
             source,

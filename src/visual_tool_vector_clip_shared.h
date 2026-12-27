@@ -66,6 +66,15 @@ struct SnapGuide {
 	bool vertical = false, horizontal = false;
 };
 std::optional<SnapGuide> SnapTarget(agi::ass::drawing::PathData const& path, Vector2D pointer, Vector2D scale, Vector2D size, SnapSettings settings, NodeSelection const& selected, std::optional<agi::ass::drawing::Point> anchor = {});
+// Query lazily so a constrained drag never builds exclusions or evaluates geometry.
+// Keep the original point precision on a miss, even when the guide uses display floats.
+template<class Query>
+std::optional<Vector2D> UpdateSnap(std::optional<SnapGuide>& guide, bool enabled, Query query) {
+	guide.reset();
+	if (enabled) guide = query();
+	if (guide) return guide->position;
+	return {};
+}
 void DrawSnap(VideoOverlayDrawContext& context, SnapGuide guide, Vector2D size, agi::Color colour, Vector2D origin = {0, 0});
 
 struct ClosestPoint {

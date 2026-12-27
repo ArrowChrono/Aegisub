@@ -22,6 +22,14 @@ Use a fresh profile with linked-file loading set to Ask and detached video off. 
 3. With the canvas focused and IME composition inactive, press `H` and `J`. Check the selected toolbar button and verify that neither letter enters the event text.
 4. Repeat with a fresh process and accept unloading. Verify that the canvas stays hidden. Open the video alone and check that the toolbar and canvas respond.
 
+## Path subtoolbar
+
+The attached and detached draft-history probes click native buttons and read back their checked states across separators, repeated clicks and icon size changes. They check independent clip snapping, then bind F6, replace it with F7 and clear it. F6 goes through the character hook and F7 through a canvas keydown without a hook. Both path editors must handle Delete and keypad Delete as undoable draft edits. Escape cancels an active point selection before it can close the draft. The probes also copy a clip to a draft and compare subtitle rows and history after cancellation, focus or capture loss, late release, Undo, Redo and Apply. Run with the isolated English profile described below.
+
+1. In Vector Clip, enable Snapping and select Insert. Change the toolbar icon size, zoom and resize through both column layouts. Only Insert and Snapping stay checked. The single preview eye retains its choice. Select Freehand during a node drag and verify that Insert remains checked. Release or cancel before changing modes.
+2. Copy to Vector Drawing, select Shape and then Freehand smooth. Confirm one checked mode across both separators. Switch to Text on Path and check keys 1–7 in order. Shape and the clip Remove mode must be absent. Delete and keypad Delete act on selected nodes in both drafts. Return to the drawing and check its saved mode and preview.
+3. Repeat on a drawing canvas without video. Rebind Pen, verify its tooltip and use the new key. Clear the binding and check that the prior key no longer selects Pen. Cancel without modifying the source.
+
 ## Vector snapping (manual)
 
 Use a 640 by 480 script with `\clip(m 100 100 l 300 300 m 100 300 l 300 100 m 400 100 l 500 160)` on a visible event. Save a baseline before enabling snapping.

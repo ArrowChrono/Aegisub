@@ -6,11 +6,10 @@
 #include "ass/path_layout.h"
 #include "typesetting/path_metrics.h"
 #include "visual_tool.h"
-#include "visual_tool_vector_clip_shared.h"
+#include "visual_tool_path_toolbar.h"
 #include "draft_history_target.h"
 #include "editing/draft_history.h"
 #include <wx/timer.h>
-#include <wx/weakref.h>
 class wxToggleButton;
 class wxContextMenuEvent;
 class wxChoice;
@@ -135,7 +134,7 @@ class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
 	wxButton *apply = nullptr, *clear = nullptr, *retarget = nullptr;
 	wxToggleButton *closed = nullptr, *invert = nullptr;
 	wxTextCtrl *status = nullptr;
-	wxWeakRef<wxToolBar> tools;
+	aegisub::path_tools::PathToolbar tools;
 	wxTimer timer;
 	Mode mode = Mode::Line;
 	bool reverse = false, box = false, additive_box = false, ending = false, publishing = false;
@@ -153,9 +152,6 @@ class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
 	void Exit();
 	void Import(int action);
 	void OnPathAction(wxCommandEvent&);
-	void OnSubTool(wxCommandEvent&);
-	void OnCanvasKeyDown(wxKeyEvent&);
-	void UpdateTooltips();
 	void OnContextMenu(wxContextMenuEvent&);
 	std::optional<aegisub::path_layout::Hit> SegmentAt(Vector2D pointer) const;
 	void EditSegment(aegisub::path_layout::Hit const& hit, Mode operation);
@@ -168,7 +164,7 @@ class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
 
 	public:
 	VisualToolPath(VideoDisplay *, agi::Context *, bool drawing = false);
-	std::string GetHotkeyContext() const override { return drawing_mode ? "Vector Drawing" : "Text on Path"; }
+	std::string GetHotkeyContext() const override { return tools.Context(); }
 	[[nodiscard]] bool IsDrawing() const { return drawing_mode; }
 	~VisualToolPath() override;
 	SavedVisualToolState Previous() const { return previous; }
@@ -181,7 +177,6 @@ class VisualToolPath final : public VisualToolBase, public DraftHistoryTarget {
 	wxString HistoryLabel(bool forward) const override;
 	bool CanStepHistory(bool forward) const override;
 	void StepHistory(bool forward) override;
-	static char const *ModeCommand(Mode mode, bool drawing);
 	void DeleteSelection();
 	void SetToolbar(wxToolBar *) override;
 	bool SetSubMode(int) override;

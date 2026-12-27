@@ -343,7 +343,8 @@ class VideoDisplay final : public VideoWindowHost {
 
 	/// @brief Key event handler
 	void OnKeyDown(wxKeyEvent &event);
-	void OnCapturedKeyDown(wxKeyEvent& event);
+	void OnCanvasKeyDown(wxKeyEvent& event);
+	bool DispatchToolKey(wxKeyEvent& event);
 	/// @brief Mouse event handler
 	void OnMouseEvent(wxMouseEvent& event);
 	void OnMouseWheel(wxMouseEvent& event);
@@ -495,12 +496,11 @@ class VideoDisplay final : public VideoWindowHost {
 	bool CanRemoveMeasureGuide() const;
 	/// Remove the Measure tool's selected measurement guide.
 	void RemoveMeasureGuide();
-	/// Select a tool-specific sub-mode on the current visual tool.
 	/// Apply the cursor the current state asks for: the point-selection session's
 	/// while one is active, otherwise the active tool's idle cursor. Single owner
 	/// of the canvas cursor, so ending a session cannot strand the tool's.
 	void RefreshCursor();
-	bool DispatchToolKey(wxKeyEvent& event);
+	/// Select a tool-specific sub-mode on the current visual tool.
 	bool SetToolSubMode(int mode);
 	/// Current tool sub-mode, or -1 when none.
 	int GetToolSubMode() const;

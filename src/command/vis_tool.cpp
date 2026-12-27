@@ -32,6 +32,7 @@
 #include "../visual_tool_shear.h"
 #include "../visual_tool_vector_clip.h"
 #include "../visual_tool_path.h"
+#include "../visual_tool_path_toolbar.h"
 
 #include <libaegisub/make_unique.h>
 
@@ -343,31 +344,32 @@ namespace {
 		}
 	};
 
-	using PathMode = aegisub::visual_vector_clip::Mode;
-	struct path_mode_command : Command {
+	using namespace aegisub::path_tools;
+	struct path_mode_command final : Command {
 		CMD_TYPE(COMMAND_VALIDATE | COMMAND_RADIO)
-		PathMode mode;
-		explicit path_mode_command(PathMode mode) : mode(mode) {}
-		bool IsActive(const agi::Context *c) override {
-			return Validate(c) && c->GetUI().videoDisplay->GetToolSubMode() == static_cast<int>(mode);
-		}
-		void operator()(agi::Context *c) override {
-			if (Validate(c)) c->GetUI().videoDisplay->SetToolSubMode(static_cast<int>(mode));
-		}
-	};
-
-	struct workbench_mode_command final : path_mode_command {
-		bool drawing;
-		wxString label;
-		workbench_mode_command(PathMode mode, bool drawing, char const *label) : path_mode_command(mode), drawing(drawing), label(wxString::FromUTF8(label)) {}
-		[[nodiscard]] const char *name() const override { return VisualToolPath::ModeCommand(mode, drawing); }
-		wxString StrDisplay(agi::Context const *) const override { return wxGetTranslation(label); }
+		ModeSpec const& spec;
+		Tool tool;
+		ModeCommand const& item;
+		path_mode_command(ModeSpec const& spec, Tool tool) : spec(spec), tool(tool), item(spec.For(tool)) {}
+		[[nodiscard]] char const *name() const override { return item.id; }
+		wxString StrDisplay(agi::Context const *) const override { return wxGetTranslation(item.display); }
 		wxString StrMenu(agi::Context const *c) const override { return StrDisplay(c); }
-		[[nodiscard]] wxString StrHelp() const override { return wxGetTranslation(label); }
+		[[nodiscard]] wxString StrHelp() const override { return wxGetTranslation(item.help ? item.help : item.display); }
+		[[nodiscard]] wxBitmap Icon(int size, wxLayoutDirection dir) const override { return IconBundle(dir).GetBitmap({size, size}); }
+		[[nodiscard]] wxBitmapBundle IconBundle(wxLayoutDirection dir) const override { return IconProvider::Bundle(spec.icon, dir); }
+		[[nodiscard]] wxBitmapBundle StateIcon(IconState state, wxLayoutDirection dir) const override { return IconProvider::Bundle(spec.icon, dir, state); }
 		bool Validate(agi::Context const *c) override {
 			auto *display = c->GetUI().videoDisplay;
-			auto *tool = display ? dynamic_cast<VisualToolPath *>(display->CurrentTool()) : nullptr;
-			return tool && tool->IsDrawing() == drawing;
+			if (!display) return false;
+			if (tool == Tool::Clip) return display->ToolIsType(typeid(VisualToolVectorClip));
+			auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool());
+			return path && path->IsDrawing() == (tool == Tool::Drawing);
+		}
+		bool IsActive(agi::Context const *c) override {
+			return Validate(c) && c->GetUI().videoDisplay->GetToolSubMode() == static_cast<int>(spec.mode);
+		}
+		void operator()(agi::Context *c) override {
+			if (Validate(c)) c->GetUI().videoDisplay->SetToolSubMode(static_cast<int>(spec.mode));
 		}
 	};
 
@@ -385,79 +387,49 @@ namespace {
 			if (Validate(c)) static_cast<VisualToolPath *>(c->GetUI().videoDisplay->CurrentTool())->DeleteSelection();
 		}
 	};
+}
 
-	template <PathMode Mode>
-	struct vector_clip_submode : path_mode_command {
-		vector_clip_submode() : path_mode_command(Mode) {}
-		bool Validate(const agi::Context *c) override {
-			auto *display = c->GetUI().videoDisplay;
-			return display && display->ToolIsType(typeid(VisualToolVectorClip));
-		}
+namespace aegisub::path_tools {
+std::span<ModeSpec const> Modes() {
+	// Display order is independent of the saved mode numbers. An empty command
+	// omits the mode from that tool, including its shortcuts and toolbar events.
+	static constexpr ModeSpec modes[] = {
+		{.mode = Mode::Drag, .icon = svg_visual_vector_clip_drag,
+			.clip = {.id = "video/tool/vector_clip/drag", .display = wxTRANSLATE("Vector clip: Drag"), .help = wxTRANSLATE("Drag vector clip control points"), .label = wxTRANSLATE("Drag"), .tooltip = wxTRANSLATE("Drag control points")},
+			.drawing = {.id = "typesetting/vector_drawing/select", .display = wxTRANSLATE("Select nodes"), .label = wxTRANSLATE("Drag")},
+			.text = {.id = "typesetting/text_on_path/select", .display = wxTRANSLATE("Select nodes"), .label = wxTRANSLATE("Drag")}},
+		{.mode = Mode::Line, .icon = svg_visual_vector_clip_line,
+			.clip = {.id = "video/tool/vector_clip/line", .display = wxTRANSLATE("Vector clip: Line"), .help = wxTRANSLATE("Append a line to the vector clip"), .label = wxTRANSLATE("Line"), .tooltip = wxTRANSLATE("Appends a line")},
+			.drawing = {.id = "typesetting/vector_drawing/pen", .display = wxTRANSLATE("Pen")},
+			.text = {.id = "typesetting/text_on_path/line", .display = wxTRANSLATE("Line")}},
+		{.mode = Mode::Move, .icon = svg_visual_vector_clip_move,
+			.clip = {.id = "video/tool/vector_clip/move", .display = wxTRANSLATE("Vector clip: Move"), .help = wxTRANSLATE("Append a move point to the vector clip"), .label = wxTRANSLATE("Move"), .tooltip = wxTRANSLATE("Appends a move point")},
+			.drawing = {.id = "typesetting/vector_drawing/shape", .display = wxTRANSLATE("Shape")}},
+		{.mode = Mode::Bicubic, .icon = svg_visual_vector_clip_bicubic,
+			.clip = {.id = "video/tool/vector_clip/bicubic", .display = wxTRANSLATE("Vector clip: Bicubic"), .help = wxTRANSLATE("Append a bicubic curve to the vector clip"), .label = wxTRANSLATE("Bicubic"), .tooltip = wxTRANSLATE("Appends a bezier bicubic curve")},
+			.drawing = {.id = "typesetting/vector_drawing/bicubic", .display = wxTRANSLATE("Bicubic")},
+			.text = {.id = "typesetting/text_on_path/bicubic", .display = wxTRANSLATE("Bicubic")}},
+		{.mode = Mode::Convert, .icon = svg_visual_vector_clip_convert,
+			.clip = {.id = "video/tool/vector_clip/convert", .display = wxTRANSLATE("Vector clip: Convert"), .help = wxTRANSLATE("Convert a vector clip segment between line and bicubic"), .label = wxTRANSLATE("Convert"), .tooltip = wxTRANSLATE("Converts a segment between line and bicubic")},
+			.drawing = {.id = "typesetting/vector_drawing/convert", .display = wxTRANSLATE("Convert segment"), .label = wxTRANSLATE("Convert")},
+			.text = {.id = "typesetting/text_on_path/convert", .display = wxTRANSLATE("Convert segment"), .label = wxTRANSLATE("Convert")}, .separate_workbench_group = true},
+		{.mode = Mode::Insert, .icon = svg_visual_vector_clip_insert,
+			.clip = {.id = "video/tool/vector_clip/insert", .display = wxTRANSLATE("Vector clip: Insert"), .help = wxTRANSLATE("Insert a control point into the vector clip"), .label = wxTRANSLATE("Insert"), .tooltip = wxTRANSLATE("Inserts a control point")},
+			.drawing = {.id = "typesetting/vector_drawing/insert", .display = wxTRANSLATE("Insert point")},
+			.text = {.id = "typesetting/text_on_path/insert", .display = wxTRANSLATE("Insert point")}},
+		{.mode = Mode::Remove, .icon = svg_visual_vector_clip_remove,
+			.clip = {.id = "video/tool/vector_clip/remove", .display = wxTRANSLATE("Vector clip: Remove"), .help = wxTRANSLATE("Remove a control point from the vector clip"), .label = wxTRANSLATE("Remove"), .tooltip = wxTRANSLATE("Removes a control point")}},
+		{.mode = Mode::Freehand, .icon = svg_visual_vector_clip_freehand,
+			.clip = {.id = "video/tool/vector_clip/freehand", .display = wxTRANSLATE("Vector clip: Freehand"), .help = wxTRANSLATE("Draw a freehand vector clip shape"), .label = wxTRANSLATE("Freehand"), .tooltip = wxTRANSLATE("Draws a freehand shape")},
+			.drawing = {.id = "typesetting/vector_drawing/freehand", .display = wxTRANSLATE("Freehand")},
+			.text = {.id = "typesetting/text_on_path/freehand", .display = wxTRANSLATE("Freehand")}, .separate_workbench_group = true},
+		{.mode = Mode::FreehandSmooth, .icon = svg_visual_vector_clip_freehand_smooth,
+			.clip = {.id = "video/tool/vector_clip/freehand_smooth", .display = wxTRANSLATE("Vector clip: Freehand smooth"), .help = wxTRANSLATE("Draw a smoothed freehand vector clip shape"), .label = wxTRANSLATE("Freehand smooth"), .tooltip = wxTRANSLATE("Draws a smoothed freehand shape")},
+			.drawing = {.id = "typesetting/vector_drawing/freehand_smooth", .display = wxTRANSLATE("Freehand smooth")},
+			.text = {.id = "typesetting/text_on_path/freehand_smooth", .display = wxTRANSLATE("Freehand smooth")}},
 	};
-
-	struct vector_clip_mode_drag final : public vector_clip_submode<PathMode::Drag> {
-		CMD_NAME("video/tool/vector_clip/drag")
-		CMD_ICON(visual_vector_clip_drag)
-		STR_MENU("Vector clip: Drag")
-		STR_DISP("Vector clip: Drag")
-		STR_HELP("Drag vector clip control points")
-	};
-	struct vector_clip_mode_line final : public vector_clip_submode<PathMode::Line> {
-		CMD_NAME("video/tool/vector_clip/line")
-		CMD_ICON(visual_vector_clip_line)
-		STR_MENU("Vector clip: Line")
-		STR_DISP("Vector clip: Line")
-		STR_HELP("Append a line to the vector clip")
-	};
-	struct vector_clip_mode_bicubic final : public vector_clip_submode<PathMode::Bicubic> {
-		CMD_NAME("video/tool/vector_clip/bicubic")
-		CMD_ICON(visual_vector_clip_bicubic)
-		STR_MENU("Vector clip: Bicubic")
-		STR_DISP("Vector clip: Bicubic")
-		STR_HELP("Append a bicubic curve to the vector clip")
-	};
-	struct vector_clip_mode_convert final : public vector_clip_submode<PathMode::Convert> {
-		CMD_NAME("video/tool/vector_clip/convert")
-		CMD_ICON(visual_vector_clip_convert)
-		STR_MENU("Vector clip: Convert")
-		STR_DISP("Vector clip: Convert")
-		STR_HELP("Convert a vector clip segment between line and bicubic")
-	};
-	struct vector_clip_mode_insert final : public vector_clip_submode<PathMode::Insert> {
-		CMD_NAME("video/tool/vector_clip/insert")
-		CMD_ICON(visual_vector_clip_insert)
-		STR_MENU("Vector clip: Insert")
-		STR_DISP("Vector clip: Insert")
-		STR_HELP("Insert a control point into the vector clip")
-	};
-	struct vector_clip_mode_remove final : public vector_clip_submode<PathMode::Remove> {
-		CMD_NAME("video/tool/vector_clip/remove")
-		CMD_ICON(visual_vector_clip_remove)
-		STR_MENU("Vector clip: Remove")
-		STR_DISP("Vector clip: Remove")
-		STR_HELP("Remove a control point from the vector clip")
-	};
-	struct vector_clip_mode_freehand final : public vector_clip_submode<PathMode::Freehand> {
-		CMD_NAME("video/tool/vector_clip/freehand")
-		CMD_ICON(visual_vector_clip_freehand)
-		STR_MENU("Vector clip: Freehand")
-		STR_DISP("Vector clip: Freehand")
-		STR_HELP("Draw a freehand vector clip shape")
-	};
-	struct vector_clip_mode_freehand_smooth final : public vector_clip_submode<PathMode::FreehandSmooth> {
-		CMD_NAME("video/tool/vector_clip/freehand_smooth")
-		CMD_ICON(visual_vector_clip_freehand_smooth)
-		STR_MENU("Vector clip: Freehand smooth")
-		STR_DISP("Vector clip: Freehand smooth")
-		STR_HELP("Draw a smoothed freehand vector clip shape")
-	};
-	struct vector_clip_mode_move final : public vector_clip_submode<PathMode::Move> {
-		CMD_NAME("video/tool/vector_clip/move")
-		CMD_ICON(visual_vector_clip_move)
-		STR_MENU("Vector clip: Move")
-		STR_DISP("Vector clip: Move")
-		STR_HELP("Append a move point to the vector clip")
-	};
+	return modes;
+}
 }
 
 namespace cmd {
@@ -472,16 +444,11 @@ namespace cmd {
 		reg(agi::make_unique<visual_scale_normalize_y>());
 		reg(agi::make_unique<visual_mode_clip>());
 		reg(agi::make_unique<visual_mode_vector_clip>());
-		for (bool drawing : {false, true}) {
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Drag, drawing, wxTRANSLATE("Select nodes")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Line, drawing, drawing ? wxTRANSLATE("Pen") : wxTRANSLATE("Line")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Bicubic, drawing, wxTRANSLATE("Bicubic")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Convert, drawing, wxTRANSLATE("Convert segment")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Insert, drawing, wxTRANSLATE("Insert point")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::Freehand, drawing, wxTRANSLATE("Freehand")));
-			reg(agi::make_unique<workbench_mode_command>(PathMode::FreehandSmooth, drawing, wxTRANSLATE("Freehand smooth")));
+		for (auto const& spec : aegisub::path_tools::Modes()) {
+			for (auto tool : {Tool::Clip, Tool::Drawing, Tool::Text}) {
+				if (spec.For(tool).id) reg(agi::make_unique<path_mode_command>(spec, tool));
+			}
 		}
-		reg(agi::make_unique<workbench_mode_command>(PathMode::Move, true, wxTRANSLATE("Shape")));
 		reg(agi::make_unique<path_delete_selection>());
 		reg(agi::make_unique<visual_mode_shear>());
 		reg(agi::make_unique<visual_shear_reset_x>());
@@ -502,15 +469,5 @@ namespace cmd {
 		reg(agi::make_unique<visual_tool_nudge_right_large>());
 		reg(agi::make_unique<visual_tool_nudge_up_large>());
 		reg(agi::make_unique<visual_tool_nudge_down_large>());
-
-		reg(agi::make_unique<vector_clip_mode_drag>());
-		reg(agi::make_unique<vector_clip_mode_line>());
-		reg(agi::make_unique<vector_clip_mode_move>());
-		reg(agi::make_unique<vector_clip_mode_bicubic>());
-		reg(agi::make_unique<vector_clip_mode_convert>());
-		reg(agi::make_unique<vector_clip_mode_insert>());
-		reg(agi::make_unique<vector_clip_mode_remove>());
-		reg(agi::make_unique<vector_clip_mode_freehand>());
-		reg(agi::make_unique<vector_clip_mode_freehand_smooth>());
 	}
 }

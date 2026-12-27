@@ -1442,6 +1442,7 @@ add_executable(Aegisub WIN32
     src/visual_tool_drag.cpp
     src/visual_tool_measure.cpp
     src/visual_tool_path.cpp
+    src/visual_tool_path_toolbar.cpp
     src/visual_tool_motion_track.cpp
     src/visual_tool_rotatexy.cpp
     src/visual_tool_rotatez.cpp
