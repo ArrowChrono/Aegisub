@@ -6,7 +6,7 @@
 #include "lsmas_provider_common.h"
 #include "options.h"
 #ifdef WITH_SCENECHANGE
-#include "scenechange_native_api.h"
+#include "scenechange_scanner.h"
 #endif
 #include "simd/bgra_transform.h"
 #include "source_frame.h"
@@ -19,13 +19,13 @@
 #include <libaegisub/keyframe.h>
 #endif
 #include <libaegisub/make_unique.h>
-#include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <memory>
 #include <string>
 #include <vector>
@@ -464,121 +464,13 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
 }
 
 #ifdef WITH_SCENECHANGE
-std::string SceneChangeError(char const *error, std::string const& fallback) {
-    if (error && *error)
-        return error;
-    return fallback;
-}
-
-void ThrowSceneChangeError(char const *error, std::string const& fallback) {
-    throw VideoProviderError(SceneChangeError(error, fallback));
-}
-
-constexpr int32_t kSceneChangeCanceled = 1;
-
-struct SceneChangeProgressState {
-    agi::ProgressSink *sink = nullptr;
-    int total_frames = 0;
-};
-
-int32_t SCENECHANGE_NATIVE_CALL SceneChangeProgressCallback(void *user_data, int32_t processed_frames, int32_t) {
-    auto *state = static_cast<SceneChangeProgressState *>(user_data);
-    if (!state || !state->sink)
-        return 0;
-
-    try {
-        if (state->sink->IsCancelled())
-            return kSceneChangeCanceled;
-
-        state->sink->SetProgress(std::min(processed_frames, state->total_frames), state->total_frames);
-
-        return state->sink->IsCancelled() ? kSceneChangeCanceled : 0;
-    }
-    catch (...) {
-        return kSceneChangeCanceled;
-    }
-}
-
-struct I420Layout {
-    size_t y_size = 0;
-    size_t chroma_size = 0;
-    size_t total_size = 0;
-};
-
-I420Layout GetI420Layout(lsmas_video_info_t const& info) {
-    if ((info.width & 1) != 0 || (info.height & 1) != 0)
-        throw VideoProviderError("YUV420P8 SceneChange input requires even video dimensions.");
-
-    auto const width = static_cast<size_t>(info.width);
-    auto const height = static_cast<size_t>(info.height);
-    auto const chroma_width = width / 2;
-    auto const chroma_height = height / 2;
-    auto const max_size = std::numeric_limits<size_t>::max();
-
-    if (height > max_size / width || chroma_height > max_size / chroma_width)
-        throw VideoProviderError("Video dimensions are too large for YUV420P8 SceneChange input.");
-
-    I420Layout layout;
-    layout.y_size = width * height;
-    layout.chroma_size = chroma_width * chroma_height;
-    if (layout.chroma_size > (max_size - layout.y_size) / 2)
-        throw VideoProviderError("Video dimensions are too large for YUV420P8 SceneChange input.");
-    layout.total_size = layout.y_size + layout.chroma_size * 2;
-    return layout;
-}
-
-I420Layout ValidateI420WriteFrame(scenechange_provider_frame_buffer const& frame,
-                                  lsmas_video_info_t const& info) {
-    auto const layout = GetI420Layout(info);
-    if (frame.struct_size != SCENECHANGE_PROVIDER_FRAME_BUFFER_V1_SIZE ||
-        frame.pixel_format != SCENECHANGE_PROVIDER_PIXEL_FORMAT_YUV420P8 ||
-        frame.plane_count != 3 ||
-        !frame.data ||
-        frame.data_size != layout.total_size ||
-        !frame.planes[0].data ||
-        !frame.planes[1].data ||
-        !frame.planes[2].data ||
-        frame.planes[0].data != frame.data ||
-        frame.planes[1].data != frame.data + layout.y_size ||
-        frame.planes[2].data != frame.data + layout.y_size + layout.chroma_size ||
-        frame.planes[0].stride != info.width ||
-        frame.planes[0].width != info.width ||
-        frame.planes[0].height != info.height ||
-        frame.planes[1].stride != info.width / 2 ||
-        frame.planes[1].width != info.width / 2 ||
-        frame.planes[1].height != info.height / 2 ||
-        frame.planes[2].stride != info.width / 2 ||
-        frame.planes[2].width != info.width / 2 ||
-        frame.planes[2].height != info.height / 2)
-        throw VideoProviderError("SceneChange provider returned an invalid YUV420P8 write buffer.");
-    return layout;
-}
-
-void ValidateGray8WriteFrame(scenechange_provider_frame_buffer const& frame,
-                             lsmas_video_info_t const& info) {
-    int const rounded_width = (info.width + 15) & ~15;
-    int const rounded_height = (info.height + 15) & ~15;
-    if (frame.struct_size != SCENECHANGE_PROVIDER_FRAME_BUFFER_V1_SIZE ||
-        frame.pixel_format != SCENECHANGE_PROVIDER_PIXEL_FORMAT_GRAY8_PADDED16 ||
-        frame.plane_count != 1 ||
-        !frame.data ||
-        !frame.planes[0].data ||
-        frame.planes[0].data != frame.data ||
-        frame.planes[0].stride < rounded_width ||
-        frame.planes[0].width != rounded_width ||
-        frame.planes[0].height != rounded_height ||
-        frame.data_size != static_cast<size_t>(frame.planes[0].stride) * static_cast<size_t>(rounded_height))
-        throw VideoProviderError("SceneChange provider returned an invalid Gray8Padded16 write buffer.");
-}
-
 void ValidateLsmasI420Layout(lsmas_video_frame_buffer_layout_t const& layout,
                              int64_t required_bytes,
                              scenechange_provider_frame_buffer const& frame,
-                             I420Layout const& expected,
                              lsmas_video_info_t const& info) {
     if (required_bytes <= 0 ||
         layout.required_bytes != required_bytes ||
-        static_cast<uint64_t>(required_bytes) != static_cast<uint64_t>(frame.data_size) ||
+        !std::cmp_equal(required_bytes, frame.data_size) ||
         layout.output_format != LSMAS_VIDEO_FRAME_OUTPUT_YUV420P8 ||
         layout.width != info.width ||
         layout.height != info.height ||
@@ -590,11 +482,11 @@ void ValidateLsmasI420Layout(lsmas_video_frame_buffer_layout_t const& layout,
         layout.plane_width[1] != frame.planes[1].width ||
         layout.plane_height[1] != frame.planes[1].height ||
         layout.plane_stride[1] != frame.planes[1].stride ||
-        layout.plane_offset[1] != static_cast<int64_t>(expected.y_size) ||
+        layout.plane_offset[1] != frame.planes[1].data - frame.data ||
         layout.plane_width[2] != frame.planes[2].width ||
         layout.plane_height[2] != frame.planes[2].height ||
         layout.plane_stride[2] != frame.planes[2].stride ||
-        layout.plane_offset[2] != static_cast<int64_t>(expected.y_size + expected.chroma_size))
+        layout.plane_offset[2] != frame.planes[2].data - frame.data)
         throw VideoDecodeError("LsmasNative returned an incompatible YUV420P8 frame layout for SceneChange.");
 }
 
@@ -617,136 +509,6 @@ scenechange::BackendSelection SelectSceneChangeBackend(lsmas_video_info_t const&
     }
 }
 
-// Scans with a pre-selected backend snapshot (no second SelectBackend call).
-std::vector<int> ScanSceneChangeKeyframes(lsmas_handle_t *handle,
-                                          lsmas_video_info_t const& info,
-                                          scenechange::Api const& sc,
-                                          agi::ProgressSink *ps) {
-    if (!handle)
-        throw VideoProviderError("LsmasNative handle is not open.");
-    if (info.width <= 0 || info.height <= 0 || info.num_frames <= 0)
-        throw VideoProviderError("LsmasNative returned invalid video dimensions for SceneChange.");
-
-    auto const& lsm = lsmas::GetApi();
-
-    SceneChangeProgressState progress_state { ps, info.num_frames };
-    auto flush_decoder = agi::make_scope_exit([&] {
-        lsmas_provider::ErrorString flush_error;
-        if (lsm.video_flush)
-            lsm.video_flush(handle, flush_error.Out());
-    });
-
-    std::vector<int> result;
-    result.reserve(std::min(std::max(info.num_frames / 20, 16), 4096));
-
-    if (ps) {
-        ps->SetTitle("Generating keyframes");
-        ps->SetMessage("Scanning scene changes");
-        ps->SetProgress(0, info.num_frames);
-    }
-
-    char sc_error[4096] = {};
-    {
-        std::string const backend_name = scenechange::BackendName(sc.backend);
-		LOG_I("provider/lsmasnative/scenechange")
-			<< "Scanning scene changes with backend: " << backend_name;
-		void *ctx = sc.provider.create(info.width, info.height, nullptr, 0, sc_error, sizeof(sc_error));
-        if (!ctx)
-            ThrowSceneChangeError(sc_error, "Failed to create " + backend_name + ".");
-        auto destroy_ctx = agi::make_scope_exit([&] { sc.provider.destroy(ctx); });
-
-        if (ps) {
-            int32_t const rc = sc.provider.set_progress_callback(
-                ctx, SceneChangeProgressCallback, &progress_state, sc_error, sizeof(sc_error));
-            if (rc != 0)
-                ThrowSceneChangeError(sc_error, "Failed to set SceneChange provider progress callback.");
-        }
-
-        for (int frame_index = 0; frame_index < info.num_frames; ++frame_index) {
-            if (ps && ps->IsCancelled())
-                throw agi::UserCancelException("SceneChange keyframe generation canceled by user.");
-
-            scenechange_provider_frame_buffer frame_buffer {};
-            frame_buffer.struct_size = SCENECHANGE_PROVIDER_FRAME_BUFFER_V1_SIZE;
-            int32_t rc = sc.provider.get_write_frame(ctx, &frame_buffer, sc_error, sizeof(sc_error));
-            if (rc != 0)
-                ThrowSceneChangeError(sc_error, "Failed to get SceneChange provider write buffer.");
-
-            lsmas_provider::ErrorString error;
-            lsmas_video_frame_buffer_layout_t layout = {};
-            if (sc.provider.input_pixel_format == SCENECHANGE_PROVIDER_PIXEL_FORMAT_YUV420P8) {
-                auto const expected_layout = ValidateI420WriteFrame(frame_buffer, info);
-                int64_t bytes = lsm.video_get_frame(
-                    handle,
-                    frame_index,
-                    LSMAS_VIDEO_FRAME_OUTPUT_YUV420P8,
-                    nullptr,
-                    frame_buffer.planes[0].stride,
-                    &layout,
-                    error.Out());
-                if (bytes <= 0)
-                    throw VideoDecodeError(error.Message("failed to query YUV420P8 frame layout for SceneChange"));
-                ValidateLsmasI420Layout(layout, bytes, frame_buffer, expected_layout, info);
-
-                error.Reset();
-                layout = {};
-                bytes = lsm.video_get_frame(
-                    handle,
-                    frame_index,
-                    LSMAS_VIDEO_FRAME_OUTPUT_YUV420P8,
-                    frame_buffer.data,
-                    frame_buffer.planes[0].stride,
-                    &layout,
-                    error.Out());
-                if (bytes <= 0)
-                    throw VideoDecodeError(error.Message("failed to decode YUV420P8 frame for SceneChange"));
-                ValidateLsmasI420Layout(layout, bytes, frame_buffer, expected_layout, info);
-            }
-            else if (sc.provider.input_pixel_format == SCENECHANGE_PROVIDER_PIXEL_FORMAT_GRAY8_PADDED16) {
-                ValidateGray8WriteFrame(frame_buffer, info);
-                int64_t const bytes = lsm.video_get_frame(
-                    handle,
-                    frame_index,
-                    LSMAS_VIDEO_FRAME_OUTPUT_GRAY8_PADDED16,
-                    frame_buffer.data,
-                    frame_buffer.planes[0].stride,
-                    &layout,
-                    error.Out());
-                if (bytes <= 0)
-                    throw VideoDecodeError(error.Message("failed to decode Gray8Padded16 frame for SceneChange"));
-                if (layout.output_format != LSMAS_VIDEO_FRAME_OUTPUT_GRAY8_PADDED16 ||
-                    layout.width != info.width ||
-                    layout.height != info.height ||
-                    layout.plane_count != 1 ||
-                    layout.plane_stride[0] != frame_buffer.planes[0].stride ||
-                    layout.plane_width[0] != frame_buffer.planes[0].width ||
-                    layout.plane_height[0] != frame_buffer.planes[0].height ||
-                    layout.plane_offset[0] != 0 ||
-                    layout.required_bytes != bytes ||
-                    static_cast<uint64_t>(bytes) != static_cast<uint64_t>(frame_buffer.data_size))
-                    throw VideoDecodeError("LsmasNative returned an incompatible Gray8Padded16 frame layout for SceneChange.");
-            }
-            else {
-                throw VideoProviderError("SceneChange provider selected an unsupported input pixel format.");
-            }
-
-            scenechange_provider_result frame_result {};
-            frame_result.struct_size = SCENECHANGE_PROVIDER_RESULT_V1_SIZE;
-            rc = sc.provider.commit_written_frame(ctx, &frame_result, sc_error, sizeof(sc_error));
-            if (rc == kSceneChangeCanceled)
-                throw agi::UserCancelException("SceneChange keyframe generation canceled by user.");
-            if (rc != 0)
-                ThrowSceneChangeError(sc_error, "SceneChange provider failed while analyzing a frame.");
-            if (frame_result.struct_size != SCENECHANGE_PROVIDER_RESULT_V1_SIZE ||
-                frame_result.frame_index != frame_index ||
-                (frame_result.is_scene_change != 0 && frame_result.is_scene_change != 1))
-                throw VideoProviderError("SceneChange provider returned an invalid frame result.");
-            if (frame_result.is_scene_change)
-                result.push_back(frame_index);
-        }
-    }
-    return result;
-}
 #endif
 
 bool LsmasVideoProvider::SetOutputMode(SourceFrameOutputMode mode) {
@@ -766,18 +528,68 @@ std::optional<scenechange::KeyframeRequest> LsmasVideoProvider::PrepareSceneChan
 
 void LsmasVideoProvider::GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
 													  agi::fs::path const& output_path, agi::ProgressSink *ps) {
-	if (output_path.empty())
-        throw VideoProviderError("SceneChange keyframe output path is empty.");
     if (!handle)
         throw VideoProviderError("LsmasNative handle is not open.");
-    if (info.width <= 0 || info.height <= 0 || info.num_frames <= 0)
-        throw VideoProviderError("LsmasNative returned invalid video dimensions for SceneChange.");
+    auto const& lsm = lsmas::GetApi();
+    scenechange::Generate(request, info.width, info.height, info.num_frames, output_path, ps,
+        [&](int frame_index, scenechange_provider_frame_buffer const& frame_buffer) {
+            lsmas_provider::ErrorString error;
+            lsmas_video_frame_buffer_layout_t layout = {};
+            if (frame_buffer.pixel_format == SCENECHANGE_PROVIDER_PIXEL_FORMAT_YUV420P8) {
+                int64_t bytes = lsm.video_get_frame(
+                    handle,
+                    frame_index,
+                    LSMAS_VIDEO_FRAME_OUTPUT_YUV420P8,
+                    nullptr,
+                    frame_buffer.planes[0].stride,
+                    &layout,
+                    error.Out());
+                if (bytes <= 0)
+                    throw VideoDecodeError(error.Message("failed to query YUV420P8 frame layout for SceneChange"));
+                ValidateLsmasI420Layout(layout, bytes, frame_buffer, info);
 
-	agi::keyframe::List const generated(ScanSceneChangeKeyframes(handle, info, request.GetApi(), ps));
-	agi::keyframe::Save(output_path, generated);
-	LOG_I("provider/lsmasnative/scenechange")
-		<< "Generated " << generated.Frames().size() << " SceneChange keyframes: "
-		<< agi::fs::PathToString(output_path);
+                error.Reset();
+                layout = {};
+                bytes = lsm.video_get_frame(
+                    handle,
+                    frame_index,
+                    LSMAS_VIDEO_FRAME_OUTPUT_YUV420P8,
+                    frame_buffer.data,
+                    frame_buffer.planes[0].stride,
+                    &layout,
+                    error.Out());
+                if (bytes <= 0)
+                    throw VideoDecodeError(error.Message("failed to decode YUV420P8 frame for SceneChange"));
+                ValidateLsmasI420Layout(layout, bytes, frame_buffer, info);
+            }
+            else {
+                int64_t const bytes = lsm.video_get_frame(
+                    handle,
+                    frame_index,
+                    LSMAS_VIDEO_FRAME_OUTPUT_GRAY8_PADDED16,
+                    frame_buffer.data,
+                    frame_buffer.planes[0].stride,
+                    &layout,
+                    error.Out());
+                if (bytes <= 0)
+                    throw VideoDecodeError(error.Message("failed to decode Gray8Padded16 frame for SceneChange"));
+                if (layout.output_format != LSMAS_VIDEO_FRAME_OUTPUT_GRAY8_PADDED16 ||
+                    layout.width != info.width ||
+                    layout.height != info.height ||
+                    layout.plane_count != 1 ||
+                    layout.plane_stride[0] != frame_buffer.planes[0].stride ||
+                    layout.plane_width[0] != frame_buffer.planes[0].width ||
+                    layout.plane_height[0] != frame_buffer.planes[0].height ||
+                    layout.plane_offset[0] != 0 ||
+                    layout.required_bytes != bytes ||
+                    !std::cmp_equal(bytes, frame_buffer.data_size))
+                    throw VideoDecodeError("LsmasNative returned an incompatible Gray8Padded16 frame layout for SceneChange.");
+            }
+        }, [&] {
+            lsmas_provider::ErrorString error;
+            if (lsm.video_flush && lsm.video_flush(handle, error.Out()) < 0)
+                throw VideoDecodeError(error.Message("Failed to flush LsmasNative after SceneChange"));
+        });
 }
 #endif
 

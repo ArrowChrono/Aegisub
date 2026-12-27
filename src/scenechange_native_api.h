@@ -7,20 +7,6 @@
 // Synchronized with SceneChangeSharp common provider ABI.
 #include "scenechange_provider_api.h"
 
-#if defined(_MSC_VER)
-#define SCENECHANGE_NATIVE_CALL __cdecl
-#else
-#define SCENECHANGE_NATIVE_CALL
-#endif
-
-extern "C" {
-
-using scenechange_progress_callback_fn = int32_t (SCENECHANGE_NATIVE_CALL *)(
-	void *user_data,
-	int32_t processed_frames,
-	int32_t scene_change);
-}
-
 namespace scenechange {
 
 using InputPixelFormatMask = uint32_t;

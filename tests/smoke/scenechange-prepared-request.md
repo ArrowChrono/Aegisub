@@ -114,11 +114,11 @@ is evidence for a later one.
 Each run must finish scanning the complete frame count with monotonic progress,
 publish a readable, nonempty, strictly increasing keyframe vector within the
 video frame range, and produce exactly one scanner event in section
-`provider/lsmasnative/scenechange` with message
+`provider/scenechange/scanner` with message
 `Scanning scene changes with backend: <expected backend>`.
 
 That production event comes from the actual `Api` passed into
-`ScanSceneChangeKeyframes`, which supplies the native create/frame-commit calls;
+`Scan`, which supplies the native create/frame-commit calls;
 it is not synthesized by the test from a cache token or current preference.
 The test observes it through a log emitter and independently compares it with
 the table above. The event alone is not success: full progress and successful

@@ -88,7 +88,7 @@ class BackendLog final : public agi::log::Emitter {
 
 	public:
 	void log(agi::log::SinkMessage const& message) override {
-		if (std::string_view(message.section) != "provider/lsmasnative/scenechange" || !message.message.starts_with("Scanning scene changes with backend: "))
+		if (std::string_view(message.section) != "provider/scenechange/scanner" || !message.message.starts_with("Scanning scene changes with backend: "))
 			return;
 		std::scoped_lock lock(mutex);
 		events.push_back(message.message);
