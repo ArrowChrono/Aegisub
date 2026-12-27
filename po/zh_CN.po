@@ -13330,7 +13330,7 @@ msgstr "视频、时间码或字幕已更改，请重新打开视频对齐工具
 
 #: ../src/dialog_align.cpp
 #, c-format
-msgid "Use timing %d–%d ms (was %d–%d ms)"
+msgid "Use timing %d - %d ms (was %d - %d ms)"
 msgstr "应用时间 %d–%d 毫秒（原为 %d–%d 毫秒）"
 
 #: ../src/dialog_align.cpp

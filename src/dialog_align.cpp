@@ -374,7 +374,7 @@ namespace {
 			return box;
 		};
 		auto const [start, end] = GetAssDialogueTimesForOutput(fade_timing.start_ms, fade_timing.end_ms, AssTimeOutputMode::LegacyRounding);
-		auto *timing = option(wxString::Format(_("Use timing %d–%d ms (was %d–%d ms)"),
+		auto *timing = option(wxString::Format(_("Use timing %d - %d ms (was %d - %d ms)"),
 			start, end, static_cast<int>(original.Start), static_cast<int>(original.End)), true);
 		bool has_fade = scan.fade_in_detected || scan.fade_out_detected;
 		auto fade = option(has_fade ? wxString::Format(_("Use fade (%d ms in, %d ms out)"), fade_timing.fade_in_ms, fade_timing.fade_out_ms) : _("No confirmed fade. Keep existing tags."), has_fade);
@@ -390,6 +390,7 @@ namespace {
 		layout->Add(choices.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
 		choices.FindWindow(wxID_OK)->SetLabel(_("Apply"));
 		choices.SetSizerAndFit(layout);
+		choices.CenterOnParent();
 		while (choices.ShowModal() == wxID_OK) {
 			if (!current()) { wxMessageBox(stale); return; }
 			if (!timing->IsChecked() && !fade->IsChecked() && !blur->IsChecked()) {

@@ -12697,7 +12697,7 @@ msgstr ""
 
 #: ../src/dialog_align.cpp
 #, c-format
-msgid "Use timing %d–%d ms (was %d–%d ms)"
+msgid "Use timing %d - %d ms (was %d - %d ms)"
 msgstr ""
 
 #: ../src/dialog_align.cpp
