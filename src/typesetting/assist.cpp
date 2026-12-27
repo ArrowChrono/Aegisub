@@ -34,8 +34,10 @@ std::string FontTags(AssStyle const& from, AssStyle const& to) {
 	return tags;
 }
 }
-ink::Environment MeasurementEnvironment(AssFile const& file, ink::Canvas video) {
+ink::Environment MeasurementEnvironment(AssFile const& file, ink::Canvas video, measure::Backend backend) {
 	ink::Environment env;
+	env.backend = backend;
+	env.external_fonts = backend == measure::Backend::Kasane && measure::AssMeasurementService::HasExternalFonts(file);
 	file.GetResolution(ScriptResolutionType::PlayRes, env.play.width, env.play.height);
 	file.GetLayoutResolution(env.layout.width, env.layout.height);
 	// libass defaults the layout to video storage. Keep measured bounds in PlayRes units.
@@ -44,6 +46,16 @@ ink::Environment MeasurementEnvironment(AssFile const& file, ink::Canvas video) 
 	env.output = env.play;
 	env.fonts = file.GetTransientFonts();
 	return env;
+}
+ScreenFit FitScreen(ink::Environment const& env, AssStyle style, std::string const& text, double w, double h, double x, double y) {
+	aegisub::ink::Meter meter(env);
+	auto original = meter.MeasureInk(style, text);
+	style.fontsize *= h / original.height;
+	style.scalex *= w / original.width * original.height / h;
+	auto fitted = meter.MeasureInk(style, text);
+	x -= fitted.left + fitted.width * .5 - env.play.width / 2;
+	y -= fitted.top + fitted.height * .5 - env.play.height / 2;
+	return {.x = x, .y = y, .size = style.fontsize, .scale = style.scalex};
 }
 std::string Number(double value) {
 	Require(std::isfinite(value));

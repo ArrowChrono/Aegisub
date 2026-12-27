@@ -538,8 +538,8 @@ class SourceDialog final : public wxDialog {
 		layout->Enable(enabled);
 		coverage->Enable(enabled);
 	}
-	void ShowInspection(aegisub::kasane::Inspection const& result, int ms) {
-		using Error = aegisub::kasane::InspectionError;
+	void ShowInspection(aegisub::measure::Inspection const& result, int ms) {
+		using Error = aegisub::measure::InspectionError;
 		switch (result.error) {
 			case Error::Snapshot: return details->ChangeValue(_("The ASS input differs from the displayed frame."));
 			case Error::Mapping: return details->ChangeValue(_("Kasane could not match the serialized events to the subtitle lines."));
@@ -584,8 +584,7 @@ class SourceDialog final : public wxDialog {
 		if (index < 0 || static_cast<size_t>(index) >= list->rows.size()) return;
 		auto const& selected = list->rows[index];
 		auto const& v = frame->viewport;
-		aegisub::kasane::InspectionQuery query{.id = selected.id, .x = point.x / v.script_width, .y = point.y / v.script_height,
-			.mask = mask, .threshold = static_cast<unsigned>(threshold->GetValue())};
+		aegisub::measure::InspectionQuery query{.id = selected.id, .x = point.x / v.script_width, .y = point.y / v.script_height, .mask = mask, .threshold = static_cast<unsigned>(threshold->GetValue())};
 		inspection_stop = std::stop_source{};
 		auto token = inspection_stop.get_token();
 		auto done = [weak = wxWeakRef<SourceDialog>(this), token, index, id = selected.id, target = selected.target](VideoSubtitleSample const& sample) {

@@ -1,30 +1,37 @@
-#include "measure.h"
+#include "measure_internal.h"
 #include "../ass_dialogue.h"
+#include "../ass_attachment.h"
 #include "../ass_file.h"
 #include "../ass_style.h"
-#include "../kasane_runtime.h"
-#include "../libass_runtime.h"
-#include "../subtitles_provider_input.h"
-#include <libaegisub/icu.h>
+#include "../font_family_catalog_cache.h"
+#include "../translation_service.h"
+#include "../transient_font_set.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <cstdint>
-#include <map>
-#include <memory>
+#include <numeric>
 #include <set>
-#include <string_view>
-#include <utility>
+#include <stdexcept>
 
 namespace aegisub::measure {
-namespace {
-constexpr Status ok{.state = "ok", .reason = "ok"}, empty{.state = "empty", .reason = "no_pixels"};
+AssMeasurementService::AssMeasurementService(Backend selected) : backend(selected) {}
+AssMeasurementService::~AssMeasurementService() = default;
+Capabilities AssMeasurementService::Describe(Backend selected) {
+	return selected == Backend::Kasane ? DescribeKasane() : DescribeLibass();
+}
+uint64_t AssMeasurementService::FontGeneration() { return font_family_catalog_cache::GetGeneration(); }
+bool AssMeasurementService::HasExternalFonts(AssFile const& file) {
+	auto fonts = file.GetTransientFonts();
+	return (fonts && !fonts->empty()) || std::ranges::any_of(file.Attachments, [](AssAttachment const& item) {
+		return item.Group() == AssEntryGroup::FONT;
+	});
+}
 void Fail(Sample& s, Status status) {
 	s.status = s.logical.status = s.ink.status = s.coverage.status = status;
 	if (s.layout) s.layout->status = status;
 }
 
-Status Canvas(AssFile const& file, Options& o) {
+static Status ResolveCanvas(AssFile const& file, Options& o) {
 	auto dimension = [&](char const *name) {
 		auto text = file.GetScriptInfo(name);
 		if (text.empty()) return 0;
@@ -64,321 +71,28 @@ Bound Box(Options const& o, bool logical, double x, double y, double w, double h
 	}
 	return {.status = ok, .rect = Rectangle{.left = x * sx, .top = y * sy, .right = (x + w) * sx, .bottom = (y + h) * sy}};
 }
-using Groups = std::map<std::pair<int, int>, std::vector<Sample *>>;
 void FailGroups(Groups const& groups, Status status) {
 	for (auto const& group : groups)
 		for (auto *s : group.second) Fail(*s, status);
 }
 
-Bound Pixels(ASS_Image const *image, Options const& o) {
-	int left = o.output_width, top = o.output_height, right = 0, bottom = 0;
-	for (; image; image = image->next) {
-		if ((image->color & 255) == 255 || image->w <= 0 || image->h <= 0) continue;
-		if (!image->bitmap || image->stride < image->w) return {};
-		int64_t dx = image->dst_x, dy = image->dst_y;
-		int x0 = static_cast<int>(std::clamp<int64_t>(dx, 0, o.output_width));
-		int y0 = static_cast<int>(std::clamp<int64_t>(dy, 0, o.output_height));
-		auto x1 = std::min<int64_t>(dx + image->w, o.output_width), y1 = std::min<int64_t>(dy + image->h, o.output_height);
-		for (int y = y0; y < y1; ++y) {
-			auto row = image->bitmap + (y - dy) * image->stride;
-			for (int x = x0; x < x1; ++x)
-				if (row[x - dx] * (255 - (image->color & 255)) >= 255) {
-					left = std::min(left, x);
-					top = std::min(top, y);
-					right = std::max(right, x + 1);
-					bottom = std::max(bottom, y + 1);
-				}
-		}
-	}
-	if (right <= left) return {.status = empty};
-	return Box(o, false, left, top, right - left, bottom - top);
-}
-
-std::vector<char> IsolatedInput(std::vector<char> const& bytes, size_t header, SerializedDialogue const& row) {
+std::vector<char> SceneInput::Isolate(SerializedDialogue const& row) const {
 	std::vector<char> input(bytes.data(), bytes.data() + header);
 	input.insert(input.end(), bytes.data() + row.begin, bytes.data() + row.begin + row.length + 1);
 	return input;
 }
 
-void Libass(Options const& o, Groups const& groups, std::vector<char> const& bytes, size_t header, std::vector<SerializedDialogue> const& rows, std::function<void()> const& check_cancel) {
-	if (!o.isolated || !o.coverage) return FailGroups(groups, {.state = "unsupported", .reason = "isolated_coverage_only"});
-	if (!libass::runtime::IsAvailable()) return FailGroups(groups, {.state = "unavailable", .reason = "libass_runtime"});
-	auto const& api = libass::runtime::GetApi();
-	std::unique_ptr<ASS_Library, decltype(api.ass_library_done)> library(api.ass_library_init(), api.ass_library_done);
-	if (!library) return;
-	api.ass_set_extract_fonts(library.get(), 0);
-	std::unique_ptr<ASS_Renderer, decltype(api.ass_renderer_done)> renderer(api.ass_renderer_init(library.get()), api.ass_renderer_done);
-	if (!renderer) return;
-	api.ass_set_fonts(renderer.get(), nullptr, "Sans", 1, nullptr, true);
-	api.ass_set_frame_size(renderer.get(), o.output_width, o.output_height);
-	api.ass_set_storage_size(renderer.get(), o.storage_width, o.storage_height);
-	std::unique_ptr<ASS_Track, decltype(api.ass_free_track)> track(nullptr, api.ass_free_track);
-	int previous = -1;
-	for (auto const& [key, items] : groups) {
-		check_cancel();
-		auto [id, time] = key;
-		if (previous != id) {
-			previous = id;
-			auto const& row = rows[id];
-			auto text = IsolatedInput(bytes, header, row);
-			track.reset(api.ass_read_memory(library.get(), text.data(), text.size(), nullptr));
-			if (track && (track->n_events != 1 || track->events[0].Start != row.start || track->events[0].Duration != row.end - row.start)) track.reset();
-		}
-		if (!track) {
-			for (auto *s : items) Fail(*s, {.state = "render_failed", .reason = "event_mapping"});
-			continue;
-		}
-		auto bound = Pixels(api.ass_render_frame(renderer.get(), track.get(), time, nullptr), o);
-		for (auto *s : items) {
-			s->logical.status = s->ink.status = {.state = "unsupported", .reason = "isolated_coverage_only"};
-			if (s->layout) s->layout->status = s->logical.status;
-			s->coverage = bound;
-			s->status = bound.status;
-		}
-	}
-}
-
-#ifdef WITH_KASANE
-constexpr Status invalid_layout{.state = "render_failed", .reason = "invalid_layout"};
-constexpr Status no_mapping{.state = "unsupported", .reason = "source_mapping"};
-constexpr Status no_details{.state = "unsupported", .reason = "layout_details"};
-
-bool ValidRange(kasane_range range) {
-	return range.count <= INT32_MAX && range.first <= UINT32_MAX - range.count;
-}
-
-Bound NodeBox(Options const& o, kasane_node const& node, bool logical) {
-	if (!(node.valid & (logical ? KASANE_VALID_LOGICAL : KASANE_VALID_INK)))
-		return {.status = {.state = "empty", .reason = logical ? "no_layout" : "no_ink"}};
-	auto const& b = logical ? node.logical : node.ink;
-	return Box(o, logical, b.left, b.top, b.width, b.height);
-}
-
-bool ReadChild(kasane_api const& api, kasane_frame *frame, kasane_node const& parent, uint32_t offset, kasane_node& child) {
-	auto index = parent.children.first + offset;
-	return api.node_at(frame, parent.kind + 1, index, &child) == KASANE_OK && child.size == sizeof(child) &&
-		child.kind == parent.kind + 1 && child.index == index && child.parent == parent.index &&
-		child.event_id == parent.event_id && ValidRange(child.children);
-}
-
-struct LayoutSource {
-	std::string_view text;
-	size_t prefix = 0;
-};
-
-Status CheckSource(kasane::Session const& session, kasane_frame *frame, kasane_node const& event, LayoutSource& source) {
-	auto const& api = session.api;
-	kasane_layout layout{.size = sizeof(layout)};
-	if (api.layout_info(frame, &layout) != KASANE_OK || layout.size != sizeof(layout)) return no_details;
-	if (layout.format != KASANE_FORMAT_ASS || event.index >= layout.event_count) return invalid_layout;
-	kasane_event row{.size = sizeof(row)};
-	if (api.event_at(session.track, event.event_id, &row) != KASANE_OK || row.size != sizeof(row) ||
-		row.event_id != event.event_id || !row.text.data) return invalid_layout;
-	// MatchesTrack already checked the serialized Text field. It can include
-	// an extradata prefix, but a lossy edit (e.g. stripped CR/LF) has no inverse.
-	std::string_view serialized(row.text.data, row.text.length);
-	if (!serialized.ends_with(source.text)) return no_mapping;
-	source.prefix = serialized.size() - source.text.size();
-	for (size_t i = 0; i < source.text.size();)
-		if (agi::unicode::next(source.text, i) <= 0) return no_mapping;
-	return ok;
-}
-
-Status ReadNode(kasane_api const& api, kasane_frame *frame, kasane_node const& node, LayoutSource const& source,
-				Options const& o, LayoutNode& out) {
-	out.logical = NodeBox(o, node, true);
-	out.ink = NodeBox(o, node, false);
-	if (std::string_view(out.logical.status.state) == "render_failed" || std::string_view(out.ink.status.state) == "render_failed") return invalid_layout;
-	if (node.valid & KASANE_VALID_LOGICAL) {
-		double sx = o.output ? static_cast<double>(o.output_width) / o.play_width : 1;
-		double sy = o.output ? static_cast<double>(o.output_height) / o.play_height : 1;
-		LayoutMetrics m{.advance = node.advance * sx, .ascent = node.ascent * sy, .descent = node.descent * sy, .baseline = node.baseline * sy};
-		if (!std::isfinite(m.advance) || !std::isfinite(m.ascent) || !std::isfinite(m.descent) || !std::isfinite(m.baseline)) return invalid_layout;
-		out.metrics = m;
-	}
-	if (!ValidRange(node.spans)) return invalid_layout;
-	auto boundary = [&](size_t pos) { return pos == source.text.size() || !U8_IS_TRAIL(source.text[pos]); };
-	for (uint32_t i = 0; i < node.spans.count; ++i) {
-		kasane_span span{.size = sizeof(span)};
-		if (api.span_at(frame, node.spans.first + i, &span) != KASANE_OK || span.size != sizeof(span)) return no_details;
-		if (span.flags & ~(KASANE_SPAN_GENERATED | KASANE_SPAN_ESCAPE | KASANE_SPAN_BREAK | KASANE_SPAN_TRIMMED)) return no_mapping;
-		if (span.flags & KASANE_SPAN_GENERATED) {
-			if (node.content != KASANE_BACKGROUND) return no_mapping;
-			continue;
-		}
-		if (node.content == KASANE_BACKGROUND || span.begin < source.prefix || span.begin >= span.end ||
-			span.end - source.prefix > source.text.size()) return no_mapping;
-		auto start = span.begin - source.prefix, end = span.end - source.prefix;
-		if (!boundary(start) || !boundary(end)) return no_mapping;
-		out.source_spans.push_back({.start = start, .length = end - start, .escape = (span.flags & KASANE_SPAN_ESCAPE) != 0,
-			.line_break = (span.flags & KASANE_SPAN_BREAK) != 0, .trimmed = (span.flags & KASANE_SPAN_TRIMMED) != 0});
-	}
-	return ok;
-}
-
-Status ReadLine(kasane_api const& api, kasane_frame *frame, kasane_node const& line, LayoutSource const& source,
-				Options const& o, Layout& layout) {
-	auto& item = layout.lines.emplace_back();
-	auto status = ReadNode(api, frame, line, source, o, item);
-	if (std::string_view(status.state) != "ok") return status;
-	// Breaks and trimmed spaces belong to the line alone. Every other
-	// source span must agree with the runs before it can locate a range.
-	size_t next = 0;
-	auto skip_gaps = [&] {
-		while (next < item.source_spans.size() && (item.source_spans[next].line_break || item.source_spans[next].trimmed)) ++next;
-	};
-	for (uint32_t i = 0; i < line.children.count; ++i) {
-		kasane_node run{.size = sizeof(run)};
-		if (!ReadChild(api, frame, line, i, run)) return invalid_layout;
-		auto& result = layout.runs.emplace_back();
-		result.line_index = static_cast<unsigned>(layout.lines.size());
-		switch (run.content) {
-			case KASANE_TEXT: result.content = "text"; break;
-			case KASANE_DRAWING: result.content = "drawing"; break;
-			case KASANE_BACKGROUND: result.content = "background"; break;
-			default: return no_details;
-		}
-		if (run.content == KASANE_BACKGROUND) result.mapping = "generated";
-		else if (run.mapping == KASANE_MAP_RUN) result.mapping = "run";
-		else if (run.mapping == KASANE_MAP_CHARACTER) result.mapping = "character";
-		else return no_mapping;
-		status = ReadNode(api, frame, run, source, o, result.node);
-		if (std::string_view(status.state) != "ok") return status;
-		if (run.content != KASANE_BACKGROUND && result.node.source_spans.empty()) return no_mapping;
-		for (auto const& span : result.node.source_spans) {
-			skip_gaps();
-			if (next >= item.source_spans.size() || item.source_spans[next++] != span) return no_mapping;
-		}
-	}
-	skip_gaps();
-	return next == item.source_spans.size() ? ok : no_mapping;
-}
-
-void ReadEvent(kasane::Session const& session, kasane_frame *frame, uint32_t id, Options const& o, bool coverage,
-			   std::string_view text, Sample& s) {
-	auto const& api = session.api;
-	kasane_node node{.size = sizeof(node)};
-	if (api.event_layout(frame, id, &node) == KASANE_OK && node.size == sizeof(node) && node.kind == KASANE_NODE_EVENT &&
-		node.event_id == id && node.parent == UINT32_MAX && ValidRange(node.children)) {
-		s.lines = node.children.count;
-		if (o.logical) s.logical = NodeBox(o, node, true);
-		if (o.ink) s.ink = NodeBox(o, node, false);
-		LayoutSource source{.text = text};
-		if (s.layout) s.layout->status = CheckSource(session, frame, node, source);
-		if (o.logical || o.ink || s.layout) {
-			for (uint32_t i = 0; i < node.children.count; ++i) {
-				kasane_node line{.size = sizeof(line)};
-				auto bounds = o.logical || o.ink ? &s.line_bounds.emplace_back() : nullptr;
-				if (!ReadChild(api, frame, node, i, line)) {
-					if (s.layout) s.layout->status = invalid_layout;
-					continue;
-				}
-				if (o.logical) bounds->logical = NodeBox(o, line, true);
-				if (o.ink) bounds->ink = NodeBox(o, line, false);
-				if (s.layout && std::string_view(s.layout->status.state) == "ok")
-					s.layout->status = ReadLine(api, frame, line, source, o, *s.layout);
-			}
-		}
-		if (s.layout && std::string_view(s.layout->status.state) != "ok") *s.layout = {.status = s.layout->status};
-	}
-	if (o.coverage && !coverage) s.coverage.status = {.state = "unsupported", .reason = "coverage_abi"};
-#ifdef KASANE_CAP_EVENT_COVERAGE
-	if (coverage) {
-		kasane_event_coverage c{.size = sizeof(c)};
-		if (api.event_coverage(frame, id, &c) == KASANE_OK && c.event_id == id) {
-			if (c.state == KASANE_COVERAGE_EMPTY)
-				s.coverage.status = empty;
-			else if (c.state == KASANE_COVERAGE_NONEMPTY && c.x >= 0 && c.y >= 0 && c.width > 0 && c.height > 0 && c.x <= o.output_width - c.width && c.y <= o.output_height - c.height)
-				s.coverage = Box(o, false, c.x, c.y, c.width, c.height);
-		}
-	}
-#endif
-	// Preserve usable layout on runtimes without the optional coverage API.
-	if (o.coverage) s.status = s.coverage.status;
-	if (o.logical) s.status = s.logical.status;
-	if (o.ink) s.status = s.ink.status;
-	if (s.logical.rect || s.ink.rect || s.coverage.rect || (s.layout && std::string_view(s.layout->status.state) == "ok")) s.status = ok;
-}
-
-void Kasane(Options const& o, Groups const& groups, std::vector<char> const& bytes, size_t header, std::vector<SerializedDialogue> const& rows,
-			std::map<int, AssDialogue const *> const& events, std::function<void()> const& check_cancel) {
-	auto runtime = kasane::Load();
-	if (!runtime) return FailGroups(groups, {.state = "unavailable", .reason = "kasane_runtime"});
-	if (!kasane::HasLayout(*runtime) || !runtime->event_at || !runtime->frame_info) return FailGroups(groups, {.state = "unsupported", .reason = "layout_abi"});
-	bool coverage = false;
-#ifdef KASANE_CAP_EVENT_COVERAGE
-	coverage = o.coverage && kasane::HasCoverage(*runtime);
-#endif
-	if (!coverage && !o.logical && !o.ink && !o.runs) return FailGroups(groups, {.state = "unsupported", .reason = "coverage_abi"});
-	std::vector<char> isolated;
-	kasane::Session session(runtime);
-	auto const& api = session.api;
-	kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
-	kasane_parse_options parse{.size = sizeof(parse), .format = KASANE_FORMAT_ASS};
-	if (session.Initialize(&config) != KASANE_OK) return;
-	kasane_track_info track{};
-	std::optional<int> previous;
-	std::vector<SerializedDialogue> single;
-	bool mapped = false;
-	for (auto const& [key, items] : groups) {
-		check_cancel();
-		if (previous != key.first) {
-			previous = key.first;
-			if (session.track) api.track_free(std::exchange(session.track, nullptr));
-			// ABI 1.4 only supplies coverage for complete scenes. Use a single-event
-			// track for isolation and keep it across all times requested for this ID.
-			if (o.isolated) {
-				single = {rows[key.first]};
-				isolated = IsolatedInput(bytes, header, single.front());
-				single.front().begin = header;
-			}
-			auto const& input = o.isolated ? isolated : bytes;
-			auto const& mapping = o.isolated ? single : rows;
-			track = {.size = sizeof(track)};
-			mapped = api.read_memory(session.library, reinterpret_cast<uint8_t const *>(input.data()), input.size(), &parse, &session.track, nullptr) == KASANE_OK &&
-					 api.track_info(session.track, &track) == KASANE_OK && track.play_width == o.play_width && track.play_height == o.play_height &&
-					 track.event_count == mapping.size() && kasane::MatchesTrack(session, input, mapping);
-		}
-		if (!mapped) {
-			for (auto *s : items) Fail(*s, {.state = "render_failed", .reason = "event_mapping"});
-			continue;
-		}
-		std::vector<uint32_t> ids;
-		ids.reserve(items.size());
-		for (auto *s : items) ids.push_back(o.isolated ? 0 : s->event_id);
-		kasane_request request{.size = sizeof(request), .time_ns = key.second * 1000000LL, .output_width = o.output_width, .output_height = o.output_height, .storage_width = o.storage_width, .storage_height = o.storage_height, .mode = KASANE_INDEPENDENT, .views = KASANE_VIEW_LAYOUT};
-		kasane_frame *frame = nullptr;
-		int status;
-#ifdef KASANE_CAP_EVENT_COVERAGE
-		if (coverage) {
-			request.views |= KASANE_VIEW_PIXELS;
-			kasane_coverage_options options{.size = sizeof(options), .threshold = 1, .event_count = static_cast<uint32_t>(ids.size()), .event_ids = ids.data()};
-			status = api.render_frame_with_coverage(session.renderer, session.track, &request, &options, &frame, nullptr);
-		}
-		else
-#endif
-			status = api.render_frame(session.renderer, session.track, &request, &frame, nullptr);
-		std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
-		if (status != KASANE_OK || !frame || !kasane::MatchesFrame(api, frame, track, request)) continue;
-		for (auto *s : items) {
-			auto text = o.runs ? std::string_view(events.at(s->index)->Text.get()) : std::string_view{};
-			ReadEvent(session, frame, o.isolated ? 0 : s->event_id, o, coverage, text, *s);
-		}
-	}
-}
-#endif
-}
-
-void Measure(AssFile const& file, Options& o, std::vector<Sample>& samples, std::function<void()> const& check_cancel) {
+Options AssMeasurementService::MeasureBatch(AssFile const& file, Options o, std::vector<Sample>& samples, std::function<void()> const& check_cancel) const {
 	check_cancel();
-	auto canvas = Canvas(file, o);
+	auto canvas = ResolveCanvas(file, o);
+	o.external_fonts = o.external_fonts || HasExternalFonts(file);
 	std::set<std::string_view> styles;
 	for (auto const& style : file.Styles) styles.insert(style.name);
 	std::map<int, AssDialogue const *> events;
 	for (auto const& line : file.Events) events.emplace(line.Id, &line);
-	std::vector<char> bytes;
-	std::vector<SerializedDialogue> rows;
-	auto header = SerializeSubtitleInput(file, -1, nullptr, bytes, &rows);
+	SceneInput scene;
+	auto& rows = scene.rows;
+	scene.header = SerializeSubtitleInput(file, -1, nullptr, scene.bytes, &rows);
 	std::map<int, int> ids;
 	for (size_t i = 0; i < rows.size(); ++i) ids.emplace(rows[i].id, static_cast<int>(i));
 	Groups groups;
@@ -412,21 +126,108 @@ void Measure(AssFile const& file, Options& o, std::vector<Sample>& samples, std:
 			continue;
 		}
 		s.event_id = id;
+		if (o.runs) scene.originals.emplace(s.index, line.Text.get());
 		groups[{o.isolated ? id : -1, s.video_ms}].push_back(&s);
 	}
-	if (groups.empty()) return;
+	if (groups.empty()) return o;
 	if (o.external_fonts)
 		FailGroups(groups, {.state = "unsupported", .reason = "font_environment"});
-	else if (o.provider == "libass")
-		Libass(o, groups, bytes, header, rows, check_cancel);
-	else {
-#ifdef WITH_KASANE
-		Kasane(o, groups, bytes, header, rows, events, check_cancel);
-#else
-		FailGroups(groups, {.state = "unavailable", .reason = "kasane_not_built"});
-#endif
-	}
+	else if (backend == Backend::Libass)
+		Libass(o, groups, scene, check_cancel);
+	else
+		Kasane(o, groups, scene, check_cancel);
 	check_cancel();
 	for (auto [copy, source] : copies) *copy = *source;
+	return o;
+}
+std::vector<Layout> AssMeasurementService::MeasureLines(std::string_view script, Canvas play, int ms, size_t count) {
+	if (backend != Backend::Kasane) return {};
+	if (!renderer) renderer = KasaneProbe();
+	return renderer ? renderer->Lines(script, play, ms, count) : std::vector<Layout>{};
+}
+InkMetrics AssMeasurementService::MeasureGlyphs(Environment const& env, AssStyle style, std::string const& text, bool mask) {
+	if (backend != env.backend) throw std::invalid_argument(_("Invalid measurement backend."));
+	if (env.external_fonts || (env.fonts && !env.fonts->empty())) throw std::invalid_argument(_("Transient and system font ownership cannot be distinguished."));
+	if (!renderer) renderer = backend == Backend::Kasane ? KasaneProbe() : LibassProbe();
+	if (!renderer) throw std::invalid_argument(_("Cannot initialize the measurement renderer."));
+	style.name = "Probe";
+	style.angle = 0;
+	style.borderstyle = 1;
+	style.outline_w = style.shadow_w = 0;
+	style.underline = style.strikeout = false;
+	style.primary.a = 0;
+	style.alignment = 5;
+	style.Margin = {};
+	style.UpdateData();
+	auto dims = [](std::string const& prefix, Canvas c) {
+		return prefix + "X: " + std::to_string(c.width) + "\n" + prefix + "Y: " + std::to_string(c.height) + "\n";
+	};
+	auto script = "[Script Info]\nScriptType: v4.00+\n" + dims("PlayRes", env.play) +
+				  dims("LayoutRes", env.layout) + "[V4+ Styles]\n" + style.GetEntryData() +
+				  "\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Probe,,0,0,0,,{\\an5\\pos(" +
+				  std::to_string(env.play.width / 2) + "," + std::to_string(env.play.height / 2) +
+				  R"()\bord0\shad0\blur0\be0\u0\s0\q2})" + text + "\n";
+	return renderer->Glyph(script, env, mask);
+}
+InkMetrics Crop(std::span<const Plane> images, Canvas output, bool mask) {
+	auto [w, h] = output;
+	int top = h, bottom = -1, left = w, right = -1;
+	for (auto const& image : images) {
+		for (int y = 0; y < image.height; ++y)
+			for (int x = 0; x < image.width; ++x) {
+				if (image.data[static_cast<size_t>(y) * image.pitch + x] < 32) continue;
+				int px = image.x + x, py = image.y + y;
+				if (px < 3 || py < 3 || px >= w - 3 || py >= h - 3) return {.width = -1, .height = -1};
+				left = std::min(left, px);
+				right = std::max(right, px);
+				top = std::min(top, py);
+				bottom = std::max(bottom, py);
+			}
+	}
+	if (bottom < top) return {};
+	int height = bottom - top + 1;
+	if (!mask) return {.width = right - left + 1, .height = height, .left = left, .top = top};
+
+	// Size search only needs the span. Composite the cropped mask once
+	// for explicit observations so overlapping fragments count only once.
+	int width = right - left + 1;
+	std::vector<unsigned char> coverage(width * height);
+	for (auto const& image : images) {
+		for (int y = std::max(top, image.y); y <= std::min(bottom, image.y + image.height - 1); ++y)
+			for (int x = std::max(left, image.x); x <= std::min(right, image.x + image.width - 1); ++x) {
+				auto a = image.data[static_cast<size_t>(y - image.y) * image.pitch + x - image.x];
+				auto& pixel = coverage[(y - top) * width + x - left];
+				pixel = static_cast<unsigned char>(a + pixel * (255 - a) / 255);
+			}
+	}
+	auto sum = std::accumulate(coverage.begin(), coverage.end(), uint64_t{});
+	return {.width = width, .height = height, .area = sum / 255., .density = sum / (255. * width * height), .coverage = std::move(coverage), .left = left, .top = top};
+}
+Inspection AssMeasurementService::Inspect(AssFile const& file, int filter, agi::vfr::Framerate const *fps, std::vector<char> const& expected,
+										  int ms, int width, int height, InspectionQuery const& query, std::stop_token const& stop) {
+	using Error = InspectionError;
+	if (width <= 0 || height <= 0 || !(query.x >= 0 && query.x < 1 && query.y >= 0 && query.y < 1)) return {.error = Error::Geometry};
+	SceneInput scene;
+	auto& rows = scene.rows;
+	auto& bytes = scene.bytes;
+	scene.header = SerializeSubtitleInput(file, filter, fps, bytes, &rows);
+	if (stop.stop_requested() || (filter >= 0 && filter != ms) || bytes.empty() || bytes != expected) return {.error = Error::Snapshot};
+	auto caps = Describe(Backend::Kasane);
+	if (!caps.mapping) return {.error = Error::Layout};
+	if (query.mask && (!caps.coverage || !query.threshold || query.threshold > 255)) return {.error = Error::Coverage};
+	std::optional<uint32_t> id;
+	for (uint32_t i = 0; i < rows.size(); ++i) {
+		auto const& row = rows[i];
+		if (row.id != query.id) continue;
+		if (id || ms < row.start || ms >= row.end) return {.error = Error::Mapping};
+		id = i;
+	}
+	if (!id || stop.stop_requested()) return {.error = Error::Mapping};
+	Options options{.output = true, .coverage = query.mask, .output_width = width, .output_height = height, .storage_width = width, .storage_height = height};
+	Sample sample{.index = query.id, .video_ms = ms, .event_id = static_cast<int>(*id)};
+	Inspection result{.single_frame = filter >= 0, .event = *id};
+	InspectionRequest request{.query = query, .result = result, .stop = stop};
+	Kasane(options, {{{-1, ms}, {&sample}}}, scene, [] {}, &request);
+	return result;
 }
 }

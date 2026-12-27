@@ -1,6 +1,7 @@
 #include "../support/ass_language_cases.h"
 #include "ass/document_edit.h"
 #include "ass/output_export.h"
+#include "ass/style_match.h"
 #include "ass_io_core.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -1739,6 +1740,38 @@ void MeasureRendering(SubtitlesProvider& provider, std::ostream& report) {
 	}
 }
 
+#ifdef _WIN32
+auto MatchDuringPlayback(SubtitlesProvider& provider, aegisub::measure::Backend backend) {
+	using namespace aegisub::ass;
+	AssFile file;
+	file.LoadDefault();
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 360);
+	auto& style = file.Styles.front();
+	style.font = "Arial";
+	style.fontsize = 24;
+	style.UpdateData();
+	auto& ref = file.Events.front();
+	ref.End = 2000;
+	ref.Text = R"({\fs40}A)";
+	auto& dst = *new AssDialogue;
+	dst.End = 2000;
+	dst.Text = R"({\pos(80,90)\fs24}B)";
+	file.Events.push_back(dst);
+	auto frame = RenderControl(provider, file, 1001, 0);
+	if (std::ranges::none_of(frame, [](auto pixel) { return pixel != 0; }))
+		throw std::runtime_error(provider.GetDebugName() + " empty measurement control");
+	MatchRequest request{.reference = ref.Id, .targets = {dst.Id}, .fields = field::Size, .backend = backend};
+	StyleMatchPreview preview(file, request);
+	if (!preview.Publish(file, request, "match")) throw std::runtime_error(preview.Report());
+	request.targets.clear();
+	SharedStyleMatch shared(file, request, 0);
+	SharedStyleMatch::MeasurementSession session;
+	shared.Measure(session);
+	if (!shared.Masks() || !shared.Publish(file, request, "match")) throw std::runtime_error(shared.Report());
+	return std::pair{style.GetEntryData(), dst.GetEntryData()};
+}
+#endif
+
 int RunSmoke(std::filesystem::path const& artifact_directory, std::string const& csri_name, bool study, bool restore) {
 	ScopedCoreSmokeDispatch dispatch;
 	ScopedCoreSmokeOptions options;
@@ -1799,6 +1832,14 @@ int RunSmoke(std::filesystem::path const& artifact_directory, std::string const&
 			CheckStaticProperties(*xy, artifact_directory / "csri");
 			return 0;
 		}
+#ifdef _WIN32
+		using namespace aegisub::measure;
+		for (auto backend : {Backend::Libass, Backend::Kasane}) {
+			if (!AssMeasurementService::Describe(backend).glyphs) continue;
+			if (MatchDuringPlayback(*subtitles_provider, backend) != MatchDuringPlayback(*xy, backend))
+				throw std::runtime_error("Playback provider changed measured ASS edits");
+		}
+#endif
 		CheckMillisecondBoundary(*subtitles_provider);
 		CheckMillisecondBoundary(*xy);
 		CheckSerializedAliases(*subtitles_provider);

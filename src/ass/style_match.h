@@ -24,6 +24,7 @@ struct MatchRequest {
 	ink::Axis axis = ink::Axis::Height;
 	bool fit_width = false, vertical_margin = false;
 	bool apply_inline = false;
+	measure::Backend backend = measure::Backend::Libass;
 	bool operator==(MatchRequest const&) const = default;
 };
 class MatchSource {

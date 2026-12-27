@@ -43,7 +43,7 @@ bool HasBitmap(kasane_api const& api) {
 bool HasLayout(kasane_api const& api) {
 	return api.size >= 232 && CanRender(api) && (api.capabilities & KASANE_CAP_TEXT) &&
 		   (api.capabilities & KASANE_CAP_LAYOUT) && api.read_memory && api.track_info && api.layout_info && api.node_at &&
-		   api.event_layout && api.span_at;
+		   api.event_layout;
 }
 
 bool HasPaths(kasane_api const& api) { return HasLayout(api) && (api.capabilities & KASANE_CAP_PATHS) && api.command_at; }

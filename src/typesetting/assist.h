@@ -17,7 +17,11 @@ struct Draft {
 	std::string text, extra;
 };
 std::string Number(double value);
-[[nodiscard]] ink::Environment MeasurementEnvironment(AssFile const& file, ink::Canvas video);
+[[nodiscard]] ink::Environment MeasurementEnvironment(AssFile const& file, ink::Canvas video, measure::Backend backend = measure::Backend::Libass);
+struct ScreenFit {
+	double x, y, size, scale;
+};
+ScreenFit FitScreen(ink::Environment const& env, AssStyle style, std::string const& text, double w, double h, double x, double y);
 class Source {
 	AssStyle base_style;
 	std::string original;

@@ -22,7 +22,7 @@
 #include "utils.h"
 #include "ui_dispatch.h"
 #include "ass/style_match.h"
-#include "font_family_catalog_cache.h"
+#include "ass/measure.h"
 #include "video_controller.h"
 #include <cmath>
 #include <utility>
@@ -41,7 +41,9 @@ class DraftPanel : public wxDialog {
 	int id;
 	int64_t revision;
 	uint64_t generation;
-	uint64_t font_generation = font_family_catalog_cache::GetGeneration();
+	uint64_t font_generation = aegisub::measure::AssMeasurementService::FontGeneration();
+	std::optional<aegisub::ink::Environment> measured_env;
+	int measured_version = 0;
 	Draft draft;
 	wxButton *original, *apply;
 	wxCheckBox *live;
@@ -49,7 +51,9 @@ class DraftPanel : public wxDialog {
 	[[nodiscard]] AssDialogue *Current() const {
 		auto core = c->GetCore();
 		auto line = core.selectionController->GetActiveLine();
-		if (!line || line->Id != id || revision != core.subsController->GetDocumentRevision() || generation != core.subsController->GetDocumentGeneration() || font_generation != font_family_catalog_cache::GetGeneration()) return nullptr;
+		if (!line || line->Id != id || revision != core.subsController->GetDocumentRevision() || generation != core.subsController->GetDocumentGeneration() || font_generation != aegisub::measure::AssMeasurementService::FontGeneration()) return nullptr;
+		if (measured_env && (!core.project->VideoProvider() || *measured_env != Environment() ||
+			measured_version != aegisub::measure::AssMeasurementService::Describe(measured_env->backend).version)) return nullptr;
 		return line;
 	}
 	void Clear() {
@@ -105,16 +109,18 @@ class DraftPanel : public wxDialog {
 		auto *video = core.project->VideoProvider();
 		return MeasurementEnvironment(*core.ass, {.width = video->GetWidth(), .height = video->GetHeight()});
 	}
-	void StartMeasurement(std::function<std::function<void()>()> compute) {
+	void StartMeasurement(std::function<std::function<void()>(aegisub::ink::Environment const&)> compute) {
+		measured_env = Environment();
+		measured_version = aegisub::measure::AssMeasurementService::Describe(measured_env->backend).version;
 		measurement = agi::ui::MakeLifetime();
 		apply->Disable();
 		status->SetLabel(_("Measuring..."));
-		agi::dispatch::Background().Async([this, lifetime = agi::ui::WeakLifetime(measurement), compute = std::move(compute)] {
+		agi::dispatch::Background().Async([this, lifetime = agi::ui::WeakLifetime(measurement), env = *measured_env, compute = std::move(compute)] {
 			if (lifetime.expired()) return;
 			std::string error;
 			std::function<void()> update;
 			try {
-				update = compute();
+				update = compute(env);
 			}
 			catch (std::exception const& e) {
 				error = e.what();
@@ -329,7 +335,7 @@ class GlyphPanel final : public DraftPanel {
 			auto target = source->style;
 			target.font = from_wx(font->GetValue());
 			if (!sy->GetValue().ToCDouble(&target.scaley) || !(target.scaley > 0 && target.scaley <= 10000)) return;
-			StartMeasurement([this, env = Environment(), reference = source->style, target, from, to, failure = from_wx(_("Unable to measure the replacement position."))] {
+			StartMeasurement([this, reference = source->style, target, from, to, failure = from_wx(_("Unable to measure the replacement position."))](auto const& env) {
 				auto fit = aegisub::ink::Meter(env).Solve(reference, target, from, to, 1);
 				if (!fit.accepted) throw std::invalid_argument(failure);
 				return [this, value = Number(fit.size)] { size->ChangeValue(to_wx(value)); };
@@ -436,15 +442,9 @@ class ScreenPanel final : public DraftPanel {
 		Set("pos", pair(x, y));
 		RefreshDraft();
 		if (ready && rectangle && source && source->style.angle == 0) {
-			StartMeasurement([this, env = Environment(), style = source->style, text = source->plain, w, h, x, y, pair]() mutable {
-				aegisub::ink::Meter meter(env);
-				auto original = meter.MeasureInk(style, text);
-				style.fontsize *= h / original.height;
-				style.scalex *= w / original.width * original.height / h;
-				auto fitted = meter.MeasureInk(style, text);
-				x -= fitted.left + fitted.width * .5 - env.play.width / 2;
-				y -= fitted.top + fitted.height * .5 - env.play.height / 2;
-				return [this, pos = pair(x, y), size = Number(style.fontsize), scale = Number(style.scalex)] {
+			StartMeasurement([this, style = source->style, text = source->plain, w, h, x, y, pair](auto const& env) {
+				auto fit = FitScreen(env, style, text, w, h, x, y);
+				return [this, pos = pair(fit.x, fit.y), size = Number(fit.size), scale = Number(fit.scale)] {
 					Set("pos", pos);
 					Set("fs", size);
 					Set("fscx", scale);

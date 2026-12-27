@@ -1,10 +1,8 @@
 #include "lua_ass.h"
-#include "../ass_attachment.h"
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
 #include "../ass/measure.h"
 #include "../auto4_lua.h"
-#include "../transient_font_set.h"
 #include "automation_host.h"
 #include <libaegisub/lua/utils.h>
 #include <algorithm>
@@ -23,7 +21,7 @@ std::string_view Text(lua_State *L, int index) {
 	auto data = lua_tolstring(L, index, &length);
 	return {data, length};
 }
-Options ReadOptions(lua_State *L, int index) {
+Options ReadOptions(lua_State *L, int index, std::string& provider) {
 	if (!lua_istable(L, index)) throw std::invalid_argument("expected_measure_options");
 	Options o;
 	bool has_bounds = false;
@@ -41,8 +39,8 @@ Options ReadOptions(lua_State *L, int index) {
 	while (lua_next(L, index)) {
 		auto name = Text(L, -2);
 		if (name == "provider") {
-			o.provider = Text(L, -1);
-			if (o.provider != "kasane" && o.provider != "vsfilter" && o.provider != "libass") throw std::invalid_argument("unsupported_provider");
+			provider = Text(L, -1);
+			if (provider != "kasane" && provider != "vsfilter" && provider != "libass") throw std::invalid_argument("unsupported_provider");
 		}
 		else if (name == "coordinates")
 			o.output = choice("script", "output");
@@ -156,12 +154,12 @@ void PushLayout(lua_State *L, Layout const& layout) {
 	}
 	lua_setfield(L, -2, "layout");
 }
-void PushSample(lua_State *L, Sample const& s, Options const& o) {
+void PushSample(lua_State *L, Sample const& s, Options const& o, std::string const& provider) {
 	lua_createtable(L, 0, 20);
 	PushStatus(L, s.status);
 	set_field(L, "video_ms", s.video_ms);
-	set_field(L, "requested_provider", o.provider);
-	set_field(L, "provider", o.provider == "libass" ? "libass" : "kasane");
+	set_field(L, "requested_provider", provider);
+	set_field(L, "provider", provider == "libass" ? "libass" : "kasane");
 	set_field(L, "scene", o.isolated ? "isolated" : "track");
 	set_field(L, "coordinates", o.output ? "output" : "script");
 	set_field(L, "fonts", o.external_fonts ? "unsupported" : "system");
@@ -198,7 +196,8 @@ int LuaAssFile::LuaAssMeasureBatch(lua_State *L) { return Measure(L, true); }
 int LuaAssFile::Measure(lua_State *L, bool batch) {
 	int args = batch ? 2 : 3;
 	if (lua_gettop(L) != args) throw std::invalid_argument("expected_measure_arguments");
-	auto o = ReadOptions(L, args);
+	std::string provider = "kasane";
+	auto o = ReadOptions(L, args, provider);
 	int count = batch ? ArrayLength(L, 1) : 1;
 	std::vector<Sample> samples;
 	samples.reserve(count);
@@ -227,8 +226,7 @@ int LuaAssFile::Measure(lua_State *L, bool batch) {
 			if (width >= 1 && width <= INT32_MAX) o.output_width = static_cast<int>(std::round(width));
 		}
 	}
-	auto fonts = ass->GetTransientFonts();
-	o.external_fonts = (fonts && !fonts->empty()) || std::ranges::any_of(ass->Attachments, [](AssAttachment const& a) { return a.Group() == AssEntryGroup::FONT; });
+	o.external_fonts = AssMeasurementService::HasExternalFonts(*ass);
 	AssFile snapshot;
 	CaptureLanguageDefinitions(snapshot);
 	for (size_t i = 0; i < lines.size(); ++i) {
@@ -241,12 +239,13 @@ int LuaAssFile::Measure(lua_State *L, bool batch) {
 	lua_getfield(L, LUA_REGISTRYINDEX, "progress_sink");
 	auto progress = lua_isnil(L, -1) ? nullptr : LuaProgressSink::GetObjPointer(L, -1);
 	lua_pop(L, 1);
-	aegisub::measure::Measure(snapshot, o, samples, [progress] {
+	AssMeasurementService service(provider == "libass" ? Backend::Libass : Backend::Kasane);
+	o = service.MeasureBatch(snapshot, o, samples, [progress] {
 		if (progress && progress->IsCancelled()) throw std::runtime_error("cancelled");
 	});
 	if (batch) lua_createtable(L, count, 0);
 	for (int i = 0; i < count; ++i) {
-		PushSample(L, samples[i], o);
+		PushSample(L, samples[i], o, provider);
 		if (batch) lua_rawseti(L, -2, i + 1);
 	}
 	return 1;

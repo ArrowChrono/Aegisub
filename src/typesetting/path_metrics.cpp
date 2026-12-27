@@ -11,16 +11,11 @@
 #include <unordered_map>
 #include <utility>
 
-#ifdef WITH_KASANE
-#include "../kasane_runtime.h"
 #include "../ass/syntax_tree.h"
-#include "../ass_attachment.h"
 #include "../ass_file.h"
 #include "../ass_info.h"
 #include "../ass_parse_error.h"
 #include "../ass_style.h"
-#include "../transient_font_set.h"
-#endif
 
 namespace aegisub::path_layout {
 namespace {
@@ -28,63 +23,29 @@ MeasuredRun Unavailable() {
 	return {.error = _("No reliable Kasane metrics for this font or space. Use equal spacing and script anchors.")};
 }
 
-#ifdef WITH_KASANE
-std::optional<Metrics> ReadMetrics(kasane_api const& api, kasane_frame const *frame, uint32_t id, std::string_view expected) {
-	kasane_node event{.size = sizeof(event)};
-	if (api.event_layout(frame, id, &event) != KASANE_OK || event.event_id != id || event.children.count != 1)
-		return {};
-	kasane_node line{.size = sizeof(line)};
-	if (api.node_at(frame, KASANE_NODE_LINE, event.children.first, &line) != KASANE_OK ||
-		!(line.valid & KASANE_VALID_LOGICAL) || !line.children.count || !std::isfinite(line.advance) || line.advance <= 0 ||
-		!std::isfinite(line.ascent) || line.ascent <= 0 || !std::isfinite(line.descent) || line.descent < 0 ||
-		!std::isfinite(line.baseline))
-		return {};
-	// Ink is in output pixels. Spaces can have no ink, and combining marks
-	// can have zero advance. The line includes spacing and horizontal scale.
+std::optional<Metrics> ReadMetrics(measure::Layout const& layout, std::string_view expected) {
+	if (layout.lines.size() != 1 || !layout.lines.front().metrics) return {};
+	auto const& line = *layout.lines.front().metrics;
+	if (line.advance <= 0 || line.ascent <= 0 || line.descent < 0) return {};
 	double advance = 0;
-	for (uint32_t i = 0; i < line.children.count; ++i) {
-		kasane_node run{.size = sizeof(run)};
-		if (api.node_at(frame, KASANE_NODE_RUN, line.children.first + i, &run) != KASANE_OK) return {};
-		if (run.content == KASANE_BACKGROUND) continue;
-		if ((run.valid & KASANE_VALID_INK) && (!std::isfinite(run.ink.left) || !std::isfinite(run.ink.top) ||
-											   !std::isfinite(run.ink.width) || !std::isfinite(run.ink.height)))
-			return {};
-		if (run.content != KASANE_TEXT || !(run.valid & KASANE_VALID_LOGICAL) || !(run.valid & KASANE_VALID_FONT) ||
-			(run.mapping != KASANE_MAP_RUN && run.mapping != KASANE_MAP_CHARACTER) || !run.text.data || !run.text.length ||
-			run.text.length > expected.size() ||
-			expected.substr(0, run.text.length) != std::string_view(run.text.data, run.text.length) ||
-			!std::isfinite(run.advance) || run.advance < 0)
-			return {};
-		expected.remove_prefix(run.text.length);
-		advance += run.advance;
+	for (auto const& run : layout.runs) {
+		if (std::string_view(run.content) == "background") continue;
+		if (std::string_view(run.content) != "text" || !run.font_valid || !run.node.metrics || run.node.metrics->advance < 0 || run.text.empty() || !expected.starts_with(run.text)) return {};
+		expected.remove_prefix(run.text.size());
+		advance += run.node.metrics->advance;
 	}
 	if (!expected.empty() || !std::isfinite(advance) || std::abs(advance - line.advance) > 1e-6) return {};
-	return Metrics{.advance = line.advance, .ascent = line.ascent, .descent = line.descent, .baseline = line.baseline};
+	return line;
 }
-
 struct MeasurementContext {
-	std::optional<kasane::Session> session;
+	measure::AssMeasurementService service{measure::Backend::Kasane};
 	std::string script;
 	int width = 0, height = 0;
 
 	explicit MeasurementContext(AssFile const& file) {
-		if (auto fonts = file.GetTransientFonts(); fonts && !fonts->empty()) return;
-		if (std::ranges::any_of(file.Attachments, [](AssAttachment const& item) { return item.Group() == AssEntryGroup::FONT; }))
-			return;
-		auto runtime = kasane::Load();
-		if (!runtime || !kasane::HasLayout(*runtime)) return;
-		session.emplace(std::move(runtime));
-		kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
-		if (session->Initialize(&config) != KASANE_OK) {
-			session.reset();
-			return;
-		}
-
+		if (measure::AssMeasurementService::HasExternalFonts(file)) return;
 		file.GetResolution(ScriptResolutionType::PlayRes, width, height);
-		if (width <= 0 || height <= 0) {
-			session.reset();
-			return;
-		}
+		if (width <= 0 || height <= 0) return;
 		script = "\xef\xbb\xbf[Script Info]\n";
 		for (auto const& info : file.Info) script += info.GetEntryData() + "\n";
 		if (file.GetScriptInfo("PlayResX").empty() && file.GetScriptInfo("PlayResY").empty())
@@ -137,46 +98,18 @@ bool MeasureEvents(MeasurementContext& context, AssDialogue const& line, std::sp
 		script += event.entry;
 		script += '\n';
 	}
-	auto& session = *context.session;
-	auto width = context.width, height = context.height;
-	auto const& api = session.api;
-	kasane_parse_options options{.size = sizeof(options), .format = KASANE_FORMAT_ASS};
-	kasane_track *parsed = nullptr;
-	if (api.read_memory(session.library, reinterpret_cast<uint8_t const *>(script.data()), script.size(), &options,
-						&parsed, nullptr) != KASANE_OK)
-		return false;
-	std::unique_ptr<kasane_track, decltype(api.track_free)> track_guard(parsed, api.track_free);
-	kasane_track_info track{.size = sizeof(track)};
-	if (api.track_info(parsed, &track) != KASANE_OK || track.event_count != events.size() || track.play_width != width ||
-		track.play_height != height)
-		return false;
-	kasane_request request{.size = sizeof(request),
-						   .flags = events.size() == 1 ? KASANE_ISOLATE_EVENT : 0u,
-						   .time_ns = static_cast<int64_t>(static_cast<int>(line.Start)) * 1000000,
-						   .output_width = width,
-						   .output_height = height,
-						   .storage_width = width,
-						   .storage_height = height,
-						   .mode = KASANE_INDEPENDENT,
-						   .views = KASANE_VIEW_LAYOUT,
-						   .isolate_event_id = 0};
-	kasane_frame *frame = nullptr;
-	auto status = api.render_frame(session.renderer, parsed, &request, &frame, nullptr);
-	std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
-	if (status != KASANE_OK || !frame) return false;
-	kasane_layout layout{.size = sizeof(layout)};
-	if (api.layout_info(frame, &layout) != KASANE_OK || layout.event_count != events.size() || layout.format != KASANE_FORMAT_ASS)
-		return false;
-	for (uint32_t i = 0; i < layout.event_count; ++i) {
-		auto m = ReadMetrics(api, frame, i, events[i].visible);
-		if (!m || !(m->advance > 0)) return false;
-		events[i].metrics = *m;
+	auto layouts = context.service.MeasureLines(script, {.width = context.width, .height = context.height}, static_cast<int>(line.Start), events.size());
+	if (layouts.size() != events.size()) return false;
+	for (size_t i = 0; i < events.size(); ++i) {
+		auto metrics = ReadMetrics(layouts[i], events[i].visible);
+		if (!metrics) return false;
+		events[i].metrics = *metrics;
 	}
 	return true;
 }
 
 MeasuredRun MeasureAtScale(AssFile const& file, AssDialogue const& line, std::vector<std::string> const& texts, double factor, MeasurementContext& context) {
-	if (!context.session) return Unavailable();
+	if (context.script.empty()) return Unavailable();
 	MeasuredRun result;
 	result.texts.reserve(texts.size());
 	AssDialogue unit(static_cast<AssDialogueBase const&>(line));
@@ -228,14 +161,6 @@ MeasuredRun MeasureAtScale(AssFile const& file, AssDialogue const& line, std::ve
 	}
 	return result;
 }
-#else
-struct MeasurementContext {
-	explicit MeasurementContext(AssFile const&) {}
-};
-MeasuredRun MeasureAtScale(AssFile const&, AssDialogue const&, std::vector<std::string> const&, double, MeasurementContext&) {
-	return Unavailable();
-}
-#endif
 }
 
 std::optional<Metrics> Measure(AssFile const& file, AssDialogue const& line) {

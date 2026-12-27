@@ -1,4 +1,3 @@
-#include "../../src/kasane_inspection.h"
 #include "../../src/kasane_runtime.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
@@ -7,9 +6,203 @@
 #include "../../src/subtitles_provider_input.h"
 #include <gtest/gtest.h>
 #include "sweep_frames.h"
+#include "../../src/typesetting/ink.h"
+#include "../../src/typesetting/assist.h"
+#include "../../src/ass/style_match.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <numeric>
 
 namespace {
+#ifdef WITH_KASANE
 using namespace aegisub::kasane;
+#endif
+using namespace aegisub::measure;
+
+#ifdef _WIN32
+class MeasurementContract : public testing::TestWithParam<aegisub::measure::Backend> {};
+TEST_P(MeasurementContract, IsolatedCoverageAndGlyphs) {
+	using namespace aegisub::measure;
+	auto backend = GetParam();
+	auto had_libass = GetModuleHandleW(L"ass.dll");
+	auto caps = AssMeasurementService::Describe(backend);
+	if (!caps.glyphs) GTEST_SKIP() << "Requires selected glyph backend";
+	EXPECT_EQ(backend, caps.backend);
+	EXPECT_TRUE(caps.coverage);
+	EXPECT_EQ(backend == Backend::Kasane, caps.layout);
+	if (backend == Backend::Kasane) EXPECT_TRUE(caps.mapping && caps.source_spans);
+	AssFile file;
+	file.LoadDefault();
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 360);
+	auto& row = file.Events.front();
+	row.Start = 1000;
+	row.End = 2000;
+	row.Text = R"({\an7\pos(20,10)\bord0\shad0\p1}m 0 0 l 100 0 100 60 0 60)";
+	Options options{.isolated = true, .play_canvas = true};
+	std::vector<Sample> samples{{.index = row.Id, .video_ms = 1001}, {.index = row.Id, .video_ms = 2000}, {.index = row.Id, .video_ms = 1001}};
+	AssMeasurementService service(backend);
+	service.MeasureBatch(file, options, samples, [] {});
+	ASSERT_TRUE(samples[0].coverage.rect) << samples[0].status.reason;
+	EXPECT_EQ(backend == Backend::Kasane ? 20 : 19, samples[0].coverage.rect->left);
+	EXPECT_EQ(backend == Backend::Kasane ? 120 : 121, samples[0].coverage.rect->right);
+	EXPECT_STREQ("inactive", samples[1].status.state);
+	ASSERT_TRUE(samples[2].coverage.rect);
+	EXPECT_EQ(samples[0].coverage.rect->top, samples[2].coverage.rect->top);
+	std::vector<Sample> single{samples[0]};
+	service.MeasureBatch(file, options, single, [] {});
+	ASSERT_TRUE(single.front().coverage.rect);
+	EXPECT_EQ(samples[0].coverage.rect->bottom, single.front().coverage.rect->bottom);
+	int checks = 0;
+	single.push_back({.index = row.Id, .video_ms = 1100});
+	EXPECT_THROW(service.MeasureBatch(file, options, single, [&] {
+		if (++checks == 3) throw std::runtime_error("cancelled");
+	}), std::runtime_error);
+	EXPECT_TRUE(single.front().coverage.rect);
+	EXPECT_FALSE(single.back().coverage.rect);
+	using namespace aegisub::ink;
+	constexpr Canvas canvas{.width = 640, .height = 360};
+	Meter meter({.play = canvas, .layout = canvas, .storage = canvas, .output = canvas, .backend = backend});
+	AssStyle style;
+	style.font = "Arial";
+	style.fontsize = 32;
+	auto plain = meter.MeasureInk(style, "Hg8");
+#ifdef KASANE_CAP_EVENT_COVERAGE
+	if (backend == Backend::Kasane) {
+		// Compare the borrowed event mask with the compositor's independent full-frame output.
+		auto& reference = file.Styles.front();
+		reference.font = "Arial";
+		reference.fontsize = 32;
+		reference.outline_w = reference.shadow_w = 0;
+		reference.UpdateData();
+		row.Text = R"({\an5\pos(320,180)}Hg8)";
+		std::vector<char> bytes;
+		SerializeSubtitleInput(file, -1, nullptr, bytes);
+		Session session(Load());
+		auto const& api = session.api;
+		kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
+		kasane_parse_options parse{.size = sizeof(parse), .format = KASANE_FORMAT_ASS};
+		ASSERT_EQ(KASANE_OK, session.Initialize(&config));
+		ASSERT_EQ(KASANE_OK, api.read_memory(session.library, reinterpret_cast<uint8_t const *>(bytes.data()), bytes.size(), &parse, &session.track, nullptr));
+		kasane_request request{.size = sizeof(request), .time_ns = 1500000000, .output_width = 640, .output_height = 360, .storage_width = 640, .storage_height = 360, .mode = KASANE_INDEPENDENT, .views = KASANE_VIEW_PIXELS};
+		kasane_frame *frame = nullptr;
+		auto status = api.render_frame(session.renderer, session.track, &request, &frame, nullptr);
+		std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
+		ASSERT_EQ(KASANE_OK, status);
+		std::vector<unsigned char> pixels(640 * 360 * 4);
+		kasane_target target{.size = sizeof(target), .data = pixels.data(), .capacity = pixels.size(), .width = 640, .height = 360, .stride = 640 * 4};
+		ASSERT_EQ(KASANE_OK, api.write_bgra(frame, &target));
+		int left = 640, top = 360, right = 0, bottom = 0;
+		for (int y = 0; y < 360; ++y)
+			for (int x = 0; x < 640; ++x) {
+				auto alpha = pixels[(640 * y + x) * 4 + 3];
+				if (alpha >= 32) {
+					left = std::min(left, x);
+					top = std::min(top, y);
+					right = std::max(right, x + 1);
+					bottom = std::max(bottom, y + 1);
+				}
+				if (x >= plain.left && x < plain.left + plain.width && y >= plain.top && y < plain.top + plain.height)
+					ASSERT_EQ(alpha, plain.coverage[(y - plain.top) * plain.width + x - plain.left]);
+			}
+		EXPECT_EQ(left, plain.left);
+		EXPECT_EQ(top, plain.top);
+		EXPECT_EQ(right - left, plain.width);
+		EXPECT_EQ(bottom - top, plain.height);
+	}
+#endif
+	auto env = aegisub::typesetting::MeasurementEnvironment(file, canvas, backend);
+	auto screen = aegisub::typesetting::FitScreen(env, style, "Hg8", plain.width, plain.height, 100, 80);
+	EXPECT_DOUBLE_EQ(screen.size, 32);
+	EXPECT_DOUBLE_EQ(screen.scale, 100);
+	EXPECT_DOUBLE_EQ(screen.x + plain.left + plain.width * .5 - 320, 100);
+	EXPECT_DOUBLE_EQ(screen.y + plain.top + plain.height * .5 - 180, 80);
+	style.underline = style.strikeout = true;
+	style.angle = 90;
+	style.primary.a = 255;
+	style.outline_w = style.shadow_w = 8;
+	auto decorated = meter.MeasureInk(style, "Hg8");
+	EXPECT_EQ(plain.coverage, decorated.coverage);
+	EXPECT_EQ(plain.left, decorated.left);
+	EXPECT_EQ(plain.top, decorated.top);
+	ASSERT_EQ(plain.width * plain.height, plain.coverage.size());
+	auto sum = std::accumulate(plain.coverage.begin(), plain.coverage.end(), uint64_t{});
+	EXPECT_DOUBLE_EQ(plain.area, sum / 255.);
+	EXPECT_DOUBLE_EQ(plain.density, sum / (255. * plain.coverage.size()));
+	EXPECT_THROW(meter.MeasureInk(style, " "), std::invalid_argument);
+	auto oversized = style;
+	oversized.fontsize = 500;
+	EXPECT_THROW(meter.MeasureInk(oversized, "WWWWWW"), std::invalid_argument);
+	if (backend == Backend::Kasane) {
+		auto variant = style;
+		variant.bold = variant.italic = true;
+		EXPECT_GT(meter.MeasureInk(variant, "Hg8").area, 0);
+		variant.encoding = 256;
+		EXPECT_THROW(meter.MeasureInk(variant, "Hg8"), std::invalid_argument);
+		env.external_fonts = true;
+		EXPECT_THROW((Meter(env)), std::invalid_argument);
+	}
+	auto target = style;
+	target.fontsize = 20;
+	for (auto axis : {Axis::Width, Axis::Height}) {
+		auto fit = meter.Solve(style, target, "H|M|E|A", "H|M|E|A", 1, axis);
+		ASSERT_TRUE(fit.accepted);
+		EXPECT_EQ(fit.reference, fit.height);
+	}
+	EXPECT_THROW(meter.MeasureInk(style, "字"), std::invalid_argument);
+	target.font = "__Missing_test_face__";
+	EXPECT_THROW(meter.MeasureInk(target, "H"), std::invalid_argument);
+	if (backend == Backend::Kasane) EXPECT_EQ(had_libass, GetModuleHandleW(L"ass.dll"));
+	RecordProperty("ass_loaded", GetModuleHandleW(L"ass.dll") != nullptr ? 1 : 0);
+	RecordProperty("kasane_loaded", GetModuleHandleW(L"kasane.dll") != nullptr ? 1 : 0);
+	RecordProperty("version", caps.version);
+	RecordProperty("Arial32_Hg8", std::to_string(plain.width) + "x" + std::to_string(plain.height) + "@" + std::to_string(plain.left) + "," + std::to_string(plain.top));
+}
+TEST_P(MeasurementContract, StyleAndGlyphEdits) {
+	using namespace aegisub::ass;
+	auto backend = GetParam();
+	if (!AssMeasurementService::Describe(backend).glyphs) GTEST_SKIP();
+	AssFile file;
+	file.LoadDefault();
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 360);
+	auto& style = file.Styles.front();
+	style.font = "Arial";
+	style.fontsize = 24;
+	style.UpdateData();
+	auto& row = file.Events.front();
+	row.End = 2000;
+	row.Text = R"({\fs40}A)";
+	auto& dst = *new AssDialogue;
+	dst.End = 2000;
+	dst.Text = R"({\pos(80,90)\fs24}B)";
+	file.Events.push_back(dst);
+	MatchRequest request{.reference = row.Id, .targets = {dst.Id}, .fields = field::Size, .backend = backend};
+	StyleMatchPreview preview(file, request);
+	ASSERT_TRUE(preview.Publish(file, request, "match")) << preview.Report();
+	EXPECT_EQ(dst.Text.get().npos, dst.Text.get().find("\\fs24"));
+	request.targets.clear();
+	SharedStyleMatch shared(file, request, 0);
+	SharedStyleMatch::MeasurementSession session;
+	shared.Measure(session);
+	ASSERT_TRUE(shared.Masks()) << shared.Report();
+	EXPECT_EQ(shared.Masks()->first.height, shared.Masks()->second.height);
+	auto stale = request;
+	stale.backend = backend == Backend::Kasane ? Backend::Libass : Backend::Kasane;
+	EXPECT_THROW(shared.Preview(file, stale), std::invalid_argument);
+	ASSERT_TRUE(shared.Publish(file, request, "match"));
+	EXPECT_GT(style.fontsize, 24);
+	auto replacement = style;
+	replacement.font = "Calibri";
+	replacement.fontsize = 20;
+	auto fit = session.meter->Solve(style, replacement, "H|M|E", "H|M|E", 1);
+	ASSERT_TRUE(fit.accepted);
+	aegisub::typesetting::Source source(file, dst);
+	auto glyph = source.Replace({.start = dst.Text.get().find('B'), .end = dst.Text.get().size(), .font = replacement.font, .size = fit.size, .sx = 100, .sy = 100}, {});
+	EXPECT_NE(glyph.text.npos, glyph.text.find("\\fnCalibri"));
+}
+INSTANTIATE_TEST_SUITE_P(Backends, MeasurementContract, testing::Values(aegisub::measure::Backend::Libass, aegisub::measure::Backend::Kasane));
+#endif
+
 struct KasaneInspection : testing::Test {
 	AssFile file;
 	InspectionQuery query{};
@@ -27,20 +220,20 @@ struct KasaneInspection : testing::Test {
 	Inspection run(int filter = -1, int ms = 1001) {
 		std::vector<char> bytes;
 		SerializeSubtitleInput(file, filter, nullptr, bytes);
-		return Inspect(file, filter, nullptr, bytes, ms, 640, 360, query, {});
+		return AssMeasurementService::Inspect(file, filter, nullptr, bytes, ms, 640, 360, query, {});
 	}
 };
 TEST_F(KasaneInspection, RejectsDifferentInput) {
 	std::vector<char> bytes;
 	SerializeSubtitleInput(file, -1, nullptr, bytes);
 	file.SetScriptInfo("Title", "modified");
-	EXPECT_EQ(InspectionError::Snapshot, Inspect(file, -1, nullptr, bytes, 1001, 640, 360, query, {}).error);
+	EXPECT_EQ(InspectionError::Snapshot, AssMeasurementService::Inspect(file, -1, nullptr, bytes, 1001, 640, 360, query, {}).error);
 }
 TEST_F(KasaneInspection, MeasurementReportsRuntimeCapabilities) {
 	using namespace aegisub::measure;
 	Options options{.play_canvas = true, .logical = true, .runs = true};
 	std::vector<Sample> samples{{.index = query.id, .video_ms = 1000}};
-	Measure(file, options, samples, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, options, samples, [] {});
 	auto const& result = samples.front();
 	ASSERT_TRUE(result.layout);
 #ifdef WITH_KASANE
@@ -113,9 +306,9 @@ TEST_F(KasaneInspection, MeasurementKeepsTrackCollisionsSeparateFromIsolation) {
 	Options options{.play_canvas = true, .ink = true, .coverage = false, .runs = true};
 	std::vector<Sample> track{{.index = first.Id, .video_ms = 1001}, {.index = second->Id, .video_ms = 1001}};
 	auto isolated = track;
-	Measure(file, options, track, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, options, track, [] {});
 	options.isolated = true;
-	Measure(file, options, isolated, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, options, isolated, [] {});
 	ASSERT_TRUE(track[0].ink.rect && track[1].ink.rect && isolated[0].ink.rect && isolated[1].ink.rect);
 	EXPECT_NE(track[0].ink.rect->top, track[1].ink.rect->top);
 	EXPECT_EQ(isolated[0].ink.rect->top, isolated[1].ink.rect->top);
@@ -187,9 +380,9 @@ TEST_F(KasaneInspection, LayoutMapsEscapesAndTrimmedBytesAfterExtradataAndScales
 		.output_width = 1280, .output_height = 540, .storage_width = 640, .storage_height = 360};
 	std::vector<Sample> script{{.index = row.Id, .video_ms = 1000}, {.index = row.Id, .video_ms = 1500}, {.index = row.Id, .video_ms = 1999}};
 	auto output = script;
-	Measure(file, o, script, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, o, script, [] {});
 	o.output = true;
-	Measure(file, o, output, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, o, output, [] {});
 	for (size_t i = 0; i < script.size(); ++i) {
 		ASSERT_TRUE(script[i].layout && output[i].layout);
 		auto const& layout = *script[i].layout;
@@ -230,7 +423,7 @@ TEST_F(KasaneInspection, LayoutDistinguishesGeneratedBackgroundAndRetainsBoxesOn
 	row.Text = "ABC";
 	Options o{.play_canvas = true, .logical = true, .coverage = false, .runs = true};
 	std::vector<Sample> samples{{.index = row.Id, .video_ms = 1000}};
-	Measure(file, o, samples, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, o, samples, [] {});
 	auto const& s = samples.front();
 	ASSERT_TRUE(s.layout);
 	ASSERT_EQ(2u, s.layout->runs.size()) << s.layout->status.reason;
@@ -239,7 +432,7 @@ TEST_F(KasaneInspection, LayoutDistinguishesGeneratedBackgroundAndRetainsBoxesOn
 	EXPECT_TRUE(s.layout->runs[0].node.source_spans.empty());
 	EXPECT_STREQ("text", s.layout->runs[1].content);
 	row.Text = "A\r\nBC"; // Serialization removes literal line endings.
-	Measure(file, o, samples, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, o, samples, [] {});
 	ASSERT_TRUE(s.layout && s.logical.rect && s.line_bounds.size() == 1 && s.line_bounds.front().logical.rect);
 	EXPECT_STREQ("ok", s.status.state);
 	EXPECT_STREQ("source_mapping", s.layout->status.reason);
@@ -305,6 +498,11 @@ TEST_F(KasaneInspection, MapsSerializedRowsAndExactTime) {
 	EXPECT_EQ(4u, mapped.event);
 	empty.Start = 3000; // Kasane drops an inverted interval.
 	EXPECT_EQ(InspectionError::Mapping, run().error);
+	Options options{.play_canvas = true, .logical = true, .coverage = false};
+	std::vector<Sample> samples{{.index = query.id, .video_ms = 1001}};
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, options, samples, [] {});
+	EXPECT_STREQ("render_failed", samples.front().status.state);
+	EXPECT_STREQ("event_mapping", samples.front().status.reason);
 }
 #ifdef KASANE_CAP_EVENT_COVERAGE
 TEST_F(KasaneInspection, ReadsSelectedSourceEvenUnderOpaqueEvent) {
@@ -317,7 +515,7 @@ TEST_F(KasaneInspection, ReadsSelectedSourceEvenUnderOpaqueEvent) {
 	using namespace aegisub::measure;
 	Options options{.play_canvas = true};
 	std::vector<Sample> samples{{.index = query.id, .video_ms = 1001}, {.index = upper->Id, .video_ms = 1001}};
-	Measure(file, options, samples, [] {});
+	AssMeasurementService(Backend::Kasane).MeasureBatch(file, options, samples, [] {});
 	ASSERT_TRUE(samples[0].coverage.rect && samples[1].coverage.rect);
 	EXPECT_EQ(samples[0].coverage.rect->left, samples[1].coverage.rect->left);
 	auto hit = run();
@@ -329,6 +527,8 @@ TEST_F(KasaneInspection, ReadsSelectedSourceEvenUnderOpaqueEvent) {
 	query.y = 30.0 / 360;
 	EXPECT_EQ(0, run().alpha);
 	file.Events.front().Text = R"({\an7\pos(20,10)\bord0\shad0\alpha&H80&\p1}m 0 0 l 100 0 100 60 0 60)";
+	query.threshold = 0;
+	EXPECT_EQ(InspectionError::Coverage, run().error);
 	query.threshold = 200;
 	auto faint = run();
 	ASSERT_EQ(InspectionError::None, faint.error);

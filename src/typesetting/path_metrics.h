@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../ass/measure.h"
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,9 +11,7 @@ class AssDialogue;
 namespace aegisub::path_layout {
 // PlayRes units of a single, independent horizontal event. Advance includes
 // horizontal scale and trailing spacing. Baseline is an absolute Y coordinate.
-struct Metrics {
-	double advance, ascent, descent, baseline;
-};
+using Metrics = measure::LayoutMetrics;
 
 struct MeasuredRun {
 	std::vector<std::string> texts;

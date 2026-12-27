@@ -842,7 +842,8 @@ set(AEGISUB_CORE_SOURCES
     src/typesetting/path_metrics.cpp
     src/typesetting/ink.cpp
     src/kasane_runtime.cpp
-    src/kasane_inspection.cpp
+    src/ass/measure_kasane.cpp
+    src/ass/measure_libass.cpp
     src/ass/measure.cpp
     src/geometry/path_transform.cpp
     src/geometry/perspective_forward.cpp
@@ -1560,11 +1561,10 @@ if(WITH_DISCORD_PRESENCE)
     target_link_libraries(Aegisub PRIVATE aegisub_discord_presence)
 endif()
 # Kasane's C table and CSRI entry points share one app-local DLL.
-if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasane_c.h")
+option(WITH_KASANE "Enable the optional local Kasane SDK" ON)
+if(WIN32 AND WITH_KASANE AND EXISTS "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk/include/kasane/kasane_c.h")
     set(kasane_sdk "${PROJECT_SOURCE_DIR}/.cache/kasane/sdk")
-    set(kasane_sources src/secondary_subtitle_decoder.cpp src/kasane_runtime.cpp
-        src/typesetting/path_metrics.cpp tests/tests/path_metrics.cpp
-        src/kasane_inspection.cpp src/ass/measure.cpp tests/tests/kasane_inspection.cpp)
+    set(kasane_sources src/secondary_subtitle_decoder.cpp src/kasane_runtime.cpp src/ass/measure_kasane.cpp)
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY INCLUDE_DIRECTORIES "${kasane_sdk}/include")
     set_property(SOURCE ${kasane_sources} APPEND PROPERTY COMPILE_DEFINITIONS WITH_KASANE)
     function(aegisub_stage_kasane target_name)

@@ -5,8 +5,7 @@
 #include "../ass_dialogue.h"
 #include "../ass_time_projection.h"
 #include "../ass_style_resolution.h"
-#include "../font_family_catalog_cache.h"
-#include "../libass_runtime.h"
+#include "measure.h"
 #include "../translation_service.h"
 #include "publish_edit.h"
 #include <libaegisub/ass/text.h>
@@ -297,7 +296,7 @@ std::pair<std::string, std::string> MatchSamples(AssFile& file, int reference, s
 }
 MatchSource::MatchSource(AssFile& file, MatchRequest const& options)
 	: request(options), script(file, {}), styles(file.Styles.begin(), file.Styles.end()),
-	  fonts(file.GetTransientFonts()), generation(font_family_catalog_cache::GetGeneration()) {
+	  fonts(file.GetTransientFonts()), generation(measure::AssMeasurementService::FontGeneration()) {
 	for (auto const& row : file.Events) lines.emplace_back(row);
 }
 SharedStyleMatch::SharedStyleMatch(AssFile& file, MatchRequest const& options, int target)
@@ -404,10 +403,12 @@ SharedStyleMatch::SharedStyleMatch(AssFile& file, MatchRequest const& options, i
 		env.storage = request.storage == ink::Canvas{} ? env.layout : request.storage;
 		env.output = request.output == ink::Canvas{} ? env.storage : request.output;
 		env.fonts = fonts;
-		if (libass::runtime::IsAvailable())
-			version = libass::runtime::GetLoadedVersion();
+		env.backend = request.backend;
+		env.external_fonts = request.backend == measure::Backend::Kasane && measure::AssMeasurementService::HasExternalFonts(file);
+		if (auto caps = measure::AssMeasurementService::Describe(request.backend); caps.glyphs)
+			version = caps.version;
 		else
-			report += _("libass unavailable. Font size remains locked.");
+			report += (request.backend == measure::Backend::Libass ? _("libass unavailable. Font size remains locked.") : _("Kasane unavailable. Font size remains locked."));
 	}
 	SerializeMatch(candidate, styles[index]);
 }
@@ -421,8 +422,7 @@ void SharedStyleMatch::Measure(MeasurementSession& session) {
 		// Reuse the catalog and renderer, never sample results or font selections.
 		auto const& prev = session.environment;
 		if (!session.meter || generation != session.generation || version != session.version ||
-			env.play != prev.play || env.layout != prev.layout || env.storage != prev.storage ||
-			env.output != prev.output || env.fonts != prev.fonts) {
+			env != prev) {
 			session = {.environment = env, .generation = generation, .version = version, .meter = std::make_unique<ink::Meter>(env)};
 		}
 		auto& meter = *session.meter;
@@ -540,7 +540,8 @@ StyleMatchPreview::StyleMatchPreview(AssFile& file, MatchRequest const& options,
 	};
 	auto ref = read(capture, *reference, std::ranges::find(rows, reference) - rows.begin());
 	std::ostringstream out;
-	ink::Environment env{.storage = request.storage, .output = request.output, .fonts = fonts};
+	ink::Environment env{.storage = request.storage, .output = request.output, .fonts = fonts, .backend = request.backend,
+		.external_fonts = request.backend == measure::Backend::Kasane && measure::AssMeasurementService::HasExternalFonts(file)};
 	file.GetResolution(ScriptResolutionType::PlayRes, env.play.width, env.play.height);
 	file.GetResolution(ScriptResolutionType::LayoutRes, env.layout.width, env.layout.height);
 	if (env.storage == ink::Canvas{}) env.storage = env.layout;
@@ -564,9 +565,12 @@ StyleMatchPreview::StyleMatchPreview(AssFile& file, MatchRequest const& options,
 		std::string report;
 	};
 	std::map<size_t, Observation> measured;
-	if ((request.fields & f::Size) && libass::runtime::IsAvailable()) {
-		version = libass::runtime::GetLoadedVersion();
-		out << "libass " << version << " / " << env.output.width << "x" << env.output.height << " / " << request.from
+	if (request.fields & f::Size) {
+		auto caps = measure::AssMeasurementService::Describe(request.backend);
+		if (caps.glyphs) version = caps.version;
+	}
+	if (version) {
+		out << (request.backend == measure::Backend::Libass ? "libass " : "Kasane ") << version << " / " << env.output.width << "x" << env.output.height << " / " << request.from
 			<< " → " << request.to << "\n"
 			<< _("Catalog coverage only. Renderer face and shaped glyph ownership are unknown.") << "\n";
 		// The modal runner joins before returning. Only detached evaluations and owned font data cross threads.
@@ -620,7 +624,7 @@ StyleMatchPreview::StyleMatchPreview(AssFile& file, MatchRequest const& options,
 		CheckSource(file, request);
 	}
 	else if (request.fields & f::Size)
-		out << _("libass unavailable. Font size remains locked.") << "\n";
+		out << (request.backend == measure::Backend::Libass ? _("libass unavailable. Font size remains locked.") : _("Kasane unavailable. Font size remains locked.")) << "\n";
 	std::map<size_t, Values> expected;
 	std::map<AssDialogue *, int> rebound;
 	size_t next_style = 1;
@@ -739,8 +743,8 @@ StyleMatchPreview::StyleMatchPreview(AssFile& file, MatchRequest const& options,
 void MatchSource::CheckSource(AssFile& file, MatchRequest const& live) const {
 	auto stale = _("The selection, document or measurement environment changed. Preview again.");
 	Require(live == request && script.Matches(file) && fonts == file.GetTransientFonts() &&
-				generation == font_family_catalog_cache::GetGeneration() &&
-				(!version || version == libass::runtime::GetLoadedVersion()) &&
+				generation == measure::AssMeasurementService::FontGeneration() &&
+				(!version || version == measure::AssMeasurementService::Describe(request.backend).version) &&
 				std::ranges::equal(file.Styles, styles) && lines.size() == file.Events.size(),
 			stale);
 	size_t index = 0;

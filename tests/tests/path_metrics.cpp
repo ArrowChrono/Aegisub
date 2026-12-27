@@ -42,7 +42,7 @@ TEST(PathMetrics, IsolatedLogicalWidthMatchesSingleGlyphAdvance) {
 	ASSERT_TRUE(metric);
 	aegisub::measure::Options options{.isolated = true, .play_canvas = true, .logical = true, .coverage = false, .runs = true};
 	std::vector<aegisub::measure::Sample> samples{{.index = row.Id, .video_ms = 0}};
-	aegisub::measure::Measure(file, options, samples, [] {});
+	aegisub::measure::AssMeasurementService(aegisub::measure::Backend::Kasane).MeasureBatch(file, options, samples, [] {});
 	auto box = samples.front().logical.rect;
 	ASSERT_TRUE(box);
 	EXPECT_DOUBLE_EQ(metric->advance, box->right - box->left);
@@ -220,6 +220,8 @@ TEST(PathMetrics, ApiPrefixesAndFeaturesAreIndependent) {
 	api.size = 288;
 	EXPECT_TRUE(HasBitmap(api));
 	api.size = 304;
+	EXPECT_TRUE(HasLayout(api));
+	api.span_at = nullptr; // Path metrics only need line and run nodes.
 	EXPECT_TRUE(HasLayout(api));
 	api.command_at = nullptr;
 	EXPECT_FALSE(HasPaths(api));

@@ -608,7 +608,16 @@ TEST_F(StyleMatch, MeasuresUndecoratedInkCoverage) {
 	style.underline = true;
 	style.strikeout = true;
 	// Compare with an independently authored plain ASS event and the overlay compositor.
-	Renderer renderer(canvas, canvas, nullptr);
+	auto const& api = libass::runtime::GetApi();
+	std::unique_ptr<ASS_Library, decltype(api.ass_library_done)> library(api.ass_library_init(), api.ass_library_done);
+	ASSERT_TRUE(library);
+	api.ass_set_extract_fonts(library.get(), 0);
+	std::unique_ptr<ASS_Renderer, decltype(api.ass_renderer_done)> renderer(api.ass_renderer_init(library.get()), api.ass_renderer_done);
+	ASSERT_TRUE(renderer);
+	api.ass_set_frame_size(renderer.get(), canvas.width, canvas.height);
+	api.ass_set_storage_size(renderer.get(), canvas.width, canvas.height);
+	api.ass_set_font_scale(renderer.get(), 1.0);
+	api.ass_set_fonts(renderer.get(), nullptr, "Arial", 1, nullptr, 1);
 	constexpr auto script = R"([Script Info]
 ScriptType: v4.00+
 PlayResX: 160
@@ -625,9 +634,13 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(80,32)})";
 		SCOPED_TRACE(text);
 		std::vector<unsigned char> pixels(canvas.width * canvas.height * 4);
 		BgraSubtitleTargetView target{.data = pixels.data(), .stride = canvas.width * 4, .width = canvas.width, .height = canvas.height};
-		for (auto const& image : renderer.Render(std::string(script) + text + "\n"))
+		auto bytes = std::string(script) + text + "\n";
+		std::unique_ptr<ASS_Track, decltype(api.ass_free_track)> track(
+			api.ass_read_memory(library.get(), bytes.data(), bytes.size(), nullptr), api.ass_free_track);
+		ASSERT_TRUE(track);
+		for (auto p = api.ass_render_frame(renderer.get(), track.get(), 500, nullptr); p; p = p->next)
 			BlendLibassMaskIntoBgraTarget(target, SubtitleOverlayBlendMode::PremultipliedOverlay,
-				image.x, image.y, image.width, image.height, image.pixels.data(), image.width, image.color);
+				p->dst_x, p->dst_y, p->w, p->h, p->bitmap, p->stride, p->color);
 		int left = canvas.width, right = -1, top = canvas.height, bottom = -1;
 		auto alpha = [&](int x, int y) { return pixels[4 * (y * canvas.width + x) + 3]; };
 		for (int y = 0; y < canvas.height; ++y)
@@ -643,8 +656,13 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\pos(80,32)})";
 		for (int y = top; y <= bottom; ++y)
 			for (int x = left; x <= right; ++x) sum += alpha(x, y);
 		auto ink = meter.MeasureInk(style, text);
-		EXPECT_EQ(ink.width, right - left + 1);
-		EXPECT_EQ(ink.height, bottom - top + 1);
+		EXPECT_EQ(ink.left, left);
+		EXPECT_EQ(ink.top, top);
+		ASSERT_EQ(ink.width, right - left + 1);
+		ASSERT_EQ(ink.height, bottom - top + 1);
+		for (int y = top; y <= bottom; ++y)
+			for (int x = left; x <= right; ++x)
+				EXPECT_EQ(ink.coverage[(y - top) * ink.width + x - left], alpha(x, y));
 		EXPECT_EQ(ink.height, meter.Observe(style, text));
 		EXPECT_DOUBLE_EQ(ink.area, sum / 255.);
 		EXPECT_DOUBLE_EQ(ink.density, sum / (255. * (right - left + 1) * (bottom - top + 1)));

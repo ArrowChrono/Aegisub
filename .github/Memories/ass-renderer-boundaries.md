@@ -3,6 +3,11 @@
 - The UI can wait on the video worker while installing external timecodes. The worker must wait directly for the libass font queue without synchronously invoking the UI. Only a caller on the UI thread may show font progress.
 - Bind video inspection to the last successful swap and its viewport. Check the packet's delivery version, subtitle input, document generation, revision and exact frame time. Project the event interval before evaluating motion. Only sample matching isolated libass input on copies of a single unbaked background. When an invisible edit reuses a full-track overlay, compare a single-frame export with the loaded header and the last rendered lines. A full-track byte comparison would include unrelated edits. Keep UI overlays out of the samples. Frame observations cover the entire composite, while point ranking uses model geometry. Reuse one private renderer only within a pair. Check the provider-scoped submission version even after undo. Each `FrameDiff` compares one composite to the background. Only the direct comparison of the composites establishes matching BGR pixels. See [sampling](../../docs/ass-language.md#quick-fix-and-video-sources).
 
+## Measurement
+
+- Keep playback and pairwise BGR sampling separate from [measurement](../../src/ass/measure.h). Inspection verifies the exact serialized input with its original filter and FPS. A filtered track can still contain collision neighbours. Only isolated requests build a one-event track. Kasane CPU coverage requires the complete scene, even for one event.
+- Own each probe renderer for one serial operation. Reuse depends on the backend, runtime version, canvas and font generation. System font selection and glyph coverage establish catalog evidence only. A requested run family cannot establish actual glyph provenance. Compare each backend with its own output in the [contract tests](../../tests/tests/kasane_inspection.cpp).
+
 ## Input and recovery
 
 - Bind Effect against the target, input path and current Text. File serialization converts `Banner,10` to `Banner;10`. An Extradata prefix can change whether the VSFilter readers suppress the effect. Rebind the candidate and preserve authored byte offsets. An inactive effect grants no edit permission.

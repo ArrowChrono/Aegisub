@@ -2,7 +2,11 @@
 #include "../ass_style.h"
 #include "../font_file_lister.h"
 #include "../font_matching_libass.h"
-#include "../libass_runtime.h"
+#ifdef _WIN32
+#include "../gdi_font_resolver.h"
+#include "../font_glyph_coverage_gdi.h"
+#include <libaegisub/charset_conv_win.h>
+#endif
 #include "../transient_font_set.h"
 #include "../translation_service.h"
 #include <libaegisub/icu.h>
@@ -13,7 +17,6 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
-#include <numeric>
 #include <stdexcept>
 #include <tuple>
 
@@ -26,57 +29,6 @@ void Check(Canvas c) {
 	Require(c.width > 0 && c.height > 0 && c.width <= 16384 && c.height <= 16384 && c.width * c.height <= 36000000,
 			_("Invalid measurement canvas."));
 }
-}
-struct Renderer::State {
-	libass::runtime::Api const& api = libass::runtime::GetApi();
-	std::unique_ptr<ASS_Library, decltype(api.ass_library_done)> library{api.ass_library_init(), api.ass_library_done};
-	std::unique_ptr<ASS_Renderer, decltype(api.ass_renderer_done)> renderer{nullptr, api.ass_renderer_done};
-};
-Renderer::Renderer(Canvas storage, Canvas output, std::shared_ptr<TransientFontSet const> const& fonts)
-	: state(std::make_unique<State>()) {
-	Check(storage);
-	Check(output);
-	auto const& api = state->api;
-	auto lib = state->library.get();
-	Require(lib, _("Cannot initialize the measurement library."));
-	api.ass_set_extract_fonts(lib, 0);
-	if (fonts)
-		for (auto const& f : fonts->fonts) {
-			Require(!f.bytes.empty() && f.bytes.size() <= INT_MAX, _("Invalid transient font."));
-			api.ass_add_font(lib, f.original_name.c_str(), f.bytes.data(), static_cast<int>(f.bytes.size()));
-		}
-	state->renderer.reset(api.ass_renderer_init(lib));
-	auto r = state->renderer.get();
-	Require(r, _("Cannot initialize the measurement renderer."));
-	api.ass_set_frame_size(r, output.width, output.height);
-	api.ass_set_storage_size(r, storage.width, storage.height);
-	api.ass_set_font_scale(r, 1.0);
-	api.ass_set_fonts(r, nullptr, "Arial", 1, nullptr, 1);
-}
-Renderer::~Renderer() = default;
-std::vector<Image> Renderer::Render(std::string script) {
-	auto const& api = state->api;
-	std::unique_ptr<ASS_Track, decltype(api.ass_free_track)> track(
-		api.ass_read_memory(state->library.get(), script.data(), script.size(), nullptr), api.ass_free_track);
-	Require(track != nullptr, _("Failed to read measurement script."));
-	std::vector<Image> images;
-	for (auto p = api.ass_render_frame(state->renderer.get(), track.get(), 500, nullptr); p; p = p->next) {
-		if (p->w <= 0 || p->h <= 0) continue;
-		Image image{.x = p->dst_x,
-					.y = p->dst_y,
-					.width = p->w,
-					.height = p->h,
-					.type = p->type,
-					.color = p->color,
-					.pixels = {}};
-		image.pixels.reserve(static_cast<size_t>(p->w) * p->h);
-		for (int y = 0; y < p->h; ++y) {
-			auto row = p->bitmap + static_cast<size_t>(y) * p->stride;
-			image.pixels.insert(image.pixels.end(), row, row + p->w);
-		}
-		images.push_back(std::move(image));
-	}
-	return images;
 }
 namespace {
 std::vector<std::string> Samples(std::string const& text) {
@@ -98,14 +50,24 @@ void Plain(std::string const& text) {
 }
 struct Meter::State {
 	Environment env;
-	Renderer renderer;
+	measure::AssMeasurementService service;
+#ifdef _WIN32
+	std::unique_ptr<GdiFontResolver> gdi;
+#endif
 	FontCollectorEventSink sink = [](FontCollectorEvent const&) {};
 	std::unique_ptr<ILibassFontProvider> catalog;
-	explicit State(Environment e) : env(std::move(e)), renderer(env.storage, env.output, env.fonts) {
+	explicit State(Environment e) : env(std::move(e)), service(env.backend) {
 		Check(env.play);
 		Check(env.layout);
-		Require(!env.fonts || env.fonts->empty(), _("Transient and system font ownership cannot be distinguished."));
+		Check(env.storage);
+		Check(env.output);
+		Require(!env.external_fonts && (!env.fonts || env.fonts->empty()), _("Transient and system font ownership cannot be distinguished."));
 #ifdef _WIN32
+		if (env.backend == measure::Backend::Kasane) {
+			gdi = std::make_unique<GdiFontResolver>();
+			Require(gdi->available(), _("Font catalog unavailable."));
+			return;
+		}
 		catalog = CreateDWriteLibassFontProvider(sink);
 #elif defined(AEGISUB_FONTCOLLECTOR_ENABLE_FONTCONFIG) || !defined(__APPLE__)
 		catalog = std::make_unique<FontConfigFontFileLister>(sink, true);
@@ -127,6 +89,26 @@ struct Meter::State {
 				codes.push_back(cp);
 			}
 		}
+#ifdef _WIN32
+		if (gdi) {
+			// This checks one physical GDI selection. The requested run name alone cannot identify a shaped glyph.
+			Require(s.encoding >= 0 && s.encoding <= 255, _("Unsupported font, size or scale."));
+			const int weight = s.bold ? FW_BOLD : FW_NORMAL;
+			bool covered = false;
+			auto probe = gdi->ProbeWithSelection(s.font, weight, s.italic, s.encoding, QuantizeAssHeightForGdiProbe(s.fontsize), [&](GdiFontSelectionView const& view) {
+				if (view.local_file_path.empty() || view.face_index < 0 || view.physical_bold != s.bold || view.physical_italic != s.italic) return;
+				if (s.encoding != DEFAULT_CHARSET && GetTextCharset(view.dc) != s.encoding) return;
+				for (auto const& sample : samples) {
+					std::string missing;
+					if (FAILED(font_collector::gdi::AppendMissingGlyphs(view.dc, agi::charset::ConvertW(sample), missing)) || !missing.empty()) return;
+				}
+				covered = true;
+			});
+			Require(probe.success && probe.matches_requested_family && probe.outcome.status == FontVariantStatus::Canonical && probe.outcome.realized_weight == weight && probe.outcome.realized_italic == s.italic, _("Ambiguous sample font."));
+			Require(covered, _("Missing sample glyphs."));
+			return;
+		}
+#endif
 		auto result = SelectLibassFontFaces(
 			catalog->GetLibassFaces(),
 			{.family = s.font, .weight = s.bold ? 700 : 400, .italic = s.italic, .default_family = "Arial"}, codes,
@@ -150,60 +132,10 @@ struct Meter::State {
 				_("Ambiguous sample font."));
 	}
 	int Height(AssStyle style, std::string const& text, InkMetrics *metrics = nullptr, Axis axis = Axis::Height) {
-		auto [w, h] = env.output;
-		style.name = "Probe";
-		style.angle = 0;
-		style.borderstyle = 1;
-		style.outline_w = style.shadow_w = 0;
-		style.underline = style.strikeout = false;
-		style.primary.a = 0;
-		style.alignment = 5;
-		style.Margin = {};
-		style.UpdateData();
-		auto dims = [](std::string const& prefix, Canvas c) {
-			return prefix + "X: " + std::to_string(c.width) + "\n" + prefix + "Y: " + std::to_string(c.height) + "\n";
-		};
-		auto script = "[Script Info]\nScriptType: v4.00+\n" + dims("PlayRes", env.play) +
-					  dims("LayoutRes", env.layout) + "[V4+ Styles]\n" + style.GetEntryData() +
-					  "\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Probe,,0,0,0,,{\\an5\\pos(" +
-					  std::to_string(env.play.width / 2) + "," + std::to_string(env.play.height / 2) +
-					  R"()\bord0\shad0\blur0\be0\u0\s0\q2})" + text + "\n";
-		auto images = renderer.Render(std::move(script));
-		int top = h, bottom = -1, left = w, right = -1;
-		for (auto const& image : images) {
-			if (image.type != ASS_Image::IMAGE_TYPE_CHARACTER) continue;
-			for (int y = 0; y < image.height; ++y)
-				for (int x = 0; x < image.width; ++x) {
-					if (image.pixels[static_cast<size_t>(y) * image.width + x] < 32) continue;
-					int px = image.x + x, py = image.y + y;
-					if (px < 3 || py < 3 || px >= w - 3 || py >= h - 3) return -1;
-					left = std::min(left, px);
-					right = std::max(right, px);
-					top = std::min(top, py);
-					bottom = std::max(bottom, py);
-				}
-		}
-		if (bottom < top) return 0;
-		int height = bottom - top + 1;
-		if (!metrics) return axis == Axis::Width ? right - left + 1 : height;
-
-		// Size search only needs the span. Composite the cropped mask once
-		// for explicit observations so overlapping fragments count only once.
-		int width = right - left + 1;
-		std::vector<unsigned char> coverage(width * height);
-		for (auto const& image : images) {
-			if (image.type != ASS_Image::IMAGE_TYPE_CHARACTER) continue;
-			for (int y = std::max(top, image.y); y <= std::min(bottom, image.y + image.height - 1); ++y)
-				for (int x = std::max(left, image.x); x <= std::min(right, image.x + image.width - 1); ++x) {
-					auto a = image.pixels[static_cast<size_t>(y - image.y) * image.width + x - image.x];
-					auto& pixel = coverage[(y - top) * width + x - left];
-					pixel = static_cast<unsigned char>(a + pixel * (255 - a) / 255);
-				}
-		}
-		auto sum = std::accumulate(coverage.begin(), coverage.end(), uint64_t{});
-		*metrics = {.width = width, .height = height, .area = sum / 255., .density = sum / (255. * width * height), .coverage = std::move(coverage),
-					.left = left, .top = top};
-		return height;
+		auto result = service.MeasureGlyphs(env, std::move(style), text, metrics != nullptr);
+		auto span = axis == Axis::Width ? result.width : result.height;
+		if (metrics) *metrics = std::move(result);
+		return span;
 	}
 	int Median(AssStyle const& style, std::vector<std::string> const& samples, Axis axis) {
 		std::vector<int> heights;
@@ -290,6 +222,7 @@ Fit Meter::Solve(AssStyle const& reference, AssStyle const& target, std::string 
 		for (int i = -3; i <= 3; ++i) test(center + i);
 	auto check = target;
 	check.fontsize = best.size;
+	if (best.accepted && state->env.backend == measure::Backend::Kasane) state->Verify(check, b);
 	best.accepted = best.accepted && std::abs(best.height - goal) <= tolerance && state->Median(check, b, axis) == best.height;
 	return best;
 }
