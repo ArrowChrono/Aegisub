@@ -101,7 +101,7 @@ class BackendLog final : public agi::log::Emitter {
 };
 
 void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_prefix) {
-	agi::Options options("", R"json({"Provider":{"SceneChange":{"Backend":"scxvid"}}})json",
+	agi::Options options("", R"json({"Provider":{"SceneChange":{"Backend":"auto"}}})json",
 						 agi::Options::FLUSH_SKIP);
 	agi::log::LogSink log_sink;
 	config::opt = &options;
@@ -154,6 +154,15 @@ void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_pref
 		return list;
 	};
 
+	prepare("wwxd");
+	auto const yuv_only = scenechange::SelectBackendForDimensions(
+		provider.GetWidth(), provider.GetHeight(), scenechange::kInputPixelFormatYuv420p8);
+	if (yuv_only.status != scenechange::BackendSelectionStatus::Selected ||
+		yuv_only.selected.backend != scenechange::Api::Backend::ScxvidProvider) {
+		throw std::runtime_error("auto did not fall back to scxvid for YUV420P8-only input");
+	}
+
+	preference->SetString("scxvid");
 	auto const prepared_scxvid = prepare("scxvid");
 	preference->SetString("wwxd");
 	auto const scxvid_keyframes = run(prepared_scxvid, "scxvid", "scxvid", "scxvid-prepared");
@@ -197,7 +206,7 @@ int main(int argc, char **argv) {
 		if (!request)
 			throw std::runtime_error("SceneChange keyframe generation is unavailable");
 
-		std::string expected_backend = argc >= 5 ? argv[4] : "scxvid";
+		std::string expected_backend = argc >= 5 ? argv[4] : "wwxd-provider";
 		// CMake STRINGS / CLI: scxvid, wwxd-provider (alias wwxd). Reject typos
 		// that would otherwise silently map to the wwxd cache token.
 		if (expected_backend != "scxvid" && expected_backend != "wwxd"

@@ -8,10 +8,11 @@ dialog interaction**; that modal dialog disables the other windows in the same
 process, including the ordinary Preferences route.
 
 The test uses one real `LsmasNative` video provider and both real SceneChange
-provider DLLs. It does not mock the decoder, scanner, keyframe writer, or backend
-selector. An independent `agi::Options` instance with `FLUSH_SKIP` supplies the
-test preference; it never reads or writes the user's profile. No application
-setting is saved and temporarily restored to implement request execution.
+provider DLLs. Before scanning, it checks that `auto` selects WWXD when both
+formats are available and falls back to Scxvid for YUV420P8-only input. The test
+uses the real decoder, scanner, keyframe writer and backend selector. An isolated
+`agi::Options` instance with `FLUSH_SKIP` supplies the preference without reading
+or writing the user's profile.
 
 The shared provider and `AsyncVideoProvider` API no longer exposes
 `CanGenerateSceneChangeKeyframes` or `GetSceneChangeKeyframeCacheToken`.

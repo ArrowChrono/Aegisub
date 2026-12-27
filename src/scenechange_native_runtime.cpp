@@ -109,25 +109,6 @@ agi::native::CachedLibrary wwxd_provider_library(
 	GetWwxdRuntimeVersionDetail,
 	agi::native::DefaultAppLocalLoadOptions(false));
 
-enum class BackendPreference {
-	Auto,
-	Scxvid,
-	Wwxd,
-};
-
-BackendPreference GetBackendPreference() noexcept {
-	try {
-		auto const value = config::GetStringOptionOrDefault("Provider/SceneChange/Backend", "auto");
-		if (value == "scxvid")
-			return BackendPreference::Scxvid;
-		if (value == "wwxd")
-			return BackendPreference::Wwxd;
-	}
-	catch (...) {
-	}
-	return BackendPreference::Auto;
-}
-
 // Copy a candidate under the load mutex so callers hold a stable Api snapshot.
 BackendSelectionStatus TryCandidate(agi::native::CachedLibrary& library,
 	Api const& candidate,
@@ -168,7 +149,7 @@ BackendSelection SelectBackendForDimensions(
 		return result;
 
 	const bool even_dimensions = (width & 1) == 0 && (height & 1) == 0;
-	const auto preference = GetBackendPreference();
+	const bool prefer_scxvid = config::GetStringOptionOrDefault("Provider/SceneChange/Backend", "auto") == "scxvid";
 	bool saw_unsupported = false;
 	Api::Backend skipped_backend = Api::Backend::None;
 
@@ -197,20 +178,15 @@ BackendSelection SelectBackendForDimensions(
 		return try_select(wwxd_provider_library, wwxd_api);
 	};
 
-	if (preference == BackendPreference::Scxvid) {
+	if (prefer_scxvid) {
 		if (try_scxvid() == BackendSelectionStatus::Selected ||
-			try_wwxd() == BackendSelectionStatus::Selected)
+			try_wwxd() == BackendSelectionStatus::Selected) {
 			return result;
+		}
 	}
-	else if (preference == BackendPreference::Wwxd) {
-		if (try_wwxd() == BackendSelectionStatus::Selected ||
-			try_scxvid() == BackendSelectionStatus::Selected)
-			return result;
-	}
-	else {
-		if (try_scxvid() == BackendSelectionStatus::Selected ||
-			try_wwxd() == BackendSelectionStatus::Selected)
-			return result;
+	else if (try_wwxd() == BackendSelectionStatus::Selected ||
+		try_scxvid() == BackendSelectionStatus::Selected) {
+		return result;
 	}
 
 	result.status = saw_unsupported

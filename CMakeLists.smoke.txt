@@ -345,7 +345,7 @@ if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
         "Optional media fixture used by the LsmasNative/SceneChange integration smoke")
     set(AEGISUB_SCENECHANGE_SMOKE_EXPECTED "" CACHE STRING
         "Comma-separated expected SceneChange keyframes for the integration smoke")
-    set(AEGISUB_SCENECHANGE_SMOKE_BACKEND "scxvid" CACHE STRING
+    set(AEGISUB_SCENECHANGE_SMOKE_BACKEND "wwxd-provider" CACHE STRING
         "Expected SceneChange backend for the integration smoke")
     set_property(CACHE AEGISUB_SCENECHANGE_SMOKE_BACKEND PROPERTY STRINGS
         scxvid wwxd-provider)
