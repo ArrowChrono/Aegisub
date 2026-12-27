@@ -2,6 +2,7 @@
 
 #include "../../src/motion_track/apply_plan.h"
 #include "../../src/motion_track/types.h"
+#include "../../src/plane_edit/session.h"
 #include "../../src/perspective_ass_state.h"
 #include "../../src/ass/command_scan.h"
 #include "../../src/ass/geometry_edit.h"
@@ -17,6 +18,7 @@
 #include <libaegisub/vfr.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -370,6 +372,39 @@ TEST(motion_track_apply_plan, interior_failed_gap_holds_previous_ok_position) {
 		prev_end = part.end_ms;
 	}
 	EXPECT_EQ(2000, prev_end);
+}
+
+TEST(motion_track_apply_plan, interactive_output_holds_gaps_and_accepts_an_isolated_correction) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 1000, R"({\pos(100,200)}hi)");
+	auto input = BaseInput();
+	input.direction_domain = {.first = 0, .last = 9};
+	input.samples = LinearSamples(2, 7, 0, 0, 10, 0);
+	input.samples[2].status = TrackStatus::Missing;
+	input.samples[3].status = TrackStatus::Failed;
+	input.repairs[0] = {{7, {}}, {8, {}}, {9, {}}};
+	for (auto& corner : input.repairs.at(0).at(8)) {
+		corner.y = 12;
+	}
+	std::array const expected_x = {120, 120, 120, 130, 130, 130, 160, 170, 170, 170};
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		input.options = aegisub::plane_edit::ResolveTrackingSettings(input.model, {.mode = mode}, false).apply;
+		auto const plan = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plan.can_publish()) << plan.message;
+		ASSERT_EQ(1U, plan.held.size());
+		ASSERT_EQ(3U, plan.held.front().ranges.size());
+		for (int frame = 0; frame < 10; ++frame) {
+			double x;
+			double y;
+			ASSERT_TRUE(PositionAtFrame(plan.lines.at(0).parts, input.timecodes, frame, x, y)) << frame;
+			EXPECT_NEAR(expected_x[frame], x, 0.01) << frame;
+			EXPECT_NEAR(frame == 8 ? 212 : 200, y, 0.01) << frame;
+		}
+	}
+	input.samples[2].status = TrackStatus::InvalidInput;
+	EXPECT_FALSE(BuildApplyPlan(fx.file, {line}, input).can_publish());
+	input.samples = LinearSamples(10, 15, 0, 0, 10, 0);
+	EXPECT_FALSE(BuildApplyPlan(fx.file, {line}, input).can_publish());
 }
 
 TEST(motion_track_apply_plan, leading_and_trailing_gaps_block_apply) {

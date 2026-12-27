@@ -12,6 +12,7 @@ using namespace motion_track;
 using namespace perspective;
 
 TrackingSettings ResolveTrackingSettings(TrackModel model, ApplyPlanOptions preferences, bool template_refresh) {
+	preferences.hold_missing = true;
 	bool const translation = model == TrackModel::Translation;
 	bool const similarity = model == TrackModel::Similarity;
 	bool const position_or_similarity = similarity || translation;
@@ -177,6 +178,9 @@ namespace {
 std::optional<TrackTransform> PoseAt(PlaneEditSession::Line const& line, MotionTrackSnapshot const& track, int frame, SimilarityChannels channels) {
 	if (!line.reference || frame < line.reference->frames.first || frame > line.reference->frames.last) return {};
 	auto const *sample = FindSample(track.samples, frame);
+	if ((sample == nullptr || sample->status != TrackStatus::Ok) && frame >= track.direction_domain.first && frame <= track.direction_domain.last) {
+		sample = ResolveCoverage(track.samples, track.direction_domain, {.first = frame, .last = frame}, true).front();
+	}
 	if (!sample) return {};
 	return RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x, .center_y = track.origin_center_y}, track.model, channels);
 }
@@ -306,8 +310,12 @@ EditResult PlaneEditSession::StageEdit(ApplyPlanInput& input, size_t index, Moti
 		for (int cut : cuts)
 			if (cut > interval->first && cut <= interval->last) return EditResult::SceneBoundary;
 		if (frame <= interval->first || frame >= interval->last) return EditResult::OutsideAnchors;
-		for (int i = interval->first; i <= interval->last; ++i)
-			if (!TargetAt(index, track, i, input.timecodes, true, input.options.channels)) return EditResult::Gap;
+		for (int i = interval->first; i <= interval->last; ++i) {
+			auto const *sample = FindSample(track.samples, i);
+			if (sample == nullptr || sample->status != TrackStatus::Ok || !TargetAt(index, track, i, input.timecodes, true, input.options.channels)) {
+				return EditResult::Gap;
+			}
+		}
 	}
 	// Freeze the existing curve at both boundaries before changing any key.
 	// For a single frame even an adjacent, previously edited frame must stay put.

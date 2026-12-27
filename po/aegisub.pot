@@ -5424,6 +5424,50 @@ msgid ""
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
+msgid "Draw a new tracking region on the video."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Change output precision, fades and blur without tracking again."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Track the region over the selected subtitles and preview the result."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Edit the tracking region. Delete clears the region and keeps the current track."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Preview the current track and adjust the subtitle outline."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Choose two fixed frames to interpolate edits between them. For one frame, use This frame."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Undo the last single-frame or range correction."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Jump to a held or missing frame to check the result."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Restore the original layout of this line and keep frame corrections."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Refresh the layout from the selected original lines after a subtitle edit."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Write the preview to the tracked group. Applying again replaces the previous output."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp
 msgid "Defocus"
 msgstr ""
 
@@ -5584,12 +5628,8 @@ msgstr ""
 msgid "The subtitles or timecodes changed since Analyze; re-run Analyze first."
 msgstr ""
 
-#: ../src/dialog_motion_track.cpp:768
-msgid ""
-"The trajectory is incomplete (tracking was interrupted).\n"
-"Applying will fail unless every needed frame is covered.\n"
-"\n"
-"Try to apply anyway?"
+#: ../src/plane_editing_session.cpp
+msgid "Some frames have no tracking result. The preview holds the previous tracked position, or the first one for a leading gap. Apply these frames too?"
 msgstr ""
 
 #: ../src/dialog_motion_track.cpp:813
@@ -12750,12 +12790,8 @@ msgstr ""
 msgid "Select at least one result to apply."
 msgstr ""
 
-#: ../src/command/video.cpp:936
-msgid "Plane editing (Perspective and Motion Track)"
-msgstr ""
-
-#: ../src/command/video.cpp:938
-msgid "Edit perspective and track motion on the video"
+#: ../src/command/video.cpp
+msgid "Track motion on the video"
 msgstr ""
 
 #: ../src/command/vis_tool.cpp:96

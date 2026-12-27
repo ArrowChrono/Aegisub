@@ -92,8 +92,8 @@ verified match. Expose held and missing intervals on the existing timeline.
 Recompute affected observations on retrack, including the adjacent plateau
 windows. Discard cancelled or stale generations with the corresponding poses.
 
-**Effects.** Keep fade and defocus independent and off by default for new
-behavior. Preserve the existing automatic fade preference. Use the existing
+**Effects.** Keep fade and defocus independent. Enable each detected effect
+for the new track and let the user disable it before applying. Use the existing
 plateau helpers to qualify each endpoint. Compare `FitRamp` with the existing
 visibility fit on the same observations before choosing a shared estimator.
 For the trailing edge reverse the samples and reflect their timestamps to keep

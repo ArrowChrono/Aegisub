@@ -38,12 +38,12 @@ class PlaneEditingSession final {
 	aegisub::motion_track::MotionTrackApplySource apply_source_;
 	RawVideoIdentity last_identity{};
 	int seed_time_ms = 0;
-	aegisub::motion_track::SamplingRegion roi_draft{.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
+	std::optional<aegisub::motion_track::SamplingRegion> roi_draft = aegisub::motion_track::SamplingRegion{.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
 	aegisub::motion_track::RoiRideAnchor roi_anchor_;
 	int direction = 2;
 	int model = 0;
 	bool template_refresh = false;
-	bool track_defocus = false;
+	bool track_defocus = true;
 	aegisub::motion_track::ApplyPlanOptions options;
 	using PlanPreviewData = aegisub::visual_motion_track::PlanPreviewData;
 	std::shared_ptr<const PlanPreviewData> plan_preview_;
@@ -85,7 +85,6 @@ class PlaneEditingSession final {
 	std::atomic<bool> pending_session_clear_{false};
 	unsigned long long analysis_generation = 0;
 	unsigned long long plan_generation = 0;
-	std::optional<unsigned long long> applied_generation;
 
 	struct AnalyzeRequest {
 		agi::signal::Connection initial_timecodes;
@@ -107,7 +106,7 @@ class PlaneEditingSession final {
 		aegisub::motion_track::ApplyPlanOptions options;
 		bool template_refresh;
 	};
-	TrackingDraft CurrentDraft() const { return {.region = roi_draft, .anchor = roi_anchor_, .options = options, .template_refresh = template_refresh}; }
+	TrackingDraft CurrentDraft() const { return {.region = *roi_draft, .anchor = roi_anchor_, .options = options, .template_refresh = template_refresh}; }
 	bool PrepareAnalyzeRequest(AnalyzeRequest& request, TrackingDraft const& draft);
 	std::unique_ptr<aegisub::motion_track::MotionTrackSession>
 	ContinueOrRebuild(aegisub::motion_track::SessionDomains const& domains,

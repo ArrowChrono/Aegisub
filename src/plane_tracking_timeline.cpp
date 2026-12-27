@@ -20,7 +20,7 @@ void PlaneTrackingTimeline::SetTrack(std::shared_ptr<Snapshot const> track,
 		bands.clear();
 		if (snapshot) {
 			auto const domain = snapshot->direction_domain;
-			auto const coverage = ResolveCoverage(snapshot->samples, snapshot->decode_interval, domain);
+			auto const coverage = ResolveCoverage(snapshot->samples, domain, domain, true);
 			for (int frame = domain.first; frame <= domain.last; ++frame) {
 				auto const *pose = coverage[frame - domain.first];
 				if (!pose) continue;

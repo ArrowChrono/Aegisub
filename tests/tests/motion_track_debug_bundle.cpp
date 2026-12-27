@@ -385,6 +385,13 @@ TEST_F(motion_track_debug_bundle, incomplete_coverage_diagnostics_replay_with_ow
 	EXPECT_EQ(bundle.targets[0], bundle.exported_plan.uncovered[0].source);
 	ExpectSamePlan(plan, bundle.exported_plan);
 	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+
+	input.options.hold_missing = true;
+	auto const held = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(held.can_publish()) << held.message;
+	ASSERT_FALSE(held.held.empty());
+	auto replay = Read(Export(held));
+	ExpectSamePlan(held, BuildApplyPlan(*replay.file, replay.targets, replay.input));
 }
 
 TEST_F(motion_track_debug_bundle, rejects_future_schema_malformed_matrix_dangling_source_and_unsafe_time_domain) {

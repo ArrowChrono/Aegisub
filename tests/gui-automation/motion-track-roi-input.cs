@@ -15,9 +15,9 @@ using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--draft-detached" or "--draft-history" or "--inspect" or "--toolbar-only" or "--toolbar-native" or "--track" or "--layout-first" or "--unbind" or "--autohide")))
+if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--draft-detached" or "--draft-history" or "--inspect" or "--toolbar-only" or "--toolbar-native" or "--track" or "--layout-first" or "--unbind" or "--autohide" or "--fade" or "--blur" or "--missing")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--draft-detached|--draft-history|--inspect|--toolbar-only|--toolbar-native|--track|--layout-first|--unbind|--autohide]");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--draft-detached|--draft-history|--inspect|--toolbar-only|--toolbar-native|--track|--layout-first|--unbind|--autohide|--fade|--blur|--missing]");
     return 2;
 }
 
@@ -28,7 +28,7 @@ var provider = args.Length >= 4 ? args[3] : "libass";
 var detached = args.Length == 5 && args[4] == "--draft-detached";
 var draftHistory = detached || (args.Length == 5 && args[4] == "--draft-history");
 var inspect = args.Length == 5 && args[4] == "--inspect";
-var tracking = args.Length == 5 && args[4] is "--track" or "--layout-first" or "--unbind" or "--autohide";
+var tracking = args.Length == 5 && args[4] is "--track" or "--layout-first" or "--unbind" or "--autohide" or "--fade" or "--blur" or "--missing";
 var autohide = args.Length == 5 && args[4] == "--autohide";
 var width = autohide ? 816 : 640;
 var layoutFirst = args.Length == 5 && args[4] == "--layout-first";
@@ -100,6 +100,7 @@ int Run(PrivateDesktop? desktop)
             var commands = new JsonArray();
             foreach (var action in new[] { "settings", "unbind", "repair", "timeline" })
                 commands.Add(new JsonObject { ["command"] = "video/tool/motion_track/" + action, ["text"] = action });
+            commands.Add(new JsonObject { ["command"] = "subtitle/save", ["text"] = "save" });
             commands.Add(new JsonObject { ["command"] = "subtitle/select/all", ["text"] = "select-all" });
             commands.Add(new JsonObject { ["command"] = "grid/line/next", ["text"] = "next-line" });
             commands.Add(new JsonObject { ["command"] = "video/zoom/100", ["text"] = "zoom-one" });
@@ -111,7 +112,7 @@ int Run(PrivateDesktop? desktop)
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Minimized };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture, "--open", video })
             start.ArgumentList.Add(arg);
-        if (tracking || draftHistory) start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (!toolbarOnly) start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         if (tracking) start.Environment["AEGISUB_PERF_TRACE"] = "video,plane-editing";
         else start.Environment.Remove("AEGISUB_PERF_TRACE");
         app = desktop is null
@@ -147,8 +148,8 @@ int Run(PrivateDesktop? desktop)
                 throw new InvalidOperationException("Sampling exposed a settings dialog or suggestion");
             var defocus = PlaneControl(mainHwnd, "Defocus");
             desktop?.VerifyWindow(defocus, app);
-            if (Native.Send(defocus, 0x00F0, 0, 0) != 0)
-                throw new InvalidOperationException("Defocus must start off");
+            if (Native.Send(defocus, 0x00F0, 0, 0) != 1)
+                throw new InvalidOperationException("Defocus must start on");
             Native.Send(defocus, 0x00F5, 0, 0);
             var refresh = PlaneControl(mainHwnd, "Template refresh");
             desktop?.VerifyWindow(refresh, app);
@@ -163,7 +164,7 @@ int Run(PrivateDesktop? desktop)
             {
                 Native.Send(model, 0x0100, key, 1);
                 Native.Send(model, 0x0101, key, 1);
-                if (Native.IsWindowVisible(defocus) != (key != 0x23) || Native.Send(defocus, 0x00F0, 0, 0) != 1)
+                if (Native.IsWindowVisible(defocus) != (key != 0x23) || Native.Send(defocus, 0x00F0, 0, 0) != 0)
                     throw new InvalidOperationException("Model switch lost or exposed Defocus");
                 if (Native.IsWindowVisible(refresh) != (key == 0x24) || (Native.Send(refresh, 0x00F0, 0, 0) == 1) == initialRefresh)
                     throw new InvalidOperationException("Model switch lost the template preference or exposed an unsupported control");
@@ -232,7 +233,15 @@ int Run(PrivateDesktop? desktop)
         var failures = new List<string>();
         // The label follows the focused draft after the first menu refresh.
         var undoCommand = tracking ? ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo") : 0;
-        ActivateTracking(main, app, toolbar, desktop, layoutCanvas: layoutFirst ? canvas : 0);
+        if (layoutFirst)
+        {
+            OpenPerspective(main);
+            Drag(canvas, new(320, 345), [], new(350, 345), false);
+            Native.Send(PlaneControl(mainHwnd, "Apply"), 0x00F5, 0, 0);
+            if (!Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                throw new InvalidOperationException("Static layout did not apply before tracking");
+        }
+        ActivateTracking(main, app, toolbar, desktop);
         if (tracking)
         {
             ArgumentNullException.ThrowIfNull(desktop);
@@ -350,7 +359,6 @@ int Run(PrivateDesktop? desktop)
                 Confirm(WaitDialog(app, "Motion Track"), accept);
                 if (!accept) return;
                 WaitButton("Start tracking");
-                PlaneMode(main, "Motion Track", false);
                 if (Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title)
                     .Any(title => title is "Region" or "Tracking coverage" or "End tracking" or "Apply tracking" or "Text box"))
                     throw new InvalidOperationException("Ending tracking must release the entire group and return to sampling");
@@ -396,13 +404,9 @@ int Run(PrivateDesktop? desktop)
                 if (Native.IsWindowVisible(startButton)) throw new InvalidOperationException("Start tracking overflows the narrow toolbar");
                 MoreAction("Defocus");
                 MoreAction("Model", "Similarity");
-                PlaneMode(main, "Static perspective");
-                RecordRow("static");
-                PlaneMode(main, "Motion Track");
-                RecordRow("sampling again");
                 ResizeBar(wide.Width);
                 RecordRow("restored");
-                if (!Native.IsWindowVisible(toggle) || Native.Send(toggle, 0x00F0, 0, 0) != 1 || !Native.IsWindowVisible(choice)
+                if (!Native.IsWindowVisible(toggle) || Native.Send(toggle, 0x00F0, 0, 0) != 0 || !Native.IsWindowVisible(choice)
                     || Native.ReadText(choice) != "Similarity" || Size(canvas) != originalCanvas)
                     throw new InvalidOperationException("Toolbar lost a folded selection or changed the canvas");
                 Choose("Similarity", 0x24);
@@ -414,6 +418,72 @@ int Run(PrivateDesktop? desktop)
             WaitButton("Apply tracking");
             if (Native.Send(PlaneControl(mainHwnd, "All frames"), 0x00F0, 0, 0) != 1)
                 throw new InvalidOperationException("Tracking did not enter text layout");
+            if (args[4] is "--fade" or "--blur" or "--missing")
+            {
+                bool missing = args[4] == "--missing";
+                if (missing)
+                {
+                    Click("Apply tracking");
+                    Confirm(WaitDialog(app, "Motion Track"), false);
+                    if (Native.Title(mainHwnd).TrimStart().StartsWith('*')) throw new InvalidOperationException("Cancelling a hold wrote the subtitles");
+                    if (UiaDriver.FindEnabledInvokableButton(main, "Next issue") is { } next && !next.Current.IsOffscreen) ClickButton(next);
+                    else MoreAction("Next issue");
+                    var jumpDeadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+                    while (!Native.Children(mainHwnd).Any(h => Native.Title(h).Contains("Line 1 held on frames", StringComparison.Ordinal)))
+                        if (Stopwatch.GetTimestamp() >= jumpDeadline || app.WaitForExit(50)) throw new TimeoutException("No held frame selected");
+                    Native.Send(PlaneControl(mainHwnd, "This frame"), 0x00F5, 0, 0);
+                    Drag(canvas, new(320, 345), [], new(340, 345), false);
+                    WaitButton("Undo repair");
+                }
+                else
+                {
+                    PlaneCommand("settings");
+                    var dialog = WaitDialog(app, "Output settings");
+                    var handle = new nint(dialog.Current.NativeWindowHandle);
+                    var effect = PlaneControl(handle, args[4] == "--fade" ? "Write fade tags" : "Follow defocus");
+                    if (Native.Send(effect, 0x00F0, 0, 0) != 1 || !AutomationElement.FromHandle(effect).Current.IsEnabled)
+                        throw new InvalidOperationException("Detected effect was not enabled by default");
+                    ClickButton(UiaDriver.FindEnabledInvokableButton(dialog, "Cancel") ?? throw new InvalidOperationException("Missing Cancel"));
+                    WaitForDialogClose(handle, app);
+                }
+                string[] ApplyAndSave()
+                {
+                    Click("Apply tracking");
+                    if (missing) Confirm(WaitDialog(app, "Motion Track"), true);
+                    var deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
+                    while (!Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                        if (Stopwatch.GetTimestamp() >= deadline || app.WaitForExit(50)) throw new TimeoutException("Apply did not edit the subtitles");
+                    PlaneCommand("save");
+                    while (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                        if (Stopwatch.GetTimestamp() >= deadline || app.WaitForExit(50)) throw new TimeoutException("Save did not finish");
+                    return File.ReadLines(fixture).Where(line => line.StartsWith("Dialogue:", StringComparison.Ordinal)).ToArray();
+                }
+                var lines = ApplyAndSave();
+                if (!lines.SequenceEqual(ApplyAndSave()))
+                    throw new InvalidOperationException("Repeating Apply changed the saved events");
+                var output = lines.Where(line => line.Contains("ROI must not edit this line", StringComparison.Ordinal)).ToArray();
+                bool HasEffect(string line) => args[4] switch {
+                    "--fade" => line.Contains(@"\fad(", StringComparison.Ordinal) || line.Contains(@"\fade(", StringComparison.Ordinal),
+                    "--blur" => System.Text.RegularExpressions.Regex.IsMatch(line, @"\\blur(?:[1-9]|0[.]0*[1-9])"),
+                    _ => line.Contains(@"\pos(", StringComparison.Ordinal)
+                };
+                if (!output.Any(HasEffect) || lines.Length != output.Length + 1 ||
+                    !lines[^1].EndsWith(@"{\pos(320,400)}Unselected sentinel", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Unexpected saved Motion Track output for " + args[4]);
+                if (missing)
+                {
+                    // At 25 fps the corrected frame is displayed at 400 ms. Compact output
+                    // may return to the original position with a move by the next frame.
+                    var correction = output.Single(line => line.Contains("340.00,360.00", StringComparison.Ordinal));
+                    if (!correction.StartsWith("Dialogue: 0,0:00:00.38,", StringComparison.Ordinal) ||
+                        !(correction.Contains(@"\move(340.00,360.00,320.00,360.00,20,60)", StringComparison.Ordinal) ||
+                          (correction.Contains(@"\pos(340.00,360.00)", StringComparison.Ordinal) && correction.Contains(",0:00:00.42,", StringComparison.Ordinal))))
+                        throw new InvalidOperationException("Expected an isolated correction at frame 10");
+                }
+                Close(15);
+                File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, output, passed = true }));
+                return 0;
+            }
             if (args[4] == "--track")
             {
                 RecordRow("layout");
@@ -421,10 +491,9 @@ int Run(PrivateDesktop? desktop)
                 var height = Size(coverage).Height;
                 for (int cycle = 0; cycle < 2; ++cycle)
                 {
-                    PlaneMode(main, "Static perspective");
-                    RecordRow("static with track");
-                    if (Native.IsWindowVisible(coverage)) throw new InvalidOperationException("Static mode kept the timeline");
-                    PlaneMode(main, "Motion Track");
+                    SelectPlaneObject(mainHwnd, "Sample region");
+                    RecordRow("sampling with track");
+                    SelectPlaneObject(mainHwnd, "Text box");
                     RecordRow("layout again");
                     if (!Native.IsWindowVisible(coverage) || Size(coverage).Height != height || Size(canvas) != originalCanvas)
                         throw new InvalidOperationException("Reattaching the timeline changed the video layout");
@@ -448,19 +517,19 @@ int Run(PrivateDesktop? desktop)
                     && Native.ReadText(h).Contains("ROI must not edit this line", StringComparison.Ordinal));
                 var before = Native.ReadText(textBox);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(before, @"\\pos\(350(?:\.0+)?,360(?:\.0+)?\)"))
-                    throw new InvalidOperationException("Missing direct static edit: " + before);
+                    throw new InvalidOperationException("Missing measured perspective edit: " + before);
                 Drag(canvas, new(350, 345), [], new(360, 345), false);
                 WaitButton("Reset layout");
-                PlaneMode(main, "Static perspective");
+                OpenPerspective(main);
                 WaitButton("Redraw");
                 LoseFocusDuringDrag(canvas, new(350, 345), new(410, 345));
                 Drag(canvas, new(350, 345), [], new(370, 345), false);
                 Drag(canvas, new(370, 345), [], new(380, 345), false);
-                if (UiaDriver.FindEnabledInvokableButton(main, "Apply perspective") != null || Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Tracking coverage" or "Apply tracking"))
+                if (AutomationElement.FromHandle(PlaneControl(mainHwnd, "Apply")).Current.IsEnabled || Native.Children(mainHwnd).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Tracking coverage" or "Apply tracking"))
                     throw new InvalidOperationException("A temporary static draft must not authorize whole-line Apply");
                 if (Native.ReadText(textBox) != before)
                     throw new InvalidOperationException("Switching to a static draft changed the document");
-                PlaneMode(main, "Motion Track");
+                ActivateTracking(main, app, toolbar, desktop, resume: true);
                 WaitButton("Reset layout");
                 Native.Mouse(canvas, 0x0201, new(250, 110), 1);
                 RequireCapture(canvas, false);
@@ -470,34 +539,43 @@ int Run(PrivateDesktop? desktop)
                 SelectPlaneObject(mainHwnd, "Text box");
                 WaitButton("Apply tracking");
                 if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Preview changed the active line");
-                void RequireAppliedPlanDisabled()
-                {
-                    var button = AutomationElement.FromHandle(PlaneControl(mainHwnd, "Apply tracking"));
-                    if (button.Current.IsEnabled || button.Current.IsOffscreen)
-                        throw new InvalidOperationException("The applied plan must remain visible and disabled");
-                }
                 Click("Apply tracking");
                 var applyDeadline = Stopwatch.GetTimestamp() + 15 * Stopwatch.Frequency;
-                while (Native.ReadText(textBox) == before || UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
-                    if (Stopwatch.GetTimestamp() >= applyDeadline || app.WaitForExit(50)) throw new TimeoutException("Apply must install the preview once and disable repeat publication");
-                RequireAppliedPlanDisabled();
+                while (Native.ReadText(textBox) == before)
+                    if (Stopwatch.GetTimestamp() >= applyDeadline || app.WaitForExit(50)) throw new TimeoutException("First Apply did not install the preview");
+                WaitButton("Apply tracking");
                 var written = Native.ReadText(textBox);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(360(?:\.0+)?,360(?:\.0+)?\)"))
                     throw new InvalidOperationException("Tracked position lost the static translation: " + written);
-                EndTracking(false);
+                Native.Mouse(canvas, 0x0201, new(250, 110), 1);
+                Native.Mouse(canvas, 0x0202, new(250, 110), 0);
+                Dispatch("plane-delete", 0, 0);
+                Confirm(WaitDialog(app, "Motion Track"), false);
                 WaitButton("End tracking");
-                RequireAppliedPlanDisabled();
+                WaitButton("Apply tracking");
                 if (Native.ReadText(textBox) != written) throw new InvalidOperationException("Cancelling End tracking changed the applied subtitle");
+                Drag(canvas, new(360, 345), [], new(375, 345), false);
+                Click("Apply tracking");
+                applyDeadline = Stopwatch.GetTimestamp() + 15 * Stopwatch.Frequency;
+                while (Native.ReadText(textBox) == written)
+                    if (Stopwatch.GetTimestamp() >= applyDeadline || app.WaitForExit(50)) throw new TimeoutException("Reapply did not replace the first output");
+                var reapplied = Native.ReadText(textBox);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(reapplied, @"\\pos\(375(?:\.0+)?,360(?:\.0+)?\)"))
+                    throw new InvalidOperationException("Reapply compounded the previous offset: " + reapplied);
                 DocumentUndo(textBox);
                 WaitButton("Update layout");
-                if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Undo tracking must restore the static edit");
+                if (Native.ReadText(textBox) != written) throw new InvalidOperationException("Undo did not restore the first Apply");
+                DocumentUndo(textBox);
+                applyDeadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+                while (Native.ReadText(textBox) != before)
+                    if (Stopwatch.GetTimestamp() >= applyDeadline || app.WaitForExit(50)) throw new TimeoutException("Undo first Apply");
                 DocumentUndo(textBox);
                 var deadlineUndo = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
                 while (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                     if (Stopwatch.GetTimestamp() >= deadlineUndo || app.WaitForExit(50)) throw new TimeoutException("Undo static edit");
                 if (Native.ReadText(textBox) != @"{\pos(320,360)}ROI must not edit this line") throw new InvalidOperationException("Undo static edit must restore the original text");
                 Close(15);
-                File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, before, written, passed = true }));
+                File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, before, written, reapplied, passed = true }));
                 return 0;
             }
             if (args[4] == "--unbind")
@@ -506,7 +584,12 @@ int Run(PrivateDesktop? desktop)
                 foreach (var (answer, last) in new[] { ("No", false), ("Yes", false), ("Yes", true) })
                 {
                     if (answer == "No") PlaneCommand("unbind");
-                    else MoreAction("Remove current line from group...");
+                    else if (!last) MoreAction("Remove current line from group...");
+                    else {
+                        Native.Mouse(canvas, 0x0201, new(250, 110), 1);
+                        Native.Mouse(canvas, 0x0202, new(250, 110), 0);
+                        Dispatch("plane-delete", 0, 0);
+                    }
                     Confirm(WaitDialog(app, "Motion Track"), answer == "Yes");
                     if (answer == "No")
                     {
@@ -516,7 +599,6 @@ int Run(PrivateDesktop? desktop)
                     else
                     {
                         WaitButton("Start tracking");
-                        PlaneMode(main, "Motion Track", false);
                         var visible = Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title).ToArray();
                         if (visible.Contains("Region") == last || (!last && Native.Send(PlaneControl(mainHwnd, "Region"), 0x00F0, 0, 0) != 1) ||
                             visible.Any(title => title is "Redraw" or "Apply tracking") || visible.Contains("Tracking coverage") == last || visible.Contains("End tracking") == last)
@@ -786,6 +868,16 @@ int Run(PrivateDesktop? desktop)
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, passed = true }));
             return 0;
         }
+        Drag(canvas, new(100, 80), [], new(220, 160), false);
+        Dispatch("plane-delete", 0, 0);
+        var deleteDeadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+        while (AutomationElement.FromHandle(PlaneControl(mainHwnd, "Start tracking")).Current.IsEnabled)
+            if (Stopwatch.GetTimestamp() >= deleteDeadline || app.WaitForExit(50)) throw new TimeoutException("Delete did not clear the region");
+        if (Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+            throw new InvalidOperationException("Delete must clear the region without editing the subtitles");
+        Drag(canvas, new(40, 30), [], new(64, 46), false);
+        if (!AutomationElement.FromHandle(PlaneControl(mainHwnd, "Start tracking")).Current.IsEnabled)
+            throw new InvalidOperationException("Redrawing the region must enable tracking");
         Roi previous = new(40, 30, 24, 16);
         foreach (var kind in new[] { "band", "move", "resize-crossing", "resize-no-motion", "resize-return" })
         {
@@ -906,21 +998,22 @@ static long MonotonicNanoseconds()
 static nint PlaneControl(nint main, string label) => Native.Children(main).Single(h =>
     Native.IsWindowVisible(h) && Native.ClassName(h) == "Button" && Native.Title(h) == label);
 
-static void PlaneMode(AutomationElement main, string label, bool select = true)
+static void OpenPerspective(AutomationElement main)
 {
-    var button = main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, label))
-        .Cast<AutomationElement>().Single(e => !e.Current.IsOffscreen && TreeWalker.ControlViewWalker.GetParent(e)?.Current.ControlType == ControlType.ToolBar);
+    ClickToolbar(main, "Measure with temporary guides");
+    ClickToolbar(main, "Static perspective");
+}
+
+static void ClickToolbar(AutomationElement main, string label)
+{
+    var button = main.FindAll(TreeScope.Descendants, Condition.TrueCondition)
+        .Cast<AutomationElement>().Single(e => e.Current.Name.Contains(label, StringComparison.Ordinal) && !e.Current.IsOffscreen && TreeWalker.ControlViewWalker.GetParent(e)?.Current.ControlType == ControlType.ToolBar);
     var toolbar = new nint(TreeWalker.ControlViewWalker.GetParent(button).Current.NativeWindowHandle);
-    var id = int.Parse(System.Text.RegularExpressions.Regex.Match(button.Current.AutomationId, @"(\d+)$").Value, CultureInfo.InvariantCulture);
-    if (select)
-    {
-        var bounds = button.Current.BoundingRectangle;
-        var point = new Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
-        if (!Native.ScreenToClient(toolbar, ref point)) throw new InvalidOperationException("Invalid subtool rectangle");
-        Native.Mouse(toolbar, 0x0201, point, 1);
-        Native.Mouse(toolbar, 0x0202, point, 0);
-    }
-    if ((Native.Send(toolbar, 0x0412, id, 0) & 1) == 0) throw new InvalidOperationException(label + " is not checked");
+    var bounds = button.Current.BoundingRectangle;
+    var point = new Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
+    if (!Native.ScreenToClient(toolbar, ref point)) throw new InvalidOperationException("Invalid subtool rectangle");
+    Native.Mouse(toolbar, 0x0201, point, 1);
+    Native.Mouse(toolbar, 0x0202, point, 0);
 }
 
 static void SelectPlaneObject(nint main, string label)
@@ -931,7 +1024,7 @@ static void SelectPlaneObject(nint main, string label)
     if (Native.Send(control, 0x00F0, 0, 0) != 1) throw new InvalidOperationException(label + " was not selected");
 }
 
-static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, PrivateDesktop? desktop, nint layoutCanvas = 0)
+static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAttempt> toolbar, PrivateDesktop? desktop, bool resume = false)
 {
     nint VisibleDialog() => Native.TopWindows(app.Id).FirstOrDefault(h => Native.IsWindowVisible(h) && Native.Title(h) == "Motion Track");
     if (VisibleDialog() != 0)
@@ -971,26 +1064,14 @@ static void ActivateTracking(AutomationElement main, Process app, List<ToolbarAt
     }
     attempt.InputReturned = true;
     var deadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
-    bool added = false;
     while (Stopwatch.GetTimestamp() < deadline)
     {
-        if (!added && UiaDriver.FindEnabledInvokableButton(main, "Redraw") != null) {
-            var root = new nint(main.Current.NativeWindowHandle);
-            PlaneMode(main, "Static perspective", select: false);
-            if (Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Start tracking" or "Sample region" or "Tracking coverage"))
-                throw new InvalidOperationException("Static entry exposed tracking controls");
-            if (layoutCanvas != 0) {
-                Drag(layoutCanvas, new(320, 345), [], new(350, 345), false);
-                if (!Native.Title(root).TrimStart().StartsWith('*'))
-                    throw new InvalidOperationException("Static layout was not ready before tracking");
-            }
-            PlaneMode(main, "Motion Track");
-            if (Native.Children(root).Any(h => Native.IsWindowVisible(h) && Native.Title(h) is "Region" or "Sample region" or "Apply perspective" or "Apply tracking" or "Redraw"))
-                throw new InvalidOperationException("Sampling exposed unrelated controls");
-            added = true;
-        }
+        if (UiaDriver.FindEnabledInvokableButton(main, "Redraw") != null ||
+            main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Static perspective"))
+                .Cast<AutomationElement>().Any(e => !e.Current.IsOffscreen))
+            throw new InvalidOperationException("Motion Track exposed static perspective");
         if (VisibleDialog() != 0) throw new InvalidOperationException("Tracking activated the retired dialog");
-        var buttonOnBar = UiaDriver.FindEnabledInvokableButton(main, "Start tracking");
+        var buttonOnBar = UiaDriver.FindEnabledInvokableButton(main, resume ? "Apply tracking" : "Start tracking");
         if (buttonOnBar is not null) {
             attempt.TrackingButtonHandle = buttonOnBar.Current.NativeWindowHandle;
             return;

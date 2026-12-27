@@ -480,7 +480,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		constexpr FrameInterval seed{.first = 0, .last = 0};
 		SessionDomains domains{.decode_interval = seed, .direction_domain = seed, .video_frame_count = 20,
 			.storage_width = 640, .storage_height = 480};
-		auto const roi = editor.roi_draft.bounds;
+		auto const roi = editor.roi_draft->bounds;
 		editor.session = std::make_unique<MotionTrackSession>(domains, roi, TrackDirection::Forward, TrackModel::Translation);
 		editor.session->SetBackendSeed(0, roi, roi.x + (roi.w - 1) * 0.5, roi.y + (roi.h - 1) * 0.5);
 		RawBatchMotionFrameReader reader(*provider, provider->GetRawVideoIdentity());
@@ -1193,17 +1193,22 @@ class GuiTestWxBoundary final : public wxEventFilter {
 
 	static void CheckPlaneRows(agi::Context& context, VideoDisplay& display) {
 		auto& box = dynamic_cast<VideoBox&>(*display.GetParent());
-		cmd::call("video/tool/drag", &context);
-		auto const count = box.GetSizer()->GetItemCount();
-		auto const canvas = display.GetClientSize();
 		for (bool measure : {false, true}) {
+			// A detached canvas gains a column when the vertical subtools disappear.
+			// Isolate the horizontal row by matching each tool's subtoolbar visibility.
+			auto const baseline = measure ? "video/tool/drag" : "video/tool/cross";
+			cmd::call(baseline, &context);
+			auto const count = box.GetSizer()->GetItemCount();
+			auto const canvas = display.GetClientSize();
 			display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, measure));
 			auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display.CurrentTool());
 			auto& bar = *tool.bar;
 			box.ShowVisualToolRow(&bar, true);
 			box.ShowVisualToolRow(tool.timeline, false);
 			if (box.GetSizer()->GetItemCount() != count + 1 || display.GetClientSize() != canvas)
-				throw std::runtime_error("Duplicate plane row or unexpected canvas resize");
+				throw std::runtime_error(std::string(baseline) + " -> plane: expected " + std::to_string(count + 1) + " rows at "
+					+ std::to_string(canvas.x) + "x" + std::to_string(canvas.y) + ", got " + std::to_string(box.GetSizer()->GetItemCount())
+					+ " at " + std::to_string(display.GetClientSize().x) + "x" + std::to_string(display.GetClientSize().y));
 			if (tool.apply->IsShown() != measure) throw std::runtime_error("Unexpected perspective Apply visibility");
 			if (!display.freeSize) {
 				display.SetWindowZoom(1.5);
@@ -1218,7 +1223,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			bar.ProcessWindowEvent(dpi);
 			if (tool.redraw->IsShown() || tool.apply->IsShown() != measure)
 				throw std::runtime_error("Long label displaced the primary plane action");
-			cmd::call("video/tool/drag", &context);
+			cmd::call(baseline, &context);
 			if (box.GetSizer()->GetItemCount() != count || display.GetClientSize() != canvas)
 				throw std::runtime_error("Removing the plane row left a gap");
 		}
@@ -1905,6 +1910,16 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						if (!tool.CanRun(PlaneAction::Undo)) throw std::runtime_error("Undo did not restore the repair");
 						cmd::call("edit/redo", &context);
 						if (tool.CanRun(PlaneAction::Undo)) throw std::runtime_error("Redo left a consumed repair");
+					}
+					else if (kind == "plane-delete") {
+						if (!display->HasFocus() || !dynamic_cast<VisualToolMotionTrack *>(display->CurrentTool()))
+							throw std::runtime_error("Delete requires the focused plane canvas");
+						// Posted WM_KEYDOWN bypasses wxMSW's keyboard hook. Queue the hook event
+						// so the driver can respond if the tool opens a confirmation dialog.
+						wxKeyEvent shortcut(wxEVT_CHAR_HOOK);
+						shortcut.m_keyCode = WXK_DELETE;
+						shortcut.SetEventObject(display);
+						wxPostEvent(display, shortcut);
 					}
 					else if (kind == "plane-timeline-keys") {
 						auto *tool = dynamic_cast<VisualToolMotionTrack *>(display->tool.get());

@@ -795,8 +795,7 @@
 			"Smooth Frames" : 0,
 			"Template Refresh" : true,
 			"Stabilize" : false,
-			"Scale Border Shadow Blur" : false,
-			"Apply Fad" : false
+			"Scale Border Shadow Blur" : false
 		},
 		"Align to Video" : {
 			"Tolerance" : 20,

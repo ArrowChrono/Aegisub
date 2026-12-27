@@ -5677,6 +5677,50 @@ msgstr ""
 "几何数据。"
 
 #: ../src/visual_tool_motion_track.cpp
+msgid "Draw a new tracking region on the video."
+msgstr "请在视频上重新框选跟踪区域。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Change output precision, fades and blur without tracking again."
+msgstr "调整输出精度、淡入淡出和模糊，无需重新跟踪。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Track the region over the selected subtitles and preview the result."
+msgstr "在所选字幕的时间范围内跟踪选区并预览结果。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Edit the tracking region. Delete clears the region and keeps the current track."
+msgstr "编辑跟踪区域。按 Delete 清除选框，保留已有轨迹。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Preview the current track and adjust the subtitle outline."
+msgstr "预览当前轨迹并调整字幕轮廓。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Choose two fixed frames to interpolate edits between them. For one frame, use This frame."
+msgstr "选定两个固定帧，在中间帧拖动以插值修复。只修一帧请选“当前帧”。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Undo the last single-frame or range correction."
+msgstr "撤销上一次单帧或区间修复。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Jump to a held or missing frame to check the result."
+msgstr "跳到沿用位置或缺失的帧，检查跟踪效果。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Restore the original layout of this line and keep frame corrections."
+msgstr "恢复本行的原始布局，保留逐帧修复。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Refresh the layout from the selected original lines after a subtitle edit."
+msgstr "编辑字幕后，使用选中的原始行更新布局。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Write the preview to the tracked group. Applying again replaces the previous output."
+msgstr "将预览写入跟踪组。再次应用会替换上一次的输出。"
+
+#: ../src/visual_tool_motion_track.cpp
 msgid "Defocus"
 msgstr "动态失焦"
 
@@ -5843,17 +5887,9 @@ msgstr "分析之后视频已改变；请重新运行分析。"
 msgid "The subtitles or timecodes changed since Analyze; re-run Analyze first."
 msgstr "分析之后字幕或时间码已改变；请重新运行分析。"
 
-#: ../src/dialog_motion_track.cpp:768
-msgid ""
-"The trajectory is incomplete (tracking was interrupted).\n"
-"Applying will fail unless every needed frame is covered.\n"
-"\n"
-"Try to apply anyway?"
-msgstr ""
-"轨迹不完整（跟踪被中断）。\n"
-"除非覆盖所有需要的帧，否则应用会失败。\n"
-"\n"
-"仍要尝试应用吗？"
+#: ../src/plane_editing_session.cpp
+msgid "Some frames have no tracking result. The preview holds the previous tracked position, or the first one for a leading gap. Apply these frames too?"
+msgstr "部分帧没有跟踪结果。预览沿用前一个有效位置，开头缺帧时沿用第一个有效位置。要一起应用这些帧吗？"
 
 #: ../src/dialog_motion_track.cpp:813
 msgid "Apply motion track"
@@ -13383,13 +13419,9 @@ msgstr "正在检测淡出…"
 msgid "Select at least one result to apply."
 msgstr "请至少选择一项要应用的结果。"
 
-#: ../src/command/video.cpp:936
-msgid "Plane editing (Perspective and Motion Track)"
-msgstr "平面贴字（透视与运动跟踪）"
-
-#: ../src/command/video.cpp:938
-msgid "Edit perspective and track motion on the video"
-msgstr "在视频上调整透视和跟踪运动"
+#: ../src/command/video.cpp
+msgid "Track motion on the video"
+msgstr "跟踪视频中的运动"
 
 #: ../src/command/vis_tool.cpp:96
 msgid "Measure with temporary guides"
@@ -13472,7 +13504,7 @@ msgstr "可应用（偏差 %.2f 像素）"
 #: ../src/visual_tool_motion_track.cpp:352
 #, c-format
 msgid "Line %d held on frames %d–%d"
-msgstr "第 %d 行在第 %d 至 %d 帧保持上一位置"
+msgstr "第 %d 行在第 %d 至 %d 帧沿用有效位置"
 
 #: ../src/visual_tool_motion_track.cpp:352
 #, c-format

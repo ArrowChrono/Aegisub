@@ -949,6 +949,30 @@ TEST(plane_edit_session, range_selection_requires_tracked_anchors_but_allows_ret
 	EXPECT_TRUE(track.CanRepair({4, 6}));
 }
 
+TEST(plane_edit_session, single_frame_can_correct_a_hold_but_range_interpolation_requires_tracking) {
+	using namespace aegisub::plane_edit;
+	auto track = SnapshotWithSamples(TrackModel::Translation, {OkSample(1, 10, 0), OkSample(3, 30, 0)});
+	track.direction_domain = track.decode_interval = {.first = 0, .last = 4};
+	PlaneEditSession session;
+	session.Bind({17});
+	perspective::Quad const source{{{.x = 10, .y = 20}, {.x = 110, .y = 20}, {.x = 110, .y = 60}, {.x = 10, .y = 60}}};
+	session.Measure(0, source, track.direction_domain, false);
+	ApplyPlanInput input;
+	input.video_frame_count = 5;
+	input.timecodes = agi::vfr::Framerate(25.0);
+	input.options = ResolveTrackingSettings(track.model, {}, false).apply;
+	for (int frame : {0, 2, 4}) {
+		auto target = source;
+		for (auto& p : target) {
+			p.x += 40;
+		}
+		FrameInterval const single{.first = frame, .last = frame};
+		ASSERT_EQ(EditResult::Ready, session.StageEdit(input, 0, track, frame, target, single, {}));
+		EXPECT_NEAR(frame == 4 ? 10 : 30, input.repairs.at(0).at(frame)[0].x, 1e-8);
+	}
+	EXPECT_EQ(EditResult::Gap, session.StageEdit(input, 0, track, 2, source, FrameInterval{.first = 1, .last = 3}, {}));
+}
+
 TEST(plane_edit_session, frame_edits_preserve_neighbors_and_range_interpolation) {
 	using namespace aegisub::plane_edit;
 	auto track = SnapshotWithSamples(TrackModel::Translation,

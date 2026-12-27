@@ -125,6 +125,7 @@ json::Object Options(ApplyPlanOptions const& options) {
 	value["position_floor_storage_px"] = Number(options.stabilization.position_floor_storage_px);
 	value["scale_floor"] = Number(options.stabilization.scale_floor);
 	value["angle_floor_deg"] = Number(options.stabilization.angle_floor_deg);
+	value["hold_missing"] = options.hold_missing;
 	value["apply_fad"] = options.apply_fad;
 	value["apply_defocus"] = options.apply_defocus;
 	value["split_defocus"] = options.split_defocus;
@@ -146,6 +147,7 @@ ApplyPlanOptions Options(json::Object const& value) {
 	options.stabilization.position_floor_storage_px = Number(value.at("position_floor_storage_px"));
 	options.stabilization.scale_floor = Number(value.at("scale_floor"));
 	options.stabilization.angle_floor_deg = Number(value.at("angle_floor_deg"));
+	if (value.contains("hold_missing")) options.hold_missing = static_cast<json::Boolean const&>(value.at("hold_missing"));
 	options.apply_fad = static_cast<json::Boolean const&>(value.at("apply_fad"));
 	if (value.contains("split_defocus")) options.split_defocus = static_cast<json::Boolean const&>(value.at("split_defocus"));
 	if (value.contains("apply_defocus")) options.apply_defocus = static_cast<json::Boolean const&>(value.at("apply_defocus"));

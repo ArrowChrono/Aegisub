@@ -40,8 +40,7 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	PlaneEditingSession *editor;
 	VisualToolBar *bar = nullptr;
 	enum class Mode { Perspective, Sample, Layout };
-	Mode mode = Mode::Perspective;
-	bool measure_mode;
+	Mode mode;
 	struct Outline {
 		perspective::PerspectiveQuadEditState::TargetSnapshot target;
 		perspective::PerspectiveEdgeAnchor anchor;
@@ -60,7 +59,7 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	void SelectMode(Mode next);
 	wxToolBar *subtoolbar = nullptr;
 	// Native Windows toolbar accessibility needs positive command IDs.
-	enum { perspective_id = 1400, tracking_id };
+	enum { perspective_id = 1400, measure_id };
 	void OnSubTool(wxCommandEvent& event);
 	wxToggleButton *sample = nullptr;
 	wxToggleButton *layout_mode = nullptr;
@@ -169,7 +168,7 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	bool PreviewPerspectiveText(std::string const& text);
 	void RetryPreview();
 	void RefreshTrackingPreview();
-	void CommitPerspective(bool nudge = false);
+	void CommitPerspective();
 	void ResetOutline(bool use_current);
 	[[nodiscard]] bool IsInsideVideoViewport(Vector2D point) const;
 	/// Canvas-pixel tolerances and handle radii scale with the display DPI so
@@ -222,7 +221,7 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 
 	[[nodiscard]] aegisub::visual_motion_track::OverlaySnapshot CaptureOverlay(int frame) const;
 	struct RoiCheckpoint {
-		aegisub::motion_track::SamplingRegion region;
+		std::optional<aegisub::motion_track::SamplingRegion> region;
 		aegisub::motion_track::RoiRideAnchor anchor;
 		bool changed;
 	};
@@ -234,7 +233,7 @@ class VisualToolMotionTrack final : public VisualToolBase, public DraftHistoryTa
 	public:
 	VisualToolMotionTrack(VideoDisplay *parent, agi::Context *context, bool measure = false,
 		std::optional<perspective::Quad> initial = {});
-	bool Measuring() const { return measure_mode; }
+	bool Measuring() const { return StaticMode(); }
 	~VisualToolMotionTrack() override;
 	struct PlaneView {
 		perspective::Matrix3 transform;

@@ -79,12 +79,12 @@ sealed class Scenario
             Profile(); Start();
             if (inspect) { Dump(main, "tool-probe-uia"); ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tool-probe.png")); Close(); File.WriteAllText(Path.Combine(artifacts, "probe.json"), JsonSerializer.Serialize(new { passed = true, scope = "tool-selection-only", checks }, Json)); return 0; }
             Require(Bar("Redraw").Current.IsEnabled && !Modified(), "Entry reuses the original outline without creating an edit");
-            Drag(5, 5, 35, 35, false);
+            Drag(5, 5, 35, 35);
             Require(!Modified(), "Empty-space drag preserves current outline");
-            CheckDirectEditing();
+            CheckDraftEditing();
             var reduced = Apply("reduced");
             CheckPolicy(1, 2);
-            Wait(Modified, "Changing policy refits the retained target");
+            ApplyDraft("Changing policy refits the retained target");
             var refitted = Save("refitted");
             Require(Tag(refitted, "frx") != 0 || Tag(refitted, "fry") != 0, "Best fit uses the drawn corners after in-plane editing");
             Command("Undo");
@@ -158,7 +158,7 @@ sealed class Scenario
         var menu = JsonNode.Parse(File.ReadAllText(Path.Combine("src", "libresrc", "default_menu.json")))!;
         menu["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "best-fit-test", ["text"] = "Best Fit Test" });
         var commands = new JsonArray();
-        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("video/tool/motion_track", "Plane"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("video/tool/nudge/right", "Nudge"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
+        foreach (var (command, label) in new[] { ("video/tool/measure", "Measure"), ("subtitle/save", "Save"), ("edit/undo", "Undo"), ("video/tool/nudge/right", "Nudge"), ("app/options", "Preferences"), ("video/frame/save", "Save Frame") })
             commands.Add(new JsonObject { ["command"] = command, ["text"] = label });
         menu["best-fit-test"] = commands;
         File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menu.ToJsonString());
@@ -180,7 +180,8 @@ sealed class Scenario
         Native.GetClientRect(canvas, out var observed); Console.WriteLine($"canvas={canvas:X} dimensions={observed.Right}x{observed.Bottom} main_enabled={Native.IsWindowEnabled(main)}");
         Wait(() => Native.GetClientRect(canvas, out var size) && size.Right == 640 && size.Bottom == 480 && Native.IsWindowEnabled(main), "640x480 video canvas at 100% zoom");
         Thread.Sleep(1000);
-        SelectTool("Edit perspective and track motion");
+        SelectTool("Measure with temporary guides");
+        SelectTool("Static perspective");
         Wait(() => Elements(main).Any(e => e.Current.Name == "Redraw" && !e.Current.IsOffscreen), "Plane toolbar");
         Require(Native.GetClientRect(canvas, out var after) && after.Right == 640 && after.Bottom == 480,
             "Perspective bar preserves the 640x480 canvas");
@@ -209,13 +210,16 @@ sealed class Scenario
     void Command(string label)
     {
         isolation.VerifyWindow(main, app!);
+        // The focused perspective canvas owns Undo until we leave the draft.
+        if (label == "Undo") SelectTool("Measure");
         var id = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Best Fit Test", label);
         ObservedWindowsCommand.PostMenuCommand(main, app.Id, id); Thread.Sleep(200);
+        if (label == "Undo") SelectTool("Static perspective");
     }
     AutomationElement[] Elements(nint hwnd) => AutomationElement.FromHandle(hwnd).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
     (AutomationElement Element, nint Toolbar, int Id) Toolbar(string tooltip)
     {
-        var target = Elements(main).SingleOrDefault(e => e.Current.ControlType == ControlType.Button && e.Current.Name.Contains(tooltip, StringComparison.OrdinalIgnoreCase));
+        var target = Elements(main).SingleOrDefault(e => e.Current.ControlType == ControlType.Button && !e.Current.IsOffscreen && (tooltip == "Measure" ? e.Current.Name == tooltip : e.Current.Name.Contains(tooltip, StringComparison.OrdinalIgnoreCase)));
         if (target is not null)
         {
             var id = int.Parse(Regex.Match(target.Current.AutomationId, @"(\d+)$").Value, CultureInfo.InvariantCulture);
@@ -245,7 +249,7 @@ sealed class Scenario
         Native.Send(hwnd, 0x0101, key, 1);
         Require(Native.Send(hwnd, 0x0147, 0, 0) == (fit ? 0 : 1), "Fitting selection changed");
     }
-    void CheckDirectEditing()
+    void CheckDraftEditing()
     {
         PressBar("Redraw");
         Wait(() => !Bar("Redraw").Current.IsEnabled, "Ready for cancelled drag");
@@ -257,14 +261,15 @@ sealed class Scenario
         Native.Mouse(canvas, 0x0202, 500, 320, 0);
         Require(!Modified() && !Bar("Redraw").Current.IsEnabled, "Escape cancels creation before late release");
         Drag(150, 140, 500, 320);
+        ApplyDraft("First drag");
         var first = Save("first-drag");
-        Drag(150, 140, 520, 340, false);
-        Require(Save("invalid") == first, "Invalid geometry cannot overwrite a valid edit");
+        Drag(150, 140, 520, 340);
+        Require(!Bar("Apply").Current.IsEnabled && Save("invalid") == first, "Invalid geometry cannot overwrite a valid edit");
         Command("Undo");
-        Require(Save("undo-drag") == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "One drag is one undo step");
+        Require(Save("undo-drag") == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "One Apply is one undo step");
         var nudge = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Best Fit Test", "Nudge");
         for (int i = 0; i < 3; i++) ObservedWindowsCommand.PostMenuCommand(main, app.Id, nudge);
-        Wait(Modified, "Arrow micro-adjustment");
+        ApplyDraft("Arrow micro-adjustment");
         var nudged = Save("nudged");
         Require(nudged != source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "Nudges edit the original line");
         Command("Undo");
@@ -282,7 +287,7 @@ sealed class Scenario
         Native.Send(choice, 0x0100, key, 1);
         Native.Send(choice, 0x0101, key, 1);
         Require(Native.Send(choice, 0x0147, 0, 0) == requested, "Choose policy " + requested);
-        Require(!Elements(main).Any(e => !e.Current.IsOffscreen && e.Current.Name is "Perspective settings" or "Apply perspective"), "Static controls use direct editing");
+        Require(!Bar("Apply").Current.IsOffscreen, "Static controls use explicit Apply");
     }
     void SelectTool(string tooltip) => ClickToolbar(tooltip);
     void ClickToolbar(string tooltip)
@@ -300,25 +305,32 @@ sealed class Scenario
     {
         isolation.VerifyWindow(hwnd, app!); Native.Mouse(hwnd, 0x0200, x, y, 0); Native.Mouse(hwnd, 0x0201, x, y, 1); Native.Mouse(hwnd, 0x0202, x, y, 0);
     }
-    void Drag(int x1, int y1, int x2, int y2, bool expectModified = true)
+    void Drag(int x1, int y1, int x2, int y2)
     {
         isolation.VerifyWindow(canvas, app!);
         Native.Mouse(canvas, 0x0200, x1, y1, 0); Native.Mouse(canvas, 0x0201, x1, y1, 1);
         Native.Mouse(canvas, 0x0200, (x1 + x2) / 2, (y1 + y2) / 2, 1); Native.Mouse(canvas, 0x0200, x2, y2, 1); Native.Mouse(canvas, 0x0202, x2, y2, 0);
         var modified = Modified();
         File.AppendAllText(Path.Combine(artifacts, "gestures.ndjson"), JsonSerializer.Serialize(new { launch, x1, y1, x2, y2, modified }) + Environment.NewLine);
-        Require(modified == expectModified, $"Gesture ({x1},{y1}) to ({x2},{y2}) expects modified document={expectModified}");
+        Require(!modified, $"Gesture ({x1},{y1}) to ({x2},{y2}) leaves the document unchanged");
+    }
+    void ApplyDraft(string label)
+    {
+        Require(!Modified(), label + " stays in preview until Apply");
+        Wait(() => Bar("Apply").Current.IsEnabled, label + " preview");
+        PressBar("Apply");
+        Wait(Modified, label + " applied");
     }
     string Apply(string label)
     {
         if (Bar("Redraw").Current.IsEnabled) PressBar("Redraw");
         Wait(() => !Bar("Redraw").Current.IsEnabled, "Ready to draw");
         Drag(150, 140, 500, 320); Drag(150, 140, 140, 150); Drag(500, 140, 510, 180); Drag(500, 320, 465, 325); Drag(150, 320, 180, 285);
-        Wait(Modified, label + " edited on release");
+        ApplyDraft(label);
         if (label == "reduced") {
-            SelectTool("Measure with temporary guides");
+            SelectTool("Measure");
             Require(!Elements(main).Any(e => e.Current.Name == "Redraw" && !e.Current.IsOffscreen), "Measure has no perspective controls");
-            SelectTool("Edit perspective and track motion");
+            SelectTool("Static perspective");
             Wait(() => Bar("Redraw").Current.IsEnabled && Modified(), "Edited outline survives switching tools");
         }
         ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, label + "-target.png"));
@@ -342,7 +354,12 @@ sealed class Scenario
     {
         Command("Save Frame"); nint dialog = 0;
         Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => Native.IsWindowVisible(h) && PrivateDesktop.ClassName(h) == "#32770" && isolation.ReadText(h, app!) == "Save PNG snapshot"); return dialog != 0 && Native.IsWindowVisible(dialog); }, "Save PNG snapshot dialog");
-        var edit = Native.Children(dialog).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Native.IsWindowVisible(h) && isolation.ReadText(h, app!).EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+        nint edit = 0;
+        Wait(() => {
+            edit = Native.Children(dialog).SingleOrDefault(h => PrivateDesktop.ClassName(h) == "Edit" && Native.IsWindowVisible(h)
+                && isolation.ReadText(h, app!).EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+            return edit != 0;
+        }, "Snapshot filename");
         var destination = Path.Combine(artifacts, label + "-frame.png");
         isolation.VerifyWindow(edit, app!); Native.Text(edit, destination);
         Require(isolation.ReadText(edit, app!) == destination, label + " snapshot filename entered");
@@ -365,7 +382,7 @@ sealed class Scenario
     }
     void Undo()
     {
-        for (int i = 0; i < 5; i++) Command("Undo");
+        Command("Undo");
         var text = Save("undo-" + checks.Count);
         Require(text == source.Split('\n').First(s => s.StartsWith("Dialogue:")).Trim(), "Undo restores original active dialogue");
     }

@@ -132,7 +132,6 @@ PlaneEditingSession::PlaneEditingSession(agi::Context *c)
 	options.smooth_frames = std::clamp(static_cast<int>(OPT_GET("Tool/Motion Track/Smooth Frames")->GetInt()), 0, 15);
 	options.stabilization.enable = OPT_GET("Tool/Motion Track/Stabilize")->GetBool();
 	options.scale_border = OPT_GET("Tool/Motion Track/Scale Border Shadow Blur")->GetBool();
-	options.apply_fad = OPT_GET("Tool/Motion Track/Apply Fad")->GetBool();
 }
 
 void PlaneEditingSession::ClearSessionState(BindingReset reason) {
@@ -150,7 +149,7 @@ void PlaneEditingSession::ClearSessionState(BindingReset reason) {
 	edits = {};
 	apply_source_.Clear();
 	roi_anchor_ = {};
-	roi_draft = {.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
+	roi_draft = SamplingRegion{.bounds = {.x = 40, .y = 30, .w = 24, .h = 16}};
 	stale_layout = false;
 	binding_reset(reason);
 	changed();
@@ -336,7 +335,7 @@ bool PlaneEditingSession::PrepareAnalyzeRequest(AnalyzeRequest& request, Trackin
 }
 
 void PlaneEditingSession::Analyze() {
-	if (analyze_running_) return;
+	if (analyze_running_ || !roi_draft) return;
 	if (edits.HasRejected()) {
 		context->ShowStatus(from_wx(_("Correct the outline or press Escape before tracking again.")));
 		return;
@@ -377,7 +376,8 @@ void PlaneEditingSession::Analyze() {
 	diagnostic.clear();
 	changed();
 	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(request.track_model, draft.options, draft.template_refresh);
-	bool const measure_defocus = settings.can_defocus && !request.region.quad && track_defocus;
+	bool const measure_defocus = settings.can_defocus && !request.region.quad && track_defocus
+		&& request.region.bounds.w >= 64 && request.region.bounds.h >= 64;
 	auto const reason = RunTracking(*candidate, settings, measure_defocus);
 	if (reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	if (generation != analysis_generation || pending_session_clear_ || !core.project->VideoProvider()
@@ -410,6 +410,7 @@ void PlaneEditingSession::Analyze() {
 	CaptureOutlines(request.targets, false);
 	auto const track = session->Capture();
 	diagnostic = aegisub::plane_edit::DescribeTrackingStop(*track);
+	options.apply_fad = track->fade_interval.fade_in.detected || track->fade_interval.fade_out.detected;
 	options.apply_defocus = measure_defocus && std::ranges::any_of(track->samples, [](auto const& sample) { return sample.defocus > 0; });
 	if (measure_defocus && diagnostic.empty() && !std::ranges::any_of(track->samples, [](auto const& sample) { return sample.defocus >= 0; })) {
 		diagnostic = from_wx(_("Could not measure defocus. Start on sharp detail in a rectangle at least 64 by 64 pixels."));
@@ -497,7 +498,7 @@ AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run, aegi
 }
 
 void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
-	if (!session || analyze_running_ || !plan_preview_ || stale_layout) return;
+	if (!session || !roi_draft || analyze_running_ || !plan_preview_ || stale_layout) return;
 	for (int cut : context->GetCore().project->Keyframes().Frames()) {
 		if (cut > range.first && cut <= range.last) {
 			diagnostic = from_wx(_("Split the interval at the scene boundary first."));
@@ -538,12 +539,12 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 			return;
 		}
 	}
-	if (wxMessageBox(wxString::Format(_("Track frames %d–%d again for bound lines %s? Both endpoints stay fixed."),
+	if (wxMessageBox(fmt_tl("Track frames %d–%d again for bound lines %s? Both endpoints stay fixed.",
 									  range.first, range.last, rows),
 					 _("Motion Track"), wxYES_NO, context->GetUI().parent) != wxYES ||
-		generation != plan_generation) return;
+		generation != plan_generation || !roi_draft) return;
 	auto seed = [&](int frame) -> std::optional<SamplingRegion> {
-		auto region = MapRegionToFrame(*original, frame, roi_draft, roi_anchor_);
+		auto region = MapRegionToFrame(*original, frame, *roi_draft, roi_anchor_);
 		auto bounds = aegisub::visual_motion_track::ClampSeedRoi(region.bounds,
 														  original->storage_width, original->storage_height);
 		if (!bounds) {
@@ -641,7 +642,7 @@ bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 }
 
 bool PlaneEditingSession::CanApplyTrack() const {
-	return session && applied_generation != plan_generation && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
+	return session && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
 		&& plan && plan->can_publish()
 		&& apply_source_.BoundIndex(context->GetCore().selectionController->GetActiveLine()).has_value();
 }
@@ -705,10 +706,8 @@ void PlaneEditingSession::Apply() {
 	auto confirm = [&](wxString const& question, long icon) {
 		return ConfirmBindingChange(question, icon) && output == plan && requested == current_input();
 	};
-	if (session->LastStopReason() != AnalyzeStopReason::Completed &&
-		!confirm(_("The trajectory is incomplete (tracking was interrupted).\n"
-				   "Applying will fail unless every needed frame is covered.\n\n"
-				   "Try to apply anyway?"), wxICON_WARNING))
+	if (!output->held.empty() &&
+		!confirm(_("Some frames have no tracking result. The preview holds the previous tracked position, or the first one for a leading gap. Apply these frames too?"), wxICON_WARNING))
 		return;
 	if (output->needs_confirmation() &&
 		!confirm(wxString::Format(_("This will create %zu events.\nContinue?"), output->event_count), wxICON_QUESTION))
@@ -767,7 +766,6 @@ bool PlaneEditingSession::InstallApplyPlan(MotionTrackApplyPlan const& output, s
 	frame->RetireSubtitleRowBorrows();
 	prepared->Install();
 	edits.ClearHistory();
-	applied_generation = plan_generation;
 	core.selectionController->InstallSelection(selection);
 	auto const save_generation = core.subsController->InstallMotionTrackHistory(std::move(history));
 	try {

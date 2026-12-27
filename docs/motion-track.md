@@ -1,9 +1,7 @@
 # Motion tracking
 
-Choose **Plane editing (Perspective and Motion Track)**. The two buttons below the
-visual tools switch between **Static perspective** (blue quadrilateral) and
-**Motion Track** (green path). Switching leaves the subtitles and undo history
-unchanged. Only an explicit tracking action starts analysis.
+Choose **Motion Track** to draw a sampling region or resume the current track.
+For a static four-corner edit, choose **Measure → Static perspective**.
 
 To leave Motion Track and keep the result for later, switch to the Standard
 visual tool (default **A** with video focus). To release the entire group,
@@ -17,9 +15,10 @@ The blue outline with square handles belongs to the active line.
 Use **Redraw** to replace it or **Reset outline** to restore
 it. Tab and Shift+Tab cycle handles. The arrow keys move the selection, Alt uses
 the large step, and Shift moves by 0.1 video pixels. Hold Z to magnify or H to
-hide guides. Dragging previews the subtitle. Release to write a verified result to
-just the active line, or press Escape to cancel. Each drag is one undo step.
-Repeated arrow presses share a step until a short pause. Invalid shapes stay editable.
+hide guides. Dragging previews the subtitle. Escape cancels a drag. Delete clears
+the outline for redrawing. With focus on the canvas, Undo steps through draft
+edits. Choose **Apply** to write the verified result to the active line in a
+single document undo step. Invalid shapes stay editable.
 
 Choose **Fit text** or **Keep font size** and a tag policy on the strip. Changing
 these options recalculates the edited target. **Auto simplify** uses the simplest tags
@@ -46,6 +45,8 @@ the selected lines, draw a rectangle over textured detail and select **Start tra
 To follow a tilted plane, hold Shift and drag a corner or edge handle of the
 sampling rectangle. Once reshaped, drag its handles directly. The region must
 stay convex. Drag inside to move it, or draw a new rectangle to clear the mask.
+With the video focused, press **Delete** to clear the region. Draw a new one to
+re-enable analysis. Clearing the region keeps any accepted track and its repairs.
 Before tracking, the toolbar shows the region’s origin and size. Tracking samples
 only the selected region. Editing it leaves subtitles and document undo unchanged.
 Analysis selects **All frames**. A dashed path follows the active subtitle from
@@ -71,11 +72,18 @@ lettering angle. Both switches default to on and can be changed independently
 without tracking again. They also control how the offset from the tracked
 center moves. **Position only** has no measured scale or rotation to enable.
 
+For a fade, choose **Position only** and start on a fully visible frame. Use
+**Two-way** to detect both ends. When a ramp is detected, **Write fade tags**
+turns on for that result. Check the preview before applying. This replaces
+existing fades and eligible leading alpha animations on the tracked parts.
+A single event can use `\fad`. Split events use local `\fade` ramps where needed.
+Turn the option off in **Output settings** to keep the authored fade.
+
 For a focus change, start on a sharp frame. Draw a rectangle at least 64 by 64
-video pixels with textured detail in the center. In **Position only** or **Similarity**, turn on **Defocus**
-before starting or repeating the analysis. This option starts
-off. A new analysis uses its own reference frame. Earlier poses retained from a
-previous reference and interval repairs have no new defocus measurements.
+video pixels with textured detail in the center. **Defocus** starts on for
+**Position only** and **Similarity**. Each analysis uses its own reference frame.
+Poses retained from an earlier reference and interval repairs have no new
+defocus measurements.
 
 When a change is detected, the preview follows it. Toggle **Follow defocus** in
 **Output settings** to compare with the original blur without tracking again.
@@ -96,14 +104,17 @@ The status names the accepted model and direction while new choices are pending.
 Choose **Reset choices** to restore those two controls. Switch back to **Text box**
 to edit, export or apply the accepted result.
 
-Switch to **Static perspective** on a tracked frame to try a temporary outline
-at the current pose. Bound rows have a red outline and accept draft changes only.
-Returning to **Motion Track** restores the tracked layout and discards that temporary draft.
-To remove one line, select a group member and choose **Text box → More actions →
+Choose **Measure → Static perspective** on a tracked frame to try a temporary
+outline at the current pose. Bound rows have a red outline and accept draft
+changes only. Returning to **Motion Track** discards that temporary draft.
+To remove one line, focus the video in text layout and press **Delete**, or
+select a group member and choose **Text box → More actions →
 Remove current line from group...**. The command stays first in the menu. It
 requires a current layout, no temporary edit and an unpublished group. Removing
 a line returns to sampling and leaves the subtitle text unchanged. Removing the
-last line ends tracking. After Apply, use **End tracking** to release the group.
+last line ends tracking. After Apply, a line can span several output events.
+**Delete** on a bound text box then asks to end tracking for the entire group,
+just like **End tracking**. The applied subtitles stay in the document.
 
 Use the result toolbar to smooth positions over up to 15 frames on each side
 for position-only tracks. **Reduce jitter** smooths position in both Compact and
@@ -129,8 +140,11 @@ Replacing the video or changing the timecode mapping clears the track.
 
 **More actions** (or **More** on a narrow strip) includes actions that do not fit.
 **Previous issue** and **Next issue** seek to holds and coverage gaps.
-An interior loss can hold the preceding pose only when tracking succeeds again.
-Uncovered endpoints prevent Apply.
+Inside the tracking range, missing and failed frames hold the previous valid
+pose. A leading gap uses the first valid pose. Amber on the timeline marks
+these holds. Check them in the preview before confirming Apply. No pose can be
+borrowed from outside the tracking direction. A track with no valid pose or an
+invalid sample cannot be applied.
 
 **Text box** edits the active bound line. The blue outline shows the editable
 target in the displayed frame. Pause on a tracked frame and choose the scope of the edit.
@@ -138,7 +152,10 @@ target in the displayed frame. Pause on a tracked frame and choose the scope of 
 - **All frames** moves or reshapes the line across the track when you drag the box.
   Drag its white dot for a one-frame correction without switching scope.
 - **This frame** confines box, corner and dot drags to the displayed frame.
-  Adjacent frames keep their positions, including previous corrections.
+  Pause on the problem frame, select **This frame**, drag the box into place,
+  then step back and forward to check the neighbors. You can also adjust a held
+  frame. **Undo repair** removes the last correction. Use **All frames** to
+  leave the single-frame scope. **Apply tracking** writes the resulting group.
 - **Repair** interpolates edits between fixed frames. The white dot also
   follows the range while it is selected.
 
@@ -298,10 +315,10 @@ multiple `\t` ramps stay in the same event rather than splitting the subtitle
 for pose curvature alone. Nonlinear position paths and coverage boundaries can
 still require multiple events; full geometry output retains its separate rules.
 
-Compact, Exact and the other output options reuse the same Analyze data, including
-after Apply. Switching an output option lets you preview or apply again without
-retracking. Each Apply builds from the subtitle lines captured at Analyze and
-replaces the previous output, so motion and event splitting do not accumulate.
+Select a group member to apply the same track again, with or without changes
+to the outline, frame corrections or output settings. Each Apply builds from
+the lines captured at analysis and replaces the previous output, so motion
+and event splitting do not accumulate.
 Manual changes to original lines, their styles or script settings invalidate
 the output until you update the layout. This includes styles referenced by a reset in
 only one standard renderer, and nested resets read by the geometry preview.
@@ -377,7 +394,6 @@ Tracking checks which animations it can preserve before shifting those windows.
 Nested or unsupported animations and karaoke must be made static before applying
 tracking. Unsupported forms reject the complete plan with a diagnostic.
 
-The same coverage rule applies to every model: a failed gap bounded by good samples
-holds the previous good pose; missing coverage at either end prevents Apply. All
-selected lines are planned before mutation, and more than 100 generated events
-requires the existing event-count confirmation.
+All models use the same hold policy in Motion Track. The planner checks all
+selected lines before changing the document. Output over 100 generated events
+requires an additional confirmation.

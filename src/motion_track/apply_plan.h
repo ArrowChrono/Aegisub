@@ -2,10 +2,10 @@
 
 // Takes the published trajectory plus validated session inputs and produces a
 // typed mutation plan; it never mutates the file and never touches wx.
-// Semantics: full-domain coverage validation before any emission (zero
-// mutations on any uncovered frame), interior Failed gaps hold the previous
-// Ok pose only when bounded by Ok on both sides in time-ascending order,
-// out-of-domain prefixes/suffixes preserve the source behavior (event-relative
+// By default, only bounded Failed gaps hold the previous pose. Interactive
+// output also holds missing and edge frames for preview and confirmation.
+// The planner rejects any remaining uncovered frame before publication.
+// Out-of-domain prefixes/suffixes preserve the source behavior (event-relative
 // animation clocks are rebased), Comment lines are
 // skipped. All four models support Exact and Compact. Similarity
 // Compact uses \move for the fitted position and prefers one linear or
@@ -52,9 +52,9 @@ class AssFile;
 
 namespace aegisub::motion_track {
 
-/// One borrowed pose per domain frame. A prior frame means held, nullptr means uncovered.
+/// One borrowed pose per domain frame. A different frame means held, nullptr means uncovered.
 [[nodiscard]] std::vector<TrackSample const *> ResolveCoverage(std::vector<TrackSample> const& samples,
-	FrameInterval decode, FrameInterval domain);
+	FrameInterval anchors, FrameInterval domain, bool hold_missing = false);
 
 /// Fitted fade interval for one direction of the tracked range, derived by
 /// the session from the published visibility curve (see session.cpp, which
@@ -93,6 +93,8 @@ struct SimilarityChannels {
 
 struct ApplyPlanOptions {
 	ApplyMode mode = ApplyMode::Compact;
+	/// Extend valid poses across losses inside the selected tracking direction.
+	bool hold_missing = false;
 	/// Max trajectory deviation, in storage (video) pixels. Deviations are
 	/// measured in storage space, so the on-screen error means the same thing
 	/// at every PlayRes/LayoutRes combination.
@@ -147,8 +149,7 @@ struct ApplyPlanOptions {
 	/// Compact modes the fade describes the event independently of the
 	/// trajectory fit. When detection says no fade, or the option is off,
 	/// or the input carries no interval, output is byte-identical to the
-	/// pre-feature planner. Off by default; toggle in the apply dialog
-	/// ("Write \fad from fade").
+	/// pre-feature planner. Motion Track enables this for detected ramps.
 	bool apply_fad = false;
 	bool apply_defocus = false;
 	bool split_defocus = false;

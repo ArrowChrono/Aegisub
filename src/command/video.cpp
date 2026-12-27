@@ -992,9 +992,9 @@ struct typesetting_auto_blur final : validator_video_loaded {
 struct video_tool_motion_track final : validator_video_loaded {
 	CMD_NAME("video/tool/motion_track")
 	CMD_ICON(motion_track_button)
-	STR_MENU("Plane editing (Perspective and Motion Track)")
-	STR_DISP("Plane editing (Perspective and Motion Track)")
-	STR_HELP("Edit perspective and track motion on the video")
+	STR_MENU("Motion Track")
+	STR_DISP("Motion Track")
+	STR_HELP("Track motion on the video")
 
 	void operator()(agi::Context *c) override {
 		c->GetCore().videoController->Stop();

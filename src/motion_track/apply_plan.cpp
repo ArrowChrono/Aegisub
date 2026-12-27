@@ -52,23 +52,31 @@ TrackTransform SimilarityChannels::Select(TrackTransform pose) const {
 PlannedLine::PlannedLine(AssDialogue& line) : source(&line), source_id(line.Id) {}
 
 std::vector<TrackSample const *> ResolveCoverage(std::vector<TrackSample> const& samples,
-	FrameInterval decode, FrameInterval domain) {
+	FrameInterval anchors, FrameInterval domain, bool hold_missing) {
 	if (domain.last < domain.first) return {};
 	std::vector<TrackSample const *> coverage(static_cast<size_t>(domain.last - domain.first) + 1);
-	// A hold can borrow anchors outside the line, but never outside the decode window.
-	auto const reversed = samples | std::views::reverse;
-	auto const last = std::ranges::find_if(reversed, [&](TrackSample const& sample) {
-		return sample.frame <= decode.last && sample.frame >= decode.first && sample.status == TrackStatus::Ok;
-	});
+	// A hold can borrow a pose outside the subtitle's time range, within the tracking arm.
+	auto const usable = [&](TrackSample const& sample) {
+		return sample.frame >= anchors.first && sample.frame <= anchors.last && sample.status == TrackStatus::Ok;
+	};
+	auto const first = std::ranges::find_if(samples, usable);
+	if (first == samples.end()) return coverage;
+	auto const last = std::ranges::find_if(samples | std::views::reverse, usable);
+	auto it = samples.begin();
 	TrackSample const *previous = nullptr;
-	for (auto const& sample : samples) {
-		if (sample.frame > domain.last) break;
-		if (sample.status == TrackStatus::Ok && sample.frame >= decode.first) previous = &sample;
-		if (sample.frame < domain.first) continue;
-		auto& pose = coverage[sample.frame - domain.first];
-		if (sample.status == TrackStatus::Ok) pose = &sample;
-		else if (sample.status == TrackStatus::Failed && previous && last != reversed.end() && sample.frame < last->frame)
-			pose = previous;
+	for (size_t i = 0; i < coverage.size(); ++i) {
+		int const frame = domain.first + static_cast<int>(i);
+		if (frame < anchors.first || frame > anchors.last) continue;
+		while (it != samples.end() && it->frame < frame) {
+			if (usable(*it)) previous = &*it;
+			++it;
+		}
+		auto const status = it != samples.end() && it->frame == frame ? it->status : TrackStatus::Missing;
+		if (status == TrackStatus::Ok) coverage[i] = &*it;
+		else if (hold_missing && (status == TrackStatus::Missing || status == TrackStatus::Failed))
+			coverage[i] = previous ? previous : &*first;
+		else if (status == TrackStatus::Failed && previous && frame < last->frame)
+			coverage[i] = previous;
 	}
 	return coverage;
 }
@@ -1364,8 +1372,6 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 			return p;
 		};
 
-		// Resolve every frame in the domain; interior Failed gaps hold the
-		// previous Ok pose only when bounded by Ok on both sides.
 		std::vector<ResolvedPoint> points;
 		std::vector<UncoveredRange> uncovered, held;
 		auto append = [](std::vector<UncoveredRange>& ranges, int frame) {
@@ -1374,7 +1380,8 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 			else
 				ranges.push_back({.first = frame, .last = frame});
 		};
-		auto const coverage = ResolveCoverage(input.samples, input.decode_interval, domain);
+		auto const anchors = input.options.hold_missing ? input.direction_domain : input.decode_interval;
+		auto const coverage = ResolveCoverage(input.samples, anchors, domain, input.options.hold_missing);
 		for (int f = domain.first; f <= domain.last; ++f) {
 			auto const *sample = coverage[f - domain.first];
 			if (!sample) {
@@ -1482,7 +1489,8 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 		if (repair != input.repairs.end()) {
 			auto const& keys = repair->second;
 			for (auto const& point : points)
-				if (point.held && std::ranges::any_of(RepairOffset(keys, point.frame, input.timecodes),
+				if (point.held && !(input.options.hold_missing && keys.contains(point.frame))
+					&& std::ranges::any_of(RepairOffset(keys, point.frame, input.timecodes),
 						[](auto const& offset) { return offset.x != 0 || offset.y != 0; })) {
 					plan.diagnostic = {.reason = ApplyFailure::HeldRepair, .frame = point.frame};
 					plan.message = "split the repair interval at held frames";
