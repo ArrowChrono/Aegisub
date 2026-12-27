@@ -2943,6 +2943,8 @@ void VideoDisplay::EndInternalLayoutResize() {
 }
 
 bool VideoDisplay::ToolIsType(std::type_info const& type) const {
+	if (auto *plane = dynamic_cast<VisualToolMotionTrack *>(tool.get()); plane && plane->Measuring())
+		return type == typeid(VisualToolMeasure);
 	return tool && typeid(*tool) == type;
 }
 

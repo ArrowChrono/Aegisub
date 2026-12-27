@@ -39,6 +39,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	VisualToolBar *bar = nullptr;
 	enum class Mode { Perspective, Sample, Layout };
 	Mode mode = Mode::Perspective;
+	bool measure_mode;
+	std::optional<perspective::Quad> initial_quad;
 	bool StaticMode() const { return mode == Mode::Perspective; }
 	void SelectMode(Mode next);
 	wxToolBar *subtoolbar = nullptr;
@@ -144,9 +146,8 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxButton *reset_outline = nullptr;
 	wxComboBox *fit = nullptr;
 	wxComboBox *policy = nullptr;
-	std::unique_ptr<AssFile> preview_subtitles;
 	std::optional<unsigned long long> previewed_plan;
-	void ShowSubtitlePreview(std::unique_ptr<AssFile> subtitles);
+	bool waiting_for_preview = false;
 	void RefreshTrackingPreview();
 	void CommitPerspective(bool nudge = false);
 	void ResetOutline(bool use_current);
@@ -212,7 +213,9 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	void OnMouseCaptureLost(wxMouseCaptureLostEvent& event) override;
 
 	public:
-	VisualToolMotionTrack(VideoDisplay *parent, agi::Context *context);
+	VisualToolMotionTrack(VideoDisplay *parent, agi::Context *context, bool measure = false,
+		std::optional<perspective::Quad> initial = {});
+	bool Measuring() const { return measure_mode; }
 	~VisualToolMotionTrack() override;
 	struct PlaneView {
 		perspective::Matrix3 transform;

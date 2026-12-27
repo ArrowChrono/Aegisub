@@ -30,7 +30,7 @@ class VisualToolMeasure final : public VisualToolBase {
 	std::optional<VisualGuide> original_guide;
 	std::optional<VisualGuide> preview_guide;
 	VisualGuidePoint drag_start_point;
-	enum { line_id = 1450, rectangle_id };
+	enum { line_id = 1450, rectangle_id, perspective_id };
 	int mode = line_id;
 	std::optional<VisualGuide> rectangle;
 	int clear_button = wxID_NONE;

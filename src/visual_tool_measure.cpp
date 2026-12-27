@@ -1,4 +1,5 @@
 #include "visual_tool_measure.h"
+#include "visual_tool_motion_track.h"
 #include "dialog_typesetting_assist.h"
 #include "typesetting/assist.h"
 #include "video_controller.h"
@@ -337,6 +338,15 @@ void VisualToolMeasure::DrawOverlay(VideoOverlayDrawContext& context) {
 void VisualToolMeasure::OnSubTool(wxCommandEvent& event) {
 	if (!SubtitleRowsReady()) return;
 	CancelInteraction();
+	if (event.GetId() == perspective_id) {
+		std::optional<perspective::Quad> initial;
+		if (rectangle) {
+			auto a = rectangle->first, b = rectangle->second;
+			initial = perspective::PerspectiveQuadFromOppositeCorners({.x = a.x, .y = a.y}, {.x = b.x, .y = b.y});
+		}
+		CloseScreenTextMatch(c);
+		return parent->SetTool(std::make_unique<VisualToolMotionTrack>(parent, c, true, initial));
+	}
 	if (event.GetId() == clear_button) {
 		rectangle.reset();
 		CloseScreenTextMatch(c);
@@ -362,6 +372,7 @@ void VisualToolMeasure::SetToolbar(wxToolBar *new_toolbar) {
 	};
 	add(line_id, _("Measure"), CMD_ICON_GET(visual_measure, wxLayout_Default, icon_size));
 	add(rectangle_id, _("Match screen text"), CMD_ICON_GET(visual_clip, wxLayout_Default, icon_size));
+	add(perspective_id, _("Static perspective"), CMD_ICON_GET(motion_perspective, wxLayout_Default, icon_size));
 	toolbar->AddSeparator();
 	clear_button = toolbar->AddTool(
 							  wxID_ANY, _("Clear all guides"),
