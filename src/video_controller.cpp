@@ -146,15 +146,15 @@ void VideoController::OnSubtitlesProviderReloaded() {
 	LayoutPreviewInvalidated();
 }
 
-void VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split) {
-	if (!provider || (changes.empty() && !layout_preview)) return;
+bool VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source) {
+	if (!provider || (changes.empty() && !layout_preview)) return false;
 	subtitle_samples.Cancel();
 	InvalidateRenderPacketCache();
 	auto core = context->GetCore();
 	if (changes.empty()) {
 		provider->LoadSubtitles(core.ass.get());
 		layout_preview.reset();
-		return;
+		return true;
 	}
 
 	// Document commits invalidate the copy. In between, only the set of
@@ -174,43 +174,62 @@ void VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change c
 		bool stable = true;
 		for (auto const& line : core.ass->Events) {
 			bool const selected = index < changes.size() && line.Id == changes[index].id;
-			if (it == end || it->Id != line.Id || it->Comment != (line.Comment || (selected && split))) {
+			if (it == end || it->Id != line.Id || it->Comment != (line.Comment || (selected && split && !retain_source))) {
 				stable = false;
 				break;
 			}
-			if (!selected) update(line.Text.get());
+			if (!selected)
+				update(line.Text.get());
 			else {
-				auto const& texts = changes[index++].texts;
+				auto const& change = changes[index++];
+				if (change.stack_layers) {
+					stable = false;
+					break;
+				}
+				auto const& texts = change.texts;
 				if (split) ++it;
 				for (auto const& text : texts) {
-					if (it == end || (split && it->Id >= 0)) { stable = false; break; }
+					if (it == end || (split && it->Id >= 0)) {
+						stable = false;
+						break;
+					}
 					update(text);
 				}
 				if (!stable) break;
 			}
 		}
 		if (stable && it == end) {
-			if (!changed.empty()) provider->UpdateSubtitles(layout_preview.get(), changed);
-			return;
+			if (changed.empty()) return false;
+			provider->UpdateSubtitles(layout_preview.get(), changed);
+			return true;
 		}
 	}
-	auto copy = std::make_unique<AssFile>(*core.ass);
+	auto copy = LayoutPreviewCopy(*core.ass, changes, split, retain_source);
+	provider->LoadSubtitles(copy.get());
+	layout_preview = std::move(copy);
+	return true;
+}
+std::unique_ptr<AssFile> VideoController::LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source) {
+	auto copy = std::make_unique<AssFile>(file);
 	auto it = copy->Events.begin();
 	size_t index = 0;
 	int row = 0;
-	for (auto const& line : core.ass->Events) {
+	for (auto const& line : file.Events) {
 		it->Row = row++;
 		it->Id = line.Id;
 		auto current = it++;
 		if (index == changes.size() || line.Id != changes[index].id) continue;
-		auto const& output = changes[index++].texts;
+		auto const& change = changes[index++];
+		auto const& output = change.texts;
 		if (!split)
 			current->Text = output.front();
 		else {
-			current->Comment = true;
+			current->Comment = !retain_source;
+			int layer = 0;
 			for (auto const& text : output) {
 				auto generated = std::make_unique<AssDialogue>(line);
 				generated->Text = text;
+				if (change.stack_layers) generated->Layer += layer++;
 				generated->Row = row++;
 				generated->Id = -row;
 				SubtitleGridFolding::StripMarkers(*copy, *generated);
@@ -218,8 +237,7 @@ void VideoController::ShowLayoutPreview(std::span<aegisub::path_layout::Change c
 			}
 		}
 	}
-	provider->LoadSubtitles(copy.get());
-	layout_preview = std::move(copy);
+	return copy;
 }
 
 void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
@@ -405,7 +423,11 @@ void VideoController::SubmitSubtitleUpdate(
 	options.visual_interaction_id = visual_subtitle_interaction_id;
 	options.force_current_frame_render = reason == 2;
 	PrepareVisualSubtitleUpdate(options);
-	if (incremental)
+	// A clip tool may have rebuilt its wireframe copy since the paced update
+	// was queued. Live row pointers must never overwrite that copy on release.
+	if (layout_preview)
+		provider->LoadSubtitles(layout_preview.get(), std::move(options));
+	else if (incremental)
 		provider->UpdateSubtitles(core.ass.get(), changed_lines, std::move(options));
 	else
 		provider->LoadSubtitles(core.ass.get(), std::move(options));

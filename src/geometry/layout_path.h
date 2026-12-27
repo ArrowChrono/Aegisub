@@ -25,6 +25,7 @@ std::vector<double> Centers(std::vector<double> const& advances, double length, 
 Point Anchor(Point target, int alignment, double width, double ascent, double descent, bool baseline, double angle,
 			 double aspect);
 using Curve = std::array<Point, 4>;
+double ClosestParameter(Curve const& curve, Point anchor);
 std::pair<Curve, Curve> Split(Curve const& curve, double t);
 class Path {
 	struct Segment {
@@ -44,10 +45,12 @@ class Path {
 		bool closed = false;
 	};
 	std::vector<Contour> contours;
+	Path(PathData const& data, bool measure_length);
 	static Hit Sample(Contour const&, size_t, double, bool);
 
 	public:
 	explicit Path(PathData const& data);
+	static std::optional<Hit> Nearest(PathData const& data, Point anchor);
 	[[nodiscard]] size_t Count() const { return contours.size(); }
 	[[nodiscard]] double Length(size_t i) const { return contours.at(i).length; }
 	[[nodiscard]] bool Closed(size_t i) const { return contours.at(i).closed; }

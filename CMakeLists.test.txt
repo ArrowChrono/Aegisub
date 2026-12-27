@@ -270,6 +270,8 @@ if(GTEST_FOUND)
         tests/tests/shift_times_plan.cpp
         tests/tests/signals.cpp
         tests/tests/single_choice_layout.cpp
+        tests/tests/drawing_document.cpp
+        tests/tests/drawing_svg.cpp
         tests/tests/layout_path.cpp
         tests/tests/path_metrics.cpp
         tests/tests/kasane_inspection.cpp

@@ -1,3 +1,4 @@
+#include "../../src/ass/path_layout.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
@@ -399,6 +400,29 @@ LRESULT CALLBACK DismissStyleWarning(int code, WPARAM wparam, LPARAM lparam) {
 		}
 	}
 	return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+TEST_F(perspective_vsfilter_render, drawing_edits_preserve_mixed_text_and_layer_order) {
+	if (RunParent()) return;
+	ass_cases::CheckDrawingEdits([&](std::string const& script) {
+		auto pixels = renderer->RenderScript(script, 1000);
+		for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 0;
+		return pixels;
+	});
+}
+
+TEST_F(perspective_vsfilter_render, drawing_layers_keep_script_offsets) {
+	if (RunParent()) return;
+	AssFile file;
+	file.LoadDefault();
+	auto& row = file.Events.front();
+	row.End = 2000;
+	auto path = aegisub::path_layout::Import("m 90 80 l 140 80 140 110 90 110", 1, true).data;
+	auto text = aegisub::path_layout::NewDrawing(file, row, path, agi::ass::drawing::Point{.x = 50, .y = 60});
+	std::string reference = R"({\an7\pos(90,80)\p1}m 0 0 l 50 0 50 30 0 30{\p0})";
+	auto expected = renderer->Render(reference);
+	ASSERT_TRUE(std::ranges::any_of(expected.pixels, [](auto value) { return value != 0; }));
+	EXPECT_TRUE(expected.pixels == renderer->Render(text).pixels) << text;
 }
 
 TEST_F(perspective_vsfilter_render, auto_blur_layers) {

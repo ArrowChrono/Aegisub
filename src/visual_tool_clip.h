@@ -45,7 +45,9 @@ class VisualToolClip final : public VisualTool<ClipCorner> {
 	bool InitializeDrag(ClipCorner *feature) override { return CanEditSelectedClips(false); }
 	void UpdateDrag(ClipCorner *feature) override;
 
-	void DrawOverlay(VideoOverlayDrawContext &context) override;
+	bool SupportsPreview() const override { return true; }
+	void PreviewChanged() override { PreviewClip(true); }
+	void DrawOverlay(VideoOverlayDrawContext& context) override;
 	std::shared_ptr<const VisualToolRenderSnapshot> CaptureRenderSnapshot(
 		std::shared_ptr<const VisualToolRenderContext> const& context) const override;
 public:

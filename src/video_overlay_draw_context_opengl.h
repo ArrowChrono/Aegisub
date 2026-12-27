@@ -69,6 +69,7 @@ class OpenGLVideoOverlayDrawContext : public VideoOverlayDrawContext {
 	void DrawPolygon(Vector2D const *points, size_t n) override;
 	void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) override;
 	void DrawCircle(Vector2D center, float radius) override;
+	void DrawCircles(std::span<Vector2D const> centers, float radius) override;
 	void DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) override;
 	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override;
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override;

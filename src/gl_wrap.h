@@ -21,6 +21,7 @@
 
 #include "vector2d.h"
 
+#include <span>
 #include <vector>
 
 namespace agi {
@@ -62,6 +63,7 @@ public:
 	void DrawLine(Vector2D p1, Vector2D p2) const;
 	void DrawDashedLine(Vector2D p1, Vector2D p2, float dashLen) const;
 	void DrawEllipse(Vector2D center, Vector2D radius) const;
+	void DrawCircles(std::span<Vector2D const> centers, float radius) const;
 	void DrawCircle(Vector2D center, float radius) const { DrawEllipse(center, Vector2D(radius, radius)); }
 	void DrawRectangle(Vector2D p1, Vector2D p2) const;
 	void DrawPolygon(Vector2D const *points, size_t n) const;

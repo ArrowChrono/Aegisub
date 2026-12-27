@@ -13,6 +13,53 @@ dotnet build tests/gui-automation/visual-tool-drag-uia.cs -o build-dir/artifacts
 
 The video in this example is an existing generated fixture, not a checked-in asset. Supply another repository-relative 4:3 video if absent. The contract requires a 4:3 canvas of at least 320 by 240 pixels. The chosen executable must have its runtime dependencies available; CSRI additionally requires the user's existing compatible renderer, which the test does not install, rebuild, or replace.
 
+## Embedded canvas after the linked-files prompt (manual)
+
+Use a fresh profile with linked-file loading set to Ask and detached video off. Open an ASS file and a video together on the command line. The ASS file must have no linked video. Use a 640 by 480 script and video with a visible event containing `\clip(m 20 20 l 320 20 320 320 20 320)`.
+
+1. Decline the prompt to unload video. Keep the video embedded and leave the window at its startup size.
+2. Select Vector Clip in the left toolbar and drag the first node. Check that the node and the first coordinate pair in the edit box move together. Undo once and verify the original clip.
+3. With the canvas focused and IME composition inactive, press `H` and `J`. Check the selected toolbar button and verify that neither letter enters the event text.
+4. Repeat with a fresh process and accept unloading. Verify that the canvas stays hidden. Open the video alone and check that the toolbar and canvas respond.
+
+## Vector snapping (manual)
+
+Use a 640 by 480 script with `\clip(m 100 100 l 300 300 m 100 300 l 300 100 m 400 100 l 500 160)` on a visible event. Save a baseline before enabling snapping.
+
+1. Press H and J on the canvas. Verify that switching tools and toggling snapping leave the text unchanged. Vector Clip starts with snapping off. Enable it, then drag the point at (400, 100) to within five display pixels of the crossing at (200, 200). Check the intersection marker while held, immediate clip update and marker removal on release. Undo once. Repeat with Escape during the drag.
+2. Copy the clip to a drawing draft. Enable Snapping and open Snap targets. Check that nodes, canvas, grid, extrema and intersections are enabled, with tangents and inflections off. Disable the grid and repeat the drag. Check local Undo and Redo. Hover the pen near the crossing and click. The new endpoint should match the guide without splitting either crossed segment.
+3. Repeat at another zoom. Shift constraints and multi-point translations must preserve the shape. Cancel the draft and compare the saved event with the baseline. Repeat and Apply to check explicit writeback.
+
+## Toolbar width after a tool change or resize (manual)
+
+Use a 640 by 480 video with DPI scaling of the video disabled. Set the zoom after opening the video to avoid startup auto-fit. Check each step before causing another layout. In both attached and detached windows, the main tools start at the top and the subtools end immediately above the seek bar, whether stacked or in two columns.
+
+1. At 100% in a 1280 by 900 window, switch from Cross to Vector Clip and back. Repeat with Rotate Z. When the subtools disappear, verify that the edit box regains its original width and no gap remains to the right of the canvas.
+2. At 150% with Vector Clip selected, resize from 1600 by 1050 to 1600 by 680 and back. Verify that the subtools move to a second column and back. The canvas must stay 960 pixels wide at both heights, with its right edge flush against the video panel.
+3. With the default edit pane height and Vector Clip active in a 1600 by 1050 window, zoom from 100% to 150%, back to 100%, then to 50%. Check that the pane returns to its original height at 100% and shrinks further at 50%. Switching to Cross and back must leave the same height.
+4. At 100%, drag the splitter down until both toolbars stack, switch to Cross and back to Vector Clip, then drag the splitter above the bottom of the canvas. The pane should stop at the original 100% height with two toolbar columns.
+5. Detach the video, shrink the window to 400 by 300 DIP and switch between Vector Clip and Rectangular Clip using the main toolbar. Verify that both buttons remain reachable. Reattach and drag a vector node.
+6. In Vector Drawing, create a rectangle and drag the middle of its top edge diagonally in both directions. Capture frames during motion and while holding still before releasing. The shaded fill and outline should travel together and settle at the pointer without another mouse event. Repeat at a different zoom, with rendered preview and on the no-video canvas. Check wireframe feedback, Escape during the drag and one Undo after release.
+
+   With **Pen** on an empty draft, drag from (130, 240) to (190, 180). Check that the first outgoing handle follows the drag and remains visible on release. Add an anchor at (300, 240) and drag to (300, 130). The highlighted square should follow the pointer while the incoming control sits at (300, 350). Move the pointer away after release. The outgoing guide should stay at (300, 130) until the next segment uses it. Start that segment, press Escape and check that the previous guide returns. Check draft Undo and Redo, then switch to Drag and verify the guide disappears without moving the curve. Repeat with Shift to check that the guide follows the constrained direction.
+
+7. Use the star and disk from `PathLayout.LiveDifferenceKeepsPreviewAcrossSubpixelIntersections` at 100% zoom. In a Live difference group targeting a new drawing, move the disk by (10, 0), (10, 1), (11, 0), (48, 0), (48, 1) and (49, 0) script pixels from its original position. Check that the shaded area stays visible throughout. Release at (10, 1) and check the short-edge warning and disabled Apply. Move to (11, 0) and check that Apply becomes available. The document must remain unchanged until Apply.
+8. With the drawing workbench active, verify that none of the main visual modes is checked. Hold the pointer still and check that idle events do not repeatedly resize the canvas. Switch to Standard, Drag, Vector Clip and Rectangular Clip. Only the current mode should be checked, including after clicking it again.
+
+9. Repeat the Live drag with the 400-edge star, disk and nine rectangular holes from `drawing_document.live_difference_with_disjoint_cutters_keeps_all_holes`. Start the disk at its untranslated position and drag through offsets (8, 0), (8, 1) and (9, 0). Verify the nine holes, the disk cutout and the surrounding fill. Test Escape and focus loss with motion pending. Send a button-up at a different position without a final move. One draft Undo and Redo should restore the original and final shapes.
+
+10. With video paused, drag a Live operand through several new subtitle versions. Verify that the frame number and both time fields stay unchanged and that repeated presentations of this frame do not trigger synchronous time-field repaints. Change the active line without seeking and check the relative times. Edit its timing and check them again. Step forward and back with the frame input focused. An unedited input should follow the video, a pending jump target should survive a presentation, and leaving the field should restore the presented frame.
+
+For paired drag measurements use the same GPU, backend, zoom and viewport. Use the 100-edge star and disk from step 7 on a 640 by 480 canvas at 100% zoom. After creating the Live group, select **Drag** on the drawing subtoolbar. Before each press, verify that Drag is checked, Pen is unchecked and the start point hits the canvas. A Live group status message alone does not establish the active tool. On Windows, a synthetic menu command can leave Pen active. Read back both buttons with `TB_ISBUTTONCHECKED` and reject the run if either state is wrong.
+
+At 60 Hz, start on the disk arc at (266, 176) and drag to (326, 176) over two seconds. Reverse from that endpoint over another two seconds. Repeat the round trip at 120 Hz. Alternate the vertical offset between one and zero pixels. Verify that the whole disk translates and the star stays fixed. The disk's rightmost anchor should move from (420, 240) to (480, 240) and back. In a diagnostic run, check all 13 selected disk handles and compare the anchor with the latest processed pointer displacement, including button-up. A single added node followed by a curve once movement exceeds three pixels indicates a Pen gesture. Exclude it from operand timings.
+
+Record the input timestamps, release time, submitted content versions and matching presentations. Report P95 and P99 intervals for completed renders and new content separately, count intervals over 25 ms and check the final version. Only associate input and submission timestamps by index on one-to-one runs. Report coalesced inputs and unmatched versions separately. Include the time from button-up to final presentation. Application trace timestamps exclude physical scanout.
+
+For a cross-thread stall, repeat the same trajectory with tracing on, off, off and on. Keep an independent in-memory record of input times, successful new-frame presentations and content versions in every run. On Windows use QPC, record thread IDs and cycle counts around trace lock acquisition, batch writes and stream flushes, and sample thread states from another process. Save the buffer before closing the test host. Check trace coverage against this record, including any unwritten tail. Keep all long intervals and report interrupted runs separately.
+
+Trace timestamps can precede lock acquisition. File order alone cannot distinguish slow I/O from a descheduled lock owner. For a diagnostic build, compare a one-time worker delay inside a full batch with the same delay immediately after unlocking. Compare UI lock waits and submissions during the delay as well as presentation gaps. Keep induced delays separate from natural samples.
+
 ## Cases and independent oracles
 
 | Cases | Behavior checked |

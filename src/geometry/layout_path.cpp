@@ -69,6 +69,36 @@ std::vector<double> Roots(Polynomial const& a, int n) {
 	}
 	return result;
 }
+Curve PowerBasis(Curve const& c, Point anchor) {
+	return {c[0] - anchor, (c[1] - c[0]) * 3, (c[2] - c[1] * 2 + c[0]) * 3, c[3] - c[2] * 3 + c[1] * 3 - c[0]};
+}
+void NearestCandidates(Curve const& c, Point anchor, auto&& consider) {
+	auto power = PowerBasis(c, anchor);
+	Polynomial poly{};
+
+	for (int a = 0; a < 4; ++a)
+		for (int b = 1; b < 4; ++b) poly[a + b - 1] += b * Dot(power[a], power[b]);
+	auto roots = Roots(poly, 5);
+	consider(0);
+	for (size_t j = 0; j < roots.size(); ++j) {
+		double t = roots[j];
+		double l = j ? roots[j - 1] : 0, r = j + 1 < roots.size() ? roots[j + 1] : 1;
+		if (Value(poly, 5, (l + t) / 2) <= 0 && Value(poly, 5, (r + t) / 2) >= 0) consider(t);
+	}
+	consider(1);
+}
+}
+double ClosestParameter(Curve const& curve, Point anchor) {
+	double best = std::numeric_limits<double>::infinity(), parameter = 0;
+	NearestCandidates(curve, anchor, [&](double t) {
+		auto delta = Split(curve, t).first[3] - anchor;
+		double distance = Dot(delta, delta);
+		if (distance < best) {
+			best = distance;
+			parameter = t;
+		}
+	});
+	return parameter;
 }
 std::vector<double> Centers(std::vector<double> const& advances, double length, double start, double gap, bool justify) {
 	if (advances.empty() || !(start >= 0 && start < length) || !std::isfinite(length) || !std::isfinite(gap))
@@ -147,7 +177,12 @@ Imported Import(std::string_view source, int scale, bool filled) {
 	Path validate(data);
 	return {.data = std::move(data), .different = different};
 }
-Path::Path(PathData const& data) {
+Path::Path(PathData const& data) : Path(data, true) {}
+std::optional<Hit> Path::Nearest(PathData const& data, Point anchor) {
+	// A screen hit only needs the original segments. Keep the unmeasured path private.
+	return Path(data, false).Project(anchor, Axis::Nearest);
+}
+Path::Path(PathData const& data, bool measure_length) {
 	if (data.commands.size() > 8192) throw std::invalid_argument("Too many commands");
 	Point start{}, p{};
 	size_t nodes = 0;
@@ -198,7 +233,7 @@ Path::Path(PathData const& data) {
 			part.length += length;
 			part.intervals.push_back({.end = part.length, .t0 = a, .t1 = b, .segment = part.segments.size()});
 		};
-		flatten(flatten, c, 0, 1, 0);
+		if (measure_length) flatten(flatten, c, 0, 1, 0);
 		part.segments.push_back(seg);
 	}
 }
@@ -291,24 +326,15 @@ std::optional<Hit> Path::Project(Point anchor, Axis axis, bool reverse, std::opt
 				consider(std::clamp(t, 0., 1.));
 			}
 			else {
-				Curve power{c[0] - anchor, (c[1] - c[0]) * 3, (c[2] - c[1] * 2 + c[0]) * 3,
-							c[3] - c[2] * 3 + c[1] * 3 - c[0]};
-				Polynomial poly{};
 				if (fixed) {
+					auto power = PowerBasis(c, anchor);
+					Polynomial poly{};
+
 					for (int a = 0; a < 4; ++a) poly[a] = coord(power[a]);
 					for (double t : Roots(poly, 3)) consider(t);
 				}
 				else {
-					for (int a = 0; a < 4; ++a)
-						for (int b = 1; b < 4; ++b) poly[a + b - 1] += b * Dot(power[a], power[b]);
-					auto roots = Roots(poly, 5);
-					consider(0);
-					for (size_t j = 0; j < roots.size(); ++j) {
-						double t = roots[j];
-						double l = j ? roots[j - 1] : 0, r = j + 1 < roots.size() ? roots[j + 1] : 1;
-						if (Value(poly, 5, (l + t) / 2) <= 0 && Value(poly, 5, (r + t) / 2) >= 0) consider(t);
-					}
-					consider(1);
+					NearestCandidates(c, anchor, consider);
 				}
 			}
 		}

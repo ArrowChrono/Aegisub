@@ -33,10 +33,10 @@
 ///
 
 #include "spline_curve.h"
+#include "geometry/layout_path.h"
 #include "numeric_utils.h"
 
 #include <algorithm>
-#include <limits>
 
 SplineCurve::SplineCurve(Vector2D p1) : p1(p1), type(POINT) { }
 SplineCurve::SplineCurve(Vector2D p1, Vector2D p2) : p1(p1), p2(p2), type(LINE) { }
@@ -134,18 +134,8 @@ float SplineCurve::GetClosestParam(Vector2D ref) const {
 		return GetClosestSegmentPart(p1, p2, ref);
 
 	if (type == BICUBIC) {
-		int steps = 100;
-		float bestDist = std::numeric_limits<float>::max();
-		float bestT = 0.f;
-		for (int i = 0; i <= steps; ++i) {
-			float t = i / float(steps);
-			float dist = (GetPoint(t) - ref).SquareLen();
-			if (dist < bestDist) {
-				bestDist = dist;
-				bestT = t;
-			}
-		}
-		return bestT;
+		auto point = [](Vector2D p) { return aegisub::path_layout::Point{.x = p.X(), .y = p.Y()}; };
+		return static_cast<float>(aegisub::path_layout::ClosestParameter({point(p1), point(p2), point(p3), point(p4)}, point(ref)));
 	}
 
 	return 0.f;

@@ -3,11 +3,15 @@
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
+#include "../../src/geometry/drawing_ops.h"
 
 #include <gtest/gtest.h>
+#include <libaegisub/color.h>
 
 #include <array>
 #include <limits>
+#include <numbers>
+#include <cmath>
 
 namespace {
 using namespace aegisub::path_layout;
@@ -33,6 +37,31 @@ TEST_F(PathLayout, ImportCopiesFirstVectorOrLastRectangle) {
 	row.Text = R"({\iclip(1.5,2,30,40)}A)";
 	EXPECT_THROW(Reference(file, row, false), std::invalid_argument);
 }
+TEST_F(PathLayout, StaticClipExtractionRejectsAnimatedRectangles) {
+	row.Text = R"({\clip(1,2,50,60)\t(\clip(10,20,80,90))}A)";
+	EXPECT_THROW(Reference(file, row, false, ClipSlot::Rectangle), std::invalid_argument);
+	EXPECT_THROW(BypassClip(row, ClipSlot::Rectangle), std::invalid_argument);
+	row.Text = R"({\clip(1,2,50,60)\t(\bord2)}A)";
+	EXPECT_NO_THROW(Reference(file, row, false, ClipSlot::Rectangle));
+}
+TEST_F(PathLayout, SameRectangleMovesOnlyItsPositionAndRoundTripsThroughInverseClip) {
+	auto rectangle = Import("m 0 0 l 100 0 100 100 0 100", 1, true).data;
+	auto first = NewDrawing(file, row, rectangle);
+	auto second = NewDrawing(file, row, TransformPath(rectangle, {.dx = 23, .dy = 51}));
+	auto pos = first.find(R"(\pos(0,0))");
+	ASSERT_NE(pos, first.npos);
+	first.replace(pos, 9, R"(\pos(23,51))");
+	EXPECT_EQ(first, second);
+	row.Text = second;
+	auto located = Reference(file, row, true);
+	row.Text = R"({\clip(1,2,3,4)\iclip(3,m 0 0 l 4 0 4 4)}sample)";
+	row.Text = SetVectorClip(row, located.data, false);
+	EXPECT_EQ(R"({\clip(1,2,3,4)\iclip(3,m 92 204 l 492 204 492 604 92 604)}sample)", row.Text.get());
+	bool inverse = false;
+	auto clip = Reference(file, row, false, ClipSlot::Vector, &inverse);
+	EXPECT_TRUE(inverse);
+	EXPECT_EQ(second, NewDrawing(file, row, clip.data));
+}
 TEST_F(PathLayout, DrawingUsesScriptAlignmentAndLevel) {
 	row.Text = R"({\an5\pos(100,200)\p2}m 0 0 l 40 0 40 80{\p0})";
 	auto ref = Reference(file, row, true);
@@ -44,6 +73,137 @@ TEST_F(PathLayout, DrawingUsesScriptAlignmentAndLevel) {
 	EXPECT_THROW(Reference(file, row, true), std::invalid_argument);
 }
 
+TEST_F(PathLayout, RotationUsesLayoutAspectForProjectionAndPinning) {
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 480);
+	file.SetScriptInfo("LayoutResX", "1280");
+	row.Text = R"({\an5\pos(100,200)\frz90\p1}m 0 0 l 20 0 20 40 0 40{\p0})";
+	auto path = Reference(file, row, true).data;
+	EXPECT_NEAR(90, path.commands[0].p1.x, 1e-8);
+	EXPECT_NEAR(220, path.commands[0].p1.y, 1e-8);
+	path.commands[1].p1.y = 160;
+	row.Text = ReplaceDrawing(file, row, path, true);
+	EXPECT_NE(row.Text.get().npos, row.Text.get().find(R"(\pos(100,190))"));
+	auto edited = Reference(file, row, true).data;
+	EXPECT_NEAR(220, edited.commands[0].p1.y, 1e-8);
+	EXPECT_NEAR(160, edited.commands[1].p1.y, 1e-8);
+}
+TEST_F(PathLayout, StaticDrawingUsesDefaultMarginsWhenUnpositioned) {
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 480);
+	row.Margin = {20, 30, 40};
+	row.Text = R"({\an7\p1}m 0 0 l 30 0 30 30{\p0})";
+	auto p = Reference(file, row, true).data;
+	EXPECT_DOUBLE_EQ(20, p.commands.front().p1.x);
+	EXPECT_DOUBLE_EQ(40, p.commands.front().p1.y);
+	EXPECT_EQ(std::string::npos, ReplaceDrawing(file, row, p, false).find("\\pos"));
+	EXPECT_EQ(row.Text.get(), ReplaceDrawing(file, row, p, true));
+}
+TEST_F(PathLayout, DrawingOverridesOnlyDifferencesFromTheEventStyle) {
+	auto path = Import("m 20 30 l 120 30 120 130 20 130", 1, true).data;
+	row.Text = R"({\pbo20\fscx200\frz90}source)";
+	EXPECT_EQ(R"({\an7\pos(20,30)\p1}m 0 0 l 100 0 100 100 0 100{\p0})", NewDrawing(file, row, path));
+	auto& style = file.Styles.front();
+	style.alignment = 7;
+	style.scaley = 80;
+	style.angle = 25;
+	style.UpdateData();
+	auto paint = style.primary;
+	paint.a = 64;
+	EXPECT_EQ(R"({\pos(20,30)\1a&H40&\fscy100\frz0\p1}m 0 0 l 100 0 100 100 0 100{\p0})", NewDrawing(file, row, path, {}, &paint));
+	style.scalex = 150;
+	style.scaley = 100;
+	style.angle = 0;
+	style.UpdateData();
+	paint = agi::Color(18, 52, 86);
+	EXPECT_EQ(R"({\pos(20,30)\1c&H563412&\fscx100\p1}m 0 0 l 100 0 100 100 0 100{\p0})", NewDrawing(file, row, path, {}, &paint));
+}
+TEST_F(PathLayout, DrawingProjectionKeepsLocalBytesAndPinsScreen) {
+	auto p = Import("m 20 30 l 120 30 120 130 20 130", 1, false).data;
+	auto text = NewDrawing(file, row, p);
+	EXPECT_NE(std::string::npos, text.find(R"(\pos(20,30))"));
+	EXPECT_NE(std::string::npos, text.find("m 0 0 l 100 0 100 100 0 100"));
+	row.Text = R"({\an5\pos( 070 , 80 )\p2}m 0 0 l 200 0 200 200 0 200{\p0})";
+	p.commands[1].p1.x = 140;
+	auto pinned = ReplaceDrawing(file, row, p, true);
+	EXPECT_NE(std::string::npos, pinned.find(R"(\pos( 80 , 80 ))"));
+	EXPECT_NE(std::string::npos, ReplaceDrawing(file, row, p, false).find(R"(\pos( 070 , 80 ))"));
+	row.Text = R"({\move(0,0,10,10)\p1}m 0 0 l 10 10 20 0)";
+	EXPECT_THROW(ReplaceDrawing(file, row, p, true), std::invalid_argument);
+}
+
+TEST_F(PathLayout, LiveDifferenceKeepsPreviewAcrossSubpixelIntersections) {
+	using namespace aegisub::drawing;
+	std::string star = "m 430 240 l";
+	for (int i = 1; i < 100; ++i) {
+		double angle = std::numbers::pi * i / 50;
+		int r = i % 2 != 0 ? 120 : 175;
+		star += " " + std::to_string(std::lround(255 + r * std::cos(angle))) + " " + std::to_string(std::lround(240 + r * std::sin(angle)));
+	}
+	auto base = Import(star, 1, true).data;
+	auto disk = Import("m 420 240 b 420 290 380 330 330 330 280 330 240 290 240 240 240 190 280 150 330 150 380 150 420 190 420 240", 1, true).data;
+	for (int i : {20, 21, 22, 96, 97, 98}) {
+		SCOPED_TRACE(i);
+		auto result = Combine({base, TransformPath(disk, {.dx = static_cast<double>(i / 2), .dy = static_cast<double>(i % 2)})}, Operation::Difference);
+		ASSERT_FALSE(result.empty());
+		auto preview = PreviewLiveDrawing(file, row, result);
+		EXPECT_NE(preview.npos, preview.find(R"(\p1}m )"));
+		if (i == 21 || i == 97) {
+			EXPECT_THROW(NewDrawing(file, row, result), std::invalid_argument);
+		}
+		else {
+			EXPECT_EQ(NewDrawing(file, row, result), preview);
+		}
+	}
+}
+TEST_F(PathLayout, LevelReductionRejectsCollapsedEdges) {
+	auto tiny = Import("m 0 0 l 0.02 0 80 80 0 80", 4, true);
+	ASSERT_FALSE(tiny.different);
+	EXPECT_DOUBLE_EQ(1. / 512, tiny.data.commands[1].p1.x);
+	EXPECT_THROW(NewDrawing(file, row, tiny.data), std::invalid_argument);
+}
+TEST_F(PathLayout, LevelReductionRejectsHoleTouchingOuterContour) {
+	// No edge collapses, but rounding the inner left edge onto the outer one opens the hole.
+	auto narrow = Import("m 0 0 l 80 0 80 80 0 80 m 0.02 16 l 0.02 64 64 64 64 16", 4, true);
+	ASSERT_FALSE(narrow.different);
+	EXPECT_THROW(NewDrawing(file, row, narrow.data), std::invalid_argument);
+}
+TEST_F(PathLayout, LayerPaintAndSharedAnchor) {
+	auto path = Import("m 30 20 l 50 20 50 40 30 40", 1, true).data;
+	agi::Color paint(18, 52, 86, 127);
+	auto text = NewDrawing(file, row, path, Point{.x = 10, .y = 10}, &paint);
+	EXPECT_NE(text.npos, text.find(R"(\pos(10,10)\1c&H563412&\1a&H7F&)"));
+	EXPECT_NE(text.npos, text.find("m 20 10 l 40 10 40 30 20 30"));
+	row.Text = text;
+	auto imported = Reference(file, row, true);
+	EXPECT_DOUBLE_EQ(30, imported.data.commands.front().p1.x);
+	EXPECT_DOUBLE_EQ(20, imported.data.commands.front().p1.y);
+}
+TEST_F(PathLayout, LocalDrawingAndClipPreserveOtherSegments) {
+	row.Text = R"(a{\p4}m 0 0 l 10 0 10 10{\c&H0000FF&}m 2 2 l 5 5 6 6{\p0}b)";
+	auto local = LocalDrawing(file, row, 8);
+	EXPECT_EQ(1.25, local.commands.at(1).p1.x);
+	local.commands.at(1).p1.x = 2;
+	EXPECT_EQ(R"(a{\p4}m 0 0 l 16 0 10 10{\c&H0000FF&}m 2 2 l 5 5 6 6{\p0}b)", ReplaceLocalDrawing(file, row, 8, local));
+	row.Text = R"({\clip(1,2,30,40)\iclip(2,m 12 40 l 30 40 30 20)}A)";
+	EXPECT_EQ(R"({\clip(1,2,30,40)\iclip(2,m 0 0 l 4 0 2.5 2.5)}A)", SetVectorClip(row, local, false));
+}
+
+TEST_F(PathLayout, ShadingOnlyChangesPreviewAndFollowsStyleResets) {
+	std::string original = R"({\clip(1,2,3,4)\alpha&H00&}A{\r\p1}m 0 0 l 20 0 20 20{\p0}B)";
+	auto shaded = ShadedPreview(original);
+	EXPECT_EQ(R"({\clip(1,2,3,4)\alpha&H00&}{\alpha&H80&}A{\r\p1}{\alpha&H80&}m 0 0 l 20 0 20 20{\p0}{\alpha&H80&}B)", shaded);
+	EXPECT_EQ(R"({\alpha&H80&}plain)", ShadedPreview("plain"));
+}
+TEST_F(PathLayout, RectangleWriteAndTracingOnlyChangeOneSlot) {
+	row.Text = R"({\clip(1,2,3,4)\iclip(5,6,7,8)\clip(2,m 0 0 l 40 0 40 40)}A)";
+	auto box = Import("m 10 20 l 40 20 40 50 10 50", 1, true).data;
+	EXPECT_EQ(R"({\clip(1,2,3,4)\iclip(10,20,40,50)\clip(2,m 0 0 l 40 0 40 40)}A)", SetRectangleClip(row, box));
+	EXPECT_EQ(R"({\clip(2,m 0 0 l 40 0 40 40)}A)", BypassClip(row, ClipSlot::Rectangle));
+	EXPECT_EQ(R"({\clip(1,2,3,4)\iclip(5,6,7,8)}A)", BypassClip(row, ClipSlot::Vector));
+	box.commands[1].p1.x += .25;
+	EXPECT_THROW(SetRectangleClip(row, box), std::invalid_argument);
+	box.commands[1].p1.x += 1.75;
+	EXPECT_THROW(SetRectangleClip(row, box), std::invalid_argument);
+}
 TEST_F(PathLayout, FixedAxisPreservesAuthoredBytes) {
 	row.Text = R"({\an9\pos( 00100.250 , 205.00 )\frz30}A\NB)";
 	auto inspection = Inspect(file, row, false);

@@ -14,6 +14,7 @@
 
 #include "perf_trace.h"
 #include "perf_trace_log.h"
+#include "perf_trace_writer.h"
 
 #include "async_video_trace.h"
 #include "options.h"
@@ -41,6 +42,7 @@
 #include <locale>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -497,9 +499,7 @@ struct AudioDisplayTraceSummary {
 
 struct Summary {
 	uint64_t trace_entries = 0;
-	uint64_t written_entries = 0;
-	uint64_t buffered_flushes = 0;
-	uint64_t immediate_flushes = 0;
+	detail::WriteStats output;
 	uint64_t frame_requests = 0;
 	uint64_t frame_requests_immediate = 0;
 	uint64_t frame_delivered = 0;
@@ -600,7 +600,7 @@ struct Session {
 	std::ofstream trace_stream;
 	std::vector<std::string> buffered_lines;
 	size_t buffered_bytes = 0;
-	Clock::time_point last_flush = Clock::now();
+	Clock::time_point last_batch = Clock::now();
 	std::string session_id;
 	std::string build_label;
 	std::string source_tag;
@@ -608,6 +608,7 @@ struct Session {
 	std::string started_local;
 	TraceLogEmitter* log_emitter = nullptr;
 	Summary summary;
+	std::optional<detail::BatchWriter> writer;
 };
 
 AsyncVideoPerfTraceSink async_video_perf_trace_sink;
@@ -661,30 +662,18 @@ void UpdateObservedName(std::string& current, std::string const& value) {
 		current = "multiple";
 }
 
-void FlushLocked(Session& session, bool immediate) {
-	if (!session.trace_stream.is_open() || session.buffered_lines.empty())
+void SubmitBatchLocked(Session& session, bool immediate) {
+	if (session.buffered_lines.empty())
 		return;
 
-	for (auto const& line : session.buffered_lines)
-		session.trace_stream << line << '\n';
-	session.trace_stream.flush();
-	// A failed batch may have written a prefix. Never replay it or count it as complete.
-	auto const batch_size = session.buffered_lines.size();
-	session.buffered_lines.clear();
+	session.writer->Submit(std::exchange(session.buffered_lines, {}), immediate);
 	session.buffered_bytes = 0;
-	if (!session.trace_stream)
-		return;
-	session.summary.written_entries += batch_size;
-	session.last_flush = Clock::now();
-	if (immediate)
-		++session.summary.immediate_flushes;
-	else
-		++session.summary.buffered_flushes;
+	session.last_batch = Clock::now();
 }
 
 void AppendEntryLocked(Session& session, char const* kind, std::string const& name, std::string payload, bool immediate, int64_t timestamp_ns) {
 	++session.summary.trace_entries;
-	if (!session.trace_stream)
+	if (session.writer->Failed())
 		return;
 
 	std::string line;
@@ -705,12 +694,9 @@ void AppendEntryLocked(Session& session, char const* kind, std::string const& na
 	session.buffered_lines.emplace_back(std::move(line));
 
 	bool const should_flush =
-		immediate
-		|| session.buffered_lines.size() >= kBufferedEntryLimit
-		|| session.buffered_bytes >= kBufferedByteLimit
-		|| Clock::now() - session.last_flush >= kBufferedFlushInterval;
+		immediate || session.buffered_lines.size() >= kBufferedEntryLimit || session.buffered_bytes >= kBufferedByteLimit || Clock::now() - session.last_batch >= kBufferedFlushInterval;
 	if (should_flush)
-		FlushLocked(session, immediate);
+		SubmitBatchLocked(session, immediate);
 }
 
 bool IsStartupTimingEnabledLocked(StartupTimingSession& session) {
@@ -884,10 +870,10 @@ void WriteSummaryLocked(Session const& session) {
 	out << "build=" << session.build_label << "\n";
 	out << "trace.selection=" << session.selection_tag << "\n";
 	write_int("trace.entries", session.summary.trace_entries);
-	write_int("trace.entries.written", session.summary.written_entries);
+	write_int("trace.entries.written", session.summary.output.written_entries);
 	write_int("trace.output_failed", session.trace_stream.fail());
-	write_int("trace.flushes.buffered", session.summary.buffered_flushes);
-	write_int("trace.flushes.immediate", session.summary.immediate_flushes);
+	write_int("trace.flushes.buffered", session.summary.output.buffered_flushes);
+	write_int("trace.flushes.immediate", session.summary.output.immediate_flushes);
 	write_int("frame.request.total", session.summary.frame_requests);
 	write_int("frame.request.immediate", session.summary.frame_requests_immediate);
 	write_int("frame.delivered.total", session.summary.frame_delivered);
@@ -1251,13 +1237,13 @@ void InitializeAt(agi::fs::path const& session_dir, std::string const& build_lab
 		}
 
 		std::lock_guard<std::mutex> lock(session.mutex);
-		session.enabled = true;
+		session.log_emitter = emitter_ptr;
 		session.closing = false;
 		session.directory = session_dir;
 		session.trace_stream = std::move(trace_stream);
 		session.buffered_lines.clear();
 		session.buffered_bytes = 0;
-		session.last_flush = Clock::now();
+		session.last_batch = Clock::now();
 		session.has_pending_lua_dialog_open = false;
 		session.pending_lua_dialog_open_started_ns = 0;
 		session.last_video_memory_sample_ns = 0;
@@ -1267,14 +1253,24 @@ void InitializeAt(agi::fs::path const& session_dir, std::string const& build_lab
 		session.selection_tag = selection.selection_tag.empty() ? "all" : selection.selection_tag;
 		session.categories = selection.categories;
 		session.started_local = agi::util::strftime("%Y-%m-%d %H:%M:%S");
-		session.log_emitter = emitter_ptr;
 		session.summary = Summary{};
 
 		WriteManifest(session);
+		session.writer.emplace(session.trace_stream, session.summary.output);
+		session.enabled = true;
 		aegisub::async_video_trace::SetSink(&async_video_perf_trace_sink);
 		trace_active.store(true, std::memory_order_relaxed);
 	}
 	catch (...) {
+		if (session.log_emitter && agi::log::log)
+			agi::log::log->Unsubscribe(session.log_emitter);
+		std::scoped_lock lock(session.mutex);
+		session.log_emitter = nullptr;
+		session.writer.reset();
+		if (session.trace_stream.is_open())
+			session.trace_stream.close();
+		session.enabled = false;
+		std::fputs("perf trace: cannot initialize trace output\n", stderr);
 	}
 }
 
@@ -1282,12 +1278,10 @@ void Shutdown() {
 	aegisub::async_video_trace::SetSink(nullptr);
 
 	auto& session = GetSession();
-	if (!session.enabled && !trace_active.load(std::memory_order_relaxed))
-		return;
-
 	TraceLogEmitter* emitter = nullptr;
 	{
 		std::lock_guard<std::mutex> lock(session.mutex);
+		if (!session.enabled) return;
 		emitter = session.log_emitter;
 	}
 
@@ -1300,7 +1294,8 @@ void Shutdown() {
 			return;
 
 		session.closing = true;
-		FlushLocked(session, true);
+		SubmitBatchLocked(session, true);
+		session.writer.reset();
 		session.trace_stream.close();
 		WriteSummaryLocked(session);
 		session.log_emitter = nullptr;

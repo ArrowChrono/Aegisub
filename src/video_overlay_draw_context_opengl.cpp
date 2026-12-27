@@ -496,6 +496,15 @@ void OpenGLVideoOverlayDrawContext::DrawMultiPolygon(std::vector<float> const& p
 	gl.DrawMultiPolygon(points, start, count, video_pos, video_size, invert, outline_colour && !inverted ? &outline : nullptr);
 }
 void OpenGLVideoOverlayDrawContext::DrawCircle(Vector2D center, float radius) { DrawOutlined([&] { gl.DrawCircle(center, radius); }); }
+void OpenGLVideoOverlayDrawContext::DrawCircles(std::span<Vector2D const> centers, float radius) {
+	// Equal RGB fills and strokes can be blended in either order. Preserve
+	// per-handle order for contrast outlines, inversion and different paints.
+	if (outline_colour || inverted || stroke != fill) {
+		VideoOverlayDrawContext::DrawCircles(centers, radius);
+		return;
+	}
+	gl.DrawCircles(centers, radius);
+}
 void OpenGLVideoOverlayDrawContext::DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) { DrawOutlined([&] { gl.DrawTriangle(p1, p2, p3); }); }
 VideoOverlayTextExtent OpenGLVideoOverlayDrawContext::MeasureText(std::string const&, VideoOverlayTextStyle const&) { throw std::logic_error("This OpenGL overlay context has no text renderer"); }
 void OpenGLVideoOverlayDrawContext::DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) { throw std::logic_error("This OpenGL overlay context has no text renderer"); }

@@ -1,5 +1,7 @@
 #pragma once
 #include "../ass_style.h"
+#include <boost/flyweight.hpp>
+#include "../subtitle_grid_folding.h"
 #include "structured_edit.h"
 #include "workspace.h"
 
@@ -11,6 +13,17 @@ namespace aegisub::ass {
 
 // The history owner assigns revision on installation, before notifying observers.
 void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision, int amend_id = -1);
+
+// PrepareCommit can strip markers from surviving rows. Restore after reinserting
+// the original rows, only when history installation failed.
+class FoldRollback {
+	SubtitleGridFolding view;
+	std::vector<std::pair<AssDialogue *, boost::flyweight<std::vector<uint32_t>>>> references;
+
+	public:
+	explicit FoldRollback(AssFile& file);
+	void Restore(AssFile& file);
+};
 
 struct StyleReference {
 	int id, line;

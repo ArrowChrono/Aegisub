@@ -17,6 +17,9 @@
 #include "visual_tool_vector_clip.h"
 
 #include "visual_ass_edit.h"
+#include "video_display.h"
+#include "visual_tool_path.h"
+#include "ass/path_layout.h"
 
 #include "ass_dialogue.h"
 #include "compat.h"
@@ -26,6 +29,7 @@
 #include "options.h"
 #include "perf_trace.h"
 #include "selection_controller.h"
+#include "subs_controller.h"
 #include "utils.h"
 
 #include <libaegisub/make_unique.h>
@@ -44,7 +48,9 @@ enum {
 	BUTTON_FREEHAND,
 	BUTTON_FREEHAND_SMOOTH,
 	BUTTON_MOVE,
-	BUTTON_LAST // Leave this at the end and don't use it
+	BUTTON_LAST,
+	BUTTON_COPY_DRAWING,
+	BUTTON_SNAP
 };
 
 static_assert(VisualToolVectorClip::kSubModeCount == BUTTON_LAST - BUTTON_DRAG,
@@ -55,12 +61,15 @@ VisualToolVectorClip::VisualToolVectorClip(VideoDisplay *parent, agi::Context *c
 {
 }
 
+VisualToolVectorClip::~VisualToolVectorClip() {
+	if (toolBar) toolBar->Unbind(wxEVT_TOOL, &VisualToolVectorClip::OnSubTool, this);
+}
+
 void VisualToolVectorClip::SetToolbar(wxToolBar *toolBar) {
 	if (this->toolBar)
 		this->toolBar->Unbind(wxEVT_TOOL, &VisualToolVectorClip::OnSubTool, this);
 	this->toolBar = toolBar;
 
-	toolBar->AddSeparator();
 	const int icon_size = GetVideoUiIconSize(toolBar, OPT_GET("App/Toolbar Icon Size")->GetInt());
 	toolBar->SetToolBitmapSize(wxSize(icon_size, icon_size));
 
@@ -69,14 +78,15 @@ void VisualToolVectorClip::SetToolbar(wxToolBar *toolBar) {
 	toolBar->AddTool(BUTTON_LINE, _("Line"), ICON(visual_vector_clip_line), _("Appends a line"), wxITEM_CHECK);
 	toolBar->AddTool(BUTTON_MOVE, _("Move"), ICON(visual_vector_clip_move), _("Appends a move point"), wxITEM_CHECK);
 	toolBar->AddTool(BUTTON_BICUBIC, _("Bicubic"), ICON(visual_vector_clip_bicubic), _("Appends a bezier bicubic curve"), wxITEM_CHECK);
-	toolBar->AddSeparator();
 	toolBar->AddTool(BUTTON_CONVERT, _("Convert"), ICON(visual_vector_clip_convert), _("Converts a segment between line and bicubic"), wxITEM_CHECK);
 	toolBar->AddTool(BUTTON_INSERT, _("Insert"), ICON(visual_vector_clip_insert), _("Inserts a control point"), wxITEM_CHECK);
 	toolBar->AddTool(BUTTON_REMOVE, _("Remove"), ICON(visual_vector_clip_remove), _("Removes a control point"), wxITEM_CHECK);
-	toolBar->AddSeparator();
 	toolBar->AddTool(BUTTON_FREEHAND, _("Freehand"), ICON(visual_vector_clip_freehand), _("Draws a freehand shape"), wxITEM_CHECK);
 	toolBar->AddTool(BUTTON_FREEHAND_SMOOTH, _("Freehand smooth"), ICON(visual_vector_clip_freehand_smooth), _("Draws a smoothed freehand shape"), wxITEM_CHECK);
 	toolBar->ToggleTool(BUTTON_DRAG, true);
+	toolBar->AddTool(BUTTON_COPY_DRAWING, _("Copy to vector drawing"), ICON(visual_vector_clip), _("Copy the current clip to a drawing draft"));
+	toolBar->AddTool(BUTTON_SNAP, _("Snapping"), ICON(visual_snap), _("Snap to nodes, curve extrema and intersections"), wxITEM_CHECK);
+	toolBar->ToggleTool(BUTTON_SNAP, snapping);
 	toolBar->Realize();
 	toolBar->Show(true);
 	toolBar->Bind(wxEVT_TOOL, &VisualToolVectorClip::OnSubTool, this);
@@ -85,11 +95,44 @@ void VisualToolVectorClip::SetToolbar(wxToolBar *toolBar) {
 }
 
 void VisualToolVectorClip::OnSubTool(wxCommandEvent &event) {
-	SetMode(event.GetId() - BUTTON_DRAG);
+	if (event.GetId() == BUTTON_SNAP) {
+		if (!IsInteracting()) snapping = event.IsChecked();
+		toolBar->ToggleTool(BUTTON_SNAP, snapping);
+		return;
+	}
+	if (event.GetId() == BUTTON_COPY_DRAWING) {
+		if (!active_line || IsInteracting()) return;
+		try {
+			bool excluded = false;
+			auto core = c->GetCore();
+			auto ref = aegisub::path_layout::Reference(*core.ass, *active_line, false, aegisub::path_layout::ClipSlot::Vector, &excluded);
+			if (ref.different) throw std::invalid_argument("Ambiguous clip");
+			auto copy = aegisub::drawing::CopyReference(ref.data);
+			parent->CallAfter([display = parent, context = c, owner = this, excluded, id = active_line->Id, revision = core.subsController->GetDocumentRevision(), generation = core.subsController->GetDocumentGeneration(), copy = std::move(copy)]() mutable {
+				if (display->CurrentTool() != owner || display->IsBeingDeleted() || !owner->SubtitleRowsReady() || owner->IsInteracting() || !owner->active_line || owner->active_line->Id != id) return;
+				auto current = context->GetCore();
+				if (current.subsController->GetDocumentRevision() != revision || current.subsController->GetDocumentGeneration() != generation) return;
+				auto next = std::make_unique<VisualToolPath>(display, context, true);
+				auto *tool = next.get();
+				display->SetTool(std::move(next));
+				tool->LoadReference(std::move(copy), excluded);
+			});
+		}
+		catch (std::invalid_argument const&) {
+			c->ShowStatus(from_wx(_("Cannot copy this clip. Check its scale and drawing commands.")));
+		}
+		return;
+	}
+	if (event.GetId() < BUTTON_DRAG || event.GetId() >= BUTTON_LAST) {
+		event.Skip();
+		return;
+	}
+	SetSubMode(event.GetId() - BUTTON_DRAG);
 }
 
 void VisualToolVectorClip::SetMode(int new_mode) {
 	mode = new_mode;
+	parent->RefreshCursor();
 
 	// Toolbar is null until SetToolbar runs; command/hotkey paths may call earlier.
 	if (!toolBar)
@@ -104,12 +147,12 @@ void VisualToolVectorClip::SetMode(int new_mode) {
 bool VisualToolVectorClip::SetSubMode(int new_mode) {
 	if (new_mode < 0 || new_mode >= kSubModeCount)
 		return false;
-	SetMode(new_mode);
-	return true;
+	SetMode(IsInteracting() ? mode : new_mode);
+	return !IsInteracting();
 }
 
 void VisualToolVectorClip::DrawOverlay(VideoOverlayDrawContext &context) {
-	if (!active_line || spline.empty()) return;
+	if (!active_line || path.empty()) return;
 	assert(overlay_features.size() == features.size());
 	std::size_t index = 0;
 	for (auto& feature : features) {
@@ -119,7 +162,7 @@ void VisualToolVectorClip::DrawOverlay(VideoOverlayDrawContext &context) {
 		overlay.selected = sel_features.count(&feature) != 0;
 	}
 	aegisub::visual_vector_clip::DrawOverlay(context, {
-														  .spline = spline,
+														  .path = path,
 														  .features = overlay_features,
 														  .mode = static_cast<aegisub::visual_vector_clip::Mode>(mode),
 														  .inverse = inverse,
@@ -132,13 +175,22 @@ void VisualToolVectorClip::DrawOverlay(VideoOverlayDrawContext &context) {
 														  .line_colour = Palette().primary,
 														  .highlight_primary = Palette().highlight_primary,
 														  .highlight_secondary = Palette().highlight_secondary,
-														  .shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble()),
+														  .shaded_alpha = preview_mode == PreviewMode::Wire ? 0.f : static_cast<float>(shaded_area_alpha_opt->GetDouble()),
 													  });
+	if (IsInteracting() && snap_guide) aegisub::visual_vector_clip::DrawSnap(context, *snap_guide, video_res, Palette().highlight_secondary, video_pos);
+}
+
+Vector2D VisualToolVectorClip::Snap(Vector2D point, std::optional<aegisub::visual_vector_clip::Node> moving) {
+	using namespace aegisub::visual_vector_clip;
+	snap_guide.reset();
+	if (!snapping || shift_down) return point;
+	snap_guide = SnapTarget(path, point, {1, 1}, video_res, {.canvas = false, .grid = false, .geometry = {.implicit_close = true}}, moving ? NodeSelection{*moving} : PendingAppendNodes(path));
+	return snap_guide ? snap_guide->position : point;
 }
 
 void VisualToolVectorClip::MakeFeature(size_t idx) {
 	auto const start = overlay_features.size();
-	aegisub::visual_vector_clip::AppendFeatures(spline, idx, overlay_features);
+	aegisub::visual_vector_clip::AppendFeatures(path, idx, overlay_features);
 	for (std::size_t i = start; i < overlay_features.size(); ++i) {
 		auto const& source = overlay_features[i];
 		auto feature = agi::make_unique<Feature>();
@@ -155,12 +207,14 @@ void VisualToolVectorClip::MakeFeatures() {
 	sel_features.clear();
 	features.clear();
 	active_feature = nullptr;
-	for (size_t i = 0; i < spline.size(); ++i)
+	for (size_t i = 0; i < path.commands.size(); ++i)
 		MakeFeature(i);
 }
 
-std::string VisualToolVectorClip::BuildClipValue() const {
-	return aegisub::visual_vector_clip::BuildClipValue(spline);
+std::optional<std::string> VisualToolVectorClip::BuildClipValue() const {
+	aegisub::visual_vector_clip::ClipCoordinates coords{.video_position = video_pos, .video_size = video_res, .script_size = script_res};
+	if (!aegisub::visual_vector_clip::IsEncodable(path, coords, scale)) return {};
+	return aegisub::visual_vector_clip::BuildClipValue(coords.Encode(path, scale), scale);
 }
 
 bool VisualToolVectorClip::Save(std::string const& value) {
@@ -175,7 +229,13 @@ bool VisualToolVectorClip::Save(std::string const& value) {
 }
 
 void VisualToolVectorClip::Commit(wxString message) {
-	std::string const value = BuildClipValue();
+	auto value = BuildClipValue();
+	if (!value) {
+		CancelInteraction(true);
+		c->ShowStatus(from_wx(_("This clip exceeds the coordinate range at its current scale.")));
+		DoRefresh();
+		return;
+	}
 	// Selection-only events must not rewrite other selected subtitle lines.
 	if (value == last_committed_clip)
 		return;
@@ -190,9 +250,9 @@ void VisualToolVectorClip::Commit(wxString message) {
 	{
 		perf_trace::VideoUiDurationScope save_trace(
 			"visual_tool.vector_clip.save",
-			static_cast<int>(spline.size()),
+			static_cast<int>(path.commands.size()),
 			static_cast<int>(selected.size()));
-		changed = Save(value);
+		changed = Save(*value);
 	}
 	if (changed) {
 		VisualToolBase::Commit(message);
@@ -201,17 +261,57 @@ void VisualToolVectorClip::Commit(wxString message) {
 		ClearChangedLines();
 	}
 	if (has_selection)
-		last_committed_clip = value;
+		last_committed_clip = std::move(*value);
 }
 
 void VisualToolVectorClip::UpdateDrag(Feature *feature) {
-	spline.MovePoint(spline.begin() + feature->idx, feature->point, feature->pos);
+	using namespace aegisub::visual_vector_clip;
+	if (sel_features.size() == 1 && mouse_pos != drag_start)
+		feature->pos = Snap(feature->pos, Node{feature->idx, feature->point});
+	else
+		snap_guide.reset();
+	agi::ass::drawing::Point target{.x = feature->pos.X(), .y = feature->pos.Y()};
+	if (sel_features.size() != 1)
+		Control(path.commands.at(feature->idx), feature->point) = target;
+	else if (MoveNode(path, constraints, {feature->idx, feature->point}, target, alt_down)) {
+		for (auto& f : features) {
+			auto p = Control(path.commands.at(f.idx), f.point);
+			f.pos = {static_cast<float>(p.x), static_cast<float>(p.y)};
+		}
+	}
+}
+
+bool VisualToolVectorClip::InterruptGesture(bool release_capture) {
+	if (!IsInteracting()) return false;
+	auto revision = command_session.GetCommitId();
+	CancelInteraction(release_capture);
+	// Only undo the live edit owned by this gesture. A box or an unmoved
+	// handle has no commit, and another editor may already own the revision.
+	auto& subs = c->GetCore().subsController;
+	if (revision >= 0 && subs->GetDocumentRevision() == revision && !subs->IsUndoStackEmpty())
+		subs->Undo();
+	else
+		DoRefresh();
+	parent->RenderToolFeedback();
+	return true;
+}
+
+bool VisualToolVectorClip::OnKeyDown(wxKeyEvent& event) {
+	return event.GetKeyCode() == WXK_ESCAPE && !event.HasModifiers() && InterruptGesture(true);
+}
+
+void VisualToolVectorClip::OnDoubleClick() {
+	if (mode == 0 && active_feature)
+		aegisub::visual_vector_clip::CycleConstraint(path, constraints, {active_feature->idx, active_feature->point});
 }
 
 bool VisualToolVectorClip::InitializeDrag(Feature *feature) {
+	snap_guide.reset();
+	command_session.ResetCommitId();
 	if (!CanEditSelectedClips(true)) return false;
 	if (mode != 5) return true;
-	aegisub::visual_vector_clip::RemovePoint(spline, feature->idx, feature->point);
+	aegisub::visual_vector_clip::RemovePoint(path, feature->idx, feature->point, false);
+	constraints.clear();
 	active_feature = nullptr;
 	MakeFeatures();
 	Commit(_("delete control point"));
@@ -219,26 +319,30 @@ bool VisualToolVectorClip::InitializeDrag(Feature *feature) {
 }
 
 bool VisualToolVectorClip::InitializeHold() {
+	snap_guide.reset();
+	command_session.ResetCommitId();
 	if (!CanEditSelectedClips(true)) return false;
 	using namespace aegisub::visual_vector_clip;
 	auto const submode = static_cast<Mode>(mode);
 	if (submode == Mode::Drag) {
-		box_added.clear();
+		box_start.clear();
+		for (auto f : sel_features) box_start.emplace(f->idx, f->point);
 		return true;
 	}
 	if (submode == Mode::Line || submode == Mode::Bicubic) {
-		Append(spline, submode, mouse_pos);
+		Append(path, submode, mouse_pos);
 		sel_features.clear();
-		MakeFeature(spline.size() - 1);
+		MakeFeature(path.commands.size() - 1);
 		UpdateHold();
 		return true;
 	}
 	if (submode == Mode::Convert || submode == Mode::Insert) {
-		if (auto const closest = FindClosest(spline, mouse_pos)) {
-			if (submode == Mode::Convert)
-				Convert(spline, *closest);
+		if (auto const closest = FindClosest(path, mouse_pos)) {
+			if (submode == Mode::Insert)
+				Insert(path, *closest);
 			else
-				Insert(spline, *closest);
+				Convert(path, *closest);
+			constraints.clear();
 		}
 		MakeFeatures();
 		Commit();
@@ -249,11 +353,12 @@ bool VisualToolVectorClip::InitializeHold() {
 		features.clear();
 		overlay_features.clear();
 		active_feature = nullptr;
-		BeginFreehand(spline, mouse_pos);
+		constraints.clear();
+		BeginFreehand(path, mouse_pos);
 		return true;
 	}
 	if (submode == Mode::Move) {
-		Append(spline, submode, mouse_pos);
+		Append(path, submode, mouse_pos);
 		MakeFeatures();
 		Commit(_("append move point"));
 	}
@@ -263,42 +368,28 @@ bool VisualToolVectorClip::InitializeHold() {
 void VisualToolVectorClip::UpdateHold() {
 	// Box selection
 	if (mode == 0) {
-		std::set<Feature *> boxed_features;
-		Vector2D p1 = drag_start.Min(mouse_pos);
-		Vector2D p2 = drag_start.Max(mouse_pos);
-		for (auto& feature : features) {
-			if (aegisub::visual_vector_clip::InBox(p1, p2, feature.pos))
-				boxed_features.insert(&feature);
-		}
-
-		// Keep track of which features were selected by the box selection so
-		// that only those are deselected if the user is holding ctrl
-		std::set_difference(boxed_features.begin(), boxed_features.end(), sel_features.begin(), sel_features.end(),
-			std::inserter(box_added, end(box_added)));
-
-		std::copy(boxed_features.begin(), boxed_features.end(), std::inserter(sel_features, end(sel_features)));
-
-		std::vector<Feature *> to_deselect;
-		std::set_difference(box_added.begin(), box_added.end(), boxed_features.begin(), boxed_features.end(), std::back_inserter(to_deselect));
-		for (auto feature : to_deselect)
-			sel_features.erase(feature);
+		auto selected = aegisub::visual_vector_clip::BoxSelection(aegisub::visual_vector_clip::MakeFeatures(path), drag_start, mouse_pos, box_start);
+		sel_features.clear();
+		for (auto& f : features)
+			if (selected.contains({f.idx, f.point})) sel_features.insert(&f);
 
 		return;
 	}
 
 	auto const submode = static_cast<aegisub::visual_vector_clip::Mode>(mode);
 	if (mode == 1 || mode == 2) {
-		aegisub::visual_vector_clip::UpdateAppend(spline, submode, mouse_pos);
+		auto const point = Snap(mouse_pos);
+		aegisub::visual_vector_clip::UpdateAppend(path, submode, point);
 		if (mode == 1)
-			features.back().pos = mouse_pos;
+			features.back().pos = point;
 		else
 			MakeFeatures();
 	}
 	else if (mode == 6 || mode == 7) {
-		auto const original_size = spline.size();
-		aegisub::visual_vector_clip::UpdateFreehand(spline, submode, mouse_pos, !holding);
-		if (spline.size() != original_size)
-			MakeFeature(spline.size() - 1);
+		auto const original_size = path.commands.size();
+		aegisub::visual_vector_clip::UpdateFreehand(path, submode, mouse_pos, !holding);
+		if (path.commands.size() != original_size)
+			MakeFeature(path.commands.size() - 1);
 		if (!holding) {
 			SetMode(0);
 			MakeFeatures();
@@ -307,16 +398,22 @@ void VisualToolVectorClip::UpdateHold() {
 }
 
 void VisualToolVectorClip::DoRefresh() {
+	constraints.clear();
+	PreviewChanged();
 	if (!active_line) {
-		spline.clear();
+		path.commands.clear();
 		last_committed_clip.clear();
 		MakeFeatures();
 		return;
 	}
 
-	spline.SetCoordinateSystem({.video_position = video_pos, .video_size = video_res, .script_size = script_res});
-	inverse = aegisub::visual_edit::ReadVectorClip(active_line->Text.get(), &spline).inverse;
-	last_committed_clip = BuildClipValue();
+	aegisub::visual_vector_clip::ClipDecoder decoder{.coordinates = {.video_position = video_pos, .video_size = video_res, .script_size = script_res}};
+	inverse = aegisub::visual_edit::ReadVectorClip(active_line->Text.get(), &decoder).inverse;
+	scale = decoder.scale;
+	path = std::move(decoder.path);
+	auto value = BuildClipValue();
+	if (!value) path.commands.clear();
+	last_committed_clip = value.value_or("");
 
 	MakeFeatures();
 }

@@ -295,11 +295,18 @@ trace can indicate that a new request or a cancellation displaced it before
 it started.
 
 `display_swap_buffers` and `display_dxgi_present_call` carry the displayed
-packet's version, CPU call entry timestamp and elapsed time to return. Failed
-attempts use the corresponding `_error` stages. Redraws can repeat a packet's
-version, so use `display_present` to count new packets. These spans measure
-CPU time in presentation calls. GPU completion and desktop appearance require
-separate observations.
+packet's version, call entry timestamp and wall time to return, including
+waits. Failures use `display_swap_buffers_error` and `display_dxgi_present_error`.
+Redraws can repeat a packet's version, so use `display_present` to count new
+packets. GPU completion and desktop appearance require separate observations.
+
+On Windows, `display_dxgi_present_call` covers the entire OpenGL presenter.
+To localize a long call, time WGL interop lock, framebuffer blit, unlock,
+back-buffer acquisition, D3D11 copy submission and swap-chain `Present`
+separately. Also measure the gap from the previous return to the next entry.
+Compare the same input cadence and sync interval. With interval zero, several
+successful calls can occur within one refresh. A shorter return interval alone
+cannot establish a higher displayed frame rate.
 
 ## Pacing and input markers
 
@@ -502,12 +509,19 @@ their existing periodic sampling behavior. Memory collection can synchronously
 wait for the worker, so exclude startup/lifecycle activity and do not mix trace
 profiles in a timing comparison.
 
-Video duration scopes no longer force a disk flush merely because a scope took
-at least 8 ms. Events still use the existing bounded buffer (64 entries, 64 KiB,
-or 250 ms checked on the next append), plus explicit flushes and shutdown.
-Buffering is not asynchronous or zero-overhead: serialization, the shared trace
-mutex, and bounded flushes can still perturb the result. Retain trace-off
-correctness checks and report this limit.
+The session queues a batch at 64 events, 64 KiB, or 250 ms since the last
+batch submission (checked on append). A slow video scope alone does not force
+a flush. One background writer writes and flushes batches in submission order.
+The queue holds up to 16 batches including the one being written. When full,
+producers wait for space while holding the session mutex. An immediate event
+waits for its batch and all earlier batches. Normal shutdown drains the queue
+before closing the file and publishing the summary.
+
+A failed batch may leave a partial record. The writer stops without replaying
+it and the summary counts only fully flushed batches. Check `trace.output_failed`
+and compare `trace.entries.written` with `trace.entries`. Abrupt termination can
+lose queued data. Retain trace-off checks because serialization, contention,
+queue saturation and immediate events can still affect timings.
 
 Neither these diagnostics nor matching interaction identifiers relax stale
 packet rejection, final-update ordering, seek isolation, or provider lifetime

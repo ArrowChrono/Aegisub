@@ -1,3 +1,4 @@
+#include "../../src/ass/path_layout.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/align_video/apply.h"
 #include "../../src/ass_file.h"
@@ -741,6 +742,29 @@ TEST(perspective_libass_render, position_previews_match_independent_static_ancho
 	EXPECT_TRUE(first == mask(source->Source()));
 	EXPECT_TRUE(first == mask(preview->keep));
 	EXPECT_TRUE(second == mask(preview->adopt));
+}
+
+TEST(perspective_libass_render, drawing_edits_preserve_mixed_text_and_layer_order) {
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const session = StartLibass();
+	ASSERT_NE(nullptr, session.renderer);
+	ass_cases::CheckDrawingEdits([&](std::string const& script) { return Render(session.library, session.renderer, script, 1000, nullptr, true).composite; });
+}
+
+TEST(perspective_libass_render, drawing_layers_keep_script_offsets) {
+	AssFile file;
+	file.LoadDefault();
+	auto& row = file.Events.front();
+	row.End = 2000;
+	auto path = aegisub::path_layout::Import("m 90 80 l 140 80 140 110 90 110", 1, true).data;
+	auto text = aegisub::path_layout::NewDrawing(file, row, path, agi::ass::drawing::Point{.x = 50, .y = 60});
+	std::string reference = R"({\an7\pos(90,80)\p1}m 0 0 l 50 0 50 30 0 30{\p0})";
+	if (!libass::runtime::IsAvailable()) GTEST_SKIP() << libass::runtime::GetLoadError();
+	auto const session = StartLibass();
+	ASSERT_NE(nullptr, session.renderer);
+	auto expected = Render(session.library, session.renderer, MakeScript(reference), 1000);
+	ASSERT_GT(GetStats(expected).opaque_pixels, 0u);
+	EXPECT_TRUE(expected.alpha == Render(session.library, session.renderer, MakeScript(text), 1000).alpha) << text;
 }
 
 TEST(perspective_libass_render, occupancy_and_order_match_static_references) {

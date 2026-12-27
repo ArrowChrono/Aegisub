@@ -40,6 +40,7 @@ class AsyncVideoProvider;
 class SecondarySubtitleStrip;
 class SecondarySubtitleSession;
 class VideoDisplay;
+class wxBoxSizer;
 class wxSpinCtrl;
 class wxTextCtrl;
 class wxStaticLine;
@@ -55,6 +56,8 @@ class VideoBox final : public wxPanel {
 	SecondarySubtitleStrip *secondarySubtitleStrip = nullptr;
 	wxStaticLine *secondarySubtitleStripSeparator = nullptr;
 	VideoDisplay *videoDisplay = nullptr;
+	wxBoxSizer *topSizer = nullptr;
+	wxBoxSizer *toolbarSizer = nullptr;
 	std::shared_ptr<SecondarySubtitleSession> secondarySubtitleSession;
 	// The attached box owns provider activation; detached boxes are presenters
 	// for the same ContextUiState session and only switch view visibility.
@@ -81,6 +84,7 @@ class VideoBox final : public wxPanel {
 	void OnVideoProviderChanged(AsyncVideoProvider *provider);
 	void OnDetachedVideoChanged(agi::OptionValue const&);
 	void OnSecondarySubtitleStripEnabledChanged(agi::OptionValue const&);
+	bool InformFirstDirection(int direction, int size, int availableOtherDir) override;
 	void OnSize(wxSizeEvent &event);
 
 public:

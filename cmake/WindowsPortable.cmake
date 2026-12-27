@@ -28,6 +28,7 @@ install_portable_notice("${CMAKE_CURRENT_LIST_DIR}/../build/Unicode-3.0.txt" Uni
 if(NOT AEGISUB_SYSTEM_ICU OR WITH_SKIA_AUDIO_DISPLAY)
     install_portable_notice("${_share}/icu/copyright" icu)
 endif()
+install_portable_notice("${CMAKE_CURRENT_LIST_DIR}/../vendor/skia-pathops/LICENSE" skia-pathops)
 if(WITH_SKIA_AUDIO_DISPLAY)
     install_portable_notice("${_share}/skia/copyright" skia)
 endif()

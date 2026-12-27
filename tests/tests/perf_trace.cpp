@@ -2,6 +2,7 @@
 
 #include "../../src/perf_trace.h"
 #include "../../src/perf_trace_log.h"
+#include "../../src/perf_trace_writer.h"
 #include "../../src/async_video_trace.h"
 
 #include <libaegisub/fs.h>
@@ -12,11 +13,13 @@
 
 #include <algorithm>
 #include <fstream>
+#include <future>
 #include <chrono>
 #include <locale>
 #include <sstream>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -50,6 +53,96 @@ bool HasSummaryLine(std::string const& summary, std::string_view expected) {
 std::string Utf8PathSegment() {
 	return "\xE8\xB7\xAF\xE5\xBE\x84";
 }
+
+struct BlockedOutput final : std::stringbuf {
+	std::promise<void> entered;
+	std::promise<bool> release;
+	int attempts = 0;
+
+	int sync() override {
+		if (++attempts == 1) {
+			auto result = release.get_future();
+			entered.set_value();
+			if (result.wait_for(std::chrono::seconds(5)) != std::future_status::ready || !result.get())
+				return -1;
+		}
+		return 0;
+	}
+};
+}
+
+TEST(PerfTrace, BufferedSubmissionDoesNotWaitForBlockedOutput) {
+	using namespace std::chrono_literals;
+	BlockedOutput output;
+	std::ostream stream(&output);
+	perf_trace::detail::WriteStats stats;
+	{
+		perf_trace::detail::BatchWriter writer(stream, stats);
+		auto producer = std::async(std::launch::async, [&] {
+			writer.Submit({"first", "second"}, false);
+			writer.Submit({"third"}, false);
+		});
+		EXPECT_EQ(std::future_status::ready, output.entered.get_future().wait_for(2s));
+		EXPECT_EQ(std::future_status::ready, producer.wait_for(1s));
+		output.release.set_value(true);
+		producer.get();
+		writer.Submit({"marker"}, true);
+		EXPECT_EQ("first\nsecond\nthird\nmarker\n", output.str());
+	}
+	EXPECT_EQ(4u, stats.written_entries);
+	EXPECT_EQ(2u, stats.buffered_flushes);
+	EXPECT_EQ(1u, stats.immediate_flushes);
+}
+
+TEST(PerfTrace, FullQueueBackpressuresAndWakesOnOutputFailure) {
+	using namespace std::chrono_literals;
+	using perf_trace::detail::BatchWriter;
+	BlockedOutput output;
+	std::ostream stream(&output);
+	perf_trace::detail::WriteStats stats;
+	{
+		BatchWriter writer(stream, stats);
+		std::promise<void> full;
+		auto producer = std::async(std::launch::async, [&] {
+			for (size_t i = 0; i < BatchWriter::capacity; ++i)
+				writer.Submit({"queued"}, false);
+			full.set_value();
+			writer.Submit({"overflow"}, false);
+		});
+		EXPECT_EQ(std::future_status::ready, output.entered.get_future().wait_for(2s));
+		EXPECT_EQ(std::future_status::ready, full.get_future().wait_for(2s));
+		EXPECT_EQ(std::future_status::timeout, producer.wait_for(50ms));
+		output.release.set_value(false);
+		producer.get();
+		writer.Submit({"marker"}, true);
+		EXPECT_TRUE(writer.Failed());
+	}
+	EXPECT_EQ("queued\n", output.str());
+	EXPECT_EQ(1, output.attempts);
+	EXPECT_EQ(0u, stats.written_entries);
+	EXPECT_EQ(0u, stats.buffered_flushes);
+	EXPECT_EQ(0u, stats.immediate_flushes);
+}
+
+TEST(PerfTrace, ReopeningDrainsFullBatchesBeforeReplacingTheStream) {
+	agi::Path path_helper;
+	auto const first = agi::fs::UniquePath(path_helper.Decode("?temp/trace_first_%%%%%%%%"));
+	auto const next = agi::fs::UniquePath(path_helper.Decode("?temp/trace_next_%%%%%%%%"));
+	perf_trace::InitializeAt(first, "test-build", "video");
+	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
+	for (int i = 0; i < 2048; ++i)
+		perf_trace::ObserveFrameResult(i, 0, true, false);
+	perf_trace::InitializeAt(next, "test-build", "video");
+	std::istringstream lines(ReadAll(first / "trace.ndjson"));
+	int frame = 0;
+	for (std::string line; std::getline(lines, line); ++frame)
+		ASSERT_NE(std::string::npos, line.find("\"frame\":" + std::to_string(frame) + ","));
+	EXPECT_EQ(2048, frame);
+	EXPECT_TRUE(HasSummaryLine(ReadAll(first / "summary.txt"), "trace.entries.written=2048"));
+	perf_trace::ObserveVideoUiDuration("new_session", 1.0, -1, -1, true);
+	auto const trace = ReadAll(next / "trace.ndjson");
+	EXPECT_NE(std::string::npos, trace.find("new_session"));
+	EXPECT_EQ(1, std::ranges::count(trace, '\n'));
 }
 
 #if defined(_WIN32) || defined(__linux__)

@@ -33,6 +33,7 @@ Kasane-third-party.md includes the CSRI notice.
 Upstream source: https://github.com/ArrowChrono/Kasane
 
 NativeAOT.txt and NativeAOT-third-party.txt cover the .NET runtime pack.
+Drawing geometry uses Google Skia PathOps (skia-pathops.txt).
 Optional Skia builds include DNG SDK, piex and Wuffs notices in skia.txt.
 Image codecs and Expat have separate files. LuaJIT, LuaSocket, Luabins
 and CSRI notices come from the corresponding source directories. LuaLS

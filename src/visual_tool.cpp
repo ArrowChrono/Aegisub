@@ -21,6 +21,7 @@
 #include "theme/wx_theme_helpers.h"
 #include "visual_tool.h"
 #include "visual_ass_edit.h"
+#include "ass/path_layout.h"
 
 #include "ui_services.h"
 #include "ass_dialogue.h"
@@ -63,6 +64,10 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 	active_line = GetActiveDialogueLine();
 	connections.push_back(core.selectionController->AddActiveLineListener(&VisualToolBase::OnActiveLineChanged, this));
 	connections.push_back(core.videoController->AddSeekListener(&VisualToolBase::OnSeek, this));
+	connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] {
+		if (clip_bypassed && SubtitleRowsReady()) PreviewChanged();
+	}));
+	parent->Bind(wxEVT_KILL_FOCUS, &VisualToolBase::OnFocusLost, this);
 	parent->Bind(wxEVT_MOUSE_CAPTURE_LOST, &VisualToolBase::OnMouseCaptureLost, this);
 
 	// Coalesce keyboard-nudge undos while keys are held/repeated; split after idle.
@@ -72,10 +77,33 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 	parent->Bind(wxEVT_TIMER, &VisualToolBase::OnCommitIdResetTimer, this, commit_id_reset_timer_id);
 }
 
+void VisualToolBase::PreviewClip(bool rectangle) {
+	namespace pl = aegisub::path_layout;
+	auto& controller = c->GetCore().videoController;
+	if (preview_mode == PreviewMode::Wire && active_line) {
+		try {
+			auto text = pl::BypassClip(*active_line, rectangle ? pl::ClipSlot::Rectangle : pl::ClipSlot::Vector);
+			if (text != active_line->Text.get()) {
+				pl::Change change{.id = active_line->Id, .source = active_line->GetEntryData(), .texts = {std::move(text)}};
+				controller->ShowLayoutPreview(std::span(&change, 1));
+				clip_bypassed = true;
+				return;
+			}
+		}
+		catch (std::invalid_argument const& error) {
+			geometry_error_message = error.what();
+		}
+	}
+	if (clip_bypassed) controller->ShowLayoutPreview({});
+	clip_bypassed = false;
+}
+
 VisualToolBase::~VisualToolBase() {
+	if (clip_bypassed) c->GetCore().videoController->ShowLayoutPreview({});
 	interaction_render_timer.Stop();
 	commit_id_reset_timer.Stop();
 	parent->Unbind(wxEVT_TIMER, &VisualToolBase::OnCommitIdResetTimer, this, commit_id_reset_timer_id);
+	parent->Unbind(wxEVT_KILL_FOCUS, &VisualToolBase::OnFocusLost, this);
 	parent->Unbind(wxEVT_MOUSE_CAPTURE_LOST, &VisualToolBase::OnMouseCaptureLost, this);
 	geometry_error_message.clear();
 	CancelInteraction(true);
@@ -202,8 +230,11 @@ void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 	bool const local_commit = command_session.IsLocalCommitInProgress();
 	if (!local_commit)
 		parent->ResetToolPresentation();
-	if (local_commit && !command_session.ShouldObserveLocalCommit())
+	if (local_commit && !command_session.ShouldObserveLocalCommit()) {
+		// Commit details already invalidated the preview. Keep the live handles intact.
+		if (preview_mode == PreviewMode::Wire) PreviewChanged();
 		return;
+	}
 
 	subtitle_rows_ready = false;
 	bool const interaction_cancelled = !local_commit && CancelInteraction(true);
@@ -245,6 +276,7 @@ void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 	}
 
 	subtitle_rows_ready = true;
+	if (!needs_render && clip_bypassed) PreviewChanged();
 	if (needs_render || interaction_cancelled) {
 		if (interaction_cancelled)
 			parent->RenderNow();
@@ -279,8 +311,13 @@ void VisualToolBase::OnSeek(int new_frame) {
 	subtitle_rows_ready = true;
 }
 
+void VisualToolBase::OnFocusLost(wxFocusEvent& event) {
+	event.Skip();
+	if (IsInteracting()) InterruptGesture(true);
+}
+
 void VisualToolBase::OnMouseCaptureLost(wxMouseCaptureLostEvent &) {
-	if (!SubtitleRowsReady()) return;
+	if (!SubtitleRowsReady() || InterruptGesture(false)) return;
 	subtitle_rows_ready = false;
 	bool const was_interacting = CancelInteraction(false);
 	OnFileChanged();
@@ -324,6 +361,14 @@ void VisualToolBase::OnActiveLineChanged(AssDialogue *new_line) {
 	subtitle_rows_ready = true;
 }
 
+void VisualToolBase::CaptureGesture() {
+	if (!parent->HasCapture()) parent->CaptureMouse();
+}
+
+void VisualToolBase::ReleaseGesture() {
+	if (parent->HasCapture()) parent->ReleaseMouse();
+}
+
 bool VisualToolBase::CancelInteraction(bool release_capture) {
 	parent->CancelReleaseToolFeedback();
 	if (retired_interaction_pending) {
@@ -337,13 +382,13 @@ bool VisualToolBase::CancelInteraction(bool release_capture) {
 		command_session.ResetCommitId();
 		EndInteractionPacing(false);
 	}
-	if (release_capture && parent->HasCapture())
-		parent->ReleaseMouse();
+	if (release_capture) ReleaseGesture();
 	ReportGeometryError();
 	return was_interacting;
 }
 
 bool VisualToolBase::IsDisplayed(AssDialogue const* line) const {
+	if (parent->HasDrawingCanvas()) return line && !line->Comment && line->End > line->Start;
 	int frame = frame_number;
 	if (frame < 0)
 		frame = c->GetCore().videoController->GetFrameN();
@@ -642,19 +687,19 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 			if (InitializeDrag(active_feature)) {
 				for (auto sel : sel_features) sel->StartDrag();
 				dragging = true;
-				parent->CaptureMouse();
+				CaptureGesture();
 			}
 		}
 		// start hold
 		else {
-			if (!alt_down && features.size() > 1) {
+			if (!PreserveSelectionOnHold() && features.size() > 1) {
 				sel_features.clear();
 				core.selectionController->SetSelectedSet({ core.selectionController->GetActiveLine() });
 			}
 			BeginGeometryGesture(true);
 			if (active_line && InitializeHold()) {
 				holding = true;
-				parent->CaptureMouse();
+				CaptureGesture();
 			}
 		}
 	}
@@ -675,9 +720,7 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 	if (interaction_started)
 		BeginInteractionPacing(static_cast<int>(sel_features.size()));
 	if (release_mouse) {
-		if (parent->HasCapture()) {
-			parent->ReleaseMouse();
-		}
+		ReleaseGesture();
 		parent->SetFocus();
 	}
 
@@ -813,8 +856,13 @@ void VisualToolBase::RenderReadyInteractionFrame() {
 }
 
 void VisualToolBase::ScheduleInteractionRender() {
-	if (!SubtitleRowsReady() || !IsInteracting() || !interaction_render_pacer.IsActive())
+	if (!IsInteracting()) return;
+	// Draft tools capture the mouse without starting a subtitle commit session.
+	// A packet arriving after the last motion still needs a presentation.
+	if (!interaction_render_pacer.IsActive()) {
+		parent->RenderToolFeedback();
 		return;
+	}
 
 	bool const allowed = interaction_render_pacer.Request(
 		DeadlinePacingPolicy::Clock::now(), parent->NeedsInteractionRender());

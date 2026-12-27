@@ -7,6 +7,22 @@
 
 namespace aegisub::hotkey_migration {
 
+// Both Delete keys were handled on the canvas. Check the original profile
+// before adding either so a custom binding suppresses both defaults.
+template <typename HotkeyMap>
+bool AddPathBindings(HotkeyMap& bindings, HotkeyMap const& defaults) {
+	HotkeyMap missing;
+	for (auto const& [command, key] : defaults) {
+		if (key.Context() != "Text on Path" && key.Context() != "Vector Drawing") continue;
+		if (std::ranges::none_of(bindings, [&](auto const& entry) {
+				return entry.second.Context() == key.Context() && (entry.first == command || entry.second.Str() == key.Str());
+			})) missing.emplace(command, key);
+	}
+	if (missing.empty()) return false;
+	bindings.merge(missing);
+	return true;
+}
+
 template<typename HotkeyMap>
 bool MigratePlaneContext(HotkeyMap& bindings) {
 	constexpr auto context = "Visual Plane";

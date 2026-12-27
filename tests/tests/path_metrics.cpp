@@ -48,6 +48,47 @@ TEST(PathMetrics, IsolatedLogicalWidthMatchesSingleGlyphAdvance) {
 	EXPECT_DOUBLE_EQ(metric->advance, box->right - box->left);
 }
 
+TEST(PathMetrics, DistinctEventsMatchIsolatedLayoutAcrossStylesAndPositions) {
+	using namespace aegisub::path_layout;
+	auto runtime = aegisub::kasane::Load();
+	if (!runtime || !aegisub::kasane::HasLayout(*runtime)) GTEST_SKIP() << "Requires Kasane layout";
+	AssFile file;
+	file.LoadDefault();
+	file.SetResolution(ScriptResolutionType::PlayRes, 640, 480);
+	auto& row = file.Events.front();
+	row.Start = 1220;
+	row.End = 2000;
+	std::vector<std::string> texts{R"({\pos(10,20)\an7}A)", R"({\pos(10,20)\an7\fscx125}A)", R"({\pos(10,20)}中)",
+								   R"({\pos(10,20)\fsp3}\h)", R"({\pos(10,20)}中)", R"({\pos(40,80)\rDefault}B)", "", "x", "y"};
+	auto run = MeasureRun(file, row, texts);
+	ASSERT_TRUE(run.error.empty()) << run.error;
+	ASSERT_EQ(texts, run.texts);
+	ASSERT_EQ(texts.size(), run.metrics.size());
+	for (size_t i = 0; i < texts.size(); ++i) {
+		AssDialogue unit(row);
+		unit.Text = texts[i];
+		auto expected = Measure(file, unit);
+		ASSERT_TRUE(expected) << i;
+		EXPECT_DOUBLE_EQ(expected->advance, run.metrics[i].advance) << i;
+		EXPECT_DOUBLE_EQ(expected->ascent, run.metrics[i].ascent) << i;
+		EXPECT_DOUBLE_EQ(expected->descent, run.metrics[i].descent) << i;
+		EXPECT_DOUBLE_EQ(expected->baseline, run.metrics[i].baseline) << i;
+	}
+	// Distinct positions force multiple frames. Include a duplicate spanning frames.
+	texts.clear();
+	for (int y = 0; y < 300; ++y)
+		texts.push_back("{\\an7\\pos(20," + std::to_string(y) + ")}A");
+	texts.push_back(texts.front());
+	run = MeasureRun(file, row, texts);
+	ASSERT_TRUE(run.error.empty()) << run.error;
+	ASSERT_EQ(texts, run.texts);
+	ASSERT_EQ(texts.size(), run.metrics.size());
+	for (size_t i = 0; i < run.metrics.size(); ++i)
+		EXPECT_DOUBLE_EQ(run.metrics[i].ascent + static_cast<double>(i % 300), run.metrics[i].baseline) << i;
+	texts[2] = "AB";
+	EXPECT_FALSE(MeasureRun(file, row, texts).error.empty());
+}
+
 TEST(PathMetrics, FitsMeasuredTextInsideThePath) {
 	using namespace aegisub::path_layout;
 	auto runtime = aegisub::kasane::Load();

@@ -317,6 +317,13 @@ void init() {
 			inst->SetHotkeyMap(std::move(bindings));
 		migrations.emplace_back("plane-editor-context");
 	}
+	if (std::ranges::find(migrations, "path-editor-contexts") == migrations.end()) {
+		agi::hotkey::Hotkey defaults("", libresrc_getconfig(default_hotkey, default_hotkey_size));
+		auto bindings = inst->GetHotkeyMap();
+		if (aegisub::hotkey_migration::AddPathBindings(bindings, defaults.GetHotkeyMap()))
+			inst->SetHotkeyMap(std::move(bindings));
+		migrations.emplace_back("path-editor-contexts");
+	}
 	OPT_SET("App/Hotkey Migrations")->SetListString(std::move(migrations));
 }
 

@@ -6,6 +6,20 @@
 
 namespace migration = aegisub::hotkey_migration;
 
+TEST(hotkey_migration, path_defaults_preserve_custom_commands_and_conflicting_keys) {
+	using agi::hotkey::Hotkey;
+	Hotkey defaults("", R"({"Text on Path":{"typesetting/text_on_path/select":["1"],"typesetting/text_on_path/line":["2"],"typesetting/path/delete":["Delete","KP_Delete"]},"Vector Drawing":{"typesetting/path/delete":["Delete","KP_Delete"]},"Video":{"other":["3"]}})");
+	Hotkey user("", R"({"Text on Path":{"typesetting/text_on_path/line":["F8"],"custom":["1"]},"Vector Drawing":{"typesetting/path/delete":["F9"]}})");
+	auto bindings = user.GetHotkeyMap();
+	EXPECT_TRUE(migration::AddPathBindings(bindings, defaults.GetHotkeyMap()));
+	EXPECT_FALSE(migration::AddPathBindings(bindings, defaults.GetHotkeyMap()));
+	EXPECT_EQ(5u, bindings.size());
+	EXPECT_EQ(3u, bindings.count("typesetting/path/delete"));
+	EXPECT_EQ(0u, bindings.count("typesetting/text_on_path/select"));
+	EXPECT_EQ(0u, bindings.count("other"));
+	EXPECT_EQ("F8", bindings.find("typesetting/text_on_path/line")->second.Str());
+}
+
 TEST(hotkey_migration, rename_does_not_revisit_inserted_entries) {
 	agi::hotkey::Hotkey::HotkeyMap hotkeys;
 	hotkeys.emplace(

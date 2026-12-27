@@ -329,6 +329,19 @@
 			"Home"
 		]
 	},
+	"Text on Path" : {
+		"typesetting/text_on_path/select" : [ "1" ],
+		"typesetting/text_on_path/line" : [ "2" ],
+		"typesetting/text_on_path/bicubic" : [ "3" ],
+		"typesetting/text_on_path/convert" : [ "4" ],
+		"typesetting/text_on_path/insert" : [ "5" ],
+		"typesetting/text_on_path/freehand" : [ "6" ],
+		"typesetting/text_on_path/freehand_smooth" : [ "7" ],
+		"typesetting/path/delete" : [ "Delete", "KP_Delete" ]
+	},
+	"Vector Drawing" : {
+		"typesetting/path/delete" : [ "Delete", "KP_Delete" ]
+	},
 	"Visual Rotate Z" : {
 		"video/tool/nudge/left" : [ "Left" ],
 		"video/tool/nudge/right" : [ "Right" ],

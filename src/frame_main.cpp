@@ -658,6 +658,39 @@ void FrameMain::EnsureAudioBoxCreated() {
 		contentsPanel->Thaw();
 }
 
+static bool CanCreateMediaControls(wxFrame& frame) {
+#ifdef __WXMSW__
+	// A native modal prompt can disable its owner without updating wx's flag.
+	return ::IsWindowEnabled(reinterpret_cast<HWND>(frame.GetHandle())) != FALSE;
+#else
+	return frame.IsEnabled();
+#endif
+}
+
+void FrameMain::QueueMediaOpenUi() {
+	if (pending_audio_open_ui_sync || pending_video_open_ui_sync) return;
+	CallAfter([this] {
+		// The linked-files prompt can dispatch CallAfter while the frame is
+		// disabled. Children created then can stay disabled after it closes.
+		if (!CanCreateMediaControls(*this))
+			Bind(wxEVT_IDLE, &FrameMain::OnMediaOpenIdle, this);
+		else
+			SyncPendingMediaUi();
+	});
+}
+
+void FrameMain::OnMediaOpenIdle(wxIdleEvent& event) {
+	event.Skip();
+	if (!CanCreateMediaControls(*this)) return;
+	Unbind(wxEVT_IDLE, &FrameMain::OnMediaOpenIdle, this);
+	SyncPendingMediaUi();
+}
+
+void FrameMain::SyncPendingMediaUi() {
+	if (pending_audio_open_ui_sync) SyncAudioOpenUi();
+	if (pending_video_open_ui_sync) SyncVideoOpenUi();
+}
+
 void FrameMain::SyncAudioOpenUi() {
 	pending_audio_open_ui_sync = false;
 	if (IsBeingDeleted())
@@ -704,7 +737,7 @@ void FrameMain::SyncVideoOpenUi() {
 	Thaw();
 }
 
-void FrameMain::SetDisplayMode(int video, int audio) {
+void FrameMain::SetDisplayMode(int video, int audio, bool drawing_canvas) {
 	if (!IsShownOnScreen()) return;
 
 	bool sv = false, sa = false;
@@ -712,7 +745,8 @@ void FrameMain::SetDisplayMode(int video, int audio) {
 	auto ui = context->GetUI();
 
 	if (video == -1) sv = showVideo;
-	else if (video)  sv = core.project->VideoProvider() && !ui.dialog->Get<DialogDetachedVideo>();
+	else if (video)
+		sv = (drawing_canvas || core.project->VideoProvider()) && !ui.dialog->Get<DialogDetachedVideo>();
 
 	if (audio == -1) sa = showAudio;
 	else if (audio)  sa = !!core.project->AudioProvider();
@@ -770,10 +804,8 @@ void FrameMain::OnVideoOpen(AsyncVideoProvider *provider) {
 	}
 
 	if (!videoBox) {
-		if (!pending_video_open_ui_sync) {
-			pending_video_open_ui_sync = true;
-			CallAfter([this] { SyncVideoOpenUi(); });
-		}
+		QueueMediaOpenUi();
+		pending_video_open_ui_sync = true;
 		return;
 	}
 
@@ -1045,10 +1077,8 @@ void FrameMain::OnAudioOpen(agi::AudioProvider *provider) {
 	}
 
 	if (!audioBox) {
-		if (!pending_audio_open_ui_sync) {
-			pending_audio_open_ui_sync = true;
-			CallAfter([this] { SyncAudioOpenUi(); });
-		}
+		QueueMediaOpenUi();
+		pending_audio_open_ui_sync = true;
 		return;
 	}
 

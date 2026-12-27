@@ -1674,6 +1674,8 @@ Interface_Hotkeys::Interface_Hotkeys(wxTreebook *book, Preferences *parent)
 	  ,
 	  model(new HotkeyDataViewModel(parent, {
 												wxTRANSLATE("Visual Vector Clip"),
+												wxTRANSLATE("Vector Drawing"),
+												wxTRANSLATE("Text on Path"),
 											})) {
 	quick_search = new wxSearchCtrl(this, -1);
 	auto new_button = new wxButton(this, -1, _("&New"));

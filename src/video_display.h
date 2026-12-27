@@ -64,6 +64,9 @@
 class AssDialogue;
 class RetinaHelper;
 class AsyncVideoProvider;
+class DummyVideoProvider;
+class SubtitlesProvider;
+class AssFile;
 class VideoColorZoomPreview;
 class OpenGLText;
 class OpenGLTextTextureDeleter;
@@ -304,6 +307,10 @@ class VideoDisplay final : public VideoWindowHost {
 	void FallBackToOpenGL(std::string const& reason);
 	bool ApplyRendererSourceModePreference();
 	void OnRendererBackendChanged(agi::OptionValue const&);
+	std::unique_ptr<DummyVideoProvider> drawing_background;
+	std::unique_ptr<SubtitlesProvider> drawing_renderer;
+	void ConfigureToolBar();
+	void OnPreviewMenu(wxCommandEvent& event);
 	void ApplyVideoProvider(AsyncVideoProvider *provider);
 	void OnVideoProviderChanged(AsyncVideoProvider *provider);
 	wxImage CaptureGLImage(IVideoRenderer& renderer, IVideoRenderer *overlay, int width, int height);
@@ -343,13 +350,11 @@ class VideoDisplay final : public VideoWindowHost {
 	void LayoutContainingSizers();
 	void ArmPointSelection(PointSelectionSession session);
 	void FinishPointSelection(bool cancelled, bool notify);
-	/// Apply the cursor the current state asks for: the point-selection session's
-	/// while one is active, otherwise the active tool's idle cursor. Single owner
-	/// of the canvas cursor, so ending a session cannot strand the tool's.
-	void RefreshCursor();
-	void FlushVisualToolEditBoxSync();
 
-public:
+	void FlushVisualToolEditBoxSync();
+	friend class VisualToolPath;
+
+	public:
 	/// @brief Constructor
 	VideoDisplay(
 		wxToolBar *visualSubToolBar,
@@ -444,6 +449,10 @@ public:
 	/// Map a global screen position to the nearest raw video pixel.
 	std::optional<wxPoint> MapScreenToVideoPixel(wxPoint screen_pos) const;
 
+	void BeginDrawingCanvas();
+	void EndDrawingCanvas();
+	void DrawVirtualPreview(AssFile& file, int time_ms);
+	bool HasDrawingCanvas() const { return drawing_background != nullptr; }
 	void SetTool(std::unique_ptr<VisualToolBase> new_tool);
 	bool GeometryLinkingEnabled() const { return geometry_linking; }
 	VisualToolBase *CurrentTool() const { return tool.get(); }
@@ -473,6 +482,11 @@ public:
 	/// Remove the Measure tool's selected measurement guide.
 	void RemoveMeasureGuide();
 	/// Select a tool-specific sub-mode on the current visual tool.
+	/// Apply the cursor the current state asks for: the point-selection session's
+	/// while one is active, otherwise the active tool's idle cursor. Single owner
+	/// of the canvas cursor, so ending a session cannot strand the tool's.
+	void RefreshCursor();
+	bool DispatchToolKey(wxKeyEvent& event);
 	bool SetToolSubMode(int mode);
 	/// Current tool sub-mode, or -1 when none.
 	int GetToolSubMode() const;

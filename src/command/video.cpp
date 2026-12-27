@@ -913,6 +913,41 @@ struct video_zoom_out final : public validator_video_attached {
 };
 }
 
+struct typesetting_vector_drawing final : validator_video_loaded {
+	CMD_NAME("typesetting/vector_drawing")
+	CMD_ICON(visual_vector_clip_bicubic)
+	STR_MENU("&Vector Drawing...")
+	STR_DISP("Vector Drawing")
+	STR_HELP("Draw shapes or edit a subtitle drawing on the video")
+	bool Validate(const agi::Context *c) override {
+		return c->GetUI().frame && c->GetCore().selectionController->GetActiveLine();
+	}
+	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
+		auto *frame = c->GetUI().frame;
+		bool virtual_canvas = !c->GetCore().project->VideoProvider();
+		if (virtual_canvas) frame->SetDisplayMode(1, -1, true);
+		auto *display = c->GetUI().videoDisplay;
+		if (!display) return;
+		if (auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool())) {
+			if (path->IsDrawing()) return path->Focus();
+			if (path->ReturnToSource()) return;
+		}
+		c->GetCore().videoController->Stop();
+		try {
+			if (virtual_canvas) display->BeginDrawingCanvas();
+			display->SetTool(agi::make_unique<VisualToolPath>(display, c, true));
+		}
+		catch (...) {
+			if (virtual_canvas) {
+				display->EndDrawingCanvas();
+				frame->SetDisplayMode(0, -1);
+			}
+			throw;
+		}
+	}
+};
+
 struct typesetting_text_on_path final : validator_video_loaded {
 	CMD_NAME("typesetting/text_on_path")
 	STR_MENU("Text on &Path...")
@@ -927,7 +962,10 @@ struct typesetting_text_on_path final : validator_video_loaded {
 	void operator()(agi::Context *c) override {
 		if (!Validate(c)) return;
 		auto *display = c->GetUI().videoDisplay;
-		if (auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool())) return path->Focus();
+		if (auto *path = dynamic_cast<VisualToolPath *>(display->CurrentTool())) {
+			if (!path->IsDrawing()) return path->Focus();
+			if (path->ReturnToSource()) return;
+		}
 		c->GetCore().videoController->Stop();
 		display->SetTool(agi::make_unique<VisualToolPath>(display, c));
 	}
@@ -992,6 +1030,8 @@ namespace cmd {
 		reg(agi::make_unique<video_frame_prev_large>());
 		reg(agi::make_unique<video_frame_save>());
 		reg(agi::make_unique<video_frame_save_raw>());
+		reg(agi::make_unique<typesetting_vector_drawing>());
+
 		reg(agi::make_unique<typesetting_text_on_path>());
 		reg(agi::make_unique<typesetting_auto_blur>());
 		reg(agi::make_unique<video_tool_motion_track>());

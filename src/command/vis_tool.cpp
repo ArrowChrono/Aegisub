@@ -31,6 +31,7 @@
 #include "../visual_tool_scale.h"
 #include "../visual_tool_shear.h"
 #include "../visual_tool_vector_clip.h"
+#include "../visual_tool_path.h"
 
 #include <libaegisub/make_unique.h>
 
@@ -342,83 +343,115 @@ namespace {
 		}
 	};
 
-	// mode values match VisualToolVectorClip button IDs minus BUTTON_DRAG:
-	// drag=0, line=1, bicubic=2, convert=3, insert=4, remove=5,
-	// freehand=6, freehand_smooth=7, move=8
-	template<int Mode>
-	struct vector_clip_submode : public Command {
+	using PathMode = aegisub::visual_vector_clip::Mode;
+	struct path_mode_command : Command {
 		CMD_TYPE(COMMAND_VALIDATE | COMMAND_RADIO)
-
-		bool Validate(const agi::Context *c) override {
-			return c->GetUI().videoDisplay->ToolIsType(typeid(VisualToolVectorClip));
-		}
-
+		PathMode mode;
+		explicit path_mode_command(PathMode mode) : mode(mode) {}
 		bool IsActive(const agi::Context *c) override {
-			return Validate(c) && c->GetUI().videoDisplay->GetToolSubMode() == Mode;
+			return Validate(c) && c->GetUI().videoDisplay->GetToolSubMode() == static_cast<int>(mode);
 		}
-
 		void operator()(agi::Context *c) override {
-			c->GetUI().videoDisplay->SetToolSubMode(Mode);
+			if (Validate(c)) c->GetUI().videoDisplay->SetToolSubMode(static_cast<int>(mode));
 		}
 	};
 
-	struct vector_clip_mode_drag final : public vector_clip_submode<0> {
+	struct workbench_mode_command final : path_mode_command {
+		bool drawing;
+		wxString label;
+		workbench_mode_command(PathMode mode, bool drawing, char const *label) : path_mode_command(mode), drawing(drawing), label(wxString::FromUTF8(label)) {}
+		[[nodiscard]] const char *name() const override { return VisualToolPath::ModeCommand(mode, drawing); }
+		wxString StrDisplay(agi::Context const *) const override { return wxGetTranslation(label); }
+		wxString StrMenu(agi::Context const *c) const override { return StrDisplay(c); }
+		[[nodiscard]] wxString StrHelp() const override { return wxGetTranslation(label); }
+		bool Validate(agi::Context const *c) override {
+			auto *display = c->GetUI().videoDisplay;
+			auto *tool = display ? dynamic_cast<VisualToolPath *>(display->CurrentTool()) : nullptr;
+			return tool && tool->IsDrawing() == drawing;
+		}
+	};
+
+	struct path_delete_selection final : Command {
+		CMD_NAME("typesetting/path/delete")
+		CMD_TYPE(COMMAND_VALIDATE)
+		STR_MENU("Delete selected nodes")
+		STR_DISP("Delete selected nodes")
+		STR_HELP("Remove selected points from the path draft")
+		bool Validate(agi::Context const *c) override {
+			auto *display = c->GetUI().videoDisplay;
+			return display && display->ToolIsType(typeid(VisualToolPath));
+		}
+		void operator()(agi::Context *c) override {
+			if (Validate(c)) static_cast<VisualToolPath *>(c->GetUI().videoDisplay->CurrentTool())->DeleteSelection();
+		}
+	};
+
+	template <PathMode Mode>
+	struct vector_clip_submode : path_mode_command {
+		vector_clip_submode() : path_mode_command(Mode) {}
+		bool Validate(const agi::Context *c) override {
+			auto *display = c->GetUI().videoDisplay;
+			return display && display->ToolIsType(typeid(VisualToolVectorClip));
+		}
+	};
+
+	struct vector_clip_mode_drag final : public vector_clip_submode<PathMode::Drag> {
 		CMD_NAME("video/tool/vector_clip/drag")
 		CMD_ICON(visual_vector_clip_drag)
 		STR_MENU("Vector clip: Drag")
 		STR_DISP("Vector clip: Drag")
 		STR_HELP("Drag vector clip control points")
 	};
-	struct vector_clip_mode_line final : public vector_clip_submode<1> {
+	struct vector_clip_mode_line final : public vector_clip_submode<PathMode::Line> {
 		CMD_NAME("video/tool/vector_clip/line")
 		CMD_ICON(visual_vector_clip_line)
 		STR_MENU("Vector clip: Line")
 		STR_DISP("Vector clip: Line")
 		STR_HELP("Append a line to the vector clip")
 	};
-	struct vector_clip_mode_bicubic final : public vector_clip_submode<2> {
+	struct vector_clip_mode_bicubic final : public vector_clip_submode<PathMode::Bicubic> {
 		CMD_NAME("video/tool/vector_clip/bicubic")
 		CMD_ICON(visual_vector_clip_bicubic)
 		STR_MENU("Vector clip: Bicubic")
 		STR_DISP("Vector clip: Bicubic")
 		STR_HELP("Append a bicubic curve to the vector clip")
 	};
-	struct vector_clip_mode_convert final : public vector_clip_submode<3> {
+	struct vector_clip_mode_convert final : public vector_clip_submode<PathMode::Convert> {
 		CMD_NAME("video/tool/vector_clip/convert")
 		CMD_ICON(visual_vector_clip_convert)
 		STR_MENU("Vector clip: Convert")
 		STR_DISP("Vector clip: Convert")
 		STR_HELP("Convert a vector clip segment between line and bicubic")
 	};
-	struct vector_clip_mode_insert final : public vector_clip_submode<4> {
+	struct vector_clip_mode_insert final : public vector_clip_submode<PathMode::Insert> {
 		CMD_NAME("video/tool/vector_clip/insert")
 		CMD_ICON(visual_vector_clip_insert)
 		STR_MENU("Vector clip: Insert")
 		STR_DISP("Vector clip: Insert")
 		STR_HELP("Insert a control point into the vector clip")
 	};
-	struct vector_clip_mode_remove final : public vector_clip_submode<5> {
+	struct vector_clip_mode_remove final : public vector_clip_submode<PathMode::Remove> {
 		CMD_NAME("video/tool/vector_clip/remove")
 		CMD_ICON(visual_vector_clip_remove)
 		STR_MENU("Vector clip: Remove")
 		STR_DISP("Vector clip: Remove")
 		STR_HELP("Remove a control point from the vector clip")
 	};
-	struct vector_clip_mode_freehand final : public vector_clip_submode<6> {
+	struct vector_clip_mode_freehand final : public vector_clip_submode<PathMode::Freehand> {
 		CMD_NAME("video/tool/vector_clip/freehand")
 		CMD_ICON(visual_vector_clip_freehand)
 		STR_MENU("Vector clip: Freehand")
 		STR_DISP("Vector clip: Freehand")
 		STR_HELP("Draw a freehand vector clip shape")
 	};
-	struct vector_clip_mode_freehand_smooth final : public vector_clip_submode<7> {
+	struct vector_clip_mode_freehand_smooth final : public vector_clip_submode<PathMode::FreehandSmooth> {
 		CMD_NAME("video/tool/vector_clip/freehand_smooth")
 		CMD_ICON(visual_vector_clip_freehand_smooth)
 		STR_MENU("Vector clip: Freehand smooth")
 		STR_DISP("Vector clip: Freehand smooth")
 		STR_HELP("Draw a smoothed freehand vector clip shape")
 	};
-	struct vector_clip_mode_move final : public vector_clip_submode<8> {
+	struct vector_clip_mode_move final : public vector_clip_submode<PathMode::Move> {
 		CMD_NAME("video/tool/vector_clip/move")
 		CMD_ICON(visual_vector_clip_move)
 		STR_MENU("Vector clip: Move")
@@ -439,6 +472,17 @@ namespace cmd {
 		reg(agi::make_unique<visual_scale_normalize_y>());
 		reg(agi::make_unique<visual_mode_clip>());
 		reg(agi::make_unique<visual_mode_vector_clip>());
+		for (bool drawing : {false, true}) {
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Drag, drawing, wxTRANSLATE("Select nodes")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Line, drawing, drawing ? wxTRANSLATE("Pen") : wxTRANSLATE("Line")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Bicubic, drawing, wxTRANSLATE("Bicubic")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Convert, drawing, wxTRANSLATE("Convert segment")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Insert, drawing, wxTRANSLATE("Insert point")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::Freehand, drawing, wxTRANSLATE("Freehand")));
+			reg(agi::make_unique<workbench_mode_command>(PathMode::FreehandSmooth, drawing, wxTRANSLATE("Freehand smooth")));
+		}
+		reg(agi::make_unique<workbench_mode_command>(PathMode::Move, true, wxTRANSLATE("Shape")));
+		reg(agi::make_unique<path_delete_selection>());
 		reg(agi::make_unique<visual_mode_shear>());
 		reg(agi::make_unique<visual_shear_reset_x>());
 		reg(agi::make_unique<visual_shear_reset_y>());

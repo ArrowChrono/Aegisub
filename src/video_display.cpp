@@ -37,6 +37,10 @@
 #include "video_display.h"
 
 #include "ass_file.h"
+#include "video_provider_dummy.h"
+#include "libresrc/libresrc.h"
+#include "include/aegisub/subtitles_provider.h"
+#include "subtitles_provider_libass.h"
 #include "ass_time_projection.h"
 #include "async_video_provider.h"
 #include "async_video_trace.h"
@@ -82,6 +86,7 @@
 #include "gl_wrap.h"
 #include "visual_tool.h"
 #include "visual_tool_measure.h"
+#include "visual_tool_path.h"
 #include "visual_tool_motion_track.h"
 #include "visual_tool_scale.h"
 #include "visual_tool_shear.h"
@@ -979,7 +984,41 @@ void VideoDisplay::ApplyVideoProvider(AsyncVideoProvider *provider) {
 	UpdateSize();
 }
 
+void VideoDisplay::BeginDrawingCanvas() {
+	if (drawing_background || con->project->VideoProvider()) return;
+	int w, h;
+	con->ass->GetResolutionType(ScriptResolutionType::LayoutRes, w, h);
+	if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || static_cast<int64_t>(w) * h > 33554432) throw std::invalid_argument("Drawing canvas dimensions out of range");
+	auto renderer = libass::Create("", {.transient_fonts = con->ass->GetTransientFonts()});
+	drawing_background = std::make_unique<DummyVideoProvider>(24, 1, w, h, agi::Color(100, 100, 100), true);
+	drawing_renderer = std::move(renderer);
+	ApplyVideoProvider(nullptr);
+}
+void VideoDisplay::EndDrawingCanvas() {
+	if (!drawing_background) return;
+	drawing_background.reset();
+	drawing_renderer.reset();
+	ApplyVideoProvider(nullptr);
+	if (auto *frame = con->GetUI().frame) frame->SetDisplayMode(0, -1);
+}
+void VideoDisplay::DrawVirtualPreview(AssFile& file, int time_ms) {
+	if (!drawing_background) return;
+	auto image = std::make_shared<VideoFrame>();
+	drawing_background->GetFrame(0, *image);
+	drawing_renderer->LoadSubtitles(&file, time_ms);
+	drawing_renderer->DrawSubtitles(*image, time_ms / 1000.);
+	pending_packet = {};
+	pending_packet.source_frame_storage = image;
+	pending_packet.source_frame = MakeSourceFrameView(*image);
+	pending_packet.time = time_ms;
+	pending_packet.allow_source_frame_upload_reuse = false;
+	has_pending_packet = true;
+	InvalidateSceneCache();
+	RenderToolFeedback();
+}
 void VideoDisplay::OnVideoProviderChanged(AsyncVideoProvider *provider) {
+	drawing_background.reset();
+	drawing_renderer.reset();
 	if (auto controller = con->GetUI().visualGuideController)
 		controller->ResetForVideoChange();
 	ApplyVideoProvider(provider);
@@ -1174,7 +1213,7 @@ void VideoDisplay::ReadRenderedViewport(int width, int height) try {
 	auto& result = *viewport_capture;
 	result.frame = has_displayed_packet ? displayed_packet.frame_number : -1;
 	result.backing_scale = scale_factor;
-	result.current = has_displayed_packet && con->project->VideoProvider()->IsCurrent(displayed_packet.delivery_version);
+	result.current = has_displayed_packet && con->project->VideoProvider() && con->project->VideoProvider()->IsCurrent(displayed_packet.delivery_version);
 	if (!has_displayed_packet)
 		throw std::runtime_error("normal render has no displayed frame");
 	if (auto error = glGetError())
@@ -1672,6 +1711,7 @@ void VideoDisplay::DrawVisualGuides(VideoOverlayDrawContext& target) {
 }
 
 void VideoDisplay::DrawToolOverlay(VideoOverlayDrawContext& target) {
+	if (tool->preview_mode == VisualToolBase::PreviewMode::Rendered) return;
 	target.SetToolOutline(aegisub::theme::Themes().Current().high_contrast ? aegisub::theme::ReadableText : nullptr);
 	if (tool_presentation.IsActive() && (con->GetUI().videoDisplay != this || con->videoController->IsPlaying()))
 		ResetToolPresentation();
@@ -1901,8 +1941,7 @@ void VideoDisplay::DoRender() try {
 	tool_feedback_dirty = false;
 	last_render_succeeded = false;
 
-	if (!con->project->VideoProvider() || !IsShownOnScreen() || GetClientSize().x <= 0 || GetClientSize().y <= 0
-		|| (!videoRenderer && !has_pending_packet))
+	if ((!drawing_background && !con->project->VideoProvider()) || !IsShownOnScreen() || GetClientSize().x <= 0 || GetClientSize().y <= 0 || (!videoRenderer && !has_pending_packet))
 		return;
 	auto *native = dynamic_cast<VideoPresentation *>(videoRenderer.get());
 	bool const needs_gl = videoRenderer ? !native : !NativeWindowRequested();
@@ -1996,7 +2035,7 @@ void VideoDisplay::DoRender() try {
 			pending_packet = { };
 			has_pending_packet = false;
 			pending_packet_deferred_for_visual_interaction = false;
-			RefreshDisplayedSubtitleSceneSnapshot();
+			if (!drawing_background) RefreshDisplayedSubtitleSceneSnapshot();
 			presented_new_frame = true;
 			presented_frame_number = displayed_packet.frame_number;
 			aegisub::async_video_trace::ObservePipelineEvent({.stage = "display_upload_end", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
@@ -2050,7 +2089,7 @@ void VideoDisplay::DoRender() try {
 			viewport_capture->image = std::move(capture);
 			viewport_capture->frame = displayed_packet.frame_number;
 			viewport_capture->backing_scale = scale_factor;
-			viewport_capture->current = has_displayed_packet && con->project->VideoProvider()->IsCurrent(displayed_packet.delivery_version);
+			viewport_capture->current = has_displayed_packet && con->project->VideoProvider() && con->project->VideoProvider()->IsCurrent(displayed_packet.delivery_version);
 		}
 	}
 	else
@@ -2164,7 +2203,7 @@ void VideoDisplay::DoRender() try {
 	render_trace.SetDetails(presented_new_frame ? 1 : 0, swapped ? 1 : 0);
 	if (swapped && !presented_new_frame && has_displayed_packet)
 		aegisub::async_video_trace::ObservePipelineEvent({.stage = "display_overlay_present", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
-	if (presented_new_frame) {
+	if (presented_new_frame && !drawing_background) {
 		aegisub::async_video_trace::ObservePipelineEvent({.stage = swapped ? "display_present" : "display_swap_failed", .version = displayed_packet.delivery_version, .delivery_class = displayed_packet.delivery_class, .visual_interaction_id = displayed_packet.visual_interaction_id, .frame = displayed_packet.frame_number});
 		if (zoom_preview)
 			zoom_preview->OnFramePresented(presented_frame_number);
@@ -2253,7 +2292,7 @@ void VideoDisplay::DrawOverscanMask(VideoOverlayDrawContext& target, float horiz
 void VideoDisplay::PositionVideo() {
 	CancelReleaseToolFeedback();
 	auto provider = con->project->VideoProvider();
-	if (!provider || !IsShownOnScreen()) return;
+	if ((!provider && !drawing_background) || !IsShownOnScreen()) return;
 
 	int const canvas_width = GetClientSize().GetWidth() * scale_factor;
 	int const canvas_height = GetClientSize().GetHeight() * scale_factor;
@@ -2262,8 +2301,8 @@ void VideoDisplay::PositionVideo() {
 	double target_aspect_ratio = 0.0;
 	if (freeSize) {
 		target_aspect_ratio = arType == AspectRatio::Default
-			? static_cast<double>(provider->GetWidth()) / provider->GetHeight()
-			: con->videoController->GetAspectRatioValue();
+								  ? static_cast<double>(provider ? provider->GetWidth() : drawing_background->GetWidth()) / (provider ? provider->GetHeight() : drawing_background->GetHeight())
+								  : con->videoController->GetAspectRatioValue();
 	}
 	auto const previous_base_viewport = baseViewport;
 	baseViewport = BuildVideoDisplayViewportLayout(
@@ -2308,9 +2347,12 @@ void VideoDisplay::PositionVideo() {
 
 void VideoDisplay::UpdateSize() {
 	auto provider = con->project->VideoProvider();
-	if (!provider || !IsShownOnScreen()) return;
+	if ((!provider && !drawing_background) || !IsShownOnScreen()) return;
 
-	videoSize.Set(provider->GetWidth(), provider->GetHeight());
+	if (provider)
+		videoSize.Set(provider->GetWidth(), provider->GetHeight());
+	else
+		videoSize.Set(drawing_background->GetWidth(), drawing_background->GetHeight());
 	videoSize *= zoomValue * GetVideoScaleFactor();
 	if (con->videoController->GetAspectRatioType() != AspectRatio::Default)
 		videoSize.SetWidth(videoSize.GetHeight() * con->videoController->GetAspectRatioValue());
@@ -2350,13 +2392,40 @@ void VideoDisplay::LayoutContainingSizers() {
 		layout_root->Layout();
 }
 
+namespace {
+constexpr int preview_button = wxID_HIGHEST + 615;
+}
+void VideoDisplay::ConfigureToolBar() {
+	tool->SetToolbar(toolBar);
+	toolBar->Unbind(wxEVT_TOOL, &VideoDisplay::OnPreviewMenu, this, preview_button);
+	if (!tool->SupportsPreview()) return;
+	int size = GetVideoUiIconSize(toolBar, OPT_GET("App/Toolbar Icon Size")->GetInt());
+	toolBar->AddTool(preview_button, _("Preview"), wxBitmapBundle::FromBitmap(CMD_ICON_GET(visual_preview, wxLayout_Default, size)), _("Preview"));
+	toolBar->Bind(wxEVT_TOOL, &VideoDisplay::OnPreviewMenu, this, preview_button);
+	toolBar->Realize();
+	toolBar->Show();
+}
+void VideoDisplay::OnPreviewMenu(wxCommandEvent&) {
+	if (!tool || !tool->SupportsPreview()) return;
+	auto *owner = tool.get();
+	wxMenu menu;
+	int id = preview_button + 1;
+	for (auto const& label : {_("Wireframe"), _("Shaded"), _("Rendered subtitles")}) menu.AppendRadioItem(id++, label);
+	menu.Check(preview_button + 1 + static_cast<int>(tool->preview_mode), true);
+	int choice = toolBar->GetPopupMenuSelectionFromUser(menu);
+	if (choice == wxID_NONE || owner != tool.get()) return;
+	tool->preview_mode = static_cast<VisualToolBase::PreviewMode>(choice - preview_button - 1);
+	ResetToolPresentation();
+	tool->PreviewChanged();
+	RenderToolFeedback();
+}
 void VideoDisplay::RefreshVideoScale() {
 	if (tool && toolBar) {
 		toolBar->ClearTools();
-		tool->SetToolbar(toolBar);
+		ConfigureToolBar();
 		LayoutContainingSizers();
 	}
-	if (con->project->VideoProvider())
+	if (drawing_background || con->project->VideoProvider())
 		UpdateSize();
 }
 
@@ -2366,7 +2435,7 @@ void VideoDisplay::OnSizeEvent(wxSizeEvent& event) {
 	// Hidden dialogs still receive layout events, but PositionVideo cannot
 	// calculate their viewport. Do not cache that size or publish a zero zoom;
 	// showing/restoring the window must process the next event at the same size.
-	if (con->project->VideoProvider() == nullptr || !IsShownOnScreen() || client_size.x <= 0 || client_size.y <= 0) {
+	if ((!drawing_background && !con->project->VideoProvider()) || !IsShownOnScreen() || client_size.x <= 0 || client_size.y <= 0) {
 		last_size_event_client_size = wxDefaultSize;
 		return;
 	}
@@ -2557,13 +2626,17 @@ void VideoDisplay::OnKeyDown(wxKeyEvent &event) {
 		FinishPointSelection(true, true);
 		return;
 	}
-	if (tool && tool->SubtitleRowsReady() && tool->OnKeyDown(event))
-		return;
-	// Tool-owned context is exact-match only so Default frame-step bindings
-	// cannot steal arrow keys while a nudge-capable tool is active.
-	if (tool && tool->SubtitleRowsReady() && hotkey::check_exact(tool->GetHotkeyContext(), con, event))
-		return;
-	hotkey::check("Video", con, event);
+	if (!DispatchToolKey(event)) hotkey::check("Video", con, event);
+}
+
+bool VideoDisplay::DispatchToolKey(wxKeyEvent& event) {
+	if (!tool || !tool->SubtitleRowsReady()) return false;
+	// Captured Escape must always finish the gesture before a mode change.
+	if (HasCapture() && event.GetKeyCode() == WXK_ESCAPE) return tool->OnKeyDown(event);
+	// Give explicit path bindings precedence over local history and paste defaults.
+	if (auto *path = dynamic_cast<VisualToolPath *>(tool.get()))
+		return hotkey::check_exact(path->GetHotkeyContext(), con, event) || path->OnKeyDown(event);
+	return tool->OnKeyDown(event) || hotkey::check_exact(tool->GetHotkeyContext(), con, event);
 }
 
 void VideoDisplay::OnCapturedKeyDown(wxKeyEvent& event) {
@@ -2753,7 +2826,7 @@ void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
 	// Hide the tool bar first to eliminate unecessary size changes
 	toolBar->Show(false);
 	toolBar->ClearTools();
-	tool->SetToolbar(toolBar);
+	ConfigureToolBar();
 
 	// Update size as the new typesetting tool may have changed the subtoolbar size
 	if (!freeSize)

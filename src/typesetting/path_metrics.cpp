@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -28,11 +29,9 @@ MeasuredRun Unavailable() {
 }
 
 #ifdef WITH_KASANE
-std::optional<Metrics> ReadMetrics(kasane_api const& api, kasane_frame const *frame, std::string_view expected) {
-	kasane_layout layout{.size = sizeof(layout)};
+std::optional<Metrics> ReadMetrics(kasane_api const& api, kasane_frame const *frame, uint32_t id, std::string_view expected) {
 	kasane_node event{.size = sizeof(event)};
-	if (api.layout_info(frame, &layout) != KASANE_OK || layout.event_count != 1 || layout.format != KASANE_FORMAT_ASS ||
-		api.event_layout(frame, 0, &event) != KASANE_OK || event.children.count != 1)
+	if (api.event_layout(frame, id, &event) != KASANE_OK || event.event_id != id || event.children.count != 1)
 		return {};
 	kasane_node line{.size = sizeof(line)};
 	if (api.node_at(frame, KASANE_NODE_LINE, event.children.first, &line) != KASANE_OK ||
@@ -63,7 +62,46 @@ std::optional<Metrics> ReadMetrics(kasane_api const& api, kasane_frame const *fr
 	return Metrics{.advance = line.advance, .ascent = line.ascent, .descent = line.descent, .baseline = line.baseline};
 }
 
-std::optional<Metrics> MeasureEvent(AssFile const& file, AssDialogue const& input, kasane::Session& session) {
+struct MeasurementContext {
+	std::optional<kasane::Session> session;
+	std::string script;
+	int width = 0, height = 0;
+
+	explicit MeasurementContext(AssFile const& file) {
+		if (auto fonts = file.GetTransientFonts(); fonts && !fonts->empty()) return;
+		if (std::ranges::any_of(file.Attachments, [](AssAttachment const& item) { return item.Group() == AssEntryGroup::FONT; }))
+			return;
+		auto runtime = kasane::Load();
+		if (!runtime || !kasane::HasLayout(*runtime)) return;
+		session.emplace(std::move(runtime));
+		kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
+		if (session->Initialize(&config) != KASANE_OK) {
+			session.reset();
+			return;
+		}
+
+		file.GetResolution(ScriptResolutionType::PlayRes, width, height);
+		if (width <= 0 || height <= 0) {
+			session.reset();
+			return;
+		}
+		script = "\xef\xbb\xbf[Script Info]\n";
+		for (auto const& info : file.Info) script += info.GetEntryData() + "\n";
+		if (file.GetScriptInfo("PlayResX").empty() && file.GetScriptInfo("PlayResY").empty())
+			script += "PlayResX: " + std::to_string(width) + "\nPlayResY: " + std::to_string(height) + "\n";
+		script += "[V4+ Styles]\n";
+		for (auto const& style : file.Styles) script += style.RenderedDefinition().GetEntryData() + "\n";
+		script += "[Events]\n";
+	}
+};
+
+struct MeasurementEvent {
+	std::string entry, visible;
+	bool positioned;
+	Metrics metrics{};
+};
+
+std::optional<MeasurementEvent> PrepareEvent(AssFile const& file, AssDialogue const& input) {
 	AssDialogue line(static_cast<AssDialogueBase const&>(input));
 	// The splitter uses an empty string for one reserved space. Kasane trims
 	// ordinary spaces at line ends, so measure one hard space in its place.
@@ -90,30 +128,30 @@ std::optional<Metrics> MeasureEvent(AssFile const& file, AssDialogue const& inpu
 		}
 		visible += text;
 	}
-	int width, height;
-	file.GetResolution(ScriptResolutionType::PlayRes, width, height);
-	if (width <= 0 || height <= 0) return {};
-	std::string script = "\xef\xbb\xbf[Script Info]\n";
-	for (auto const& info : file.Info) script += info.GetEntryData() + "\n";
-	if (file.GetScriptInfo("PlayResX").empty() && file.GetScriptInfo("PlayResY").empty())
-		script += "PlayResX: " + std::to_string(width) + "\nPlayResY: " + std::to_string(height) + "\n";
-	script += "[V4+ Styles]\n";
-	for (auto const& style : file.Styles) script += style.RenderedDefinition().GetEntryData() + "\n";
-	script += "[Events]\n" + line.GetEntryData() + "\n";
+	return MeasurementEvent{.entry = line.GetEntryData(), .visible = std::move(visible), .positioned = inspection.position.has_value()};
+}
 
+bool MeasureEvents(MeasurementContext& context, AssDialogue const& line, std::span<MeasurementEvent> events) {
+	auto script = context.script;
+	for (auto const& event : events) {
+		script += event.entry;
+		script += '\n';
+	}
+	auto& session = *context.session;
+	auto width = context.width, height = context.height;
 	auto const& api = session.api;
 	kasane_parse_options options{.size = sizeof(options), .format = KASANE_FORMAT_ASS};
 	kasane_track *parsed = nullptr;
 	if (api.read_memory(session.library, reinterpret_cast<uint8_t const *>(script.data()), script.size(), &options,
 						&parsed, nullptr) != KASANE_OK)
-		return {};
+		return false;
 	std::unique_ptr<kasane_track, decltype(api.track_free)> track_guard(parsed, api.track_free);
 	kasane_track_info track{.size = sizeof(track)};
-	if (api.track_info(parsed, &track) != KASANE_OK || track.event_count != 1 || track.play_width != width ||
+	if (api.track_info(parsed, &track) != KASANE_OK || track.event_count != events.size() || track.play_width != width ||
 		track.play_height != height)
-		return {};
+		return false;
 	kasane_request request{.size = sizeof(request),
-						   .flags = KASANE_ISOLATE_EVENT,
+						   .flags = events.size() == 1 ? KASANE_ISOLATE_EVENT : 0u,
 						   .time_ns = static_cast<int64_t>(static_cast<int>(line.Start)) * 1000000,
 						   .output_width = width,
 						   .output_height = height,
@@ -125,57 +163,76 @@ std::optional<Metrics> MeasureEvent(AssFile const& file, AssDialogue const& inpu
 	kasane_frame *frame = nullptr;
 	auto status = api.render_frame(session.renderer, parsed, &request, &frame, nullptr);
 	std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
-	if (status != KASANE_OK || !frame) return {};
-	return ReadMetrics(api, frame, visible);
+	if (status != KASANE_OK || !frame) return false;
+	kasane_layout layout{.size = sizeof(layout)};
+	if (api.layout_info(frame, &layout) != KASANE_OK || layout.event_count != events.size() || layout.format != KASANE_FORMAT_ASS)
+		return false;
+	for (uint32_t i = 0; i < layout.event_count; ++i) {
+		auto m = ReadMetrics(api, frame, i, events[i].visible);
+		if (!m || !(m->advance > 0)) return false;
+		events[i].metrics = *m;
+	}
+	return true;
 }
 
-MeasuredRun MeasureAtScale(AssFile const& file, AssDialogue const& line, std::vector<std::string> const& texts, double factor) {
-	if (auto fonts = file.GetTransientFonts(); fonts && !fonts->empty()) return Unavailable();
-	if (std::ranges::any_of(file.Attachments, [](AssAttachment const& item) { return item.Group() == AssEntryGroup::FONT; }))
-		return Unavailable();
-	auto runtime = kasane::Load();
-	if (!runtime || !kasane::HasLayout(*runtime)) return Unavailable();
-	kasane::Session session(std::move(runtime));
-	kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
-	if (session.Initialize(&config) != KASANE_OK) return Unavailable();
-
+MeasuredRun MeasureAtScale(AssFile const& file, AssDialogue const& line, std::vector<std::string> const& texts, double factor, MeasurementContext& context) {
+	if (!context.session) return Unavailable();
 	MeasuredRun result;
 	result.texts.reserve(texts.size());
-	result.metrics.reserve(texts.size());
 	AssDialogue unit(static_cast<AssDialogueBase const&>(line));
 	// Within one line and scale, identical complete ASS events share all
 	// measurement inputs, including style overrides and reserved spaces.
 	std::unordered_map<std::string_view, size_t> seen;
+	std::vector<MeasurementEvent> events;
+	std::vector<size_t> order;
+	order.reserve(texts.size());
 	for (auto const& text : texts) {
 		auto [it, inserted] = seen.emplace(text, result.texts.size());
 		if (!inserted) {
 			result.texts.push_back(result.texts[it->second]);
-			result.metrics.push_back(result.metrics[it->second]);
-			result.advance += result.metrics.back().advance;
+			order.push_back(order[it->second]);
 			continue;
 		}
+		order.push_back(events.size());
 		unit.Text = text;
 		if (factor != 1) {
 			auto scaled = ScaleWidth(file, unit, factor);
 			if (!scaled.error.empty()) return {.error = std::move(scaled.error)};
 			unit.Text = scaled.text;
 		}
-		std::optional<Metrics> m;
 		try {
-			m = MeasureEvent(file, unit, session);
+			auto event = PrepareEvent(file, unit);
+			if (!event) return Unavailable();
+			events.push_back(std::move(*event));
 		}
 		catch (SubtitleFormatParseError const&) {
 			return Unavailable();
 		}
-		if (!m || !(m->advance > 0)) return Unavailable();
 		result.texts.push_back(unit.Text.get());
-		result.metrics.push_back(*m);
-		result.advance += m->advance;
+	}
+	// Explicitly positioned events bypass ASS collision placement. Keep automatic
+	// events isolated so their baselines cannot be shifted by another unit.
+	constexpr size_t batch_limit = 256;
+	for (size_t first = 0; first < events.size();) {
+		size_t end = first + 1;
+		if (events[first].positioned)
+			while (end < events.size() && events[end].positioned && end - first < batch_limit) ++end;
+		if (!MeasureEvents(context, line, std::span(events).subspan(first, end - first)))
+			return Unavailable();
+		first = end;
+	}
+	result.metrics.reserve(texts.size());
+	for (auto index : order) {
+		result.metrics.push_back(events[index].metrics);
+		result.advance += events[index].metrics.advance;
 	}
 	return result;
 }
 #else
-MeasuredRun MeasureAtScale(AssFile const&, AssDialogue const&, std::vector<std::string> const&, double) {
+struct MeasurementContext {
+	explicit MeasurementContext(AssFile const&) {}
+};
+MeasuredRun MeasureAtScale(AssFile const&, AssDialogue const&, std::vector<std::string> const&, double, MeasurementContext&) {
 	return Unavailable();
 }
 #endif
@@ -188,7 +245,8 @@ std::optional<Metrics> Measure(AssFile const& file, AssDialogue const& line) {
 }
 
 MeasuredRun MeasureRun(AssFile const& file, AssDialogue const& line, std::vector<std::string> const& texts) {
-	return MeasureAtScale(file, line, texts, 1);
+	MeasurementContext context(file);
+	return MeasureAtScale(file, line, texts, 1, context);
 }
 
 MeasuredRun FitWidth(AssFile const& file, AssDialogue const& line, MeasuredRun const& original, double target) {
@@ -200,9 +258,10 @@ MeasuredRun FitWidth(AssFile const& file, AssDialogue const& line, MeasuredRun c
 	// oscillating across it, retaining the actual text of the lower step.
 	double factor = target / original.advance;
 	double low = 0, high = 0;
+	MeasurementContext context(file);
 	MeasuredRun best;
 	for (int i = 0; i < 16; ++i) {
-		auto candidate = MeasureAtScale(file, line, original.texts, factor);
+		auto candidate = MeasureAtScale(file, line, original.texts, factor, context);
 		if (!candidate.error.empty()) return candidate;
 		double delta = target - candidate.advance;
 		if (delta >= 0) {

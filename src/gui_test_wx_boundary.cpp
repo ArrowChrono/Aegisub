@@ -338,6 +338,15 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return state;
 	}
 
+	static AudioDisplay *WxAudioDisplay(AudioBox *box) {
+		if (!box) return nullptr;
+#ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
+		return dynamic_cast<AudioDisplay *>(box->GetAudioDisplayWindow());
+#else
+		return box->audioDisplay;
+#endif
+	}
+
 	static json::Object MotionBorrowState(agi::Context& context, VideoDisplay& display) {
 		auto core = context.GetCore();
 		auto ui = context.GetUI();
@@ -362,11 +371,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		result["row_count"] = static_cast<int64_t>(core.ass->Events.size());
 		result["undo_available"] = !core.subsController->IsUndoStackEmpty();
 		result["all_borrows_live"] = grid_live && live(ui.subsEditBox->line) && live(styling->active_line) && live(display.tool->active_line) && (!ui.karaoke || live(ui.karaoke->active_line));
-#ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
-		auto *audio = dynamic_cast<AudioDisplay *>(ui.audioBox->GetAudioDisplayWindow());
-#else
-		auto *audio = ui.audioBox->audioDisplay;
-#endif
+		auto *audio = WxAudioDisplay(ui.audioBox);
 		if (!audio)
 			throw std::runtime_error("Motion Apply native probe requires wx AudioDisplay");
 		result["karaoke_timing_enabled"] = ui.karaoke->IsEnabled();
@@ -587,11 +592,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		result["drag_selected_features_before"] = std::move(drag_state.at("drag_selected_features"));
 		result["drag_cached_selection_before"] = std::move(drag_state.at("drag_cached_selection"));
 		result["drag_visibility_before"] = std::move(drag_state.at("drag_visibility_present"));
-#ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
-		auto *audio = dynamic_cast<AudioDisplay *>(ui.audioBox->GetAudioDisplayWindow());
-#else
-		auto *audio = ui.audioBox->audioDisplay;
-#endif
+		auto *audio = WxAudioDisplay(ui.audioBox);
 		if (!audio)
 			throw std::runtime_error("Motion Apply fault probe requires wx AudioDisplay");
 		auto *timing = core.audioController->GetTimingController();
@@ -998,11 +999,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			(*delete_other_macro)(&context);
 			check(active_events == 0, "non-active delete announced a spurious active-line change");
 			check(timing->GetActiveLineRange().begin() == original_start + 50, "non-active delete discarded pending timing");
-#ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
-			auto *audio = dynamic_cast<AudioDisplay *>(ui.audioBox->GetAudioDisplayWindow());
-#else
-			auto *audio = ui.audioBox->audioDisplay;
-#endif
+			auto *audio = WxAudioDisplay(ui.audioBox);
 			check(audio != nullptr && !audio->style_ranges.empty(), "non-active delete left the waveform with no rendering ranges");
 			timing->Commit();
 			check(rebound_first->Start == original_start + 50, "preserved timing could not be committed");
@@ -1424,8 +1421,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		RefreshCounts counts;
 		refresh_probe = &counts;
 		auto disconnect_probe = agi::make_scope_exit([] { refresh_probe = nullptr; });
-		auto *box = context.GetUI().audioBox;
-		auto *audio = box ? box->audioDisplay : nullptr;
+		auto *audio = WxAudioDisplay(context.GetUI().audioBox);
 		auto const serial = audio ? audio->analysis_serial : 0;
 		inactive->SetColor(agi::Color(19, 87, 105));
 		editor->SetColor(agi::Color(38, 81, 124));
@@ -1450,8 +1446,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 	}
 
 	static json::Object AudioThemeBenchmark(agi::Context& context) {
-		auto *box = context.GetUI().audioBox;
-		auto *audio = box ? box->audioDisplay : nullptr;
+		auto *audio = WxAudioDisplay(context.GetUI().audioBox);
 		if (!audio || !audio->IsShownOnScreen() || audio->pixel_audio_width < audio->GetClientSize().x + 400)
 			throw std::runtime_error("audio viewport missing or too short");
 		json::Object result;

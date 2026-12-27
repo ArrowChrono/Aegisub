@@ -40,94 +40,61 @@
 #include <charconv>
 #include <limits>
 #include <ranges>
+#include <stdexcept>
 
-Spline::Spline(CoordinateSystem coordinates) : coordinates(coordinates) {}
-
-void Spline::SetCoordinateSystem(CoordinateSystem value) {
-	coordinates = value;
+namespace aegisub::visual_vector_clip {
+using namespace agi::ass::drawing;
+Vector2D ClipCoordinates::ToScript(Vector2D point, int scale) const {
+	return (point - video_position) * script_size / video_size * spline_detail::GetScaleFactor(scale);
 }
-
-Vector2D Spline::ToScript(Vector2D vec) const {
-	return (vec - coordinates.video_position) * coordinates.script_size / coordinates.video_size * scale;
-}
-
-Vector2D Spline::FromScript(Vector2D vec) const {
-	return (vec / scale * coordinates.video_size / coordinates.script_size) + coordinates.video_position;
-}
-
-void Spline::SetScale(int new_scale) {
-	raw_scale = new_scale;
-	scale = spline_detail::GetScaleFactor(raw_scale);
-}
-
-std::string Spline::EncodeToAss() const {
+std::string ClipCoordinates::Encode(PathData const& path, int scale) const {
 	std::string result;
-	result.reserve(size() * 10);
-	auto append_point = [&](Vector2D point) {
-		auto const script = ToScript(point);
-		// Allow one extra digit and the minus sign for each signed integer.
-		char buffer[2 * (std::numeric_limits<int>::digits10 + 2) + 1];
-		auto const end = std::end(buffer);
-		auto const x = std::to_chars(buffer, end, static_cast<int>(script.X()));
-		*x.ptr = ' ';
-		auto const y = std::to_chars(x.ptr + 1, end, static_cast<int>(script.Y()));
-		result.append(buffer, y.ptr);
+	result.reserve(path.commands.size() * 10);
+	auto append = [&](Point point) {
+		auto script = ToScript({static_cast<float>(point.x), static_cast<float>(point.y)}, scale);
+		for (float value : {script.X(), script.Y()}) {
+			if (!(value >= std::numeric_limits<int>::min() && static_cast<double>(value) <= std::numeric_limits<int>::max())) throw std::invalid_argument("Invalid clip coordinate");
+			char buffer[std::numeric_limits<int>::digits10 + 2];
+			auto end = std::to_chars(buffer, std::end(buffer), static_cast<int>(value));
+			result.append(buffer, end.ptr);
+			result += ' ';
+		}
 	};
 	char last = 0;
-
-	for (auto const& pt : *this) {
-		switch (pt.type) {
-			case SplineCurve::POINT:
-				if (last != 'm') {
-					result += "m ";
-					last = 'm';
-				}
-				append_point(pt.p1);
-				break;
-
-			case SplineCurve::LINE:
-				if (last != 'l') {
-					result += "l ";
-					last = 'l';
-				}
-				append_point(pt.p2);
-				break;
-
-			case SplineCurve::BICUBIC:
-				if (last != 'b') {
-					result += "b ";
-					last = 'b';
-				}
-				append_point(pt.p2);
-				result += ' ';
-				append_point(pt.p3);
-				result += ' ';
-				append_point(pt.p4);
-				break;
-
-			default: break;
+	for (auto const& cmd : path.commands) {
+		char verb;
+		switch (cmd.verb) {
+			case PathVerb::MoveTo: verb = 'm'; break;
+			case PathVerb::LineTo: verb = 'l'; break;
+			case PathVerb::CubicTo: verb = 'b'; break;
+			default: throw std::invalid_argument("Unsupported clip command");
 		}
-		result += " ";
+		if (last != verb) {
+			result += verb;
+			result += ' ';
+			last = verb;
+		}
+		append(cmd.p1);
+		if (verb == 'b') {
+			append(cmd.p2);
+			append(cmd.p3);
+		}
 	}
 	return result;
 }
-
-void Spline::AppendAssGroup(char command, std::span<float const, 6> values) {
-	auto point = [&](size_t i) { return FromScript(Vector2D(values[i], values[i + 1])); };
-	if (command == 'm') {
-		push_back(point(0));
-		return;
-	}
-	if (empty()) push_back(Vector2D(0, 0));
-	auto const start = back().EndPoint();
-	if (command == 'l')
-		emplace_back(start, point(0));
+void ClipDecoder::AppendAssGroup(char command, std::span<float const, 6> values) {
+	auto point = [&](size_t i) {
+		auto p = Vector2D(values[i], values[i + 1]) / spline_detail::GetScaleFactor(scale) * coordinates.video_size / coordinates.script_size + coordinates.video_position;
+		return Point{.x = p.X(), .y = p.Y()};
+	};
+	if (command != 'm' && path.empty()) path.commands.push_back({.verb = PathVerb::MoveTo});
+	if (command == 'b')
+		path.commands.push_back({.verb = PathVerb::CubicTo, .p1 = point(0), .p2 = point(2), .p3 = point(4)});
 	else
-		emplace_back(start, point(0), point(2), point(4));
+		path.commands.push_back({.verb = command == 'm' ? PathVerb::MoveTo : PathVerb::LineTo, .p1 = point(0)});
 }
-
-void Spline::DecodeFromAss(std::string_view str) {
-	clear();
+void ClipDecoder::DecodeFromAss(std::string_view str) {
+	path.commands.clear();
 	std::array<float, 6> stack;
 	size_t count = 0;
 	char command = 'm';
@@ -149,119 +116,4 @@ void Spline::DecodeFromAss(std::string_view str) {
 	}
 }
 
-void Spline::MovePoint(iterator curve,int point,Vector2D pos) {
-	auto prev = std::prev(curve, curve != begin());
-	auto next = std::next(curve);
-	if (next != end() && next->type == SplineCurve::POINT)
-		next = end();
-
-	// Modify
-	if (point == 0) {
-		curve->p1 = pos;
-		if (curve != begin() && curve->type != SplineCurve::POINT)
-			prev->EndPoint() = pos;
-		if (next != end() && curve->type == SplineCurve::POINT)
-			next->p1 = pos;
-	}
-	else if (point == 1) {
-		curve->p2 = pos;
-		if (next != end() && curve->type == SplineCurve::LINE)
-			next->p1 = pos;
-	}
-	else if (point == 2) {
-		curve->p3 = pos;
-	}
-	else if (point == 3) {
-		curve->p4 = pos;
-		if (next != end())
-			next->p1 = pos;
-	}
-}
-
-std::vector<float> Spline::GetPointList(std::vector<int>& first, std::vector<int>& count) const {
-	first.clear();
-	count.clear();
-
-	std::vector<float> points;
-	points.reserve((size() + 1) * 2);
-	int curCount = 0;
-
-	// Generate points for each curve
-	for (auto const& elem : *this) {
-		if (elem.type == SplineCurve::POINT) {
-			if (curCount > 0)
-				count.push_back(curCount);
-
-			// start new path
-			first.push_back(points.size() / 2);
-			curCount = 0;
-		}
-		curCount += elem.GetPoints(points);
-	}
-
-	count.push_back(curCount);
-	return points;
-}
-
-std::vector<float> Spline::GetPointList(const_iterator curve) const {
-	std::vector<float> points;
-	if (curve == end()) return points;
-	switch (curve->type) {
-		case SplineCurve::LINE:
-			points.push_back(curve->p1.X());
-			points.push_back(curve->p1.Y());
-			points.push_back(curve->p2.X());
-			points.push_back(curve->p2.Y());
-			break;
-
-		case SplineCurve::BICUBIC:
-			curve->GetPoints(points);
-			break;
-
-		default: break;
-	}
-	return points;
-}
-
-bool Spline::FindClosestParametricPoint(Vector2D reference, std::size_t& curve_index,
-										float& t, Vector2D& point, std::optional<spline_detail::ClosingSegment> *closing) const {
-	return spline_detail::FindClosestParametricPoint(
-		std::span<SplineCurve const>(data(), size()), reference, curve_index, t, point, closing);
-}
-
-void Spline::GetClosestParametricPoint(Vector2D reference, iterator& curve, float& t, Vector2D& pt,
-									   std::optional<spline_detail::ClosingSegment> *closing) {
-	curve = end();
-	t = 0.f;
-	if (closing)
-		closing->reset();
-	if (empty()) return;
-
-	size_t idx = 0;
-	size_t const curve_count = size();
-	FindClosestParametricPoint(reference, idx, t, pt, closing);
-	curve = idx == curve_count ? end() : begin() + idx;
-}
-
-Vector2D Spline::GetClosestPoint(Vector2D reference) {
-	iterator curve;
-	float t;
-	Vector2D point;
-	GetClosestParametricPoint(reference, curve, t, point);
-	return point;
-}
-
-void Spline::Smooth(float smooth) {
-	// See if there are enough curves
-	if (size() < 3) return;
-
-	// Smooth curve
-	for (auto cur = begin(); cur != end(); ++cur) {
-		auto prev_curve = prev(cur != begin() ? cur : end());
-		auto next_curve = next(cur);
-		if (next_curve == end())
-			next_curve = begin();
-
-		cur->Smooth(prev_curve->p1, next_curve->EndPoint(), smooth);
-	}
 }

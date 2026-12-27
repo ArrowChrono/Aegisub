@@ -30,6 +30,7 @@
 #pragma once
 
 #include "spline_curve.h"
+#include <libaegisub/ass/drawing.h>
 
 #include <bit>
 #include <cstdint>
@@ -52,8 +53,9 @@ constexpr int32_t GetScaleFactor(int raw_scale) {
 }
 
 /// Returns curves.size() in curve_index when the implicit closing segment wins.
-inline bool FindClosestParametricPoint(
-	std::span<SplineCurve const> curves,
+template <class Curves>
+bool FindClosestParametricPoint(
+	Curves const& curves,
 	Vector2D reference,
 	std::size_t& curve_index,
 	float& t,
@@ -96,89 +98,28 @@ inline bool FindClosestParametricPoint(
 	}
 	return found;
 }
+
+inline bool FindClosestParametricPoint(std::span<SplineCurve const> curves, Vector2D reference,
+									   std::size_t& index, float& t, Vector2D& point, std::optional<ClosingSegment> *closing = nullptr) {
+	return FindClosestParametricPoint<decltype(curves)>(curves, reference, index, t, point, closing);
+}
 }
 
-class Spline final : private std::vector<SplineCurve> {
-	public:
-	struct CoordinateSystem {
-		Vector2D video_position{0, 0};
-		Vector2D video_size{1, 1};
-		Vector2D script_size{1, 1};
-	};
-
-	private:
-	CoordinateSystem coordinates;
-	int scale = 1;
-	int raw_scale = 1;
-	Vector2D FromScript(Vector2D vec) const;
-
-public:
-Spline() = default;
-explicit Spline(CoordinateSystem coordinates);
-void SetCoordinateSystem(CoordinateSystem coordinates);
-Vector2D ToScript(Vector2D vec) const;
-
-	/// Encode to an ASS vector drawing
-std::string EncodeToAss() const;
-
-	/// Decode an ASS vector drawing
-void DecodeFromAss(std::string_view str);
-	/// Append one complete m, l or b group in drawing coordinates.
-void AppendAssGroup(char command, std::span<float const, 6> values);
-
-	/// Set the scale
-	/// @param new_scale Power-of-two to scale coordinates by
-void SetScale(int new_scale);
-	/// Get the current scale
-int GetScale() const { return raw_scale; }
-
-	/// @brief Moves a specific point in the spline
-	/// @param curve Curve which the point is in
-	/// @param point Index in the curve
-	/// @param pos New position
-void MovePoint(iterator curve, int point, Vector2D pos);
-
-	/// Smooth the spline
-void Smooth(float smooth = 1.0f);
-
-	/// Gets a list of points in the curve
-std::vector<float> GetPointList(std::vector<int>& first, std::vector<int>& count) const;
-	/// Gets a list of points in the curve
-std::vector<float> GetPointList(const_iterator curve) const;
-
-bool FindClosestParametricPoint(Vector2D reference, std::size_t& curve_index,
-								float& t, Vector2D& point, std::optional<spline_detail::ClosingSegment> *closing = nullptr) const;
-	/// Get t value and curve of the point closest to reference
-void GetClosestParametricPoint(Vector2D reference, iterator& curve, float& t, Vector2D& point,
-							   std::optional<spline_detail::ClosingSegment> *closing = nullptr);
-	/// Get closest point on the curve to reference
-Vector2D GetClosestPoint(Vector2D reference);
-Vector2D GetClosestControlPoint(Vector2D reference);
-
-using std::vector<SplineCurve>::value_type;
-using std::vector<SplineCurve>::pointer;
-using std::vector<SplineCurve>::reference;
-using std::vector<SplineCurve>::const_reference;
-using std::vector<SplineCurve>::size_type;
-using std::vector<SplineCurve>::difference_type;
-using std::vector<SplineCurve>::iterator;
-using std::vector<SplineCurve>::const_iterator;
-using std::vector<SplineCurve>::reverse_iterator;
-using std::vector<SplineCurve>::const_reverse_iterator;
-
-using std::vector<SplineCurve>::back;
-using std::vector<SplineCurve>::begin;
-using std::vector<SplineCurve>::clear;
-using std::vector<SplineCurve>::emplace_back;
-using std::vector<SplineCurve>::empty;
-using std::vector<SplineCurve>::end;
-using std::vector<SplineCurve>::erase;
-using std::vector<SplineCurve>::front;
-using std::vector<SplineCurve>::insert;
-using std::vector<SplineCurve>::operator[];
-using std::vector<SplineCurve>::pop_back;
-using std::vector<SplineCurve>::push_back;
-using std::vector<SplineCurve>::rbegin;
-using std::vector<SplineCurve>::rend;
-using std::vector<SplineCurve>::size;
+namespace aegisub::visual_vector_clip {
+// Compatibility boundary for the legacy clip grammar. The editor owns screen
+// coordinates, while ASS stores scaled coordinates truncated toward zero.
+struct ClipCoordinates {
+	Vector2D video_position{0, 0};
+	Vector2D video_size{1, 1};
+	Vector2D script_size{1, 1};
+	Vector2D ToScript(Vector2D point, int scale) const;
+	std::string Encode(agi::ass::drawing::PathData const& path, int scale) const;
 };
+struct ClipDecoder {
+	ClipCoordinates coordinates;
+	int scale = 1;
+	agi::ass::drawing::PathData path;
+	void AppendAssGroup(char command, std::span<float const, 6> values);
+	void DecodeFromAss(std::string_view text);
+};
+}

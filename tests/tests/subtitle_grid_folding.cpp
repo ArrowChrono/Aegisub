@@ -1,6 +1,7 @@
 #include <main.h>
 
 #include "../../src/ass_dialogue.h"
+#include "../../src/ass/document_edit.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_io_core.h"
 #include "../../src/presentation/subtitle_grid_projection.h"
@@ -66,6 +67,24 @@ class subtitle_grid_folding : public ::testing::Test {
 		file.Events.erase_and_dispose(file.Events.iterator_to(*line), [](AssDialogue *deleted) { delete deleted; });
 	}
 };
+}
+
+TEST_F(subtitle_grid_folding, rollback_after_source_replacement_restores_partner_and_view) {
+	auto& folding = file.Folding();
+	ASSERT_TRUE(folding.Create(file, 2, 6));
+	ASSERT_TRUE(folding.EnsureVisible(4));
+	auto before = Visible();
+	auto markers = lines[6]->ExtradataIds.get();
+	aegisub::ass::FoldRollback snapshot(file);
+	file.Events.erase(file.iterator_to(*lines[2]));
+	file.PrepareCommit(AssFile::COMMIT_DIAG_ADDREM);
+	EXPECT_TRUE(Values(*lines[6]).empty());
+	file.Events.insert(file.iterator_to(*lines[3]), *lines[2]);
+	snapshot.Restore(file);
+	EXPECT_EQ(markers, lines[6]->ExtradataIds.get());
+	EXPECT_EQ(1u, folding.Groups().size());
+	EXPECT_EQ(before, Visible());
+	EXPECT_EQ(6, lines[6]->Row);
 }
 
 TEST_F(subtitle_grid_folding, creates_serialized_boundaries_and_bidirectional_mapping) {

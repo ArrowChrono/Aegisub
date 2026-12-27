@@ -225,6 +225,7 @@ jobs:
         test -d runtimes/LuaLS/script
         test -d runtimes/LuaLS/meta
         test -s licenses/Unicode-3.0.txt
+        test -s licenses/skia-pathops.txt
         test ! -e licenses/skia.txt
         test -s licenses/README.txt
         test ! -e Aegisub.Runtime.dll

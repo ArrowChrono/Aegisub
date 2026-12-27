@@ -145,7 +145,7 @@ void VisualToolClip::DrawOverlay(VideoOverlayDrawContext &context) {
 	DrawAllFeatures(context);
 
 	auto const line_color = Palette().primary;
-	float const shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble());
+	float const shaded_alpha = preview_mode == PreviewMode::Wire ? 0.f : static_cast<float>(shaded_area_alpha_opt->GetDouble());
 	DrawClipRectangles(context, cur_1, cur_2, video_pos, video_res, inverse, line_color, shaded_alpha);
 }
 
@@ -160,7 +160,7 @@ std::shared_ptr<const VisualToolRenderSnapshot> VisualToolClip::CaptureRenderSna
 	snapshot->video_pos = video_pos;
 	snapshot->video_res = video_res;
 	snapshot->inverse = inverse;
-	snapshot->shaded_alpha = static_cast<float>(shaded_area_alpha_opt->GetDouble());
+	snapshot->shaded_alpha = preview_mode == PreviewMode::Wire ? 0.f : static_cast<float>(shaded_area_alpha_opt->GetDouble());
 	snapshot->grid_colour = to_wx(Palette().secondary).GetRGB();
 	snapshot->line_colour = to_wx(Palette().primary).GetRGB();
 	auto const base_fill = to_wx(Palette().highlight_primary).GetRGB();
@@ -188,7 +188,10 @@ void VisualToolClip::UpdateHold() {
 }
 
 void VisualToolClip::CommitHold() {
-	std::string value = agi::format("(%s,%s)", ToScriptCoords(cur_1.Min(cur_2)).Str(), ToScriptCoords(cur_1.Max(cur_2)).Str());
+	// Every intermediate edit must remain an exact integer rectangle for the next drag event.
+	auto const first = ToScriptCoords(cur_1.Min(cur_2)).Round(1);
+	auto const last = ToScriptCoords(cur_1.Max(cur_2)).Round(1);
+	auto const value = agi::format("(%s,%s)", first.Str(), last.Str());
 
 	auto core = c->GetCore();
 	for (auto line : core.selectionController->GetSelectedSet())
@@ -215,6 +218,7 @@ void VisualToolClip::SetFeaturePositions() {
 }
 
 void VisualToolClip::DoRefresh() {
+	PreviewChanged();
 	if (active_line) {
 		GetLineClip(active_line, cur_1, cur_2, inverse);
 		cur_1 = FromScriptCoords(cur_1);

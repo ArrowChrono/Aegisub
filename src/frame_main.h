@@ -79,6 +79,9 @@ class FrameMain : public wxFrame {
 	void InitContents();
 	void EnsureVideoBoxCreated();
 	void EnsureAudioBoxCreated();
+	void QueueMediaOpenUi();
+	void OnMediaOpenIdle(wxIdleEvent& event);
+	void SyncPendingMediaUi();
 	void SyncAudioOpenUi();
 	void SyncVideoOpenUi();
 
@@ -145,7 +148,7 @@ public:
 	/// @brief Set the video and audio display visibility
 	/// @param video -1: leave unchanged; 0: hide; 1: show
 	/// @param audio -1: leave unchanged; 0: hide; 1: show
-	void SetDisplayMode(int showVid,int showAudio);
+	void SetDisplayMode(int showVid, int showAudio, bool drawing_canvas = false);
 	/// Recalculate the edit/grid splitter after edit area contents change size
 	void UpdateEditGridSplitterForContentChange();
 

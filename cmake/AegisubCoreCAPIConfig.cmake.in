@@ -62,6 +62,7 @@ foreach(_aegisub_core_c_api_target
 		Aegisub::fontcollector
 		Aegisub::fontcollector_static
 		Aegisub::aegisub_core
+		Aegisub::aegisub_drawing_static
 		Aegisub::libaegisub
 		Aegisub::luajit
 		Aegisub::luabins

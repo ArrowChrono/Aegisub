@@ -314,10 +314,13 @@ namespace {
 					: command->StrDisplay(context);
 
 				int flags = command->Type();
-				wxItemKind kind =
-					flags & cmd::COMMAND_RADIO ? wxITEM_RADIO :
-					flags & cmd::COMMAND_TOGGLE ? wxITEM_CHECK :
-					wxITEM_NORMAL;
+				// A path editor can be active with no main visual tool selected. Realizing
+				// a radio group would reselect its first item on every idle icon update.
+				wxItemKind kind = wxITEM_NORMAL;
+				if (flags & cmd::COMMAND_RADIO)
+					kind = name == "visual_tools" ? wxITEM_CHECK : wxITEM_RADIO;
+				else if (flags & cmd::COMMAND_TOGGLE)
+					kind = wxITEM_CHECK;
 
 				auto const layout_direction = GetLayoutDirection();
 				wxBitmapBundle bundle;

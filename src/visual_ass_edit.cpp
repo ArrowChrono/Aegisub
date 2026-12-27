@@ -51,7 +51,7 @@ void ReadRectangle(RectClip& clip, ass::SyntaxTree const& tree, ass::ClipSelecti
 	else if (path) clip.inverse = path->definition->name == "iclip";
 }
 
-VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection const& masks, Spline* active = nullptr) {
+VectorClip ReadVector(ass::SyntaxTree const& tree, ass::ClipSelection const& masks, visual_vector_clip::ClipDecoder *active = nullptr) {
 	auto const *rectangle = masks.rectangle;
 	auto const *path = masks.path;
 	bool const exact = masks.exact;
@@ -77,7 +77,7 @@ bool CanEditVector(ass::SyntaxTree const& tree, ass::ClipSelection const& masks)
 	if (!masks.exact) return false;
 	if (masks.path)
 		return visual_vector_clip::IsEditableDrawing(tree.Slice(masks.path->parameters.back()), masks.path_scale);
-	// An integral edge can round out of range when projected to a Spline.
+	// An integral edge can round out of range when projected to screen coordinates.
 	return !masks.rectangle_edges || std::ranges::all_of(*masks.rectangle_edges, [](int edge) {
 		return visual_vector_clip::IsIntegerEncodable(static_cast<float>(edge));
 	});
@@ -126,7 +126,7 @@ RectClip ReadRectClip(std::string const& source, Vector2D script_size) {
 	return clip;
 }
 
-VectorClip ReadVectorClip(std::string const& source, Spline* active) {
+VectorClip ReadVectorClip(std::string const& source, visual_vector_clip::ClipDecoder *active) {
 	VectorClip clip;
 	if (source.find("clip") != std::string::npos) {
 		ass::SyntaxTree const tree(source, ass::TextSyntax::Literal, ass::LeafMode::Omit);
@@ -134,7 +134,7 @@ VectorClip ReadVectorClip(std::string const& source, Spline* active) {
 		clip = ReadVector(tree, ass::SelectClips(tree, operations), active);
 	}
 	if (active && (!clip.editable || clip.drawing.empty())) {
-		active->SetScale(clip.scale);
+		active->scale = clip.scale;
 		active->DecodeFromAss(clip.drawing);
 	}
 	return clip;
@@ -324,7 +324,7 @@ void SetOverride(AssDialogue& line, std::string tag, std::string const& value, C
 		kept.Consume(std::string_view(result).substr(1));
 		prepend = kept.depth_limit || (tag == "\\org" ? kept.origin.has_value() : kept.start.has_value());
 	}
-	// Normalize only the generated command. Spline encoders include a trailing separator.
+	// Normalize only the generated command. Clip encoders include a trailing separator.
 	result.insert(prepend ? 1 : result.size(), static_cast<std::string>(AssOverrideTag(tag + value)));
 	result.append(source, close);
 	line.Text = std::move(result);

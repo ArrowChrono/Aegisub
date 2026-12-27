@@ -48,13 +48,8 @@ Key MakeKey(VisualToolFeatureKey const& key) {
 	return {key.line_id.value_or(NoLine), key.type, key.line_id ? 0 : key.index};
 }
 
-bool SameVectorPath(Spline const& first, Spline const& second) {
-	return first.GetScale() == second.GetScale() && first.size() == second.size() &&
-		   std::ranges::equal(first, second, [](SplineCurve const& left, SplineCurve const& right) {
-			   return left.type == right.type && left.p1 == right.p1 && left.p2 == right.p2 &&
-					  left.p3 == right.p3 && left.p4 == right.p4;
-		   });
-}
+using agi::ass::drawing::PathData;
+using visual_vector_clip::SamePath;
 
 bool ValidVectorViewport(Viewport const& viewport) {
 	auto finite = [](Vector2D point) { return std::isfinite(point.X()) && std::isfinite(point.Y()); };
@@ -64,7 +59,8 @@ bool ValidVectorViewport(Viewport const& viewport) {
 
 class VectorClipSnapshot final : public VisualToolRenderSnapshot {
 	public:
-	Spline path;
+	PathData path;
+	int scale = 1;
 	std::vector<visual_vector_clip::Feature> features;
 	std::shared_ptr<int const> source;
 	visual_vector_clip::Mode mode = visual_vector_clip::Mode::Drag;
@@ -87,7 +83,7 @@ class VectorClipSnapshot final : public VisualToolRenderSnapshot {
 
 	void Draw(VideoOverlayDrawContext& target) const override {
 		visual_vector_clip::DrawOverlay(target, {
-													.spline = path,
+													.path = path,
 													.features = features,
 													.mode = mode,
 													.inverse = inverse,
@@ -325,8 +321,9 @@ struct Controller::Impl {
 	std::map<int, Line> planned_sources;
 	mutable visual_transform::RotateXYOverlayGeometryCache xy_geometry;
 	visual_shear::Axis shear_axis = visual_shear::Axis::X;
-	Spline vector_path;
-	Spline vector_baseline;
+	PathData vector_path;
+	PathData vector_baseline;
+	int vector_scale = 1;
 	std::vector<visual_vector_clip::Feature> vector_features;
 	std::vector<visual_vector_clip::Feature> vector_start_features;
 	std::set<size_t> vector_picked;
@@ -396,10 +393,14 @@ struct Controller::Impl {
 			vector_hovered.reset();
 	}
 
+	visual_vector_clip::ClipCoordinates VectorCoordinates() const {
+		return {.video_position = viewport.video_position, .video_size = viewport.video_size, .script_size = viewport.script_size};
+	}
+
 	void RebuildVectorPath() {
 		RetireVectorPress();
 		vector_path_valid = false;
-		vector_path = Spline{};
+		vector_path.commands.clear();
 		vector_features.clear();
 		vector_picked.clear();
 		vector_hovered.reset();
@@ -408,10 +409,11 @@ struct Controller::Impl {
 		auto const& clip = GetLine(*active).vector_clip;
 		if (!clip.editable)
 			return;
-		vector_path.SetCoordinateSystem({.video_position = viewport.video_position, .video_size = viewport.video_size, .script_size = viewport.script_size});
-		vector_path.SetScale(clip.scale);
-		vector_path.DecodeFromAss(clip.drawing);
-		vector_path_valid = visual_vector_clip::IsEncodable(vector_path);
+		vector_scale = clip.scale;
+		visual_vector_clip::ClipDecoder decoder{.coordinates = VectorCoordinates(), .scale = vector_scale};
+		decoder.DecodeFromAss(clip.drawing);
+		vector_path = std::move(decoder.path);
+		vector_path_valid = visual_vector_clip::IsEncodable(vector_path, VectorCoordinates(), vector_scale);
 		if (vector_path_valid)
 			RebuildVectorFeatures();
 	}
@@ -424,15 +426,14 @@ struct Controller::Impl {
 	[[nodiscard]] bool MatchesVectorSnapshot(VectorClipSnapshot const& snapshot) const {
 		return snapshot.source == vector_source && snapshot.mode == vector_mode &&
 			   snapshot.viewport.video_position == viewport.video_position && snapshot.viewport.video_size == viewport.video_size &&
-			   snapshot.viewport.script_size == viewport.script_size && SameVectorPath(snapshot.path, vector_path);
+			   snapshot.viewport.script_size == viewport.script_size && snapshot.scale == vector_scale && SamePath(snapshot.path, vector_path);
 	}
 
-	bool WriteVectorPath(Spline candidate) {
-		if (!visual_vector_clip::IsEncodable(candidate))
-			return false;
-		bool const geometry_changed = !SameVectorPath(vector_path, candidate);
-		auto const drawing = candidate.EncodeToAss();
-		auto const value = visual_vector_clip::BuildClipValue(drawing, candidate.GetScale());
+	std::optional<bool> WriteVectorPath(PathData candidate) {
+		if (!visual_vector_clip::IsEncodable(candidate, VectorCoordinates(), vector_scale)) return {};
+		bool const geometry_changed = !SamePath(vector_path, candidate);
+		auto const drawing = VectorCoordinates().Encode(candidate, vector_scale);
+		auto const value = visual_vector_clip::BuildClipValue(drawing, vector_scale);
 		bool const original = value == vector_original_value;
 		std::vector<Line> replacements;
 		replacements.reserve(selected.size());
@@ -441,7 +442,7 @@ struct Controller::Impl {
 			if (!original) {
 				replacement.text = SetOverride(replacement.text, replacement.vector_clip.inverse ? "\\iclip" : "\\clip", value);
 				replacement.vector_clip.drawing = drawing;
-				replacement.vector_clip.scale = candidate.GetScale();
+				replacement.vector_clip.scale = vector_scale;
 			}
 			replacements.push_back(std::move(replacement));
 		}
@@ -467,12 +468,12 @@ struct Controller::Impl {
 		CapturePlannedSources();
 		vector_baseline = vector_path;
 		vector_start_features = vector_features;
-		vector_original_value = visual_vector_clip::BuildClipValue(vector_path);
+		vector_original_value = visual_vector_clip::BuildClipValue(VectorCoordinates().Encode(vector_path, vector_scale), vector_scale);
 		if (vector_prepared_feature) {
 			if (vector_mode == VectorMode::Remove) {
 				auto candidate = vector_path;
 				auto const& feature = vector_features.at(*vector_prepared_feature);
-				if (!visual_vector_clip::RemovePoint(candidate, feature.curve_index, feature.point) || !WriteVectorPath(std::move(candidate)))
+				if (!visual_vector_clip::RemovePoint(candidate, feature.curve_index, feature.point, false) || !WriteVectorPath(std::move(candidate)))
 					return {};
 				vector_picked.clear();
 				vector_hovered.reset();
@@ -507,9 +508,7 @@ struct Controller::Impl {
 			visual_vector_clip::BeginFreehand(candidate, drag_start);
 		else
 			return {};
-		if (!visual_vector_clip::IsEncodable(candidate))
-			return {};
-		WriteVectorPath(std::move(candidate));
+		if (!WriteVectorPath(std::move(candidate))) return {};
 		vector_picked.clear();
 		vector_hovered.reset();
 		holding = !discrete;
@@ -533,11 +532,9 @@ struct Controller::Impl {
 			visual_vector_clip::UpdateAppend(candidate, vector_mode, position);
 		else if (vector_mode == VectorMode::Freehand || vector_mode == VectorMode::FreehandSmooth)
 			visual_vector_clip::UpdateFreehand(candidate, vector_mode, position, final);
-		if (!visual_vector_clip::IsEncodable(candidate))
-			return false;
-		bool const changed = WriteVectorPath(std::move(candidate));
-		vector_pointer = position;
-		return changed;
+		auto changed = WriteVectorPath(std::move(candidate));
+		if (changed) vector_pointer = position;
+		return changed.value_or(false);
 	}
 
 	Result VectorPointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed, bool defer_begin) {
@@ -562,10 +559,11 @@ struct Controller::Impl {
 						delta = delta.SingleAxis();
 					for (size_t index : vector_picked) {
 						auto const& feature = vector_start_features.at(index);
-						candidate.MovePoint(candidate.begin() + feature.curve_index, feature.point, feature.position + delta);
+						auto p = feature.position + delta;
+						visual_vector_clip::Control(candidate.commands[feature.curve_index], feature.point) = {.x = p.X(), .y = p.Y()};
 					}
-					if (visual_vector_clip::IsEncodable(candidate)) {
-						result.geometry_changed = WriteVectorPath(std::move(candidate));
+					if (auto changed = WriteVectorPath(std::move(candidate))) {
+						result.geometry_changed = *changed;
 						vector_pointer = input.position;
 					}
 				}
@@ -573,7 +571,7 @@ struct Controller::Impl {
 					result.geometry_changed = UpdateVectorHold(input.position, final);
 			}
 			if (final) {
-				if (dragging && SameVectorPath(vector_path, vector_baseline) && !selection_changed_on_press && vector_prepared_feature) {
+				if (dragging && SamePath(vector_path, vector_baseline) && !selection_changed_on_press && vector_prepared_feature) {
 					if (input.control)
 						vector_picked.erase(*vector_prepared_feature);
 					else
@@ -1486,21 +1484,19 @@ void Controller::SetViewport(Viewport viewport) {
 			s.RebuildVectorPath();
 			return;
 		}
-		auto project = [&](Vector2D point) {
-			return s.ToScript(point) * viewport.video_size / viewport.script_size + viewport.video_position;
+		auto project = [&](agi::ass::drawing::Point& p) {
+			auto pos = s.ToScript({static_cast<float>(p.x), static_cast<float>(p.y)}) * viewport.video_size / viewport.script_size + viewport.video_position;
+			p = {.x = pos.X(), .y = pos.Y()};
 		};
-		for (auto& curve : s.vector_path) {
-			curve.p1 = project(curve.p1);
-			if (curve.type != SplineCurve::POINT)
-				curve.p2 = project(curve.p2);
-			if (curve.type == SplineCurve::BICUBIC) {
-				curve.p3 = project(curve.p3);
-				curve.p4 = project(curve.p4);
+		for (auto& cmd : s.vector_path.commands) {
+			project(cmd.p1);
+			if (cmd.verb == agi::ass::drawing::PathVerb::CubicTo) {
+				project(cmd.p2);
+				project(cmd.p3);
 			}
 		}
 		s.viewport = viewport;
-		s.vector_path.SetCoordinateSystem({.video_position = viewport.video_position, .video_size = viewport.video_size, .script_size = viewport.script_size});
-		s.vector_path_valid = visual_vector_clip::IsEncodable(s.vector_path);
+		s.vector_path_valid = visual_vector_clip::IsEncodable(s.vector_path, s.VectorCoordinates(), s.vector_scale);
 		s.RebuildVectorFeatures();
 		return;
 	}
@@ -1854,6 +1850,7 @@ std::shared_ptr<const VisualToolRenderSnapshot> Controller::CaptureSnapshot(std:
 			return {};
 		auto snapshot = std::make_shared<VectorClipSnapshot>(context);
 		snapshot->path = s.vector_path;
+		snapshot->scale = s.vector_scale;
 		snapshot->features = s.vector_features;
 		for (size_t i = 0; i < snapshot->features.size(); ++i) {
 			snapshot->features[i].selected = s.vector_picked.contains(i);

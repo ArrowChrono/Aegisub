@@ -592,6 +592,42 @@ if(WITH_SKIA_AUDIO_DISPLAY)
             "disable the GUI Skia feature."
         )
     endif()
+    # The static SDK owns its PathOps objects. Audio must use an isolated
+    # shared Skia, never another archive defining those same global symbols.
+    get_target_property(_aegisub_skia_type unofficial::skia::skia TYPE)
+    if(WIN32 AND _aegisub_skia_type STREQUAL "UNKNOWN_LIBRARY")
+        # vcpkg's GN export uses UNKNOWN for both archives and import libraries.
+        # Require a real dllimport reference before enabling the DLL API.
+        function(aegisub_check_skia_import)
+            set(CMAKE_CXX_STANDARD 20)
+            set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+            include(CheckCXXSourceCompiles)
+            include(CMakePushCheckState)
+            cmake_push_check_state(RESET)
+            set(CMAKE_REQUIRED_LIBRARIES unofficial::skia::skia)
+            set(CMAKE_REQUIRED_DEFINITIONS -DSKIA_DLL)
+            unset(AEGISUB_SKIA_DLL_IMPORT CACHE)
+            check_cxx_source_compiles("
+                #include <include/core/SkGraphics.h>
+                int main() { SkGraphics::Init(); }" AEGISUB_SKIA_DLL_IMPORT)
+            cmake_pop_check_state()
+        endfunction()
+        aegisub_check_skia_import()
+
+        if(AEGISUB_SKIA_DLL_IMPORT)
+            target_compile_definitions(unofficial::skia::skia INTERFACE SKIA_DLL)
+            set(_aegisub_skia_type SHARED_LIBRARY)
+            list(APPEND _aegisub_skia_compile_definitions SKIA_DLL)
+        endif()
+    endif()
+    if(NOT _aegisub_skia_type STREQUAL "SHARED_LIBRARY" OR
+       (WIN32 AND NOT "${_aegisub_skia_compile_definitions}" MATCHES "(^|;)SKIA_DLL(=1)?(;|$)"))
+        message(FATAL_ERROR
+            "WITH_SKIA_AUDIO_DISPLAY requires a shared Skia package (SKIA_DLL on Windows) "
+            "to isolate audio from the private PathOps snapshot. Use the project's dynamic "
+            "Skia triplet or disable WITH_SKIA_AUDIO_DISPLAY.")
+    endif()
+    unset(_aegisub_skia_type)
     unset(_aegisub_skia_compile_definitions)
 endif()
 if(WITH_FFTW3)
@@ -800,6 +836,8 @@ set(AEGISUB_CORE_SOURCES
     src/perspective_ass_bounds.cpp
     src/perspective_apply_plan.cpp
     src/perspective_ass_state.cpp
+    src/drawing/document.cpp
+    src/geometry/drawing_svg.cpp
     src/geometry/layout_path.cpp
     src/typesetting/path_metrics.cpp
     src/kasane_runtime.cpp
@@ -1096,6 +1134,28 @@ set(AEGISUB_CORE_SOURCES
 )
 
 add_library(aegisub_core STATIC ${AEGISUB_CORE_SOURCES})
+add_subdirectory(vendor/skia-pathops)
+if(WIN32 AND WITH_SKIA_AUDIO_DISPLAY)
+    # Keep the static implementation out of the GUI link entirely. Even if the
+    # import library comes first, calls inside a static archive bind locally.
+    add_library(aegisub_drawing_static STATIC src/geometry/drawing_ops.cpp $<TARGET_OBJECTS:skia_pathops>)
+    target_compile_features(aegisub_drawing_static PRIVATE cxx_std_20)
+    target_link_libraries(aegisub_drawing_static PRIVATE libaegisub)
+    target_link_libraries(aegisub_core INTERFACE
+        "$<BUILD_INTERFACE:$<$<NOT:$<BOOL:$<TARGET_PROPERTY:AEGISUB_SEPARATE_DRAWING>>>:aegisub_drawing_static>>"
+        "$<INSTALL_INTERFACE:aegisub_drawing_static>")
+else()
+    target_sources(aegisub_core PRIVATE src/geometry/drawing_ops.cpp $<TARGET_OBJECTS:skia_pathops>)
+endif()
+set_source_files_properties(src/geometry/drawing_ops.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/vendor/skia-pathops"
+    SKIP_PRECOMPILE_HEADERS ON)
+if(WITH_SKIA_AUDIO_DISPLAY AND NOT WIN32)
+    # Prevent ELF interposition of both out-of-line and inline Skia definitions.
+    set_target_properties(skia_pathops PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    set_property(SOURCE src/geometry/drawing_ops.cpp APPEND PROPERTY COMPILE_OPTIONS -fvisibility=hidden -fvisibility-inlines-hidden)
+endif()
+install(FILES vendor/skia-pathops/LICENSE DESTINATION licenses RENAME skia-pathops.txt COMPONENT CoreAPI)
 add_dependencies(aegisub_core aegisub_generated_resources)
 target_sources(aegisub_core PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
@@ -1429,7 +1489,22 @@ if(WITH_SKIA_AUDIO_DISPLAY)
         AEGISUB_WITH_SKIA_GPU_GL=1
         AEGISUB_WITH_SKIA_AUDIO_DISPLAY=1
     )
-    target_link_libraries(Aegisub PRIVATE unofficial::skia::skia OpenGL::GL)
+    if(WIN32)
+        # Skia's import library defines SkPath thunks that collide with PathOps.
+        add_library(aegisub_drawing SHARED src/geometry/drawing_ops.cpp $<TARGET_OBJECTS:skia_pathops>)
+        set_target_properties(aegisub_drawing PROPERTIES AEGISUB_SEPARATE_DRAWING ON)
+        target_link_libraries(aegisub_drawing PRIVATE aegisub_core)
+        target_compile_definitions(aegisub_drawing INTERFACE AEGISUB_IMPORT_DRAWING)
+        install(TARGETS aegisub_drawing RUNTIME DESTINATION bin)
+    endif()
+    function(aegisub_link_skia_audio target)
+        if(WIN32)
+            set_property(TARGET ${target} PROPERTY AEGISUB_SEPARATE_DRAWING ON)
+            target_link_libraries(${target} PRIVATE aegisub_drawing)
+        endif()
+        target_link_libraries(${target} PRIVATE unofficial::skia::skia OpenGL::GL)
+    endfunction()
+    aegisub_link_skia_audio(Aegisub)
 endif()
 if(WIN32)
     target_sources(Aegisub PRIVATE
@@ -1973,6 +2048,9 @@ set(AEGISUB_CORE_API_STATIC_EXPORT_TARGETS
     luabins
     aegisub_core_features
 )
+if(TARGET aegisub_drawing_static)
+    list(APPEND AEGISUB_CORE_API_STATIC_EXPORT_TARGETS aegisub_drawing_static)
+endif()
 if(AEGISUB_LUAJIT_SHARED)
     # Shared C API targets retain LuaJIT as an imported runtime dependency.
     # Export it with the shared set so Shared-only package consumers can resolve

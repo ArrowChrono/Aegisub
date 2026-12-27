@@ -55,6 +55,7 @@ class VisualToolRenderSnapshot;
 struct VisualToolRenderContext;
 class wxMouseCaptureLostEvent;
 class wxKeyEvent;
+class wxFocusEvent;
 class wxMouseEvent;
 class wxToolBar;
 namespace agi {
@@ -120,6 +121,10 @@ bool subtitle_rows_ready = true;
 bool retired_interaction_pending = false;
 virtual void RetireDerivedSubtitleRowBorrows() noexcept {}
 bool CancelInteraction(bool release_capture);
+void OnFocusLost(wxFocusEvent& event);
+virtual bool InterruptGesture(bool release_capture) { return false; }
+void CaptureGesture();
+void ReleaseGesture();
 using GeometryEditKind = aegisub::visual_geometry::EditKind;
 std::map<AssDialogue *, aegisub::visual_geometry::Snapshot> geometry_snapshots;
 std::map<AssDialogue *, std::vector<aegisub::visual_geometry::Edit>> geometry_overrides;
@@ -222,28 +227,38 @@ void SetSelectedOverride(std::string const& tag, std::string const& value);
 
 VisualToolBase(VideoDisplay *parent, agi::Context *context);
 
+void PreviewClip(bool rectangle);
+bool clip_bypassed = false;
+
 public:
+enum class PreviewMode : uint8_t { Wire,
+								   Shaded,
+								   Rendered };
+virtual bool SupportsPreview() const { return false; }
+virtual void PreviewChanged() {}
+PreviewMode preview_mode = PreviewMode::Shaded;
+
 	/// Convert a point from video to script coordinates
-	Vector2D ToScriptCoords(Vector2D point) const;
+Vector2D ToScriptCoords(Vector2D point) const;
 	/// Convert a point from script to video coordinates
-	Vector2D FromScriptCoords(Vector2D point) const;
+Vector2D FromScriptCoords(Vector2D point) const;
 
 	// Stuff called by VideoDisplay
-	virtual void OnMouseEvent(wxMouseEvent &event)=0;
-	virtual bool IgnoresMouseBoundaryEvents() const noexcept { return false; }
+virtual void OnMouseEvent(wxMouseEvent& event) = 0;
+virtual bool IgnoresMouseBoundaryEvents() const noexcept { return false; }
 	/// Return true when the tool consumed a keyboard event.
-	virtual bool OnKeyDown(wxKeyEvent &) { return false; }
+virtual bool OnKeyDown(wxKeyEvent&) { return false; }
 	/// Apply a keyboard nudge. Return true when the tool applied the change.
-	virtual bool Nudge(Vector2D /*direction*/, VisualNudgeMagnitude /*magnitude*/) { return false; }
+virtual bool Nudge(Vector2D /*direction*/, VisualNudgeMagnitude /*magnitude*/) { return false; }
 	/// Whether this tool implements keyboard nudge (not merely has a hotkey context).
-	virtual bool SupportsNudge() const { return false; }
+virtual bool SupportsNudge() const { return false; }
 	/// Request a paced redraw after an interaction-related subtitle packet arrives.
-	void ScheduleInteractionRender();
-	void RenderReadyInteractionFrame();
+void ScheduleInteractionRender();
+void RenderReadyInteractionFrame();
 	/// A holding tool can commit its release state before ending its pacing session.
-	[[nodiscard]] bool IsFinishingLocalInteractionCommit() const noexcept {
-		return !IsInteracting() && interaction_render_pacer.IsActive() && command_session.IsLocalCommitInProgress();
-	}
+[[nodiscard]] bool IsFinishingLocalInteractionCommit() const noexcept {
+	return !IsInteracting() && interaction_render_pacer.IsActive() && command_session.IsLocalCommitInProgress();
+}
 	/// Select a tool-specific sub-mode. Return true when applied.
 	virtual bool SetSubMode(int /*mode*/) { return false; }
 	/// Current sub-mode, or -1 when the tool has none.
@@ -286,6 +301,7 @@ private:
 
 	/// @brief Called when a hold is begun
 	/// @return Should the hold actually happen?
+	virtual bool PreserveSelectionOnHold() const { return alt_down; }
 	virtual bool InitializeHold() { return false; }
 	/// @brief Called on every mouse event during a hold
 	virtual void UpdateHold() { }

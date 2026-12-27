@@ -34,6 +34,18 @@ void PublishEdit(AssFile& file, std::string const& label, int type, AssDialogueC
 }
 }
 
+FoldRollback::FoldRollback(AssFile& file) : view(file.Folding()) {
+	for (auto& line : file.Events)
+		if (!line.ExtradataIds.get().empty()) references.emplace_back(&line, line.ExtradataIds);
+}
+
+void FoldRollback::Restore(AssFile& file) {
+	for (auto& [line, ids] : references) line->ExtradataIds.swap(ids);
+	int row = 0;
+	for (auto& line : file.Events) line.Row = row++;
+	file.Folding() = std::move(view);
+}
+
 void PublishDialogueText(AssFile& file, AssDialogue& line, std::string const& text, std::string const& label, int& revision, int amend_id) {
 	decltype(line.Text) replacement(text);
 	AssDialogue const *changed[] = {&line};

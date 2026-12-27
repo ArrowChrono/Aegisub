@@ -351,7 +351,7 @@ static void APIENTRY glMultiDrawArraysFallback(GLenum mode, const GLint *first, 
 }
 #endif
 
-void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert, agi::Color const *outline) {
+static auto MultiDrawArrays() {
 #ifdef __APPLE__
 	auto const multi_draw = glMultiDrawArrays;
 #else
@@ -361,7 +361,43 @@ void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vect
 		multi_draw = glMultiDrawArraysFallback;
 	}
 #endif
+	return multi_draw;
+}
 
+void OpenGLWrapper::DrawCircles(std::span<Vector2D const> centers, float radius) const {
+	if (centers.empty()) return;
+	// Match the full-circle tessellation in DrawRing, sharing offsets across nodes.
+	int const steps = std::max(static_cast<int>(radius * 8), 12);
+	std::vector<Vector2D> offsets(steps);
+	float angle = 0;
+	for (auto& p : offsets) {
+		p = Vector2D::FromAngle(angle) * radius;
+		angle += 2 * pi / steps;
+	}
+	std::vector<Vector2D> points;
+	points.reserve(centers.size() * steps);
+	std::vector<GLint> starts;
+	std::vector<GLsizei> counts(centers.size(), steps);
+	for (auto center : centers) {
+		starts.push_back(static_cast<GLint>(points.size()));
+		for (auto offset : offsets) points.push_back(center + offset);
+	}
+	auto const draw = MultiDrawArrays();
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glVertexPointer(2, GL_FLOAT, sizeof(Vector2D), points.data());
+	if (fill_a != 0.f) {
+		SetModeFill();
+		draw(GL_TRIANGLE_FAN, starts.data(), counts.data(), static_cast<GLsizei>(starts.size()));
+	}
+	if (line_a != 0.f) {
+		SetModeLine();
+		draw(GL_LINE_LOOP, starts.data(), counts.data(), static_cast<GLsizei>(starts.size()));
+	}
+	glDisableClientState(GL_VERTEX_ARRAY);
+}
+
+void OpenGLWrapper::DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert, agi::Color const *outline) {
+	auto const multi_draw = MultiDrawArrays();
 	float real_line_a = line_a;
 	line_a = 0;
 

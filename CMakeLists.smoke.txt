@@ -509,12 +509,16 @@ if(WIN32)
             src
             "${PROJECT_SOURCE_DIR}/libaegisub/include"
         )
-        target_link_libraries(skia-audio-display-smoke PRIVATE
-            aegisub_core
-            libaegisub
-            unofficial::skia::skia
-            OpenGL::GL
-        )
+        target_link_libraries(skia-audio-display-smoke PRIVATE aegisub_core libaegisub)
+        aegisub_link_skia_audio(skia-audio-display-smoke)
+
+        add_executable(skia-drawing-link-smoke EXCLUDE_FROM_ALL tests/smoke/skia_drawing_link_smoke.cpp)
+        target_link_libraries(skia-drawing-link-smoke PRIVATE aegisub_core)
+        aegisub_link_skia_audio(skia-drawing-link-smoke)
+        if(BUILD_TESTING)
+            add_test(NAME skia_drawing_link_smoke COMMAND skia-drawing-link-smoke)
+            set_tests_properties(skia_drawing_link_smoke PROPERTIES LABELS "smoke;link")
+        endif()
     endif()
 
     add_executable(opengl-overlay-smoke EXCLUDE_FROM_ALL

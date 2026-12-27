@@ -82,6 +82,9 @@ public:
 	virtual void DrawPolygon(Vector2D const *points, size_t n) = 0;
 	virtual void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& start, std::vector<int> const& count, Vector2D video_pos, Vector2D video_size, bool invert) = 0;
 	virtual void DrawCircle(Vector2D center, float radius) = 0;
+	virtual void DrawCircles(std::span<Vector2D const> centers, float radius) {
+		for (auto center : centers) DrawCircle(center, radius);
+	}
 	virtual void DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) = 0;
 
 	virtual VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) = 0;

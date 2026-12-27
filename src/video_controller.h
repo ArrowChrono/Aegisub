@@ -259,7 +259,9 @@ public:
 	void InvalidateRenderPacketCache();
 	void OnSubtitlesProviderReloaded();
 	DEFINE_SIGNAL_ADDERS(LayoutPreviewInvalidated, AddLayoutPreviewInvalidatedListener)
-	void ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split = false);
+	static std::unique_ptr<AssFile> LayoutPreviewCopy(AssFile const& file, std::span<aegisub::path_layout::Change const> changes, bool split, bool retain_source);
+	/// Return true if the provider was asked to refresh the preview.
+	bool ShowLayoutPreview(std::span<aegisub::path_layout::Change const> changes, bool split = false, bool retain_source = false);
 	/// Re-fetch the current frame without seeking or restarting playback.
 	void RefreshCurrentFrame();
 	[[nodiscard]] bool UseFallbackRenderer() const noexcept { return use_fallback_renderer; }

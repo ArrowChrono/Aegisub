@@ -59,6 +59,27 @@
 #include <wx/toplevel.h>
 #include <wx/toolbar.h>
 #include <wx/weakref.h>
+#include <wx/wrapsizer.h>
+
+namespace {
+class AttachedToolSizer final : public wxBoxSizer {
+	public:
+	AttachedToolSizer() : wxBoxSizer(wxVERTICAL) {}
+
+	wxSize CalcMin() override {
+		auto size = wxBoxSizer::CalcMin();
+		// Keep the current column width, but let the splitter shrink the pane
+		// until the taller toolbar just fits with the two bars side by side.
+		if (IsVertical()) {
+			size.y = 0;
+			for (auto *item : GetChildren()) {
+				if (item->IsShown()) size.y = std::max(size.y, item->GetMinSize().y);
+			}
+		}
+		return size;
+	}
+};
+}
 
 VideoBox::VideoBox(
 	wxWindow *parent,
@@ -126,11 +147,19 @@ VideoBox::VideoBox(
 	videoDisplay = new VideoDisplay(visualSubToolBar, isDetached, zoomBox, this, context);
 	videoDisplay->MoveBeforeInTabOrder(videoSlider);
 
-	auto toolbarSizer = new wxBoxSizer(wxVERTICAL);
-	toolbarSizer->Add(visualToolBar, wxSizerFlags(1));
-	toolbarSizer->Add(visualSubToolBar, wxSizerFlags());
+	// Wrap the subtools into a second column before they displace the main tools.
+	if (isDetached)
+		toolbarSizer = new wxWrapSizer(wxVERTICAL, 0);
+	else
+		toolbarSizer = new AttachedToolSizer;
+	toolbarSizer->Add(visualToolBar, wxSizerFlags());
+	// Give the subtools the remaining height in a stack or the full height
+	// of their own column, and align the buttons to its lower edge.
+	auto subtools = new wxBoxSizer(wxHORIZONTAL);
+	subtools->Add(visualSubToolBar, wxSizerFlags().Align(wxALIGN_BOTTOM));
+	toolbarSizer->Add(subtools, wxSizerFlags(1).Expand());
 
-	auto topSizer = new wxBoxSizer(wxHORIZONTAL);
+	topSizer = new wxBoxSizer(wxHORIZONTAL);
 	topSizer->Add(toolbarSizer, 0, wxEXPAND);
 	topSizer->Add(videoDisplay, isDetached, isDetached ? wxEXPAND : 0);
 
@@ -168,7 +197,7 @@ VideoBox::VideoBox(
 		core.project->AddKeyframesListener(&VideoBox::UpdateTimeBoxes, this),
 		core.project->AddTimecodesListener(&VideoBox::UpdateTimeBoxes, this),
 		core.project->AddVideoProviderListener(&VideoBox::OnVideoProviderChanged, this),
-		core.selectionController->AddSelectionListener(&VideoBox::UpdateTimeBoxes, this),
+		core.selectionController->AddActiveLineListener(&VideoBox::UpdateTimeBoxes, this),
 		core.videoController->AddFramePresentedListener(&VideoBox::OnCurrentFrameChanged, this),
 		videoDisplay->AddBaseViewportChangedListener(&VideoBox::UpdateSecondarySubtitleStripGutter, this),
 		OPT_SUB("Video/Detached/Enabled", &VideoBox::OnDetachedVideoChanged, this),
@@ -299,7 +328,9 @@ void VideoBox::UpdateTimeBoxes() {
 }
 
 void VideoBox::OnCurrentFrameChanged(int frame_number) {
-	if (closing)
+	// Subtitle previews can present the same video frame on every mouse move.
+	// Timing, active line, keyframe and theme changes have their own listeners.
+	if (closing || frame_number == current_frame)
 		return;
 
 	// Keep an unmodified frame input synchronized even while it owns focus. A
@@ -533,6 +564,23 @@ void VideoBox::PrepareForDetachedClose() {
 	}
 	secondarySubtitleStripHeightDragPreservedVideoHeight = 0;
 	connections.clear();
+}
+
+bool VideoBox::InformFirstDirection(int direction, int size, int availableOtherDir) {
+	if (isDetached || direction != wxVERTICAL || size < 0 || GetSizer() == nullptr) {
+		return wxPanel::InformFirstDirection(direction, size, availableOtherDir);
+	}
+
+	// An attached video has a fixed canvas width. Decide how many columns to
+	// reserve from the incoming height, before the edit area divides its width.
+	int const controls = GetSizer()->CalcMin().y - topSizer->GetMinSize().y;
+	int height = 0;
+	for (auto *item : toolbarSizer->GetChildren()) {
+		if (item->IsShown()) height += item->GetMinSize().y;
+	}
+	toolbarSizer->SetOrientation(height > size - controls ? wxHORIZONTAL : wxVERTICAL);
+	InvalidateBestSize();
+	return true;
 }
 
 void VideoBox::OnSize(wxSizeEvent &event) {

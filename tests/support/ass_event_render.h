@@ -1,8 +1,40 @@
 #pragma once
 #include "ass_language_cases.h"
+#include "../../src/ass/path_layout.h"
+#include "../../src/ass_dialogue.h"
+#include "../../src/ass_file.h"
+#include <libaegisub/color.h>
 #include <gtest/gtest.h>
 
 namespace ass_cases {
+template <class Render>
+void CheckDrawingEdits(Render frame) {
+	using namespace aegisub::path_layout;
+	AssFile file;
+	file.LoadDefault();
+	auto& row = file.Events.front();
+	row.End = 2000;
+	row.Text = R"({\an7\pos(80,90)}L{\p2}m 0 0 l 20 0 20 60 0 60{\p0}R)";
+	auto caret = row.Text.get().find("m 0");
+	auto edited = LocalDrawing(file, row, caret);
+	edited.commands.at(1).p1.x = 45;
+	auto mixed = frame(Script(ReplaceLocalDrawing(file, row, caret, edited)));
+	EXPECT_TRUE(mixed == frame(Script(R"({\an7\pos(80,90)}L{\p2}m 0 0 l 90 0 20 60 0 60{\p0}R)")));
+	EXPECT_TRUE(mixed != frame(Script(row.Text.get())));
+
+	auto layers = [](std::string const& back, std::string const& front) {
+		return Script(back) + "Dialogue: 1,0:00:00.00,0:00:02.00,Default,,0,0,0,," + front + "\n";
+	};
+	agi::ass::drawing::Point anchor{.x = 50, .y = 60};
+	agi::Color red(255, 0, 0), blue(0, 0, 255);
+	auto back = NewDrawing(file, row, Import("m 50 60 l 150 60 150 120 50 120", 1, true).data, anchor, &red);
+	auto front = NewDrawing(file, row, Import("m 90 80 l 180 80 180 140 90 140", 1, true).data, anchor, &blue);
+	auto result = frame(layers(back, front));
+	EXPECT_TRUE(result == frame(layers(R"({\an7\pos(50,60)\1c&H0000FF&\p1}m 0 0 l 100 0 100 60 0 60{\p0})",
+									   R"({\an7\pos(90,80)\1c&HFF0000&\p1}m 0 0 l 90 0 90 60 0 60{\p0})")));
+	EXPECT_TRUE(result != frame(layers(front, back)));
+}
+
 inline std::string FadeScript(std::string const& text, bool clipped) {
 	auto data = Script(text);
 	data.insert(data.find("WrapStyle"), "LayoutResX: 640\nLayoutResY: 360\n");
