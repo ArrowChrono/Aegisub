@@ -14,6 +14,10 @@
     <InternalsVisibleTo Include="Aegisub.Runtime.Tests" />
     <Compile Remove="DiscordClient.cs;DiscordExports.cs" Condition="'$(WithDiscordPresence)' == 'OFF'" />
   </ItemGroup>
+  <ItemGroup Condition="'$(WithSceneChange)' == 'ON'">
+    <PackageReference Include="MIR.SceneChange" Version="[0.0.3]" />
+    <UnmanagedEntryPointsAssembly Include="SceneChange" />
+  </ItemGroup>
   <Target Name="CopyWindowsRuntimeNotices" AfterTargets="Publish"
           Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishAot)' == 'true'">
     <ItemGroup>

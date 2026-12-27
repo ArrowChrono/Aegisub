@@ -5,8 +5,10 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/log.h>
 #include <libaegisub/native_library.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
 
-#include <mutex>
+#include <atomic>
 #include <string>
 
 namespace scenechange {
@@ -16,9 +18,7 @@ constexpr char kLogTag[] = "provider/scenechange/runtime";
 constexpr char kScxvidLibraryName[] = "scenechange_xvid";
 constexpr char kWwxdLibraryName[] = "scenechange_wwxd";
 
-Api scxvid_api;
-Api wwxd_api;
-std::mutex api_mutex;
+std::atomic<WwxdResolver> builtin_resolver{};
 
 void ResolveProvider(scenechange_provider_get_api_fn get_api, int32_t expected_backend, Api& loaded) {
 	scenechange_provider_api provider {};
@@ -58,140 +58,73 @@ void ResolveProvider(scenechange_provider_get_api_fn get_api, int32_t expected_b
 		: Api::Backend::WwxdProvider;
 }
 
-std::string FormatRuntimeVersionDetail(Api const& loaded) {
-	if (loaded.backend == Api::Backend::None)
-		return {};
-	return "provider-api=" + std::to_string(loaded.provider.api_version)
-		+ ", backend=" + BackendName(loaded.backend);
-}
-
-std::string GetScxvidRuntimeVersionDetail() {
-	std::lock_guard<std::mutex> lock(api_mutex);
-	return FormatRuntimeVersionDetail(scxvid_api);
-}
-
-std::string GetWwxdRuntimeVersionDetail() {
-	std::lock_guard<std::mutex> lock(api_mutex);
-	return FormatRuntimeVersionDetail(wwxd_api);
-}
-
-void InitializeScxvidProvider(agi::native::Library& library) {
-	Api loaded;
-	auto get_api = library.ResolveSymbol<scenechange_provider_get_api_fn>("scenechange_provider_get_api");
-	ResolveProvider(get_api, SCENECHANGE_PROVIDER_BACKEND_SCXVID, loaded);
-
-	std::lock_guard<std::mutex> lock(api_mutex);
-	scxvid_api = loaded;
-}
-
-void InitializeWwxdProvider(agi::native::Library& library) {
-	Api loaded;
-	auto get_api = library.ResolveSymbol<scenechange_provider_get_api_fn>("scenechange_provider_get_api");
-	ResolveProvider(get_api, SCENECHANGE_PROVIDER_BACKEND_WWXD, loaded);
-
-	std::lock_guard<std::mutex> lock(api_mutex);
-	wwxd_api = loaded;
-}
-
-agi::native::CachedLibrary scxvid_provider_library(
-	kScxvidLibraryName,
-	"SceneChange Xvid provider",
-	kLogTag,
-	InitializeScxvidProvider,
-	GetScxvidRuntimeVersionDetail,
-	agi::native::DefaultAppLocalLoadOptions(false));
-
-agi::native::CachedLibrary wwxd_provider_library(
-	kWwxdLibraryName,
-	"SceneChange WWXD provider",
-	kLogTag,
-	InitializeWwxdProvider,
-	GetWwxdRuntimeVersionDetail,
-	agi::native::DefaultAppLocalLoadOptions(false));
-
-// Copy a candidate under the load mutex so callers hold a stable Api snapshot.
-BackendSelectionStatus TryCandidate(agi::native::CachedLibrary& library,
-	Api const& candidate,
-	InputPixelFormatMask supported_input_formats,
-	Api *out_selected) noexcept {
-	if (!library.IsAvailable())
-		return BackendSelectionStatus::Unavailable;
-
-	{
-		std::lock_guard<std::mutex> lock(api_mutex);
-		if (!SupportsInputPixelFormat(supported_input_formats, candidate.provider.input_pixel_format))
-			return BackendSelectionStatus::Unsupported;
-		if (out_selected)
-			*out_selected = candidate;
-	}
-	return BackendSelectionStatus::Selected;
-}
-
-void LogFallback(Api::Backend skipped, Api::Backend selected) {
+Api ExternalProvider(char const *name, int32_t backend) {
+	std::string source = name;
 	try {
-		LOG_I(kLogTag) << "Fallback from " << BackendName(skipped)
-			<< " because its input pixel format is unsupported; using "
-			<< BackendName(selected) << ".";
+		auto const options = agi::native::DefaultAppLocalLoadOptions();
+		for (auto const& path : agi::native::BuildLibraryLoadProbes(name, options)) {
+			if (!agi::fs::FileExists(agi::fs::PathFromString(path))) continue;
+			source = path;
+			auto library = agi::native::Library::Load(path, options);
+			auto pin = agi::make_scope_exit([&] { library.ReleaseHandle(); });
+			Api api;
+			ResolveProvider(library.ResolveSymbol<scenechange_provider_get_api_fn>("scenechange_provider_get_api"), backend, api);
+			LOG_I(kLogTag) << "Loaded " << BackendName(api.backend) << " from " << path;
+			return api;
+		}
 	}
-	catch (...) {
+	catch (agi::Exception const& e) {
+		LOG_W(kLogTag) << source << ": " << e.GetMessage();
 	}
+	return {};
 }
 
+Api WwxdProvider() {
+	static auto const external = ExternalProvider(kWwxdLibraryName, SCENECHANGE_PROVIDER_BACKEND_WWXD);
+	if (external.backend != Api::Backend::None) return external;
+	if (auto resolve = builtin_resolver.load()) {
+		try {
+			Api api;
+			ResolveProvider(resolve(), SCENECHANGE_PROVIDER_BACKEND_WWXD, api);
+			api.builtin = true;
+			return api;
+		}
+		catch (agi::Exception const& e) {
+			LOG_W(kLogTag) << "Aegisub.Runtime: " << e.GetMessage();
+		}
+	}
+	return {};
+}
+
+Api ScxvidProvider() {
+	static auto const external = ExternalProvider(kScxvidLibraryName, SCENECHANGE_PROVIDER_BACKEND_SCXVID);
+	return external;
+}
 } // namespace
 
+void SetBuiltinWwxdResolver(WwxdResolver resolver) {
+	builtin_resolver.store(resolver);
+}
+
 BackendSelection SelectBackendForDimensions(
-	int32_t width,
-	int32_t height,
-	InputPixelFormatMask supported_input_formats,
-	bool log_fallback) {
+	int32_t width, int32_t height, InputPixelFormatMask supported_input_formats, bool log_fallback) {
 	BackendSelection result;
-	if (width <= 0 || height <= 0)
-		return result;
+	if (width <= 0 || height <= 0) return result;
 
-	const bool even_dimensions = (width & 1) == 0 && (height & 1) == 0;
-	const bool prefer_scxvid = config::GetStringOptionOrDefault("Provider/SceneChange/Backend", "auto") == "scxvid";
-	bool saw_unsupported = false;
-	Api::Backend skipped_backend = Api::Backend::None;
-
-	auto try_select = [&](agi::native::CachedLibrary& library, Api const& candidate) {
-		Api selected;
-		auto const status = TryCandidate(library, candidate, supported_input_formats, &selected);
-		if (status == BackendSelectionStatus::Unsupported) {
-			saw_unsupported = true;
-			if (skipped_backend == Api::Backend::None)
-				skipped_backend = candidate.backend;
+	auto const prefer_scxvid = config::GetStringOptionOrDefault("Provider/SceneChange/Backend", "auto") == "scxvid";
+	for (bool scxvid : {prefer_scxvid, !prefer_scxvid}) {
+		if (scxvid && ((width | height) & 1)) continue;
+		auto const candidate = scxvid ? ScxvidProvider() : WwxdProvider();
+		if (candidate.backend == Api::Backend::None) continue;
+		if (!SupportsInputPixelFormat(supported_input_formats, candidate.provider.input_pixel_format)) {
+			result.status = BackendSelectionStatus::Unsupported;
+			continue;
 		}
-		else if (status == BackendSelectionStatus::Selected) {
-			if (log_fallback && skipped_backend != Api::Backend::None)
-				LogFallback(skipped_backend, selected.backend);
-			result.status = BackendSelectionStatus::Selected;
-			result.selected = selected;
-		}
-		return status;
-	};
-	auto try_scxvid = [&] {
-		return even_dimensions
-			? try_select(scxvid_provider_library, scxvid_api)
-			: BackendSelectionStatus::Unavailable;
-	};
-	auto try_wwxd = [&] {
-		return try_select(wwxd_provider_library, wwxd_api);
-	};
-
-	if (prefer_scxvid) {
-		if (try_scxvid() == BackendSelectionStatus::Selected ||
-			try_wwxd() == BackendSelectionStatus::Selected) {
-			return result;
-		}
+		if (log_fallback)
+			LOG_I(kLogTag) << "Selected " << BackendName(candidate.backend)
+				<< (candidate.builtin ? " from Aegisub.Runtime" : " from external library");
+		return {.status = BackendSelectionStatus::Selected, .selected = candidate};
 	}
-	else if (try_wwxd() == BackendSelectionStatus::Selected ||
-		try_scxvid() == BackendSelectionStatus::Selected) {
-		return result;
-	}
-
-	result.status = saw_unsupported
-		? BackendSelectionStatus::Unsupported
-		: BackendSelectionStatus::Unavailable;
 	return result;
 }
 

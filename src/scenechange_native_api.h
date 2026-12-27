@@ -60,8 +60,13 @@ struct Api {
 	};
 
 	Backend backend = Backend::None;
+	bool builtin = false;
 	scenechange_provider_api provider {};
 };
+
+// Hosts register a lazy resolver. Prepared requests retain only resident function pointers.
+using WwxdResolver = scenechange_provider_get_api_fn (*)();
+void SetBuiltinWwxdResolver(WwxdResolver resolver);
 
 struct BackendSelection {
 	BackendSelectionStatus status = BackendSelectionStatus::Unavailable;

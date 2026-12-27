@@ -2,6 +2,9 @@
 #include "automation/dap_runtime.h"
 
 #include "app_runtime.h"
+#ifdef WITH_SCENECHANGE
+#include "scenechange_runtime_host.h"
+#endif
 
 #include "auto4_base.h"
 #include "auto4_lua_factory.h"
@@ -17,6 +20,10 @@
 #include <libaegisub/make_unique.h>
 
 void InitializeRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
+#ifdef WITH_SCENECHANGE
+	if (options.shell_mode == RuntimeShellMode::Gui)
+		scenechange::SetBuiltinWwxdResolver(scenechange::ResolveRuntimeWwxd);
+#endif
 	if (options.register_automation_script_factory) {
 		if (!Automation4::AutomationEngineRegistry::FindEngine("Lua"))
 			Automation4::AutomationEngineRegistry::Register(agi::make_unique<Automation4::LuaAutomationEngine>(Automation4::CreateWxAutomationRuntimeServices()));
@@ -49,6 +56,9 @@ void InitializeRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
 }
 
 void CleanupRuntimeOptionalFacilities() {
+#ifdef WITH_SCENECHANGE
+	scenechange::SetBuiltinWwxdResolver(nullptr);
+#endif
 	if (config::global_scripts) {
 		delete config::global_scripts;
 		config::global_scripts = nullptr;

@@ -40,21 +40,22 @@ if(AEGISUB_STATIC_RUNTIME)
         "-p:CustomAfterMicrosoftCommonTargets=${_targets}" "-p:AegisubHostLibraries=${_host_inputs}")
 endif()
 # Changing the feature in an existing build must also invalidate the published runtime.
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/watch/discord.txt" CONTENT "${WITH_DISCORD_PRESENCE}")
-list(APPEND _watch_sources "${CMAKE_CURRENT_BINARY_DIR}/watch/discord.txt")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/watch/features.txt" CONTENT "discord=${WITH_DISCORD_PRESENCE}\nscenechange=${WITH_SCENECHANGE}\n")
+list(APPEND _watch_sources "${CMAKE_CURRENT_BINARY_DIR}/watch/features.txt")
 add_custom_command(OUTPUT "${_publish}/${_library}" ${_host_inputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_publish}"
     COMMAND dotnet publish "${_project}" -r "${_rid}" -c "$<IF:$<CONFIG:Debug>,Debug,Release>"
-        -p:WithDiscordPresence=$<IF:$<BOOL:${WITH_DISCORD_PRESENCE}>,ON,OFF> ${_publish_args} -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
+        -p:WithDiscordPresence=$<IF:$<BOOL:${WITH_DISCORD_PRESENCE}>,ON,OFF>
+        -p:WithSceneChange=$<IF:$<BOOL:${WITH_SCENECHANGE}>,ON,OFF> ${_publish_args} -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
     WORKING_DIRECTORY "${_project}" DEPENDS ${_watch_sources} "${PROJECT_SOURCE_DIR}/managed/global.json" VERBATIM)
 if(AEGISUB_STATIC_RUNTIME)
     add_custom_target(aegisub_watch_runtime DEPENDS "${_publish}/${_library}" "${_host_inputs}")
     # The watch driver can be compiled once in the object library shared by
     # the application and gtest-run. Select its ABI at the source boundary.
     set_property(SOURCE src/file_watch/native_driver.cpp src/font_collector/zip_archive_writer.cpp src/discord_presence_client.cpp
-        src/app_runtime_facilities.cpp tests/tests/automation_debug_adapter.cpp
+        src/app_runtime_facilities.cpp tests/smoke/scenechange_provider_smoke.cpp tests/tests/automation_debug_adapter.cpp
         tests/tests/directory_watch.cpp APPEND PROPERTY COMPILE_DEFINITIONS AEGISUB_STATIC_RUNTIME)
-    foreach(_host IN ITEMS Aegisub gtest-run font-collector-state-test)
+    foreach(_host IN ITEMS Aegisub gtest-run font-collector-state-test scenechange-provider-smoke)
         if(TARGET ${_host})
             add_dependencies(${_host} aegisub_watch_runtime)
             target_link_libraries(${_host} PRIVATE "${_publish}/${_library}")
@@ -79,6 +80,9 @@ add_custom_target(aegisub_watch_runtime
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_publish}/${_library}" "${_runtime_dir}/${_library}"
     DEPENDS "${_publish}/${_library}" VERBATIM)
 add_dependencies(Aegisub aegisub_watch_runtime)
+if(TARGET scenechange-provider-smoke)
+    add_dependencies(scenechange-provider-smoke aegisub_watch_runtime)
+endif()
 if(TARGET font-collector-state-test)
     add_dependencies(font-collector-state-test aegisub_watch_runtime)
 endif()

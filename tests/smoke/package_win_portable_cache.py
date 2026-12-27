@@ -38,7 +38,7 @@ class PackageCliTestCase(unittest.TestCase):
 class ManifestTest(PackageCliTestCase):
     def test_incremental_build_omits_retired_xaudio_redist(self):
         for name in ("XAudio2_9Redist.dll", "lua51.dll", "boost_locale-vc145-mt-x64-1_90.dll",
-                     "aegisub_core_c_api.dll", "aegisub_fontcollector.dll"):
+                     "aegisub_core_c_api.dll", "aegisub_fontcollector.dll", "scenechange_wwxd.dll"):
             (self.root / name).write_bytes(b"fixture")
         rule = {"source": "*.dll", "target": "*.dll"}
         spec = {"package": [{"sourceType": "build", "path": [rule]}]}
@@ -49,7 +49,7 @@ class ManifestTest(PackageCliTestCase):
         manifest = json.loads(Path("build/package-win-portable.thirdparty.json").read_text(encoding="utf-8"))
         rules = [item for item in manifest["package"] if item["sourceType"] == "build"]
         for name in ("Aegisub.exe", "lua51.dll", "Aegisub.Runtime.dll", "icuuc78.dll",
-                     "boost_locale.dll", "skia.dll", "aegisub_fontcollector.dll"):
+                     "boost_locale.dll", "skia.dll", "aegisub_fontcollector.dll", "scenechange_wwxd.dll"):
             (self.root / name).write_bytes(b"fixture")
         (self.root / "notices/NativeAOT").mkdir(parents=True)
         (self.root / "notices/NativeAOT/LICENSE.TXT").write_bytes(b"old")

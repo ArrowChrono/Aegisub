@@ -384,6 +384,7 @@ sealed partial class PackageTool(
                     var name = Path.GetFileName(file);
                     if (item.SourceType == "build" &&
                         (name.Equals("AviSynth.dll", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("scenechange_wwxd.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("kasane.dll", StringComparison.OrdinalIgnoreCase) ||
                          name.StartsWith("ragbag-subtitle", StringComparison.OrdinalIgnoreCase) ||
                          name.Equals("DirectShowSource.dll", StringComparison.OrdinalIgnoreCase) ||

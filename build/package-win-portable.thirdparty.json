@@ -50,14 +50,6 @@
     },
     {
       "sourceType": "archive",
-      "name": "scenechange_wwxd",
-      "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_wwxd-v0.1.0-win-x64.zip",
-      "path": [
-        { "source": "scenechange_wwxd.dll", "target": "runtimes/scenechange_wwxd.dll" }
-      ]
-    },
-    {
-      "sourceType": "archive",
       "name": "scenechange_xvid",
       "url": "https://github.com/MIRIMIRIM/SceneChangeSharp/releases/download/v0.1.0/scenechange_xvid-v0.1.0-win-x64.zip",
       "path": [
@@ -277,19 +269,9 @@
     },
     {
       "sourceType": "archive",
-      "name": "scenechange_wwxd",
-      "path": [
-        { "source": "LICENSE", "target": "licenses/GPL-2.0.txt", "required": true },
-        {
-          "source": "scenechange_wwxd.dll",
-          "target": "runtimes/scenechange_wwxd.dll"
-        }
-      ]
-    },
-    {
-      "sourceType": "archive",
       "name": "scenechange_xvid",
       "path": [
+        { "source": "LICENSE", "target": "licenses/GPL-2.0.txt", "required": true },
         {
           "source": "scenechange_xvid.dll",
           "target": "runtimes/scenechange_xvid.dll"

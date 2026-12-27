@@ -1,6 +1,6 @@
 #include "include/aegisub/video_provider.h"
 #include "options.h"
-#include "scenechange_native_api.h"
+#include "scenechange_runtime_host.h"
 #include "video_provider_manager.h"
 
 #include <libaegisub/background_runner.h>
@@ -192,6 +192,8 @@ int main(int argc, char **argv) {
 	}
 
 	try {
+		scenechange::SetBuiltinWwxdResolver(scenechange::ResolveRuntimeWwxd);
+		auto cleanup = agi::make_scope_exit([] { scenechange::SetBuiltinWwxdResolver(nullptr); });
 		auto video_path = agi::fs::PathFromString(argv[1]);
 		auto output_path = agi::fs::PathFromString(argv[2]);
 		auto provider = VideoProviderFactory::GetProviderWithPreferred(
@@ -206,6 +208,7 @@ int main(int argc, char **argv) {
 		if (!request)
 			throw std::runtime_error("SceneChange keyframe generation is unavailable");
 
+		std::cout << "source=" << (request->GetApi().builtin ? "runtime" : "external") << '\n';
 		std::string expected_backend = argc >= 5 ? argv[4] : "wwxd-provider";
 		// CMake STRINGS / CLI: scxvid, wwxd-provider (alias wwxd). Reject typos
 		// that would otherwise silently map to the wwxd cache token.
