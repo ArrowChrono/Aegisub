@@ -627,7 +627,7 @@ TEST(plane_edit_session, tracking_settings_preserve_preferences_across_models_an
 			EXPECT_EQ(translation, settings.template_refresh);
 			EXPECT_EQ(translation, settings.apply.apply_fad);
 			EXPECT_EQ(translation ? 5 : 0, settings.apply.smooth_frames);
-			bool const jitter = similarity || (translation && mode == ApplyMode::Exact);
+			bool const jitter = similarity || translation;
 			EXPECT_EQ(jitter, settings.can_stabilize);
 			EXPECT_EQ(jitter, settings.apply.stabilization.enable);
 			EXPECT_EQ(growth, settings.apply.scale_border);
@@ -649,6 +649,33 @@ TEST(plane_edit_session, tracking_settings_preserve_preferences_across_models_an
 	auto const move = aegisub::plane_edit::ResolveTrackingSettings(TrackModel::Translation, preferred, false);
 	EXPECT_FALSE(move.template_refresh);
 	EXPECT_FALSE(move.apply.apply_fad);
+}
+
+TEST(plane_edit_session, disabled_rotation_keeps_the_same_reference_for_binding_and_repair) {
+	auto sample = OkSample(1, 10, 20);
+	sample.transform.matrix = {0, -2, 10, 2, 0, 20, 0, 0, 1};
+	auto track = SnapshotWithSamples(TrackModel::Similarity, {OkSample(0, 0, 0), sample});
+	auto const source = perspective::MakeQuad({.left = 10, .top = 20, .right = 110, .bottom = 60});
+	aegisub::plane_edit::PlaneEditSession session;
+	session.Bind({17});
+	session.Measure(0, source, {.first = 0, .last = 1}, false);
+	ApplyPlanInput input;
+	input.timecodes = agi::vfr::Framerate(25.0);
+	input.video_frame_count = 2;
+	input.options.channels.rotation = false;
+	auto target = session.TargetAt(0, track, 1, input.timecodes, true, input.options.channels);
+	ASSERT_TRUE(target);
+	EXPECT_DOUBLE_EQ(30, (*target)[0].x);
+	EXPECT_DOUBLE_EQ(60, (*target)[0].y);
+	ASSERT_TRUE(session.BindFrame(0, track, 1, input.options.channels));
+	auto layout = BindOutline(track, 1, source, source, input.options.channels);
+	ASSERT_TRUE(layout);
+	EXPECT_EQ(layout->matrix, session.At(0).layout->matrix);
+	auto shifted = source;
+	for (auto& corner : shifted) corner.x += 10;
+	ASSERT_EQ(aegisub::plane_edit::EditResult::Ready, session.StageEdit(input, 0, track, 1, shifted, FrameInterval{1, 1}, {}));
+	EXPECT_DOUBLE_EQ(5, input.repairs.at(0).at(1)[0].x);
+	EXPECT_DOUBLE_EQ(0, input.repairs.at(0).at(1)[0].y);
 }
 
 TEST(plane_edit_session, edits_follow_original_ids_and_never_bridge_missing_frames) {

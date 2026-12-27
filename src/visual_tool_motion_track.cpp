@@ -93,6 +93,11 @@ namespace roi = aegisub::visual_motion_track;
 
 using namespace aegisub::motion_track;
 
+static int ModelIndex(TrackModel model) {
+	return model == TrackModel::Translation ? 0 : model == TrackModel::Similarity ? 1
+		: model == TrackModel::Affine ? 2 : 3;
+}
+
 VisualToolMotionTrack::VisualToolMotionTrack(VideoDisplay *parent, agi::Context *context)
 	: VisualToolBase(parent, context), context(context),
 	  fit_text_to_target(OPT_GET(kPerspectiveFitTextOption)->GetBool()),
@@ -223,9 +228,11 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	model = bar->Choice(_("Model"), {_("Position only"), _("Similarity"), _("Affine"), _("Perspective")}, editor->model);
 	direction = bar->Choice(_("Direction"), {_("Forward"), _("Backward"), _("Two-way")}, editor->direction);
 	for (auto *choice : {model, direction}) {
+		choice->SetToolTip(_("Changes apply to the next analysis. The current track stays available."));
 		choice->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { UpdateSettings(); });
 	}
-	restore = bar->Button(_("Restore last track"), [this] { RestoreTracking(); });
+	restore = bar->Button(_("Reset choices"), [this] { RestoreTracking(); });
+	restore->SetToolTip(_("Restore the model and direction of the current track."));
 	redraw = bar->Button(_("Redraw"), [this] { ResetOutline(false); });
 	reset_outline = bar->Button(_("Reset outline"), [this] { ResetOutline(true); });
 	fit = bar->Choice(_("Text fitting"), {_("Fit text"), _("Keep font size")}, fit_text_to_target ? 0 : 1);
@@ -235,11 +242,10 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	fit->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { OPT_SET(kPerspectiveFitTextOption)->SetBool(fit->GetSelection() == 0); });
 	repair = bar->Button(_("Repair"), [this] { Run(PlaneAction::Repair); });
 	undo = bar->Button(_("Undo repair"), [this] { Run(PlaneAction::Undo); });
-	lock = bar->Button(_("Stabilize view"), [this] { Run(PlaneAction::Lock); });
+	lock = bar->Button(_("Lock target view"), [this] { Run(PlaneAction::Lock); });
 	previous = bar->Button(_("Previous issue"), [this] { Run(PlaneAction::Previous); });
 	next = bar->Button(_("Next issue"), [this] { Run(PlaneAction::Next); });
 	reset = bar->Button(_("Reset layout"), [this] { Run(PlaneAction::Reset); });
-	unbind = bar->Button(_("Unbind..."), [this] { Run(PlaneAction::Unbind); });
 	update = bar->Button(_("Update layout"), [this] { editor->UpdateLayout(); });
 	smooth = bar->Choice(_("Smooth frames"), {_("Smoothing off")}, 0);
 	for (int i = 1; i <= 15; ++i) smooth->Append(wxString::Format(_("Smooth +/- %d"), i));
@@ -257,7 +263,7 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 		OPT_SET("Tool/Motion Track/Stabilize")->SetBool(enabled);
 		editor->RefreshPlan();
 	});
-	reduce_jitter->SetToolTip(_("Reduce trajectory jitter"));
+	reduce_jitter->SetToolTip(_("Smooth the tracked motion in the subtitle preview and output without changing the video view."));
 	export_data = bar->Button(_("Export..."), [this] { editor->ExportDebug(); });
 	export_data->SetToolTip(_("Export debug data..."));
 	status = bar->Status();
@@ -271,6 +277,11 @@ void VisualToolMotionTrack::SetToolbar(wxToolBar *toolbar) {
 	more = bar->AddOverflow([this] { ShowActions(); });
 	analyze = bar->Button(_("Start tracking"), [this] { Run(PlaneAction::Analyze); });
 	apply = bar->Button(_("Apply tracking"), [this] { Apply(); });
+	end_tracking = bar->Button(_("End tracking"), [this] {
+		CancelGesture();
+		editor->EndTracking();
+	});
+	end_tracking->SetToolTip(_("Release the entire tracked group and keep the subtitles as they are."));
 	timeline = new PlaneTrackingTimeline(*box, [this](int first, int last) { SetRange(first, last); });
 	connections.emplace_back(context->GetCore().videoController->AddFramePresentedListener([this](int frame) {
 		if (timeline) timeline->SetFrame(frame);
@@ -310,22 +321,17 @@ void VisualToolMotionTrack::SelectMode(Mode next) {
 void VisualToolMotionTrack::RestoreTracking() {
 	auto const track = editor->CaptureForOverlay();
 	if (!track || editor->analyze_running_) return;
-	model->SetSelection(track->model == TrackModel::Translation ? 0 : track->model == TrackModel::Similarity ? 1
-		: track->model == TrackModel::Affine ? 2 : 3);
+	model->SetSelection(ModelIndex(track->model));
 	direction->SetSelection(static_cast<int>(track->direction));
 	UpdateSettings();
 }
 
 void VisualToolMotionTrack::UpdateSettings() {
-	editor->diagnostic.clear();
 	editor->model = model->GetSelection();
 	editor->direction = direction->GetSelection();
 	OPT_SET("Tool/Motion Track/Direction")->SetInt(editor->direction);
 	OPT_SET("Tool/Motion Track/Model")->SetInt(editor->model);
-	// Model and direction describe the next analysis. Its settings alone
-	// cannot change the already verified output of the accepted track.
-	if (!editor->session || editor->plan) RefreshBar();
-	else editor->RefreshPlan();
+	RefreshBar();
 }
 
 void VisualToolMotionTrack::UndoRepair() {
@@ -476,8 +482,10 @@ void VisualToolMotionTrack::RefreshBar() {
 	layout_mode->Show(sampling && snapshot);
 	whole->Show(layout && available && !interval);
 	current_frame->Show(layout && available && !interval);
-	unbind->Show(CanRun(PlaneAction::Unbind));
-	restore->Show(sampling && snapshot && !MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel()));
+	end_tracking->Show(!single && snapshot);
+	end_tracking->Enable(!running);
+	bool const pending = snapshot && !MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel());
+	restore->Show(sampling && pending);
 	restore->Enable(!running);
 	redraw->Show(single);
 	reset_outline->Show(single);
@@ -485,12 +493,12 @@ void VisualToolMotionTrack::RefreshBar() {
 	policy->Show(single);
 	settings->Show(layout);
 	settings->Enable(CanRun(PlaneAction::Settings));
-	auto const filters = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), editor->options, editor->template_refresh);
-	bool const matched = snapshot && MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel());
+	auto const filters = aegisub::plane_edit::ResolveTrackingSettings(layout && snapshot ? snapshot->model : editor->SelectedModel(),
+		editor->options, editor->template_refresh);
 	template_refresh->Show(sampling && filters.translation);
 	template_refresh->SetValue(editor->template_refresh);
 	template_refresh->Enable(!running);
-	defocus->Show(sampling && filters.translation && !editor->roi_draft.quad);
+	defocus->Show(sampling && filters.can_defocus && !editor->roi_draft.quad);
 	defocus->SetValue(editor->track_defocus);
 	defocus->Enable(!running);
 	smooth->Show(layout && filters.translation);
@@ -498,9 +506,9 @@ void VisualToolMotionTrack::RefreshBar() {
 	reduce_jitter->Show(layout && filters.can_stabilize);
 	reduce_jitter->SetValue(editor->options.stabilization.enable);
 	export_data->Show(!single && snapshot);
-	smooth->Enable(!running && matched);
-	reduce_jitter->Enable(!running && matched);
-	export_data->Enable(!running && matched && editor->plan && !editor->stale_layout);
+	smooth->Enable(!running && snapshot && !editor->stale_layout);
+	reduce_jitter->Enable(!running && snapshot && !editor->stale_layout);
+	export_data->Enable(!running && editor->plan && !editor->stale_layout);
 	more->Enable(!running);
 	if (dragging && !GestureMatches(c->GetCore().videoController->GetPresentedFrameN())) CancelGesture();
 	repair->Show(layout && snapshot && available);
@@ -509,8 +517,8 @@ void VisualToolMotionTrack::RefreshBar() {
 	undo->Show(CanRun(PlaneAction::Undo));
 	lock->Show(layout && snapshot && available);
 	lock->Enable(CanRun(PlaneAction::Lock));
-	lock->SetLabel(locked ? _("Restore view") : _("Stabilize view"));
-	lock->SetToolTip(_("Stabilize the paused preview relative to the reference frame."));
+	lock->SetLabel(locked ? _("Restore view") : _("Lock target view"));
+	lock->SetToolTip(_("Keep the target still in the paused video. This only changes the view, not the subtitles."));
 	previous->Show(CanRun(PlaneAction::Previous));
 	next->Show(CanRun(PlaneAction::Next));
 	reset->Show(CanRun(PlaneAction::Reset));
@@ -522,10 +530,10 @@ void VisualToolMotionTrack::RefreshBar() {
 	apply->Show(layout);
 	apply->Enable(CanApply());
 	// Keep the exit for an active stabilization or repair visible as space permits.
-	bar->Arrange(layout, {previous, next, reset_outline, defocus, template_refresh, export_data, unbind,
-		settings, reduce_jitter, smooth,
+	bar->Arrange(layout, {previous, next, reset_outline, defocus, template_refresh, export_data,
+		settings, smooth, reduce_jitter,
 		locked && !interval ? repair : lock, direction, model, restore,
-		locked && !interval ? lock : repair, reset, update, undo, fit, policy, redraw});
+		frame_only ? whole : current_frame, locked && !interval ? lock : repair, reset, update, undo, fit, policy, redraw});
 	if (single) {
 		bool const editable = active_line && editor->edits.QuadEditor().IsEditable() && !IsPerspectiveInteractionActive();
 		redraw->Enable(editable && editor->edits.QuadEditor().HasTarget());
@@ -556,13 +564,11 @@ void VisualToolMotionTrack::RefreshBar() {
 			message = wxString::Format(wxS("%d,%d  %d × %d"), bounds.x, bounds.y, bounds.w, bounds.h);
 		}
 		else if (editor->stale_layout) message = _("Subtitles changed. Update the layout to keep the track.");
-		else if (!MotionTrackSettingsMatch(*snapshot, editor->SelectedDirection(), editor->SelectedModel()))
-			message = _("Restore the previous model and direction or track again.");
 		else if (editor->edits.HasRejected()) message = _("Correct the remaining outlines before applying.");
 		else if (!index) message = _("Select a line in the tracked group to apply the result.");
 		else if (editor->roi_changed) message = _("Region changed. Preview still uses the last track.");
 		else if (editor->plan_preview_ && !available) message = _("Position preview only (font not measured)");
-		else if (editor->CanApplyTrack()) message = _("Ready to apply");
+		else if (editor->CanApplyTrack()) message = sampling ? _("Select Text box to edit or apply the current track.") : _("Ready to apply");
 		else message = _("Choose a larger textured region and try again.");
 	}
 	if (snapshot) {
@@ -576,6 +582,13 @@ void VisualToolMotionTrack::RefreshBar() {
 			if (lines[i].row != first) rows += wxString::Format(wxS("–%d"), lines[i].row + 1);
 		}
 		message = wxString::Format(_("Tracked lines %s - %s"), rows, message);
+		if (pending && !running) {
+			auto const accepted = wxString::Format(_("Current track: %s, %s. New choices apply to the next analysis."),
+				model->GetString(ModelIndex(snapshot->model)), direction->GetString(static_cast<int>(snapshot->direction)));
+			message += wxS(" ") + accepted;
+			apply->SetToolTip(accepted);
+		}
+		else apply->UnsetToolTip();
 	}
 	if (layout && interval) message = wxString::Format(_("Repair %d-%d: %s"), interval->first, interval->last, message);
 	if (!roi_warning.empty()) message = to_wx(roi_warning);
@@ -593,6 +606,7 @@ void VisualToolMotionTrack::ShowActions() {
 	std::weak_ptr<void> lifetime = preview_lifetime;
 	wxMenu menu;
 	if (mode == Mode::Layout) {
+		menu.Append(32, _("Remove current line from group..."))->Enable(CanRun(PlaneAction::Unbind));
 		if (interval) menu.Append(3, _("Retrack range..."));
 		if (CanRun(PlaneAction::Timeline)) menu.Append(34, _("Focus tracking timeline"));
 		menu.Append(30, _("Use this frame as the line reference"))->Enable(CanRun(PlaneAction::Unbind));
@@ -606,6 +620,7 @@ void VisualToolMotionTrack::ShowActions() {
 		case 3: if (interval) editor->Retrack(*interval, agreement); return;
 		case 30: return editor->BindCurrentFrame();
 		case 31: editor->fit_layout = !editor->fit_layout; return;
+		case 32: return Run(PlaneAction::Unbind);
 		case 34: return Run(PlaneAction::Timeline);
 	}
 }
@@ -674,6 +689,8 @@ void VisualToolMotionTrack::SelectInterval() {
 
 void VisualToolMotionTrack::ShowOutputSettings() {
 	context->GetCore().videoController->Stop();
+	auto const track = editor->CaptureForOverlay();
+	if (!track) return;
 	std::weak_ptr<void> lifetime = preview_lifetime;
 	auto const generation = editor->analysis_generation;
 	auto const plan_generation = editor->plan_generation;
@@ -705,10 +722,10 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	layout->Add(fields, 0, wxALL, 10);
 	auto& options = editor->options;
 	auto check = [&](wxString const& name, bool enabled) {
-		label(name);
-		auto *control = new wxCheckBox(&dialog, wxID_ANY, wxString());
+		auto *control = new wxCheckBox(&dialog, wxID_ANY, name);
 		control->SetValue(enabled);
-		fields->Add(control, 0, wxEXPAND);
+		fields->Add(control, 0, wxALIGN_CENTER_VERTICAL);
+		fields->AddSpacer(1);
 		return control;
 	};
 	label(_("Output"));
@@ -719,26 +736,33 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	fields->Add(output, 0, wxEXPAND);
 	auto *epsilon = decimal(_("Allowed deviation (px)"), options.compact_epsilon, 0.01, 10, 2, 0.01);
 	auto *digits = spin(_("Position decimals"), options.position_decimals, 0, 6);
+	wxCheckBox *scale = nullptr;
+	wxCheckBox *rotation = nullptr;
+	if (track->model == TrackModel::Similarity) {
+		scale = check(_("Follow scale"), options.channels.scale);
+		rotation = check(_("Follow rotation"), options.channels.rotation);
+	}
 	auto *growth = check(_("Scale border, shadow and blur"), options.scale_border);
 	auto *fade = check(_("Write fade tags"), options.apply_fad);
-	auto const track = editor->CaptureForOverlay();
 	auto *follow = check(_("Follow defocus"), options.apply_defocus);
 	auto *split = check(_("Blur fill and outline separately (create two layers)"), options.split_defocus);
-	auto const measured = track ? std::ranges::count_if(track->samples, [](auto const& sample) { return sample.defocus >= 0; }) : 0;
-	follow->Enable(measured > 0 && editor->SelectedModel() == TrackModel::Translation);
+	auto const measured = std::ranges::count_if(track->samples, [](auto const& sample) { return sample.defocus >= 0; });
 	if (measured > 0)
 		layout->Add(new wxStaticText(&dialog, wxID_ANY, wxString::Format(_("Defocus measured on %d frames"), static_cast<int>(measured))), 0, wxLEFT, 10);
 	auto selected_mode = [&] { return output->GetSelection() == 1 ? ApplyMode::Exact : ApplyMode::Compact; };
 	auto availability = [&] {
 		auto pending = options;
 		pending.mode = selected_mode();
-		auto const available = aegisub::plane_edit::ResolveTrackingSettings(editor->SelectedModel(), pending, editor->template_refresh);
+		if (scale) pending.channels.scale = scale->GetValue();
+		auto const available = aegisub::plane_edit::ResolveTrackingSettings(track->model, pending, editor->template_refresh);
+		follow->Enable(measured > 0 && available.can_defocus);
 		fade->Enable(available.translation);
 		split->Enable(follow->IsEnabled() && follow->GetValue());
 		epsilon->Enable(available.apply.mode == ApplyMode::Compact);
 		growth->Enable(available.can_scale_effects);
 	};
 	availability();
+	if (scale) scale->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { availability(); });
 	follow->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { availability(); });
 	output->Bind(wxEVT_COMBOBOX, [&](wxCommandEvent&) { availability(); });
 	if (editor->plan && editor->plan->has_mutations()) {
@@ -755,11 +779,16 @@ void VisualToolMotionTrack::ShowOutputSettings() {
 	pending.mode = selected_mode();
 	pending.compact_epsilon = epsilon->GetValue();
 	pending.position_decimals = digits->GetValue();
+	if (scale) pending.channels.scale = scale->GetValue();
+	if (rotation) pending.channels.rotation = rotation->GetValue();
 	pending.scale_border = growth->GetValue();
 	pending.apply_fad = fade->GetValue();
 	pending.apply_defocus = follow->GetValue();
 	pending.split_defocus = split->GetValue();
-	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals || options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad || options.apply_defocus != pending.apply_defocus || options.split_defocus != pending.split_defocus) {
+	if (options.mode != pending.mode || options.compact_epsilon != pending.compact_epsilon || options.position_decimals != pending.position_decimals
+		|| options.channels != pending.channels
+		|| options.scale_border != pending.scale_border || options.apply_fad != pending.apply_fad
+		|| options.apply_defocus != pending.apply_defocus || options.split_defocus != pending.split_defocus) {
 		options = pending;
 		OPT_SET("Tool/Motion Track/Apply Mode")->SetInt(output->GetSelection());
 		OPT_SET("Tool/Motion Track/Compact Error")->SetDouble(options.compact_epsilon);
@@ -813,13 +842,16 @@ roi::OverlaySnapshot VisualToolMotionTrack::CaptureOverlay(int frame) const {
 	snapshot.view = view;
 	if (snapshot.active_line) {
 		auto const index = *snapshot.active_line;
-		snapshot.draft = editor->TargetAt(index, frame, !compare || (!interval && !frame_only));
+		snapshot.show_draft = compare && (interval || frame_only);
+		snapshot.draft = editor->TargetAt(index, frame, !snapshot.show_draft);
 		if (auto const& draft = editor->edits.At(index).rejected; draft && draft->frame == frame && !editor->stale_layout) {
 			snapshot.draft = draft->target;
 			snapshot.rejected = true;
 		}
-		if (editor->edits.QuadEditor().IsProjectedGesture() && editor->edits.DragMatches(CurrentGestureContext(frame)))
+		if (editor->edits.QuadEditor().IsProjectedGesture() && editor->edits.DragMatches(CurrentGestureContext(frame))) {
 			snapshot.draft = editor->edits.QuadEditor().Target();
+			snapshot.show_draft = true;
+		}
 	}
 	snapshot.roi = editor->roi_draft.bounds;
 	snapshot.region = editor->roi_draft.quad;
@@ -915,7 +947,11 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 		Vec2 const pointer{.x = storage->X(), .y = storage->Y()};
 		auto const current = CurrentGestureContext(frame);
 		if (event.LeftDown()) {
-			if (handle == PerspectiveQuadHandle::None || editor->edits.BeginDrag(current, handle, pointer, snapshot.draft) != PerspectiveQuadEditError::None) return;
+			auto const& displayed = snapshot.DisplayedTextBox();
+			if (handle == PerspectiveQuadHandle::None || editor->edits.BeginDrag(current, handle, pointer, displayed) != PerspectiveQuadEditError::None) return;
+			// Apply only the gesture delta. Never bake smoothing or ASS rounding into the source layout.
+			for (size_t i = 0; i < displayed.size(); ++i)
+				drag_to_reference[i] = (*snapshot.draft)[i] - displayed[i];
 			drag_frame_only = !interval && (frame_only || roi::HitTextMarker(snapshot, point));
 			dragging = true;
 			if (!parent->HasCapture()) parent->CaptureMouse();
@@ -926,9 +962,12 @@ void VisualToolMotionTrack::OnMouseEvent(wxMouseEvent& event) {
 				auto target = editor->edits.FinishTrackedDrag(current, pointer, modifiers, snap);
 				dragging = false;
 				if (parent->HasCapture()) parent->ReleaseMouse();
-				if (target && current == CurrentGestureContext(c->GetCore().videoController->GetPresentedFrameN()))
+				if (target && current == CurrentGestureContext(c->GetCore().videoController->GetPresentedFrameN())) {
+					for (size_t i = 0; i < target->size(); ++i)
+						(*target)[i] = (*target)[i] + drag_to_reference[i];
 					editor->EditLayout(*snapshot.active_line, frame, *target,
 						drag_frame_only ? FrameInterval{.first = frame, .last = frame} : interval);
+				}
 			}
 			else if (editor->edits.UpdateDrag(current, pointer, modifiers, snap) != PerspectiveQuadEditError::None) {
 				CancelGesture();

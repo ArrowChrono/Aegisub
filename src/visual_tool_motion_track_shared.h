@@ -81,6 +81,8 @@ struct OverlaySnapshot {
 	std::optional<motion_track::FrameInterval> repair;
 	EditPose view;
 	std::optional<perspective::Quad> draft;
+	bool show_draft = false;
+	[[nodiscard]] perspective::Quad const& DisplayedTextBox() const;
 };
 
 [[nodiscard]] bool HitTextMarker(OverlaySnapshot const& snapshot, Vector2D point);

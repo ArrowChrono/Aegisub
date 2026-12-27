@@ -290,8 +290,8 @@ namespace {
 
 	struct plane_unbind final : plane_action<PlaneAction::Unbind> {
 		CMD_NAME("video/tool/motion_track/unbind")
-		STR_MENU("Unbind tracked line")
-		STR_DISP("Unbind tracked line")
+		STR_MENU("Remove current line from group...")
+		STR_DISP("Remove current line from group...")
 		STR_HELP("Remove the active line from the tracked group")
 	};
 

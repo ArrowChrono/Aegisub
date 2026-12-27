@@ -107,8 +107,21 @@ TEST(visual_tool_motion_track_shared, small_text_interior_and_path_marker_have_d
 	EXPECT_EQ(Handle::EdgeBottom, HitTextBox(frame, {340, 367}));
 	EXPECT_EQ(Handle::TopLeft, HitTextBox(frame, {300, 353}));
 	EXPECT_EQ(Handle::None, HitTextBox(frame, {420, 358}));
+	frame.show_draft = true;
 	frame.draft = perspective::MakeQuad({.left = 290, .top = 456, .right = 370, .bottom = 470});
 	EXPECT_EQ(Handle::Center, HitTextBox(frame, {340, 464}));
+}
+
+TEST(visual_tool_motion_track_shared, marker_hits_the_filtered_path_instead_of_the_unfiltered_sample) {
+	auto frame = Frame();
+	frame.editing_text = true;
+	frame.active_line = 0;
+	frame.draft = perspective::MakeQuad({.left = 100, .top = 100, .right = 200, .bottom = 120});
+	auto plan = std::make_shared<PlanPreviewData>();
+	plan->outlines[frame.identity.frame][0] = perspective::MakeQuad({.left = 115, .top = 100, .right = 215, .bottom = 120});
+	frame.plan = plan;
+	EXPECT_TRUE(HitTextMarker(frame, {175, 152}));
+	EXPECT_FALSE(HitTextMarker(frame, {160, 152}));
 }
 
 TEST(visual_tool_motion_track_shared, stationary_center_can_hide_corner_drift) {

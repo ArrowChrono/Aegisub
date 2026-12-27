@@ -131,6 +131,8 @@ json::Object Options(ApplyPlanOptions const& options) {
 	value["scale_border"] = options.scale_border;
 	value["scale_shadow"] = options.scale_shadow;
 	value["scale_blur"] = options.scale_blur;
+	value["follow_rotation"] = options.channels.rotation;
+	value["follow_scale"] = options.channels.scale;
 	return value;
 }
 
@@ -150,6 +152,8 @@ ApplyPlanOptions Options(json::Object const& value) {
 	options.scale_border = static_cast<json::Boolean const&>(value.at("scale_border"));
 	options.scale_shadow = static_cast<json::Boolean const&>(value.at("scale_shadow"));
 	options.scale_blur = static_cast<json::Boolean const&>(value.at("scale_blur"));
+	if (value.contains("follow_rotation")) options.channels.rotation = static_cast<json::Boolean const&>(value.at("follow_rotation"));
+	if (value.contains("follow_scale")) options.channels.scale = static_cast<json::Boolean const&>(value.at("follow_scale"));
 	return options;
 }
 

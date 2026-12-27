@@ -12798,12 +12798,12 @@ msgstr ""
 msgid "Undo repair"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:187
-msgid "Stabilize view"
+#: ../src/visual_tool_motion_track.cpp:245 ../src/visual_tool_motion_track.cpp:520
+msgid "Lock target view"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp
-msgid "Stabilize the paused preview relative to the reference frame."
+#: ../src/visual_tool_motion_track.cpp:521
+msgid "Keep the target still in the paused video. This only changes the view, not the subtitles."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:188
@@ -12886,8 +12886,13 @@ msgstr ""
 msgid "Subtitles changed. Update the layout to keep the track."
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:360
-msgid "Restore the previous model and direction or track again."
+#: ../src/visual_tool_motion_track.cpp:571
+msgid "Select Text box to edit or apply the current track."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:586
+#, c-format
+msgid "Current track: %s, %s. New choices apply to the next analysis."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:361
@@ -12947,8 +12952,8 @@ msgstr ""
 msgid "Reduce jitter"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp
-msgid "Reduce trajectory jitter"
+#: ../src/visual_tool_motion_track.cpp:266
+msgid "Smooth the tracked motion in the subtitle preview and output without changing the video view."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
@@ -13032,8 +13037,16 @@ msgstr ""
 msgid "Static only (whole line)"
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp
-msgid "Restore last track"
+#: ../src/visual_tool_motion_track.cpp:231
+msgid "Changes apply to the next analysis. The current track stays available."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:234
+msgid "Reset choices"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:235
+msgid "Restore the model and direction of the current track."
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp
@@ -13052,8 +13065,8 @@ msgstr ""
 msgid "Select a line in the tracked group to apply the result."
 msgstr ""
 
-#: ../src/command/vis_tool.cpp:292 ../src/command/vis_tool.cpp:293
-msgid "Unbind tracked line"
+#: ../src/command/vis_tool.cpp:293 ../src/command/vis_tool.cpp:294 ../src/visual_tool_motion_track.cpp:609
+msgid "Remove current line from group..."
 msgstr ""
 
 #: ../src/command/vis_tool.cpp:294
@@ -13360,8 +13373,12 @@ msgstr ""
 msgid "Could not save tracking data. Check the destination and try again."
 msgstr ""
 
-#: ../src/plane_editing_session.cpp:873
-msgid "Unbind the line before applying a static outline."
+#: ../src/plane_editing_session.cpp:660
+msgid "End tracking for the entire group? The track, layout and repairs will be discarded. Subtitles, including applied changes, will stay unchanged."
+msgstr ""
+
+#: ../src/plane_editing_session.cpp:885
+msgid "Remove the line from the tracked group before applying a static outline."
 msgstr ""
 
 #: ../src/plane_editing_session.cpp:907
@@ -13456,8 +13473,20 @@ msgstr ""
 msgid "In-plane only keeps the existing perspective angles while allowing position, scale, shear and rotation."
 msgstr ""
 
-#: ../src/visual_tool_motion_track.cpp:253
-msgid "Unbind..."
+#: ../src/visual_tool_motion_track.cpp:280
+msgid "End tracking"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:284
+msgid "Release the entire tracked group and keep the subtitles as they are."
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:742
+msgid "Follow scale"
+msgstr ""
+
+#: ../src/visual_tool_motion_track.cpp:743
+msgid "Follow rotation"
 msgstr ""
 
 #: ../src/visual_tool_motion_track.cpp:519

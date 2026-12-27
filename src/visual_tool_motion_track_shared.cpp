@@ -396,6 +396,17 @@ std::shared_ptr<PlanPreviewData> BuildPlanPreview(
 	return data;
 }
 
+perspective::Quad const& OverlaySnapshot::DisplayedTextBox() const {
+	if (!show_draft && !rejected && plan && active_line) {
+		auto frame = plan->outlines.find(identity.frame);
+		if (frame != plan->outlines.end()) {
+			auto line = frame->second.find(*active_line);
+			if (line != frame->second.end()) return line->second;
+		}
+	}
+	return draft.value();
+}
+
 namespace {
 std::optional<Vector2D> ToCanvas(OverlaySnapshot const& snapshot, perspective::Vec2 point) {
 	auto const& viewport = snapshot.viewport;
@@ -408,7 +419,7 @@ std::optional<Vector2D> ToCanvas(OverlaySnapshot const& snapshot, perspective::V
 // Pick one side for the whole trail. Switching sides per sample would draw
 // spurious vertical jumps when the text approaches the bottom of the video.
 bool MarkerAbove(OverlaySnapshot const& snapshot) {
-	auto const& box = *snapshot.draft;
+	auto const& box = snapshot.DisplayedTextBox();
 	auto mid = ToCanvas(snapshot, (box[2] + box[3]) * 0.5);
 	return mid && mid->Y() + 18 * snapshot.ui_scale > snapshot.viewport.origin.Y() + snapshot.viewport.extent.Y();
 }
@@ -472,7 +483,7 @@ void DrawTextPath(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot
 		previous = frame;
 	}
 	DrawTrail(draw, snapshot, points, colour);
-	if (auto point = TextMarker(snapshot, *snapshot.draft, above)) {
+	if (auto point = TextMarker(snapshot, snapshot.DisplayedTextBox(), above)) {
 		draw.SetLineColour(agi::Color(12, 24, 38), 1.F, 2);
 		draw.SetFillColour(agi::Color(255, 255, 255), 1.F);
 		draw.DrawCircle(*point, 4 * snapshot.ui_scale);
@@ -482,7 +493,7 @@ void DrawTextPath(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot
 
 bool HitTextMarker(OverlaySnapshot const& snapshot, Vector2D point) {
 	if (!snapshot.draft || !snapshot.plan || !snapshot.active_line || snapshot.plan->outlines.empty()) return false;
-	auto marker = TextMarker(snapshot, *snapshot.draft, MarkerAbove(snapshot));
+	auto marker = TextMarker(snapshot, snapshot.DisplayedTextBox(), MarkerAbove(snapshot));
 	return marker && (*marker - point).Len() <= 6 * snapshot.ui_scale;
 }
 
@@ -490,7 +501,7 @@ perspective::PerspectiveQuadHandle HitTextBox(OverlaySnapshot const& snapshot, V
 	using namespace perspective;
 	if (!snapshot.draft) return PerspectiveQuadHandle::None;
 	if (HitTextMarker(snapshot, point)) return PerspectiveQuadHandle::Center;
-	auto canvas = *snapshot.draft;
+	auto canvas = snapshot.DisplayedTextBox();
 	for (auto& corner : canvas) {
 		auto mapped = ToCanvas(snapshot, corner);
 		if (!mapped) return PerspectiveQuadHandle::None;
@@ -557,7 +568,7 @@ void DrawOverlay(VideoOverlayDrawContext& draw, OverlaySnapshot const& snapshot,
 				if (index != snapshot.active_line || !snapshot.draft) draw_outline(quad, false);
 			}
 		}
-		if (snapshot.draft) draw_outline(*snapshot.draft, true);
+		if (snapshot.draft) draw_outline(snapshot.DisplayedTextBox(), true);
 		draw.SetLineColour(line, 1.f, 2);
 	}
 

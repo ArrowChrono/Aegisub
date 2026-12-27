@@ -34,6 +34,15 @@ double Loss(PhotometricMoments const& fit) {
 	return std::max(0., 1 - correlation * correlation);
 }
 double Cubic(double a, double b, double c, double d, double t) { return b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
+template<typename T>
+double Interpolate(T const* p, int stride, double u, double v) {
+	if (u == 0 && v == 0) return *p;
+	auto row = [&](int k) {
+		auto q = p + static_cast<std::ptrdiff_t>(k) * stride;
+		return Cubic(q[-1], q[0], q[1], q[2], u);
+	};
+	return Cubic(row(-1), row(0), row(1), row(2), v);
+}
 struct Match {
 	double x = 0, y = 0, loss = 1, gain = 0;
 	std::array<double, 4> blocks{};
@@ -47,11 +56,7 @@ Match Compare(Patch const& ref, Patch const& target, double dx, double dy) {
 	for (int y = 16; y < 48; y++)
 		for (int x = 16; x < 48; x++) {
 			auto p = ref.data() + (y + iy) * side + x + ix;
-			auto row = [&](int k) {
-				auto q = p + k * side;
-				return Cubic(q[-1], q[0], q[1], q[2], u);
-			};
-			double b = target[y * side + x], a = u == 0 && v == 0 ? *p : Cubic(row(-1), row(0), row(1), row(2), v);
+			double b = target[y * side + x], a = Interpolate(p, side, u, v);
 			all.Add(a, b);
 			blocks[2 * (y >= 32) + (x >= 32)].Add(a, b);
 		}
@@ -61,6 +66,39 @@ Match Compare(Patch const& ref, Patch const& target, double dx, double dy) {
 	return result;
 }
 }
+// Keep the observed pixels on the integer grid. Reference::Measure accounts
+// for subpixel displacement without introducing interpolation blur.
+Patch FocusPatch(GrayView image, int x, int y) {
+	Patch patch;
+	for (int row = 0; row < 64; ++row) {
+		auto const *pixels = image.data + static_cast<std::ptrdiff_t>(y + row) * image.stride + x;
+		std::copy_n(pixels, 64, patch.begin() + row * 64);
+	}
+	return patch;
+}
+
+Fit Reference::MeasureSimilarity(GrayView image, double cx, double cy, double a, double b) const {
+	// Compare reads only the central 32x32 target. Cubic sampling avoids
+	// measuring bilinear interpolation as defocus on fractional motion.
+	Patch patch{};
+	for (int y = 16; y < 48; ++y) {
+		for (int x = 16; x < 48; ++x) {
+			double const u = cx + a * (x - 31.5) - b * (y - 31.5);
+			double const v = cy + b * (x - 31.5) + a * (y - 31.5);
+			if (!(u >= 1 && v >= 1 && u < image.width - 2 && v < image.height - 2))
+				return {.width = 0, .failure = Failure::Outside};
+			auto const ix = static_cast<int>(u), iy = static_cast<int>(v);
+			auto const* p = image.data + static_cast<std::ptrdiff_t>(iy) * image.stride + ix;
+			patch[y * side + x] = static_cast<float>(Interpolate(p, image.stride, u - ix, v - iy));
+		}
+	}
+	auto fit = Measure(patch);
+	// Cubic reconstruction of a sharp fractional warp can still win the
+	// 0.4-pixel bin. Require a wider peak before reporting optical blur.
+	fit.width = fit.width <= .4 ? 0 : fit.width * std::hypot(a, b);
+	return fit;
+}
+
 Reference::Reference(Patch const& patch) {
 	double energy = 0, high = 0;
 	PhotometricMoments stats;

@@ -51,13 +51,14 @@ class VisualToolMotionTrack final : public VisualToolBase {
 	wxToggleButton *current_frame = nullptr;
 	bool frame_only = false;
 	bool drag_frame_only = false;
+	perspective::Quad drag_to_reference{};
 	wxToggleButton *template_refresh = nullptr;
 	wxToggleButton *defocus = nullptr;
 	wxButton *settings = nullptr;
 	wxComboBox *smooth = nullptr;
 	wxToggleButton *reduce_jitter = nullptr;
 	wxButton *export_data = nullptr;
-	wxButton *unbind = nullptr;
+	wxButton *end_tracking = nullptr;
 	wxButton *restore = nullptr;
 	void RestoreTracking();
 	wxComboBox *model = nullptr;

@@ -13,18 +13,20 @@ using namespace perspective;
 TrackingSettings ResolveTrackingSettings(TrackModel model, ApplyPlanOptions preferences, bool template_refresh) {
 	bool const translation = model == TrackModel::Translation;
 	bool const similarity = model == TrackModel::Similarity;
-	bool const stabilize = similarity || (translation && preferences.mode == ApplyMode::Exact);
-	bool const scale = similarity && preferences.mode == ApplyMode::Exact;
+	bool const position_or_similarity = similarity || translation;
+	bool const scale = similarity && preferences.channels.scale && preferences.mode == ApplyMode::Exact;
 	if (!translation) {
 		preferences.smooth_frames = 0;
 		preferences.apply_fad = false;
+	}
+	if (!position_or_similarity) {
+		preferences.stabilization.enable = false;
 		preferences.apply_defocus = false;
 		preferences.split_defocus = false;
 	}
-	if (!stabilize) preferences.stabilization.enable = false;
 	bool const growth = scale && preferences.scale_border;
 	preferences.scale_border = preferences.scale_shadow = preferences.scale_blur = growth;
-	return {.translation = translation, .can_stabilize = stabilize, .can_scale_effects = scale,
+	return {.translation = translation, .can_stabilize = position_or_similarity, .can_defocus = position_or_similarity, .can_scale_effects = scale,
 		.template_refresh = translation && template_refresh, .apply = preferences};
 }
 
@@ -169,16 +171,16 @@ void PlaneEditSession::Measure(size_t index, Quad const& outline, FrameInterval 
 }
 
 namespace {
-std::optional<TrackTransform> PoseAt(PlaneEditSession::Line const& line, MotionTrackSnapshot const& track, int frame) {
+std::optional<TrackTransform> PoseAt(PlaneEditSession::Line const& line, MotionTrackSnapshot const& track, int frame, SimilarityChannels channels) {
 	if (!line.reference || frame < line.reference->frames.first || frame > line.reference->frames.last) return {};
 	auto const *sample = FindSample(track.samples, frame);
 	if (!sample) return {};
-	return RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x, .center_y = track.origin_center_y}, track.model);
+	return RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x, .center_y = track.origin_center_y}, track.model, channels);
 }
 }
 
-bool PlaneEditSession::BindFrame(size_t index, MotionTrackSnapshot const& track, int frame) {
-	auto pose = PoseAt(lines.at(index), track, frame);
+bool PlaneEditSession::BindFrame(size_t index, MotionTrackSnapshot const& track, int frame, SimilarityChannels channels) {
+	auto pose = PoseAt(lines.at(index), track, frame, channels);
 	if (!pose) return false;
 	auto inverse = Matrix3(pose->matrix).Inverse();
 	if (!inverse) return false;
@@ -208,9 +210,9 @@ bool PlaneEditSession::UndoRepair() {
 	return true;
 }
 
-std::optional<Quad> PlaneEditSession::TargetAt(size_t index, MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair) const {
+std::optional<Quad> PlaneEditSession::TargetAt(size_t index, MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair, SimilarityChannels channels) const {
 	auto const& line = lines.at(index);
-	auto pose = PoseAt(line, track, frame);
+	auto pose = PoseAt(line, track, frame, channels);
 	if (!pose) return {};
 	Homography const motion(Matrix3(pose->matrix));
 	auto quad = line.reference->outline;
@@ -231,8 +233,8 @@ std::optional<Quad> PlaneEditSession::TargetAt(size_t index, MotionTrackSnapshot
 
 EditResult PlaneEditSession::StageEdit(ApplyPlanInput& input, size_t index, MotionTrackSnapshot const& track,
 									   int frame, Quad const& target, std::optional<FrameInterval> interval, std::span<int const> cuts) const {
-	auto const current = TargetAt(index, track, frame, input.timecodes);
-	auto const pose = PoseAt(lines.at(index), track, frame);
+	auto const current = TargetAt(index, track, frame, input.timecodes, true, input.options.channels);
+	auto const pose = PoseAt(lines.at(index), track, frame, input.options.channels);
 	if (!current || !pose) return EditResult::Unavailable;
 	Matrix3 const h(pose->matrix);
 	auto const inverse = h.Inverse();
@@ -253,7 +255,7 @@ EditResult PlaneEditSession::StageEdit(ApplyPlanInput& input, size_t index, Moti
 			if (cut > interval->first && cut <= interval->last) return EditResult::SceneBoundary;
 		if (frame <= interval->first || frame >= interval->last) return EditResult::OutsideAnchors;
 		for (int i = interval->first; i <= interval->last; ++i)
-			if (!TargetAt(index, track, i, input.timecodes)) return EditResult::Gap;
+			if (!TargetAt(index, track, i, input.timecodes, true, input.options.channels)) return EditResult::Gap;
 	}
 	// Freeze the existing curve at both boundaries before changing any key.
 	// For a single frame even an adjacent, previously edited frame must stay put.

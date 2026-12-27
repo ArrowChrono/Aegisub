@@ -83,6 +83,14 @@ struct FadeInterval {
 	FadeIntervalEdge fade_out; // forward arm: ramp after the seed
 };
 
+/// Only the measured similarity is filtered. Authored styling and edits stay intact.
+struct SimilarityChannels {
+	bool rotation = true;
+	bool scale = true;
+	bool operator==(SimilarityChannels const&) const = default;
+	[[nodiscard]] TrackTransform Select(TrackTransform pose) const;
+};
+
 struct ApplyPlanOptions {
 	ApplyMode mode = ApplyMode::Compact;
 	/// Max trajectory deviation, in storage (video) pixels. Deviations are
@@ -94,11 +102,9 @@ struct ApplyPlanOptions {
 	/// planning; 0 disables. Constant-velocity input passes through exactly.
 	int smooth_frames = 0;
 
-	/// Trajectory stabilization chain (angle unwrap, median-3 + [1,2,3,2,1]
-	/// smoothing, noise-floor flattening, seed-frame pinning), applied inside
-	/// each hold-separated run. Off by default: the chain is exact-preserving
-	/// for perfectly linear/static input. Toggle in the apply dialog
-	/// ("Stabilize trajectory"); the floors are fixed measured constants.
+	/// Reduce jitter applies angle unwrapping, median and acceleration-aware
+	/// smoothing, seed pinning and noise-floor flattening within each run
+	/// between holds, before Compact fitting or Exact output.
 	/// See apply_plan.cpp for the semantics and the upstream provenance.
 	/// Adapted from croni1012/Aegisub src/typesetting_auto_motion.cpp
 	/// (ISC license) -- StabilisedPlanar.
@@ -161,6 +167,7 @@ struct ApplyPlanOptions {
 	bool scale_border = false;
 	bool scale_shadow = false;
 	bool scale_blur = false;
+	SimilarityChannels channels;
 };
 
 using RepairKeys = std::map<int, perspective::Quad>;

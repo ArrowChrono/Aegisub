@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -357,30 +358,34 @@ void Output(std::filesystem::path const& directory) {
 	}
 }
 
-void Track(char const *path, TrackModel model, int frames, RoiRect roi) {
+void Track(char const *path, TrackModel model, int frames, RoiRect roi, int first = 0, int seed = -1) {
 	auto source = VideoProviderFactory::GetProviderWithPreferred(agi::fs::PathFromString(path), {}, "LsmasNative", nullptr, {}, size_t{0});
 	if (source->GetDecoderName() != "LsmasNative") throw std::runtime_error("Unexpected video provider");
 	AsyncVideoProvider provider(std::move(source), nullptr, {});
 	auto const id = provider.GetRawVideoIdentity();
-	if (frames < 3 || frames > id.frame_count || roi.x < 0 || roi.y < 0 || roi.x > id.width - roi.w || roi.y > id.height - roi.h)
+	bool const directed = seed >= 0;
+	if (!directed) seed = frames / 2;
+	if (first < 0 || frames < 3 || first > frames - 3 || frames > id.frame_count || roi.w < 4 || roi.h < 4 || roi.x < 0 || roi.y < 0 || roi.x > id.width - roi.w || roi.y > id.height - roi.h)
 		throw std::runtime_error("Invalid benchmark range or ROI");
-	FrameInterval const range{.first = 0, .last = frames - 1};
+	FrameInterval const range{.first = first, .last = frames - 1};
 	SessionDomains const domains{.decode_interval = range, .direction_domain = range, .video_frame_count = frames, .storage_width = id.width, .storage_height = id.height};
 	auto const leases = VideoProviderLeaseState::Create();
 	Fixture fixture;
 	auto const fps = provider.GetFPS();
 	fixture.file.SetResolution(ScriptResolutionType::PlayRes, id.width, id.height);
+	fixture.line->Start = fps.TimeAtFrame(first, agi::vfr::Time::START);
 	fixture.line->End = fps.TimeAtFrame(frames - 1, agi::vfr::Time::END);
 	fixture.line->Text = R"({\an7\pos()" + std::to_string(roi.x) + "," + std::to_string(roi.y) + R"()\p1}m 0 0 l 64 0 64 48 0 48)";
-	std::cout << "trial,decode_crop_ms,registration_ms,analyze_ms,plan_and_projection_ms,total_ms,peak_bytes,reads,steps,stop,plan_status,events,outlines,frame,status,failure,m00,m01,m02,m10,m11,m12,m20,m21,m22\n";
-	for (int trial = 0; trial <= trials; ++trial) {
+	std::cout << "trial,decode_crop_ms,registration_ms,analyze_ms,plan_and_projection_ms,total_ms,peak_bytes,reads,steps,stop,plan_status,events,outlines,frame,status,failure,m00,m01,m02,m10,m11,m12,m20,m21,m22,defocus\n";
+	for (int trial = directed ? 1 : 0; trial <= (directed ? 1 : trials); ++trial) {
 		std::unique_ptr<TrackerBackend> backend;
 		if (model == TrackModel::Translation)
 			backend = std::make_unique<TranslationTrackerBackend>();
 		else
-			backend = std::make_unique<aegisub::plane_edit::PlanarTrackerBackend>(model);
-		MotionTrackSession session(domains, roi, TrackDirection::Bidirectional, model);
-		session.SetBackendSeed(frames / 2, roi, roi.x + 31.5, roi.y + 23.5);
+			backend = std::make_unique<aegisub::plane_edit::PlanarTrackerBackend>(model, directed);
+		auto direction = !directed ? TrackDirection::Bidirectional : seed == first ? TrackDirection::Forward : TrackDirection::Backward;
+		MotionTrackSession session(domains, roi, direction, model);
+		session.SetBackendSeed(seed, roi, roi.x + (roi.w - 1) * .5, roi.y + (roi.h - 1) * .5);
 		auto handle = leases->Acquire();
 		double decode = 0, registration = 0;
 		int reads = 0, steps = 0;
@@ -409,7 +414,7 @@ void Track(char const *path, TrackModel model, int frames, RoiRect roi) {
 		FillApplyInputScriptResolution(input, fixture.file);
 		input.video_frame_count = frames;
 		input.timecodes = fps;
-		input.seed_time_ms = fps.TimeAtFrame(frames / 2, agi::vfr::Time::START);
+		input.seed_time_ms = fps.TimeAtFrame(seed, agi::vfr::Time::START);
 		input.text_extents = Measure;
 		input.options.mode = ApplyMode::Compact;
 		input.options.position_decimals = 4;
@@ -425,7 +430,7 @@ void Track(char const *path, TrackModel model, int frames, RoiRect roi) {
 			std::cout << trial << ',' << decode << ',' << registration << ',' << elapsed << ',' << planning << ',' << total << ',' << memory.PeakWorkingSetSize << ',' << reads << ',' << steps << ','
 					  << static_cast<int>(stop) << ',' << static_cast<int>(plan.status) << ',' << plan.event_count << ',' << outlines << ',' << sample.frame << ',' << static_cast<int>(sample.status) << ',' << static_cast<int>(sample.failure);
 			for (double value : sample.transform.matrix) std::cout << ',' << value;
-			std::cout << '\n';
+			std::cout << ',' << sample.defocus << '\n';
 		}
 	}
 }
@@ -449,6 +454,13 @@ int main(int argc, char **argv) {
 			Plan();
 		else if (command == "output" && argc == 3)
 			Output(agi::fs::PathFromString(argv[2]));
+		else if (command == "track-range" && argc == 9) {
+			int const seed = std::stoi(argv[3]), end = std::stoi(argv[4]);
+			if (std::min(seed, end) < 0 || std::max(seed, end) == std::numeric_limits<int>::max())
+				throw std::invalid_argument("Invalid frame range");
+			RoiRect const roi{.x = std::stoi(argv[5]), .y = std::stoi(argv[6]), .w = std::stoi(argv[7]), .h = std::stoi(argv[8])};
+			Track(argv[2], TrackModel::Similarity, std::max(seed, end) + 1, roi, std::min(seed, end), seed);
+		}
 		else if (command == "track" && argc == 7) {
 			int const frames = std::stoi(argv[4]);
 			RoiRect const roi{.x = std::stoi(argv[5]), .y = std::stoi(argv[6]), .w = 64, .h = 48};
@@ -465,7 +477,7 @@ int main(int argc, char **argv) {
 				throw std::invalid_argument("Unknown motion model");
 		}
 		else
-			throw std::invalid_argument("Usage: plane-benchmark static|plan|features|output DIRECTORY|track VIDEO MODEL FRAMES X Y");
+			throw std::invalid_argument("Usage: plane-benchmark static|plan|features|output DIRECTORY|track VIDEO MODEL FRAMES X Y|track-range VIDEO SEED END X Y WIDTH HEIGHT");
 		std::cout.flush();
 		if (!std::cout) throw std::runtime_error("Could not write benchmark output");
 		return 0;

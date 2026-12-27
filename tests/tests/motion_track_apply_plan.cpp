@@ -208,6 +208,35 @@ TEST(motion_track_apply_plan, defocus_follows_frame_times_and_preserves_authored
 	}
 }
 
+TEST(motion_track_apply_plan, similarity_composes_measured_defocus_with_zoom) {
+	Fixture fx;
+	fx.file.SetScriptInfo("LayoutResX", "1920");
+	fx.file.SetScriptInfo("LayoutResY", "1080");
+	auto *line = fx.AddLine(0, 500, R"({\pos(100,200)\blur1}hello)");
+	auto input = BaseInput();
+	input.model = TrackModel::Similarity;
+	input.samples = LinearSamples(0, 29, 0, 0, 0, 0);
+	for (auto& sample : input.samples) {
+		sample.transform.matrix[0] = sample.transform.matrix[4] = 1.25;
+		sample.defocus = 2;
+	}
+	input.options.apply_defocus = true;
+	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {
+		input.options.mode = mode;
+		auto plan = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plan.can_publish()) << plan.message;
+		auto const& text = plan.lines.front().parts.front().text;
+		EXPECT_NE(std::string::npos, text.find(R"(\blur2.471)")) << text;
+		EXPECT_NE(std::string::npos, text.find(R"(\fscx125)")) << text;
+	}
+	input.options.scale_blur = true;
+	auto scaled = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(scaled.can_publish()) << scaled.message;
+	auto const& text = scaled.lines.front().parts.front().text;
+	// The authored radius grows to 1.25 before the optical width is composed in quadrature.
+	EXPECT_NE(std::string::npos, text.find(R"(\blur2.583)")) << text;
+}
+
 TEST(motion_track_apply_plan, constant_delta_emits_single_pos_part) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, R"({\pos(100,200)}hello)");

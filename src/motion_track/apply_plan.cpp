@@ -33,6 +33,22 @@
 
 namespace aegisub::motion_track {
 
+TrackTransform SimilarityChannels::Select(TrackTransform pose) const {
+	if (scale && rotation) return pose;
+	auto& m = pose.matrix;
+	double const zoom = std::hypot(m[0], m[3]);
+	if (!rotation) {
+		m[0] = m[4] = scale ? zoom : 1;
+		m[1] = m[3] = 0;
+	}
+	else if (zoom > 0) {
+		m[0] = m[4] = m[0] / zoom;
+		m[3] /= zoom;
+		m[1] = -m[3];
+	}
+	return pose;
+}
+
 PlannedLine::PlannedLine(AssDialogue& line) : source(&line), source_id(line.Id) {}
 
 std::vector<TrackSample const *> ResolveCoverage(std::vector<TrackSample> const& samples,
@@ -330,17 +346,14 @@ void SmoothRun(std::vector<ResolvedPoint>& pts, size_t i0, size_t i1,
 // functions over one hold-separated run of values:
 //   1. angle unwrap (adjacent differences normalized into (-180, 180]),
 //   2. median-of-3 smoothing (clamped edges; exact for monotone input),
-//   3. [1,2,3,2,1]-weighted smoothing, applied only where the full symmetric
-//      window exists so constant-velocity input passes through exactly at the
-//      run ends too,
+//   3. a local quadratic fit over five frames,
 //   4. seed-frame pinning (the reference observation is restored verbatim),
 //   5. noise-floor flattening: a run whose total excursion and deviation from
 //      the reference stay below the floor is pinned to the reference as pure
 //      sensor noise.
 // The existing local-linear SmoothRun / Savitzky-Golay pass is a separate
 // feature (options.smooth_frames, Translation positions); this chain is
-// additive and gated by options.stabilization, and deliberately leaves the
-// Compact translation fit untouched.
+// applied before either the Compact fit or Exact emission.
 
 // Step 1: returns the sequence with adjacent jumps of exactly +-360 deg
 // removed so smoothing sees a continuous ramp.
@@ -374,19 +387,15 @@ std::vector<double> MedianSmooth3(std::vector<double> const& v) {
 	return out;
 }
 
-// Step 3: [1,2,3,2,1]/9 kernel where the full window fits; run ends keep
-// their median-smoothed values. Symmetric weights reproduce any linear
-// sequence exactly, which is what keeps perfectly linear input unchanged.
-std::vector<double> WeightedSmooth512(std::vector<double> const& v) {
-	if (v.size() < 5)
-		return v;
-	constexpr int w[5] = {1, 2, 3, 2, 1};
+// Step 3: a centered Savitzky-Golay filter preserves accelerating pans and
+// zooms. Limit its correction to the smaller adjacent step so the negative
+// outer weights cannot introduce motion on either side of a still pose.
+std::vector<double> SmoothMotion(std::vector<double> const& v) {
 	std::vector<double> out = v;
 	for (size_t i = 2; i + 2 < v.size(); ++i) {
-		double sum = 0.0;
-		for (int k = -2; k <= 2; ++k)
-			sum += w[k + 2] * v[size_t(int(i) + k)];
-		out[i] = sum / 9.0;
+		double const fit = (17 * v[i] + 12 * (v[i - 1] + v[i + 1]) - 3 * (v[i - 2] + v[i + 2])) / 35;
+		double const limit = std::min(std::abs(v[i] - v[i - 1]), std::abs(v[i + 1] - v[i]));
+		out[i] = std::clamp(fit, v[i] - limit, v[i] + limit);
 	}
 	return out;
 }
@@ -406,7 +415,7 @@ void StabilizeRun(std::vector<double>& v, int seed_index, double floor,
 	bool const ratio = floor_is_ratio && std::abs(reference) > 1e-9;
 
 	std::vector<double> const original = v;
-	v = WeightedSmooth512(MedianSmooth3(v));
+	v = SmoothMotion(MedianSmooth3(v));
 
 	// Pin the seed frame back to its exact observation: the seed pose is the
 	// anchor everything else was tracked relative to.
@@ -1092,7 +1101,7 @@ bool ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine&
 	auto const evaluated = ass::Evaluate(source, {.target = ass::Target::Libass, .relative_ms = 0});
 	if (evaluated.runs.empty()) throw std::invalid_argument("missing_blur_base");
 	double const base = evaluated.runs.front().blur.number.value_or(0);
-	Settings const settings{.base = base, .scale = BlurScale(height, input.storage_height)};
+	Settings settings{.base = base, .scale = BlurScale(height, input.storage_height)};
 	bool checked = false;
 	bool blurred = false;
 	for (auto& part : line.parts) {
@@ -1117,9 +1126,15 @@ bool ApplyDefocus(AssFile const& file, ApplyPlanInput const& input, PlannedLine&
 			(void)ass::PreviewBlurCurve(source, line.source->End - line.source->Start, base, {}, false);
 			checked = true;
 		}
+		auto const tree = ass::ParseDialogueText(part.text);
+		if (input.options.scale_blur) {
+			auto const scaled = ass::Evaluate(tree, {.target = ass::Target::Libass, .relative_ms = 0});
+			if (scaled.runs.empty()) throw std::invalid_argument("missing_blur_base");
+			settings.base = scaled.runs.front().blur.number.value_or(0);
+		}
 		auto curve = BuildCurve(samples, start, end, settings);
 		if (curve.changed) {
-			part.text = PreviewCurve(ass::ParseDialogueText(part.text), curve, samples, start, end, false)->Source();
+			part.text = PreviewCurve(tree, curve, samples, start, end, false)->Source();
 			blurred = true;
 		}
 	}
@@ -1321,10 +1336,11 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 				p.y = origin_y + (s.center_y - input.origin_center_y) * scale_y;
 				return p;
 			}
-			double const m00 = s.transform.matrix[0];
-			double const m01 = s.transform.matrix[1];
-			double const m10 = s.transform.matrix[3];
-			double const m11 = s.transform.matrix[4];
+			auto const pose = input.options.channels.Select(s.transform);
+			double const m00 = pose.matrix[0];
+			double const m01 = pose.matrix[1];
+			double const m10 = pose.matrix[3];
+			double const m11 = pose.matrix[4];
 			// Full geometry transports the entire seed plane, including its layout,
 			// so filter the tracking center and the relative pose in that case.
 			double const ox = geometry ? 0.0 : origin_x / scale_x - input.origin_center_x;
@@ -1400,10 +1416,7 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 				SmoothRun(points, run.first, run.second,
 						  input.options.smooth_frames);
 
-		// Optional stabilization chain (see StabilizeRun): similarity pose
-		// channels always, positions in Exact mode. Never touches held runs
-		// (constant by construction) and never crosses hold boundaries; the
-		// Compact translation fit is deliberately left to its own machinery.
+		// Filter before fitting Compact output. Never smooth across hold boundaries.
 		if ((input.model == TrackModel::Translation || similarity) && input.options.stabilization.enable) {
 			auto const& stab = input.options.stabilization;
 			int const seed_frame = std::clamp(
@@ -1440,14 +1453,8 @@ MotionTrackApplyPlan BuildLinePlan(AssFile const& file, AssDialogue *line, Apply
 					stabilize_channel(&ResolvedPoint::growth_y,
 									  stab.scale_floor, true);
 				}
-				if (input.options.mode == ApplyMode::Exact) {
-					stabilize_channel(&ResolvedPoint::x,
-									  stab.position_floor_storage_px * scale_x,
-									  false);
-					stabilize_channel(&ResolvedPoint::y,
-									  stab.position_floor_storage_px * scale_y,
-									  false);
-				}
+				stabilize_channel(&ResolvedPoint::x, stab.position_floor_storage_px * scale_x, false);
+				stabilize_channel(&ResolvedPoint::y, stab.position_floor_storage_px * scale_y, false);
 			}
 		}
 		if (similarity) {
@@ -2121,7 +2128,7 @@ MotionTrackApplyPlan BuildApplyPlan(AssFile const& file,
 			result.publication_error = std::move(part.publication_error);
 		}
 		for (auto& planned : part.lines) {
-			if (input.options.apply_defocus && input.model == TrackModel::Translation) {
+			if (input.options.apply_defocus && (input.model == TrackModel::Translation || input.model == TrackModel::Similarity)) {
 				auto reason = ApplyFailure::Defocus;
 				try {
 					if (ApplyDefocus(file, input, planned, animation_source) && input.options.split_defocus) {

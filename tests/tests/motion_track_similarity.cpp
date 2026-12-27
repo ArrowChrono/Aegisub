@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -248,6 +249,45 @@ TEST(motion_track_similarity, recovers_cumulative_rotation) {
 		    << "frame " << frame;
 		EXPECT_NEAR(motion.cy, r.candidate_center_y, 0.6)
 		    << "frame " << frame;
+	}
+}
+
+TEST(motion_track_similarity, defocus_does_not_turn_zoom_into_rotation_or_shrinkage) {
+	// Each bar is a pair of Gaussian-blurred steps. The distance between
+	// bar centers is independent of the changing edge spread.
+	auto image = [](double zoom, double sigma) {
+		std::vector<std::uint8_t> pixels(128 * 128);
+		for (int y = 0; y < 128; ++y) {
+			for (int x = 0; x < 128; ++x) {
+				auto bar = [=](double p, double center, double half) {
+					double const d = p - 63.5 - center * zoom;
+					return .5 * (std::erf((d + half * zoom) / (sigma * std::numbers::sqrt2)) -
+					             std::erf((d - half * zoom) / (sigma * std::numbers::sqrt2)));
+				};
+				double const strokes = bar(x, -18, 2) * bar(y, -3, 19) + bar(x, 2, 2) * bar(y, 5, 16)
+					+ bar(x, 17, 3) * bar(y, -7, 9) + bar(x, -8, 6) * bar(y, -16, 2);
+				pixels[128 * y + x] = Clamp8(30 + 190 * strokes);
+			}
+		}
+		return pixels;
+	};
+	auto seed = image(1, .65);
+	PlanarTrackerBackend backend(TrackModel::Similarity);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset({.model = TrackModel::Similarity, .roi = {32, 32, 64, 64},
+		.template_gray = {.data = seed.data() + 32 * 128 + 32, .stride = 128, .width = 64, .height = 64}}));
+	TrackTransform prior;
+	for (int step = 1; step <= 25; ++step) {
+		SCOPED_TRACE(step);
+		double const zoom = 1 + step * .01;
+		auto pixels = image(zoom, std::hypot(.65 * zoom, .12 * step));
+		auto result = backend.Step({.frame = step, .image = {.data = pixels.data(), .stride = 128, .width = 128, .height = 128},
+			.search_center_x = 63.5, .search_center_y = 63.5, .init_transform = prior});
+		ASSERT_EQ(TrackStatus::Ok, result.status);
+		EXPECT_NEAR(zoom, EstimatedScale(result), .012);
+		EXPECT_NEAR(0, EstimatedRotation(result), .01);
+		EXPECT_NEAR(63.5, result.candidate_center_x, .25);
+		EXPECT_NEAR(63.5, result.candidate_center_y, .25);
+		prior = result.transform;
 	}
 }
 
@@ -580,6 +620,34 @@ TEST(motion_track_similarity, flat_template_fails_with_ncc_low) {
 	EXPECT_EQ(TrackFailureReason::NccLow, result.failure);
 }
 
+TEST(motion_track_similarity, checks_measured_zoom_and_search_correction_in_their_own_coordinates) {
+	// The corners move 2.72 px from zoom alone. A correct zoom hint leaves
+	// only the translation to solve, so both changes fit a 3 px limit.
+	SimilarityScene scene(2, 0, 0, .1, 8);
+	PlanarTrackerConfig config;
+	config.max_corner_step = 3;
+	PlanarTrackerBackend backend(TrackModel::Similarity, config);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset(MakeSeed(SeedPatch(scene))));
+	SimilarityFrameReader reader(scene);
+	GrayPatch patch;
+	ASSERT_EQ(FrameReadStatus::Ok, reader.FetchGray(1, {.w = scene.Width(), .h = scene.Height()}, patch).status);
+	auto const start = scene.MotionAt(0);
+	TrackStepRequest request{.frame = 1, .image = patch.View(), .search_center_x = start.cx, .search_center_y = start.cy};
+	request.prediction = SimilarityPose{.center_x = start.cx, .center_y = start.cy, .a = 1.1, .b = 0};
+	auto const result = backend.Step(request);
+	ASSERT_EQ(TrackStatus::Ok, result.status);
+	EXPECT_NEAR(scene.MotionAt(1).cx, result.candidate_center_x, .1);
+	EXPECT_NEAR(1.1, EstimatedScale(result), .005);
+	// An accurate hint must not hide an excessive measured shape change.
+	config.max_corner_step = 2.5;
+	PlanarTrackerBackend strict(TrackModel::Similarity, config);
+	ASSERT_EQ(TrackStatus::Ok, strict.Reset(MakeSeed(SeedPatch(scene))));
+	EXPECT_EQ(TrackFailureReason::JumpTooLarge, strict.Step(request).failure);
+	// Underestimating zoom now puts a corner outside the search bound.
+	request.prediction->a = 1.02;
+	EXPECT_EQ(TrackFailureReason::JumpTooLarge, backend.Step(request).failure);
+}
+
 TEST(motion_track_similarity, per_step_bound_violation_reports_jump) {
 	// Tighten the per-step rotation bound below the true motion: the
 	// refinement converges, but the sanity gate must reject the step.
@@ -593,6 +661,129 @@ TEST(motion_track_similarity, per_step_bound_violation_reports_jump) {
 	auto const result = StepSim(strict, turning, 1, motion, 0.0, 1.0, 16);
 	EXPECT_EQ(TrackStatus::Failed, result.status);
 	EXPECT_EQ(TrackFailureReason::JumpTooLarge, result.failure);
+}
+
+namespace {
+// Analytic frames keep the expected centers and zoom independent of registration.
+struct MotionSequence final : MotionFrameReader {
+	std::vector<SimilarityMotion> poses;
+	double (*texture)(double, double) = ObjectTex;
+	FrameInterval occlusion;
+
+	FrameReadResult FetchGray(int frame, RoiRect roi, GrayPatch& out) override {
+		auto const& pose = poses.at(frame);
+		double const c = std::cos(pose.rot) / pose.scale;
+		double const s = std::sin(pose.rot) / pose.scale;
+		out.frame = frame;
+		out.origin_x = roi.x;
+		out.origin_y = roi.y;
+		out.width = out.stride = roi.w;
+		out.height = roi.h;
+		out.gray.resize(static_cast<size_t>(roi.w) * roi.h);
+		for (int y = 0; y < roi.h; ++y) {
+			for (int x = 0; x < roi.w; ++x) {
+				double const dx = roi.x + x - pose.cx;
+				double const dy = roi.y + y - pose.cy;
+				bool const hidden = frame >= occlusion.first && frame <= occlusion.last && dx > 16;
+				out.gray[(static_cast<size_t>(y) * roi.w) + x] = hidden ? 75 : Clamp8(texture((c * dx) + (s * dy), (c * dy) - (s * dx)));
+			}
+		}
+		return {.status = FrameReadStatus::Ok};
+	}
+
+	std::vector<TrackSample> Track() {
+		SessionDomains domains;
+		domains.video_frame_count = static_cast<int>(poses.size());
+		domains.decode_interval = domains.direction_domain = {.first = 0, .last = domains.video_frame_count - 1};
+		domains.storage_width = 512;
+		domains.storage_height = 256;
+		RoiRect const roi{.x = 96, .y = 96, .w = 64, .h = 64};
+		auto leases = VideoProviderLeaseState::Create();
+		auto lease = leases->Acquire();
+		PlanarTrackerBackend backend(TrackModel::Similarity);
+		MotionTrackSession session(domains, roi, TrackDirection::Forward, TrackModel::Similarity);
+		session.SetBackendSeed(0, roi, 127.5, 127.5);
+		EXPECT_EQ(AnalyzeStopReason::Completed, session.RunAnalyze(*this, backend, lease, {}));
+		return session.Capture()->samples;
+	}
+};
+} // namespace
+
+TEST(motion_track_similarity, zoom_limits_use_the_last_measurement_even_when_velocity_reverses) {
+	for (auto const [first, ratio] : {std::pair{1.1, 1.35}, {0.91, 0.73}, {1.1, 0.775}, {1.1, 1.1}}) {
+		SCOPED_TRACE(ratio);
+		MotionSequence scene;
+		for (double scale : {1., first, first * ratio}) {
+			scene.poses.push_back({.cx = 127.5, .cy = 127.5, .scale = scale});
+		}
+		auto const samples = scene.Track();
+		ASSERT_EQ(3U, samples.size());
+		ASSERT_EQ(TrackStatus::Ok, samples[1].status);
+		ASSERT_NEAR(first, samples[1].transform.matrix[0], .005);
+		if (ratio < .75 || ratio > 1.333) {
+			EXPECT_EQ(TrackStatus::Failed, samples[2].status);
+			EXPECT_EQ(TrackFailureReason::JumpTooLarge, samples[2].failure);
+		}
+		else {
+			ASSERT_EQ(TrackStatus::Ok, samples[2].status);
+			EXPECT_NEAR(first * ratio, samples[2].transform.matrix[0], .005);
+		}
+	}
+}
+
+TEST(motion_track_similarity, accelerated_pan_stops_without_skipping_or_advancing_to_another_cell) {
+	for (bool grid : {false, true}) {
+		SCOPED_TRACE(grid);
+		MotionSequence scene;
+		// One mark distinguishes otherwise identical grid cells.
+		if (grid) {
+			scene.texture = [](double u, double v) {
+				double const mark = std::exp(-(((u + 17) * (u + 17)) + (v * v)) / 32);
+				return 128 + (50 * std::cos(2 * kPi * u / 13)) + (50 * std::cos(2 * kPi * v / 17)) - (90 * mark);
+			};
+		}
+		for (int frame = 0; frame <= 8; ++frame) {
+			int const t = std::min(frame, 6);
+			scene.poses.push_back({.cx = 127.5 + ((grid ? 3 : 4) * t * t), .cy = 127.5});
+		}
+		auto const samples = scene.Track();
+		ASSERT_EQ(scene.poses.size(), samples.size());
+		for (size_t i = 0; i < samples.size(); ++i) {
+			SCOPED_TRACE(i);
+			ASSERT_EQ(TrackStatus::Ok, samples[i].status);
+			EXPECT_NEAR(scene.poses[i].cx, samples[i].center_x, .15);
+			EXPECT_NEAR(scene.poses[i].cy, samples[i].center_y, .15);
+		}
+	}
+}
+
+TEST(motion_track_similarity, partial_occlusion_during_zoom_preserves_real_rotation) {
+	MotionSequence scene;
+	scene.occlusion = {.first = 6, .last = 12};
+	scene.texture = [](double u, double v) {
+		// A field of soft discs has broad flat areas between short edges.
+		double gray = 137;
+		for (int i = 0; i < 42; ++i) {
+			double const x = ((i * 37) % 83) - 41;
+			double const y = (((i * i * 3) + 11) % 83) - 41;
+			double const radius = 3 + (i % 7);
+			double const alpha = std::clamp(((radius - std::hypot(u - x, v - y)) * .5) + .5, 0., 1.);
+			gray = std::lerp(gray, 35. + ((i * 29) % 180), alpha);
+		}
+		return gray;
+	};
+	for (int i = 0; i <= 14; ++i) {
+		scene.poses.push_back({.cx = 127.5 + (2.4 * i), .cy = 127.5 - (1.5 * i), .rot = .02 * i, .scale = 1 + (.015 * i)});
+	}
+	auto const samples = scene.Track();
+	ASSERT_EQ(scene.poses.size(), samples.size());
+	for (size_t i = 1; i < samples.size(); ++i) {
+		SCOPED_TRACE(i);
+		ASSERT_EQ(TrackStatus::Ok, samples[i].status);
+		auto const& m = samples[i].transform.matrix;
+		EXPECT_NEAR(scene.poses[i].rot, std::atan2(m[3], m[0]), .005);
+		EXPECT_NEAR(scene.poses[i].scale, std::hypot(m[0], m[3]), .005);
+	}
 }
 
 TEST(motion_track_similarity, session_runs_similarity_and_fills_transform) {

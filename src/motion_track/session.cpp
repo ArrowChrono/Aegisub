@@ -245,6 +245,47 @@ RangeCheck MotionTrackSession::CheckRange() const {
 	return CheckDecodeInterval(domains_.decode_interval);
 }
 
+void MotionTrackSession::DirectionState::Accept(TrackStepResult const& step, TrackModel model) {
+	double const vx = step.candidate_center_x - last_x;
+	double const vy = step.candidate_center_y - last_y;
+	if (model == TrackModel::Similarity) {
+		// Extrapolate only consecutive measurements. A failed frame breaks
+		// the velocity history even if the next measurement succeeds.
+		if (consecutive_failures == 0) {
+			auto const& m = step.transform.matrix;
+			double const da = m[0] - last_transform.matrix[0];
+			double const db = m[3] - last_transform.matrix[3];
+			double const scale = std::hypot(m[0], m[3]);
+			double const change = std::hypot(da, db);
+			double const factor = change > .1 * scale ? .1 * scale / change : 1;
+			double const a = m[0] + (factor * da);
+			double const b = m[3] + (factor * db);
+			// Compare velocities at the same magnification, then project the
+			// extrapolated displacement into the next frame's pixel scale.
+			double const prior_scale = std::hypot(last_transform.matrix[0], last_transform.matrix[3]);
+			double const next_scale = std::hypot(a, b);
+			auto predict = [&](double speed, double prior) {
+				double const limit = std::abs(speed) * .5;
+				double const acceleration = speed - (prior * scale / prior_scale);
+				return std::clamp((speed + std::clamp(acceleration, -limit, limit)) * next_scale / scale, -96., 96.);
+			};
+			prediction = SimilarityPose{.center_x = step.candidate_center_x + predict(vx, v_pred_x),
+				.center_y = step.candidate_center_y + predict(vy, v_pred_y), .a = a, .b = b};
+		}
+		v_pred_x = consecutive_failures == 0 ? vx : 0;
+		v_pred_y = consecutive_failures == 0 ? vy : 0;
+	}
+	else {
+		// A held fade re-reports the same center, decaying the search velocity.
+		v_pred_x = .5 * (v_pred_x + vx);
+		v_pred_y = .5 * (v_pred_y + vy);
+	}
+	last_x = step.candidate_center_x;
+	last_y = step.candidate_center_y;
+	last_transform = step.transform;
+	consecutive_failures = 0;
+}
+
 RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, SamplingRegion const& region) {
 	auto const roi = region.bounds;
 	auto const anchor = SetBackendSeed(frame, roi, roi.x + ((roi.w - 1) * 0.5), roi.y + ((roi.h - 1) * 0.5));
@@ -279,7 +320,6 @@ RoiRideAnchor MotionTrackSession::SetBackendSeed(int frame, RoiRect roi, double 
 		samples_.end());
 	fwd_ = DirectionState{};
 	back_ = DirectionState{};
-	fwd_.has_center = true;
 	fwd_.last_x = center_x;
 	fwd_.last_y = center_y;
 	back_ = fwd_;
@@ -520,9 +560,19 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				break;
 			}
 
-			// Velocity prior biases the search center; capture radius grows.
-			double sx = arm.state->last_x + std::clamp(arm.state->v_pred_x, -24.0, 24.0);
-			double sy = arm.state->last_y + std::clamp(arm.state->v_pred_y, -24.0, 24.0);
+			auto const& state = *arm.state;
+			TrackStepRequest request;
+			request.frame = cursor_frame;
+			request.init_transform = state.last_transform;
+			request.search_center_x = state.last_x;
+			request.search_center_y = state.last_y;
+			request.prediction = state.prediction;
+			if (model_ != TrackModel::Similarity) {
+				request.search_center_x += std::clamp(state.v_pred_x, -24.0, 24.0);
+				request.search_center_y += std::clamp(state.v_pred_y, -24.0, 24.0);
+			}
+			double const sx = request.prediction ? request.prediction->center_x : request.search_center_x;
+			double const sy = request.prediction ? request.prediction->center_y : request.search_center_y;
 
 			auto const expected_left_x = static_cast<int>(std::floor(
 				sx - (roi_.w - 1) / 2.0 + 0.5));
@@ -531,18 +581,17 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 			int radius = SearchRadiusForRoi();
 			if (domains_.search_radius_override <= 0) {
 				// Widen the capture window with the unclamped predicted speed:
-				// fast pans overshoot the ±24 px prior clamp, and the target
+				// fast pans can overshoot the prior clamp, and the target
 				// then leaves a base-radius crop before NCC ever sees it. The
 				// extra margin covers prediction lag, not just displacement.
-				double const speed = std::max(std::abs(arm.state->v_pred_x),
-											  std::abs(arm.state->v_pred_y));
+				double const speed = std::max(std::abs(state.v_pred_x), std::abs(state.v_pred_y));
 				radius = std::clamp(
 					std::max(radius, static_cast<int>(std::ceil(speed)) + 32), radius, kMaxSearchRadius);
 			}
 			RoiRect crop{expected_left_x - radius, expected_left_y - radius,
 						 roi_.w + 2 * radius, roi_.h + 2 * radius};
 			if (model_ == TrackModel::Similarity || model_ == TrackModel::Affine || model_ == TrackModel::Homography) {
-				auto const& m = arm.state->last_transform.matrix;
+				auto const& m = request.init_transform.matrix;
 				double extent_x = roi_.w * 0.5, extent_y = roi_.h * 0.5;
 				for (double y : {-roi_.h * 0.5, roi_.h * 0.5})
 					for (double x : {-roi_.w * 0.5, roi_.w * 0.5}) {
@@ -552,11 +601,29 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 						extent_x = std::max(extent_x, std::abs((m[0] * x + m[1] * y) / w));
 						extent_y = std::max(extent_y, std::abs((m[3] * x + m[4] * y) / w));
 					}
-				// The prior was accepted on the previous frame; bound allocation
-				// to the actual video dimensions as a growing plane leaves view.
+				if (request.prediction) {
+					// Keep both starting poses in the crop, even after a sudden stop.
+					auto const& p = *request.prediction;
+					extent_x += std::max(0., std::abs(sx - state.last_x) - radius);
+					extent_y += std::max(0., std::abs(sy - state.last_y) - radius);
+					extent_x = std::max(extent_x, ((std::abs(p.a) * roi_.w) + (std::abs(p.b) * roi_.h)) * .5);
+					extent_y = std::max(extent_y, ((std::abs(p.b) * roi_.w) + (std::abs(p.a) * roi_.h)) * .5);
+				}
+				// Bound the predicted crop as a growing plane leaves view.
 				int const half_w = static_cast<int>(std::ceil(std::min(extent_x, static_cast<double>(std::max(roi_.w, domains_.storage_width))))) + radius;
 				int const half_h = static_cast<int>(std::ceil(std::min(extent_y, static_cast<double>(std::max(roi_.h, domains_.storage_height))))) + radius;
 				crop = {.x = static_cast<int>(std::floor(sx)) - half_w, .y = static_cast<int>(std::floor(sy)) - half_h, .w = 2 * half_w + 1, .h = 2 * half_h + 1};
+			}
+
+			// Padded pixels beyond the frame are not evidence of a match. Keep
+			// them out of similarity fits and optical measurements at the edge.
+			if (model_ == TrackModel::Similarity && domains_.storage_width >= 4 && domains_.storage_height >= 4) {
+				int const right = std::clamp(crop.x + crop.w, 4, domains_.storage_width);
+				int const bottom = std::clamp(crop.y + crop.h, 4, domains_.storage_height);
+				crop.x = std::clamp(crop.x, 0, right - 4);
+				crop.y = std::clamp(crop.y, 0, bottom - 4);
+				crop.w = right - crop.x;
+				crop.h = bottom - crop.y;
 			}
 
 			if (arm.step < 0 && cursor_frame > arm.last && window.empty()) {
@@ -602,14 +669,9 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				break;
 			}
 
-			TrackStepRequest request;
-			request.frame = cursor_frame;
 			request.image = patch.View();
 			request.image_origin_x = crop.x;
 			request.image_origin_y = crop.y;
-			request.search_center_x = sx;
-			request.search_center_y = sy;
-			request.init_transform = arm.state->last_transform;
 			auto const start = start_timer();
 			auto step = backend.Step(request);
 			report("motion.registration", start);
@@ -619,21 +681,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				hooks.progress(done_frames, total_frames);
 
 			if (step.status == TrackStatus::Ok) {
-				// Fade-held steps re-report the previous center verbatim, so
-				// vx/vy are exactly zero and the velocity prior decays
-				// geometrically instead of pretending motion; a fade can no
-				// longer kill the arm because these are normal Ok steps.
-				double const vx = step.candidate_center_x - arm.state->last_x;
-				double const vy = step.candidate_center_y - arm.state->last_y;
-				arm.state->v_pred_x = 0.5 * arm.state->v_pred_x + 0.5 * vx;
-				arm.state->v_pred_y = 0.5 * arm.state->v_pred_y + 0.5 * vy;
-				arm.state->prev_x = arm.state->last_x;
-				arm.state->prev_y = arm.state->last_y;
-				arm.state->has_prev = true;
-				arm.state->last_x = step.candidate_center_x;
-				arm.state->last_y = step.candidate_center_y;
-				arm.state->consecutive_failures = 0;
-				arm.state->last_transform = step.transform;
+				arm.state->Accept(step, model_);
 				TrackSample sample;
 				sample.frame = cursor_frame;
 				sample.model = model_;
@@ -675,6 +723,7 @@ AnalyzeStopReason MotionTrackSession::RunAnalyze(
 				delta.push_back(sample);
 				commit();
 				frames_since_commit = 0;
+				arm.state->prediction.reset();
 				++arm.state->consecutive_failures;
 				cursor_frame += arm.step;
 				if (arm.state->consecutive_failures >= kMaxConsecutiveFailures) {
@@ -763,7 +812,7 @@ RoiRideAnchor RideAnchorAtFrame(MotionTrackSnapshot const& snap, int frame) {
 }
 
 std::optional<TrackTransform> RelativeStorageTransform(
-	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model) {
+	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model, SimilarityChannels channels) {
 	using perspective::Matrix3;
 	if (!anchor.valid || sample.status != TrackStatus::Ok) return std::nullopt;
 	Matrix3 const from_anchor({1, 0, -anchor.center_x, 0, 1, -anchor.center_y, 0, 0, 1});
@@ -778,17 +827,19 @@ std::optional<TrackTransform> RelativeStorageTransform(
 		auto const& m = sample.transform.matrix;
 		auto const shape = Position(sample.transform, -m[2], -m[5]);
 		relative = Matrix3(shape.matrix) * *inverse;
+		if (model == TrackModel::Similarity)
+			relative = Matrix3(channels.Select({.matrix = relative.Values()}).matrix);
 	}
 	return TrackTransform{.matrix = (to_frame * relative * from_anchor).Values()};
 }
 
 std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int frame,
-	perspective::Quad const& source, perspective::Quad const& target) {
+	perspective::Quad const& source, perspective::Quad const& target, SimilarityChannels channels) {
 	using namespace perspective;
 	auto const *sample = FindSample(track.samples, frame);
 	if (!sample) return {};
 	auto pose = RelativeStorageTransform(*sample, {.valid = true, .center_x = track.origin_center_x,
-		.center_y = track.origin_center_y}, track.model);
+		.center_y = track.origin_center_y}, track.model, channels);
 	if (!pose) return {};
 	Rect const unit{.left = 0, .top = 0, .right = 1, .bottom = 1};
 	auto before = MakeHomography(unit, source);

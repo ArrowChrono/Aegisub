@@ -14,13 +14,13 @@ namespace {
 Sample Point(int frame, int ms, double width, Failure failure = Failure::None) {
 	return {.frame = frame, .ms = ms, .fit = {.width = width, .failure = failure}};
 }
-Patch Texture(double sigma, double dx = 0, double gain = 1, double quant = 0) {
+Patch Texture(double sigma, double dx = 0, double gain = 1, double quant = 0, double zoom = 1) {
 	Patch patch{};
 	for (int y = 0; y < 64; y++)
 		for (int x = 0; x < 64; x++) {
 			double value = 0;
 			for (auto [u, v] : std::vector<std::pair<double, double>>{{.18, .12}, {.42, -.35}, {.75, .28}, {1.25, -.72}, {-.24, 1.88}})
-				value += 21 * std::cos((x - dx) * u + y * v) * std::exp(-.5 * sigma * sigma * (u * u + v * v));
+				value += 21 * std::cos(((x - dx - 31.5) / zoom + 31.5) * u + ((y - 31.5) / zoom + 31.5) * v) * std::exp(-.5 * sigma * sigma * (u * u + v * v));
 			value = 118 + gain * value;
 			patch[y * 64 + x] = static_cast<float>(quant ? std::round(value / quant) * quant : value);
 		}
@@ -51,6 +51,28 @@ TEST(auto_blur, tracking_measures_moving_texture_without_refreshing_from_defocus
 		EXPECT_NEAR(47.5 + frame * 2, step.candidate_center_x, .5);
 		EXPECT_NEAR(width, step.defocus, .21);
 		EXPECT_EQ(original, backend.TemplateHash());
+	}
+}
+
+TEST(auto_blur, similarity_separates_subpixel_zoom_from_optical_width) {
+	using namespace aegisub::motion_track;
+	std::vector<uint8_t> pixels(96 * 96, 118);
+	auto draw = [&](Patch const& patch) {
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x)
+				pixels[(16 + y) * 96 + x + 16] = static_cast<uint8_t>(std::round(patch[y * 64 + x]));
+	};
+	draw(Texture(0));
+	aegisub::plane_edit::PlanarTrackerBackend backend(TrackModel::Similarity, true);
+	ASSERT_EQ(TrackStatus::Ok, backend.Reset({.model = TrackModel::Similarity, .roi = {16, 16, 64, 64},
+		.template_gray = {.data = pixels.data() + 16 * 96 + 16, .stride = 96, .width = 64, .height = 64}}));
+	for (double width : {0., 1.4, 0.}) {
+		constexpr double zoom = 1.04;
+		draw(Texture(width / zoom, .5, 1, 0, zoom));
+		auto step = backend.Step({.image = {.data = pixels.data(), .stride = 96, .width = 96, .height = 96},
+			.search_center_x = 48, .search_center_y = 47.5, .init_transform = {.matrix = {zoom, 0, 0, 0, zoom, 0, 0, 0, 1}}});
+		ASSERT_EQ(TrackStatus::Ok, step.status);
+		EXPECT_NEAR(width, step.defocus, .21);
 	}
 }
 

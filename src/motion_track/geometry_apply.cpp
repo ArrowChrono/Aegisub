@@ -560,7 +560,7 @@ MotionTrackApplyPlan FinishGeometryPlan(AssFile const& file, ApplyPlanInput cons
 			sample.center_x = resolved.x * mapping.scale_x;
 			sample.center_y = resolved.y * mapping.scale_y;
 		}
-		if (similarity && input.options.stabilization.enable) {
+		if (similarity && (input.options.stabilization.enable || input.options.channels != SimilarityChannels{})) {
 			double const angle = -resolved.rot_deg * std::numbers::pi / 180.0;
 			double const scale = resolved.growth_x;
 			double const a = scale * std::cos(angle), b = scale * std::sin(angle);

@@ -19,6 +19,7 @@ enum class EditResult : std::uint8_t { Ready,
 struct TrackingSettings {
 	bool translation;
 	bool can_stabilize;
+	bool can_defocus;
 	bool can_scale_effects;
 	bool template_refresh;
 	motion_track::ApplyPlanOptions apply;
@@ -99,12 +100,12 @@ class PlaneEditSession {
 		perspective::PerspectiveQuadGestureModifiers modifiers, SnapFrame const& frame);
 	void InvalidateMeasurement(size_t index) { lines.at(index).reference.reset(); }
 	void Measure(size_t index, perspective::Quad const& outline, motion_track::FrameInterval frames, bool fit);
-	bool BindFrame(size_t index, motion_track::MotionTrackSnapshot const& track, int frame);
+	bool BindFrame(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, motion_track::SimilarityChannels channels = {});
 	void SetLayout(size_t index, motion_track::TrackTransform layout, std::optional<int> binding_frame);
 	void SetRepair(size_t index, motion_track::RepairKeys keys);
 	[[nodiscard]] bool CanUndoRepair() const { return !history.empty(); }
 	bool UndoRepair();
-	[[nodiscard]] std::optional<perspective::Quad> TargetAt(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair = true) const;
+	[[nodiscard]] std::optional<perspective::Quad> TargetAt(size_t index, motion_track::MotionTrackSnapshot const& track, int frame, agi::vfr::Framerate const& fps, bool include_repair = true, motion_track::SimilarityChannels channels = {}) const;
 	// Stage only the candidate. The host accepts it after checking the output plan.
 	// No interval edits the whole line. A singleton edits only that frame.
 	// Longer intervals interpolate between fixed endpoints and existing keys.

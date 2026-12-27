@@ -230,6 +230,94 @@ TEST(motion_track_stabilize, flattens_position_jitter_below_the_floor) {
 			  plan.lines[0].parts.front().text.find(R"(\pos(100.00,100.00))"));
 }
 
+TEST(motion_track_stabilize, output_channels_move_an_offset_anchor_without_modifying_samples) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(140,100)\frz12\fscx110}x)");
+	auto input = DoubleZoomInput();
+	for (auto& s : input.samples) FillPose(s, 110, 120, kPi / 2, 2);
+	for (auto mode : {ApplyMode::Compact, ApplyMode::Exact}) {
+		input.options.mode = mode;
+		for (bool rotation : {false, true}) {
+			input.options.channels.rotation = rotation;
+			for (bool scale : {false, true}) {
+				input.options.channels.scale = scale;
+				auto const plan = BuildApplyPlan(fx.file, {line}, input);
+				ASSERT_TRUE(plan.can_publish()) << plan.message;
+				auto const& part = plan.lines.front().parts.front();
+				double const offset = scale ? 80 : 40;
+				EXPECT_NEAR(110 + (rotation ? 0 : offset), part.x0, .01);
+				EXPECT_NEAR(120 + (rotation ? offset : 0), part.y0, .01);
+				double value = 0;
+				ASSERT_TRUE(FindTagValue(part.text, "frz", value)) << part.text;
+				EXPECT_NEAR(rotation ? -78 : 12, value, .01);
+				ASSERT_TRUE(FindTagValue(part.text, "fscx", value)) << part.text;
+				EXPECT_NEAR(scale ? 220 : 110, value, .01);
+			}
+		}
+	}
+	EXPECT_DOUBLE_EQ(2, input.samples.front().transform.matrix[3]);
+}
+
+TEST(motion_track_stabilize, compact_filters_position_before_fitting_motion) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)}x)");
+	for (auto model : {TrackModel::Translation, TrackModel::Similarity}) {
+		auto input = BaseInput();
+		input.model = model;
+		input.options.mode = ApplyMode::Compact;
+		input.options.compact_epsilon = 0.02;
+		input.options.stabilization.enable = true;
+		for (int f = 0; f < 20; ++f) {
+			TrackSample s;
+			s.frame = f;
+			FillPose(s, (f % 2) * 0.25, 0, 0, 1);
+			input.samples.push_back(s);
+		}
+		auto plan = BuildApplyPlan(fx.file, {line}, input);
+		ASSERT_TRUE(plan.can_publish()) << plan.message;
+		EXPECT_EQ(1u, CoveredParts(plan));
+		EXPECT_DOUBLE_EQ(100, plan.lines.front().parts.front().x0);
+		EXPECT_DOUBLE_EQ(100, plan.lines.front().parts.front().x1);
+	}
+}
+
+TEST(motion_track_stabilize, preserves_accelerating_pan_and_zoom_near_the_end_of_a_reverse_track) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)}x)");
+	auto input = DoubleZoomInput();
+	input.seed_time_ms = 1900;
+	input.options.stabilization.enable = true;
+	for (auto& sample : input.samples) {
+		double const t = 19 - sample.frame;
+		// Constant horizontal acceleration, increasing vertical acceleration and zoom.
+		FillPose(sample, 100 - t * t, 100 + t * t * t / 10, 0, 1 + t * t * t / 10000);
+	}
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.can_publish()) << plan.message;
+	ASSERT_EQ(20u, CoveredParts(plan));
+	auto const& part = plan.lines.front().parts[2];
+	EXPECT_NEAR(-189, part.x0, .01);
+	EXPECT_NEAR(591.3, part.y0, .01);
+	double zoom = 0;
+	ASSERT_TRUE(FindTagValue(part.text, "fscx", zoom));
+	EXPECT_NEAR(149.13, zoom, .01);
+}
+
+TEST(motion_track_stabilize, does_not_anticipate_or_overshoot_a_step_between_still_poses) {
+	Fixture fx;
+	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)}x)");
+	auto input = DoubleZoomInput();
+	input.options.stabilization.enable = true;
+	for (auto& sample : input.samples)
+		FillPose(sample, sample.frame < 10 ? 100 : 120, 100, 0, 1);
+	auto const plan = BuildApplyPlan(fx.file, {line}, input);
+	ASSERT_TRUE(plan.can_publish()) << plan.message;
+	ASSERT_EQ(2u, CoveredParts(plan));
+	EXPECT_DOUBLE_EQ(100, plan.lines.front().parts[0].x0);
+	EXPECT_EQ(input.timecodes.TimeAtFrame(10, agi::vfr::Time::START), plan.lines.front().parts[1].start_ms);
+	EXPECT_DOUBLE_EQ(120, plan.lines.front().parts[1].x0);
+}
+
 TEST(motion_track_stabilize, growth_scales_bord_shad_blur) {
 	Fixture fx;
 	auto *line = fx.AddLine(0, 2000, R"({\pos(100,100)\blur3}x)");

@@ -5,6 +5,12 @@ visual tools switch between **Static perspective** (blue quadrilateral) and
 **Motion Track** (green path). Switching leaves the subtitles and undo history
 unchanged. Only an explicit tracking action starts analysis.
 
+To leave Motion Track and keep the result for later, switch to the Standard
+visual tool (default **A** with video focus). To release the entire group,
+choose **End tracking** at the end of the strip and confirm. This discards
+the track, layout and repairs and returns to sampling. It keeps the current
+subtitles, including any changes already applied.
+
 ## Static perspective
 
 The blue outline with square handles belongs to the active line.
@@ -43,7 +49,8 @@ stay convex. Drag inside to move it, or draw a new rectangle to clear the mask.
 Before tracking, the toolbar shows the region’s origin and size. Tracking samples
 only the selected region. Editing it leaves subtitles and document undo unchanged.
 Analysis selects **All frames**. A dashed path follows the active subtitle from
-start to finish. The white dot marks the current frame beside the measured box.
+start to finish. The white dot, editable box and hit targets follow the current
+output preview, including jitter reduction and the selected motion channels.
 A stationary line has only a dot. Switch to **Region** to see the tracked
 feature’s path instead.
 When the plan is ready, the video renders a copy of the tracked subtitles. Seek to
@@ -57,8 +64,15 @@ Choose textured detail on the same plane as the text. For position-only tracking
 **Template refresh** on the sampling toolbar lets the tracker update its reference
 as the appearance changes.
 
+For a pan with zoom, choose **Similarity**. It measures position, uniform
+scale and in-plane rotation together. In **Text box → Output settings**, leave
+**Follow scale** on and turn **Follow rotation** off to keep the original
+lettering angle. Both switches default to on and can be changed independently
+without tracking again. They also control how the offset from the tracked
+center moves. **Position only** has no measured scale or rotation to enable.
+
 For a focus change, start on a sharp frame. Draw a rectangle at least 64 by 64
-video pixels with textured detail in the center. In **Position only**, turn on **Defocus**
+video pixels with textured detail in the center. In **Position only** or **Similarity**, turn on **Defocus**
 before starting or repeating the analysis. This option starts
 off. A new analysis uses its own reference frame. Earlier poses retained from a
 previous reference and interval repairs have no new defocus measurements.
@@ -77,21 +91,27 @@ turn off **Follow defocus** to keep those tags. Low texture, large focus changes
 and motion smear can prevent reliable measurement. Missing frames use the
 original blur.
 
-Changing the model or direction disables Apply. Choose **Restore last track**
-to restore both settings without analyzing again. Adjusting the sampling
-rectangle leaves the previous results available.
+Changes to the sampling region, model or direction apply to the next analysis.
+The status names the accepted model and direction while new choices are pending.
+Choose **Reset choices** to restore those two controls. Switch back to **Text box**
+to edit, export or apply the accepted result.
 
 Switch to **Static perspective** on a tracked frame to try a temporary outline
 at the current pose. Bound rows have a red outline and accept draft changes only.
 Returning to **Motion Track** restores the tracked layout and discards that temporary draft.
-Use **Unbind** in **Text box** to explicitly remove a line before publishing the group.
-Unbinding returns to sampling in Motion Track. Removing the last line clears the track.
-Published output rows stay bound to the original track.
+To remove one line, select a group member and choose **Text box → More actions →
+Remove current line from group...**. The command stays first in the menu. It
+requires a current layout, no temporary edit and an unpublished group. Removing
+a line returns to sampling and leaves the subtitle text unchanged. Removing the
+last line ends tracking. After Apply, use **End tracking** to release the group.
 
 Use the result toolbar to smooth positions over up to 15 frames on each side
-for position-only tracks. In Exact output, **Reduce jitter** can run after smoothing.
-For similarity tracks it stabilizes rotation and scale in both modes and positions
-in Exact output. Switching modes keeps your preferences. Narrow windows move
+for position-only tracks. **Reduce jitter** smooths position in both Compact and
+Exact output, after any position smoothing and before fitting events. On Similarity
+tracks it also smooths the enabled rotation and scale. The five-frame filter
+accounts for sustained acceleration during pans and zooms. The preview updates immediately.
+If visual tools auto-hide, move back over the video to see the updated path.
+Switching modes keeps your preferences. Narrow windows move
 secondary controls into **More**.
 **Output settings** controls compact or exact output,
 precision, effects and fades. Changing output settings rebuilds the subtitle plan
@@ -129,12 +149,12 @@ the original layout at the current pose for that line. Hold H to hide guides.
 **Region** shows the original subtitles while retaining the layout. Choose **Text box** to return. **Reset layout** clears the active line’s reference layout edit. A line without a
 measurable outline can only show a position preview.
 
-**Stabilize view** aligns paused video, subtitles and editing handles to the
-tracking seed. Drag normally to edit in this view. **Restore view** returns
+**Lock target view** moves the whole paused image, subtitles and editing handles
+together so the target stays fixed at its reference position. Drag normally to edit in this view. **Restore view** returns
 to the original camera motion. Both OpenGL renderers (including separate
 subtitle passes) and native D3D11 support this preview. OpenGL needs its
 scene cache. Playback and frames without a valid projection across the whole
-canvas, including black bars, use the ordinary view. Stabilization never
+canvas, including black bars, use the ordinary view. Locking the view never
 changes the sampled video, exported frames or ASS output.
 
 To correct just part of the motion, drag across the tracking timeline or choose
@@ -200,11 +220,21 @@ resolution. Otherwise a coarse translation search and up to three pyramid
 levels help recover larger displacements. The fit compensates for changes in
 contrast and brightness and downweights occluded regions. The final check
 resamples the full template support, including blocks excluded from the fit.
-Similarity constrains the shape to rotation and uniform scale. On mostly flat
+Similarity constrains the shape to rotation and uniform scale. It uses recent
+motion to start the search. To detect a sudden stop, it compares the refined
+prediction with the last measured pose using all visible samples. Rotation
+and scale limits refer to the last accepted pose. The tracker measures each
+corner's correction from the pose used to start the search. A missed frame
+interrupts extrapolation.
+
+For rectangular regions, the tracker also compares the same sampled points
+at several reference blur widths. This protects edges during a focus change
+even with **Defocus** off.
+Only the separate optical measurement can change the subtitle blur. On mostly flat
 patches, moving edges can be mistaken for occlusion. Similarity fits these edges
 before rejecting outliers and checks any coarse proposal against the same
 full-resolution samples as the prior. The search
-crop expands with the last accepted shape. All three models need texture and
+crop expands with the predicted shape. All three models need texture and
 sufficiently small changes between adjacent frames.
 They do not recognize object identities, estimate 3D depth, or follow independent
 objects within one ROI. Severe occlusion, an invalid projection, or an excessive
@@ -287,8 +317,9 @@ After tracking, **Export...** on the toolbar saves a single versioned JSON file 
 changing the subtitles. Export before or after Apply: it retains the original
 Analyze-time selected lines, not the generated replacement events, and includes
 the current apply settings and cached plan. Version 2 also records per-line
-layout matrices, repair offsets, held ranges and planar quality measurements. Changing the model/direction
-or editing the source requires a matching valid analysis, just as for Apply.
+layout matrices, repair offsets, held ranges and planar quality measurements.
+Export uses the model and direction of the accepted track. If the source changes,
+update the layout before exporting.
 
 The file contains the selected subtitle text, referenced styles and font names,
 rendering script settings, every tracking sample and transform, reference/domain

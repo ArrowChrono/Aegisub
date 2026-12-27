@@ -2528,8 +2528,11 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 	else if (event.Dragging() && event.MiddleIsDown())
 		Pan(current_pos - last_mouse_pos);
 
+	// A tool with no hover feedback may not request a repaint on re-entry.
+	bool const show_tools = !mouse_pos && autohideTools->GetBool();
 	if (!(event.Entering() && tool && tool->IgnoresMouseBoundaryEvents()))
 		last_mouse_pos = mouse_pos = current_pos;
+	if (show_tools && mouse_pos && tool) RenderToolFeedback();
 
 	bool const interaction_was_active = IsVisualToolInteracting();
 	if (tool && tool->SubtitleRowsReady())
@@ -2541,8 +2544,11 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 }
 
 void VideoDisplay::OnMouseLeave(wxMouseEvent& event) {
-	if (!tool || !tool->IgnoresMouseBoundaryEvents())
+	if (!tool || !tool->IgnoresMouseBoundaryEvents()) {
+		bool const hide_tools = mouse_pos && tool && autohideTools->GetBool();
 		mouse_pos = Vector2D();
+		if (hide_tools) RenderToolFeedback();
+	}
 	if (zoom_preview)
 		zoom_preview->UpdateAt(std::nullopt, wxPoint());
 	if (tool && tool->SubtitleRowsReady())

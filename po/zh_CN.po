@@ -13428,8 +13428,8 @@ msgid "Undo repair"
 msgstr "撤销修正"
 
 #: ../src/visual_tool_motion_track.cpp:187
-msgid "Stabilize view"
-msgstr "稳定视图"
+msgid "Lock target view"
+msgstr "锁定目标视图"
 
 #: ../src/visual_tool_motion_track.cpp:188
 msgid "Previous issue"
@@ -13484,8 +13484,13 @@ msgid "Subtitles changed. Update the layout to keep the track."
 msgstr "字幕已更改，请更新排版以复用轨迹。"
 
 #: ../src/visual_tool_motion_track.cpp:360
-msgid "Restore the previous model and direction or track again."
-msgstr "恢复原来的模型和方向，或重新跟踪。"
+#, c-format
+msgid "Current track: %s, %s. New choices apply to the next analysis."
+msgstr "当前轨迹使用%s、%s。新设置将在下次分析时生效。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Select Text box to edit or apply the current track."
+msgstr "选择“字框”可编辑或应用当前轨迹。"
 
 #: ../src/visual_tool_motion_track.cpp:361
 msgid "Position preview only (font not measured)"
@@ -13779,8 +13784,16 @@ msgid "Keep the outline convex and its corners in order within the visible plane
 msgstr "请保持字框凸出，四角按顺序排列在可见平面内。"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Restore last track"
-msgstr "恢复上次跟踪"
+msgid "Reset choices"
+msgstr "恢复模型和方向"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Restore the model and direction of the current track."
+msgstr "恢复为当前轨迹使用的模型和方向。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Changes apply to the next analysis. The current track stays available."
+msgstr "更改将在下次分析时生效，当前轨迹仍可使用。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Region changed. Preview still uses the last track."
@@ -13794,9 +13807,9 @@ msgstr "请选择跟踪组内的字幕行再应用结果。"
 msgid "Open tracking output settings"
 msgstr "打开跟踪输出设置"
 
-#: ../src/command/vis_tool.cpp
-msgid "Unbind tracked line"
-msgstr "解绑跟踪行"
+#: ../src/command/vis_tool.cpp ../src/visual_tool_motion_track.cpp
+msgid "Remove current line from group..."
+msgstr "将当前行移出跟踪组…"
 
 #: ../src/command/vis_tool.cpp
 msgid "Remove the active line from the tracked group"
@@ -13913,12 +13926,12 @@ msgid "Output"
 msgstr "输出方式"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Stabilize the paused preview relative to the reference frame."
-msgstr "暂停时相对参考帧稳定预览画面。"
+msgid "Keep the target still in the paused video. This only changes the view, not the subtitles."
+msgstr "暂停时将跟踪目标固定在画面中。仅改变预览视图，字幕不受影响。"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Reduce trajectory jitter"
-msgstr "降低轨迹抖动"
+msgid "Smooth the tracked motion in the subtitle preview and output without changing the video view."
+msgstr "减轻预览和输出字幕的轨迹抖动，视频视图保持不变。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Scale border, shadow and blur"
@@ -13934,8 +13947,24 @@ msgid "Tracked lines %s - %s"
 msgstr "跟踪行 %s · %s"
 
 #: ../src/visual_tool_motion_track.cpp
-msgid "Unbind..."
-msgstr "解绑…"
+msgid "End tracking"
+msgstr "结束跟踪"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Release the entire tracked group and keep the subtitles as they are."
+msgstr "解除整组跟踪，保留当前字幕。"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow scale"
+msgstr "跟随缩放"
+
+#: ../src/visual_tool_motion_track.cpp
+msgid "Follow rotation"
+msgstr "跟随旋转"
+
+#: ../src/plane_editing_session.cpp
+msgid "End tracking for the entire group? The track, layout and repairs will be discarded. Subtitles, including applied changes, will stay unchanged."
+msgstr "确定要结束整组跟踪吗？轨迹、排版和修正将被丢弃。字幕及已应用的更改将保留。"
 
 #: ../src/visual_tool_motion_track.cpp
 msgid "Write fade tags"
@@ -13986,7 +14015,7 @@ msgstr "两条轨迹不一致或覆盖不完整，已保留原轨迹。"
 
 #: ../src/plane_editing_session.cpp
 msgid "This is the last line. Tracking will end."
-msgstr "这是组内最后一行，解绑后将结束跟踪。"
+msgstr "这是组内最后一行，移出后将结束跟踪。"
 
 #: ../src/plane_editing_session.cpp
 #, c-format
@@ -13994,8 +14023,8 @@ msgid "Track frames %d–%d again for bound lines %s? Both endpoints stay fixed.
 msgstr "重新跟踪第 %d 至 %d 帧吗？涉及绑定行 %s，两个端点保持固定。"
 
 #: ../src/plane_editing_session.cpp
-msgid "Unbind the line before applying a static outline."
-msgstr "请先解绑当前行，再应用静态透视。"
+msgid "Remove the line from the tracked group before applying a static outline."
+msgstr "请先将当前行移出跟踪组，再应用静态透视。"
 
 #: ../src/plane_editing_feedback.cpp:446
 #, c-format

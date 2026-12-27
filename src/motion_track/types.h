@@ -111,16 +111,23 @@ struct TrackSample {
 	double defocus = -1;
 };
 
+struct SimilarityPose {
+	double center_x, center_y;
+	double a, b; // linear part [a, -b; b, a]
+};
+
 struct TrackStepRequest {
 	int frame = -1;
 	GrayView image; // valid for the duration of the call
 	int image_origin_x = 0;
 	int image_origin_y = 0;
-	double search_center_x = 0.0; // last accepted ROI pixel-center, storage
+	double search_center_x = 0.0; // storage pixel-center, last accepted for Similarity
 	double search_center_y = 0.0;
 	// Previous accepted center-relative planar warp, normalized to matrix[8]=1.
 	// Translation is supplied by search_center_x/y; matrix[2] and [5] are zero.
 	TrackTransform init_transform;
+	// A search hint only. Step limits always refer to the accepted shape.
+	std::optional<SimilarityPose> prediction;
 };
 
 struct TrackStepResult {

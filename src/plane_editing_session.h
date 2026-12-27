@@ -140,6 +140,7 @@ class PlaneEditingSession final {
 														 aegisub::plane_edit::TrackingSettings const& settings, bool measure_defocus);
 	bool CanApplyTrack() const;
 	bool ConfirmBindingChange(wxString const& question, long icon) const;
+	void EndTracking();
 	void UnbindActiveLine();
 	void Apply();
 	void ExportDebug();

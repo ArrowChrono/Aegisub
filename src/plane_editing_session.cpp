@@ -141,7 +141,10 @@ void PlaneEditingSession::ClearSessionState(BindingReset reason) {
 	InvalidatePlanPreview();
 	session.reset();
 	static_source.reset();
-	static_outlines.clear();
+	if (reason == BindingReset::SourceChanged)
+		static_outlines.clear();
+	else
+		for (auto const& line : edits.Lines()) static_outlines.erase(line.id);
 	static_checkpoint.reset();
 	edits = {};
 	apply_source_.Clear();
@@ -373,7 +376,7 @@ void PlaneEditingSession::Analyze() {
 	diagnostic.clear();
 	changed();
 	auto const settings = aegisub::plane_edit::ResolveTrackingSettings(request.track_model, draft.options, draft.template_refresh);
-	bool const measure_defocus = settings.translation && !request.region.quad && track_defocus;
+	bool const measure_defocus = settings.can_defocus && !request.region.quad && track_defocus;
 	auto const reason = RunTracking(*candidate, settings, measure_defocus);
 	if (reason == AnalyzeStopReason::None || reason == AnalyzeStopReason::UserCanceled) return;
 	if (generation != analysis_generation || pending_session_clear_ || !core.project->VideoProvider()
@@ -423,7 +426,7 @@ void PlaneEditingSession::Analyze() {
 		auto const frames = edits.At(i).reference->frames;
 		// A retry can move the backend seed while the original binding is still pending.
 		int const frame = std::clamp(track->origin_seed_frame, frames.first, frames.last);
-		if (auto layout = BindOutline(*track, frame, edits.At(i).reference->outline, target))
+		if (auto layout = BindOutline(*track, frame, edits.At(i).reference->outline, target, options.channels))
 			edits.SetLayout(i, *layout, frame);
 		else if (auto *sample = FindSample(track->samples, frame); !sample || sample->status != TrackStatus::Ok)
 			static_outlines.insert(std::move(saved)); // Retry after tracking fills the gap.
@@ -447,7 +450,7 @@ AnalyzeStopReason PlaneEditingSession::RunTracking(MotionTrackSession& run, aegi
 	config.fade_detection = settings.translation;
 	TranslationTrackerBackend translation;
 	translation.SetConfig(config);
-	aegisub::plane_edit::PlanarTrackerBackend planar(track_model);
+	aegisub::plane_edit::PlanarTrackerBackend planar(track_model, measure_defocus);
 	TrackerBackend& backend = settings.translation ? static_cast<TrackerBackend&>(translation) : planar;
 
 	if (pending_session_clear_) return AnalyzeStopReason::None;
@@ -598,7 +601,7 @@ void PlaneEditingSession::Retrack(FrameInterval range, double limit) {
 bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 										  std::vector<AssDialogue *>& targets) {
 	auto snap = session ? session->Capture() : nullptr;
-	if (!snap || snap->samples.empty() || !MotionTrackSettingsMatch(*snap, SelectedDirection(), SelectedModel()))
+	if (!snap || snap->samples.empty())
 		return false;
 	auto core = context->GetCore();
 	auto *provider = core.project->VideoProvider();
@@ -634,7 +637,7 @@ bool PlaneEditingSession::BuildApplyInput(ApplyPlanInput& input,
 
 bool PlaneEditingSession::CanApplyTrack() const {
 	return session && !edits.TemporaryLine() && !analyze_running_ && !stale_layout && !edits.HasRejected()
-		&& plan && plan->can_publish() && MotionTrackSettingsMatch(*session->Capture(), SelectedDirection(), SelectedModel())
+		&& plan && plan->can_publish()
 		&& apply_source_.BoundIndex(context->GetCore().selectionController->GetActiveLine()).has_value();
 }
 
@@ -650,6 +653,15 @@ bool PlaneEditingSession::ConfirmBindingChange(wxString const& question, long ic
 	agi::signal::Connection active = core.selectionController->AddActiveLineListener(invalidate);
 	auto const answer = wxMessageBox(question, _("Motion Track"), wxYES_NO | icon, context->GetUI().parent);
 	return answer == wxYES && !invalidated && generation == plan_generation;
+}
+
+void PlaneEditingSession::EndTracking() {
+	if (!session || analyze_running_) return;
+	auto const question = _("End tracking for the entire group? The track, layout and repairs will be discarded. "
+							"Subtitles, including applied changes, will stay unchanged.");
+	if (!ConfirmBindingChange(question, wxICON_QUESTION | wxNO_DEFAULT) || !session || analyze_running_) return;
+	++analysis_generation;
+	ClearSessionState(BindingReset::Unbound);
 }
 
 void PlaneEditingSession::UnbindActiveLine() {
@@ -870,7 +882,7 @@ std::string PlaneEditingSession::ApplyStatic(
 	auto const resolved = perspective::ResolvePerspectiveMutationPlan(file, capture, output);
 	if (!resolved) return aegisub::plane_edit::DescribePerspectiveFailure(resolved);
 	if (analyze_running_ || !IndependentLine(*resolved.line))
-		return from_wx(_("Unbind the line before applying a static outline."));
+		return from_wx(_("Remove the line from the tracked group before applying a static outline."));
 
 	int revision = -1;
 	std::exception_ptr failure;
@@ -936,7 +948,7 @@ void PlaneEditingSession::BindCurrentFrame() {
 	auto index = apply_source_.BoundIndex(core.selectionController->GetActiveLine());
 	auto snap = CaptureForOverlay();
 	if (!snap || !index || frame != core.videoController->GetFrameN() || !TargetAt(*index, frame)) return;
-	if (!edits.BindFrame(*index, *snap, frame)) return;
+	if (!edits.BindFrame(*index, *snap, frame, options.channels)) return;
 	static_outlines.erase(core.selectionController->GetActiveLine()->Id);
 	RefreshPlan();
 }
@@ -1012,7 +1024,7 @@ void PlaneEditingSession::JumpIssue(bool previous) {
 std::optional<perspective::Quad> PlaneEditingSession::TargetAt(size_t index, int frame, bool include_repair) const {
 	auto snap = CaptureForOverlay();
 	if (!snap || stale_layout) return {};
-	return edits.TargetAt(index, *snap, frame, context->GetCore().project->Timecodes(), include_repair);
+	return edits.TargetAt(index, *snap, frame, context->GetCore().project->Timecodes(), include_repair, options.channels);
 }
 
 void PlaneEditingSession::EditLayout(size_t index, int frame, perspective::Quad const& target, std::optional<FrameInterval> interval) {

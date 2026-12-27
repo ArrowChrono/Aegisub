@@ -22,17 +22,6 @@ std::uint64_t HashBytes(std::uint8_t const* data, size_t size) {
 	return hash;
 }
 
-// Keep the observed pixels on the integer grid. Reference::Measure accounts
-// for subpixel displacement without introducing interpolation blur.
-Patch FocusPatch(GrayView image, int x, int y) {
-	Patch patch;
-	for (int row = 0; row < 64; ++row) {
-		auto const *pixels = image.data + static_cast<std::ptrdiff_t>(y + row) * image.stride + x;
-		std::copy_n(pixels, 64, patch.begin() + row * 64);
-	}
-	return patch;
-}
-
 bool ValidView(GrayView const& view) {
 	return view.data != nullptr && view.width > 0 && view.height > 0
 	    && view.stride >= view.width;

@@ -129,6 +129,18 @@ class motion_track_debug_bundle : public testing::Test {
 };
 } // namespace
 
+TEST_F(motion_track_debug_bundle, output_channel_choices_round_trip_separately_from_measurements) {
+	input.options.channels.rotation = false;
+	input.options.channels.scale = false;
+	auto plan = BuildApplyPlan(file, source.Targets(), input);
+	ASSERT_TRUE(plan.can_publish()) << plan.message;
+	auto bundle = Read(Export(plan));
+	EXPECT_FALSE(bundle.input.options.channels.rotation);
+	EXPECT_FALSE(bundle.input.options.channels.scale);
+	EXPECT_EQ(input.samples.back().transform.matrix, bundle.input.samples.back().transform.matrix);
+	ExpectSamePlan(plan, BuildApplyPlan(*bundle.file, bundle.targets, bundle.input));
+}
+
 TEST_F(motion_track_debug_bundle, replay_keeps_split_defocus_on_covered_parts) {
 	input.model = TrackModel::Translation;
 	input.options.mode = ApplyMode::Exact;

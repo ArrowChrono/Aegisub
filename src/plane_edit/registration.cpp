@@ -144,7 +144,7 @@ bool Project(Matrix const& h, double x, double y, double& px, double& py) {
 using Moments = video_analysis::PhotometricMoments;
 
 } // namespace
-PlanarTrackerBackend::PlanarTrackerBackend(TrackModel model) : model_(model) {
+PlanarTrackerBackend::PlanarTrackerBackend(TrackModel model, bool track_defocus) : model_(model), track_defocus_(track_defocus) {
 	if (model == TrackModel::Translation) {
 		config_.ncc_min = 0.55;
 		config_.max_corner_step = 1;
@@ -176,6 +176,8 @@ std::string_view PlanarTrackerBackend::Name() const noexcept {
 
 TrackStatus PlanarTrackerBackend::Reset(TrackerSeed const& seed) {
 	levels_.clear();
+	blurred_.clear();
+	defocus_reference_.reset();
 	texture_ = SeedTexture::Unknown;
 	if ((model_ != TrackModel::Translation && model_ != TrackModel::Similarity && model_ != TrackModel::Affine && model_ != TrackModel::Homography) || seed.model != model_) {
 		return TrackStatus::Unsupported;
@@ -198,6 +200,15 @@ TrackStatus PlanarTrackerBackend::Reset(TrackerSeed const& seed) {
 		levels_.front().rows = Rasterize(*seed.region, seed.roi);
 	}
 	texture_ = BuildLevels();
+	if (track_defocus_ && model_ == TrackModel::Similarity && !seed.region && src.width >= 64 && src.height >= 64) {
+		try {
+			defocus_reference_.emplace(video_analysis::FocusPatch(src, (src.width - 64) / 2, (src.height - 64) / 2));
+		}
+		catch (std::invalid_argument const&) {
+			// Weak or ambiguous central detail does not prevent tracking the full region.
+			defocus_reference_.reset();
+		}
+	}
 	if (seed.region && levels_.front().points.size() < 8) {
 		levels_.clear();
 		texture_ = SeedTexture::Unknown;
@@ -226,6 +237,7 @@ void PlanarTrackerBackend::RefreshTemplate(GrayView image, int x, int y, double 
 			dst[col] = static_cast<std::uint8_t>(((1 - alpha) * dst[col]) + (alpha * src[col]) + 0.5);
 		}
 	}
+	blurred_.clear();
 	levels_.resize(1);
 	levels_.front().points.clear();
 	BuildLevels();
@@ -289,13 +301,56 @@ SeedTexture PlanarTrackerBackend::BuildLevels() {
 	return texture_balance_ < 0.03 ? SeedTexture::SingleDirection : SeedTexture::Sufficient;
 }
 
+// A sharp template's gradients and residuals both concentrate on edges. As
+// focus changes, robust trimming can discard exactly the observations that
+// constrain dilation and rotation. Compare the same samples at several widths
+// before trimming. A separable binomial filter keeps their coordinates fixed.
+void PlanarTrackerBackend::BuildBlurredTemplates() {
+	auto const& full = levels_.front();
+	auto const image = full.pixels.View();
+	int const w = image.width, h = image.height;
+	double const radius = std::max(w, h) * .5;
+	std::vector<float> values(full.pixels.gray.begin(), full.pixels.gray.end());
+	std::vector<float> temp(values.size());
+	// Keep fine steps near sharp focus. Wider spacing here biases the
+	// scale of narrow strokes, while large widths need fewer samples.
+	for (int step : {1, 1, 1, 2, 2, 3, 4, 6, 8}) {
+		for (int y = 0; y < h; ++y) {
+			auto const offset = static_cast<size_t>(y) * image.stride;
+			for (int x = 0; x < w; ++x)
+				temp[offset + x] = .25f * (values[offset + std::max(0, x - step)] + 2 * values[offset + x] + values[offset + std::min(w - 1, x + step)]);
+		}
+		for (int y = 0; y < h; ++y) {
+			auto const offset = static_cast<size_t>(y) * image.stride;
+			auto const top = static_cast<size_t>(std::max(0, y - step)) * image.stride;
+			auto const bottom = static_cast<size_t>(std::min(h - 1, y + step)) * image.stride;
+			for (int x = 0; x < w; ++x)
+				values[offset + x] = .25f * (temp[top + x] + 2 * temp[offset + x] + temp[bottom + x]);
+		}
+		auto& level = blurred_.emplace_back();
+		level.points = full.points;
+		for (auto& p : level.points) {
+			auto const x = static_cast<int>(p.x * radius + w * .5);
+			auto const y = static_cast<int>(p.y * radius + h * .5);
+			auto const i = static_cast<size_t>(y) * image.stride + x;
+			double const gx = (values[i + 1] - values[i - 1]) * .5 * radius;
+			double const gy = (values[i + image.stride] - values[i - image.stride]) * .5 * radius;
+			p.value = values[i];
+			p.gradient = {gx, gy, gx * p.x + gy * p.y, gy * p.x - gx * p.y};
+		}
+	}
+}
+
 // Scratch is local to a step. The template levels are immutable across frames.
 struct PlanarTrackerBackend::Fit {
 	PlanarTrackerConfig const& config;
 	TrackModel model;
 	int width, height;
 	double radius, cx, cy;
+	Matrix search_shape;
 	double best_gain = 1, best_bias = 0;
+	TrackFailureReason Validate(Level const& reference, GrayView image, Matrix const& h, Matrix const& confirmed, TrackStepResult& result);
+	Level const* MatchAppearance(Level const& full, std::vector<Level> const& blurred, GrayView image, Matrix& best, Matrix trial, double& score);
 	bool FitEdges(Level const& reference, GrayView image, Matrix& h, Matrix trial, double& best_loss);
 	TrackFailureReason Align(std::vector<Level> const& levels, GrayView input, Matrix& h);
 	TrackFailureReason Refine(Level const& reference, GrayView image, Matrix& h, int scale, bool search);
@@ -566,11 +621,7 @@ bool SeedTranslation(Matrix& h, GrayView templ, PixelRows rows, GrayView image, 
 	return false;
 }
 
-bool WithinStep(Matrix const& h, Matrix const& initial, double radius, int width, int height, PlanarTrackerConfig const& config) {
-	double const area_ratio = Matrix3(h).Determinant() / Matrix3(initial).Determinant();
-	if (area_ratio < config.min_area_ratio_per_step || area_ratio > config.max_area_ratio_per_step) {
-		return false;
-	}
+bool WithinCornerStep(Matrix const& h, Matrix const& initial, double radius, int width, int height, double limit) {
 	for (double y : {-0.5 * height / radius, 0.5 * height / radius}) {
 		for (double x : {-0.5 * width / radius, 0.5 * width / radius}) {
 			double px = 0;
@@ -578,7 +629,7 @@ bool WithinStep(Matrix const& h, Matrix const& initial, double radius, int width
 			double ix = 0;
 			double iy = 0;
 			if (!Project(h, x, y, px, py) || !Project(initial, x, y, ix, iy) ||
-				radius * std::hypot(px - ix, py - iy) > config.max_corner_step) {
+				radius * std::hypot(px - ix, py - iy) > limit) {
 				return false;
 			}
 		}
@@ -669,6 +720,49 @@ bool PlanarTrackerBackend::Fit::FitEdges(Level const& reference, GrayView image,
 	return accepted;
 }
 
+// Alternate pose and focus on all visible samples. A positive gain and a
+// strong full-patch correlation are required to replace the robust solution.
+PlanarTrackerBackend::Level const* PlanarTrackerBackend::Fit::MatchAppearance(Level const& full,
+	std::vector<Level> const& blurred, GrayView image, Matrix& best, Matrix trial, double& score) {
+	Level const* match = nullptr;
+	double previous = 0;
+	for (int iteration = 0; iteration < config.max_iterations; ++iteration) {
+		auto fit = Observe(full, image, trial, 1);
+		if (fit.count < .75 * observations.size() || fit.TargetEnergy() < 4 * fit.count * fit.count) break;
+		auto const* selected = &full;
+		for (auto const& level : blurred) {
+			Moments candidate;
+			for (size_t i = 0; i < observations.size(); ++i) {
+				auto const& obs = observations[i];
+				if (obs.weight > 0) candidate.Add(level.points[i].value, obs.value);
+			}
+			if (candidate.Correlation() > fit.Correlation()) {
+				selected = &level;
+				fit = candidate;
+			}
+		}
+		double const correlation = fit.Correlation();
+		if (correlation <= previous || fit.ReferenceEnergy() < 4 * fit.count * fit.count) break;
+		previous = correlation;
+		gain = fit.Gain();
+		if (gain < .25 || gain > 4) break;
+		bias = (fit.v - gain * fit.t) / fit.count;
+		for (size_t i = 0; i < observations.size(); ++i)
+			observations[i].residual = observations[i].value - (gain * selected->points[i].value + bias);
+		double delta[8] = {};
+		if (!SolveUpdate(*selected, fit.count, delta)) break;
+		if (correlation > score && error <= config.residual_max * config.residual_max) {
+			best = trial;
+			score = correlation;
+			best_gain = gain;
+			best_bias = bias;
+			match = selected;
+		}
+		if (!ComposeInverse(trial, delta, radius)) break;
+	}
+	return match;
+}
+
 TrackFailureReason PlanarTrackerBackend::Fit::Align(std::vector<Level> const& levels, GrayView input, Matrix& h) {
 	// Keep a well-correlated prediction on its native grid. Coarse cells can
 	// otherwise mix background motion into a thin edge.
@@ -708,11 +802,99 @@ TrackFailureReason PlanarTrackerBackend::Fit::Align(std::vector<Level> const& le
 	return TrackFailureReason::None;
 }
 
+TrackFailureReason PlanarTrackerBackend::SolveCandidate(Fit& work, TrackStepRequest const& request, Matrix& h, Level const*& reference) {
+	auto const image = request.image;
+	if (model_ == TrackModel::Translation) {
+		return work.Refine(*reference, image, h, 1, false);
+	}
+	if (model_ != TrackModel::Similarity) {
+		return work.Align(levels_, image, h);
+	}
+
+	Matrix const confirmed = h;
+	double const cx = work.cx;
+	double const cy = work.cy;
+	if (request.prediction) {
+		auto const& p = *request.prediction;
+		work.cx = p.center_x - request.image_origin_x;
+		work.cy = p.center_y - request.image_origin_y;
+		h = {p.a, -p.b, 0, p.b, p.a, 0, 0, 0, 1};
+	}
+	work.search_shape = h;
+	auto reason = work.Align(levels_, image, h);
+	double sharp = work.Observe(*reference, image, h, 1).Correlation();
+	if (request.prediction) {
+		// Compare the refined prediction against the last pose on untrimmed
+		// samples. A repeated cell can correlate perfectly after trimming.
+		auto stationary = confirmed;
+		stationary[2] = (cx - work.cx) / work.radius;
+		stationary[5] = (cy - work.cy) / work.radius;
+		auto const still = work.Observe(*reference, image, stationary, 1);
+		if (still.count >= .75 * reference->points.size() && (reason != TrackFailureReason::None ||
+			std::hypot(h[2], h[5]) * work.radius > config_.max_corner_step || still.Correlation() > sharp)) {
+			work.cx = cx;
+			work.cy = cy;
+			h = work.search_shape = confirmed;
+			reason = work.Align(levels_, image, h);
+			sharp = work.Observe(*reference, image, h, 1).Correlation();
+		}
+	}
+	if (!reference->rows.empty() || std::min(work.width, work.height) < 16 || sharp >= .999) {
+		return reason;
+	}
+	if (blurred_.empty()) {
+		BuildBlurredTemplates();
+	}
+	double score = std::max(.9, sharp + (.1 * (1 - sharp)));
+	auto const* match = work.MatchAppearance(*reference, blurred_, image, h, h, score);
+	if (h != work.search_shape && score < .995) {
+		if (auto const* prior = work.MatchAppearance(*reference, blurred_, image, h, work.search_shape, score)) {
+			match = prior;
+		}
+	}
+	if (match == nullptr) {
+		return reason;
+	}
+	reference = match;
+	return TrackFailureReason::None;
+}
+
+TrackFailureReason PlanarTrackerBackend::Fit::Validate(Level const& reference, GrayView image, Matrix const& h,
+	Matrix const& confirmed, TrackStepResult& result) {
+	// A correction is relative to the entire search pose. Mixing its center
+	// with the last measured shape double-counts motion during a pan and zoom.
+	double const area_ratio = Matrix3(h).Determinant() / Matrix3(confirmed).Determinant();
+	if (area_ratio < config.min_area_ratio_per_step || area_ratio > config.max_area_ratio_per_step ||
+		!WithinCornerStep(h, search_shape, radius, width, height, config.max_corner_step)) {
+		return TrackFailureReason::JumpTooLarge;
+	}
+	if (model == TrackModel::Similarity) {
+		// All four centered corners have the same displacement under sR.
+		double const corner_step = .5 * std::hypot(width, height) * std::hypot(h[0] - confirmed[0], h[3] - confirmed[3]);
+		double const angle = std::atan2((h[3] * confirmed[0]) - (h[0] * confirmed[3]), (h[0] * confirmed[0]) + (h[3] * confirmed[3]));
+		if (corner_step > config.max_corner_step || std::abs(angle) > config.max_rotation_per_step) {
+			return TrackFailureReason::JumpTooLarge;
+		}
+	}
+	Observe(reference, image, h, 1);
+	double const ncc = Score(reference, result);
+	if (result.inlier_fraction < 1 - config.max_occlusion_fraction || ncc < config.ncc_min) {
+		return TrackFailureReason::NccLow;
+	}
+	if (result.residual > config.residual_max) {
+		return TrackFailureReason::ResidualHigh;
+	}
+	result.confidence = std::clamp(ncc, 0.0, 1.0);
+	return TrackFailureReason::None;
+}
+
 TrackStepResult PlanarTrackerBackend::Step(TrackStepRequest const& request) {
 	TrackStepResult result;
 	result.frame = request.frame;
+	auto const& hint = request.prediction;
 	if (levels_.empty() || !ValidView(request.image) ||
-		!std::isfinite(request.search_center_x) || !std::isfinite(request.search_center_y)) {
+		!std::isfinite(request.search_center_x) || !std::isfinite(request.search_center_y) ||
+		(hint && (!std::isfinite(hint->center_x) || !std::isfinite(hint->center_y) || !std::isfinite(hint->a) || !std::isfinite(hint->b)))) {
 		result.status = TrackStatus::InvalidInput;
 		return result;
 	}
@@ -742,44 +924,33 @@ TrackStepResult PlanarTrackerBackend::Step(TrackStepRequest const& request) {
 	if (model_ == TrackModel::Affine) {
 		h[6] = h[7] = 0;
 	}
-	Matrix const initial = h;
+	Matrix const confirmed = h;
 	if (Matrix3(h).Determinant() <= 1e-6) {
 		return fail(TrackFailureReason::JumpTooLarge);
 	}
 
-	Fit work{.config = config_, .model = model_, .width = width, .height = height, .radius = radius, .cx = cx, .cy = cy};
-	auto const reason = model_ == TrackModel::Translation
-		? work.Refine(levels_.front(), request.image, h, 1, false)
-		: work.Align(levels_, request.image, h);
+	Fit work{.config = config_, .model = model_, .width = width, .height = height, .radius = radius, .cx = cx, .cy = cy, .search_shape = confirmed};
+	auto const* reference = &levels_.front();
+	auto reason = SolveCandidate(work, request, h, reference);
+	if (reason == TrackFailureReason::None) {
+		reason = work.Validate(*reference, request.image, h, confirmed, result);
+	}
 	if (reason != TrackFailureReason::None) {
 		return fail(reason);
 	}
-	if (model_ == TrackModel::Similarity) {
-		double const angle = std::atan2((h[3] * initial[0]) - (h[0] * initial[3]), (h[0] * initial[0]) + (h[3] * initial[3]));
-		if (std::abs(angle) > config_.max_rotation_per_step) {
-			return fail(TrackFailureReason::JumpTooLarge);
-		}
-	}
-	if (!WithinStep(h, initial, radius, width, height, config_)) {
-		return fail(TrackFailureReason::JumpTooLarge);
-	}
-	auto const& full = levels_.front();
-	work.Observe(full, request.image, h, 1);
-	double const ncc = work.Score(full, result);
-	if (result.inlier_fraction < 1 - config_.max_occlusion_fraction) {
-		return fail(TrackFailureReason::NccLow);
-	}
-	if (ncc < config_.ncc_min) {
-		return fail(TrackFailureReason::NccLow);
-	}
-	if (result.residual > config_.residual_max) {
-		return fail(TrackFailureReason::ResidualHigh);
+	double const center_x = work.cx + (radius * h[2]);
+	double const center_y = work.cy + (radius * h[5]);
+	if (defocus_reference_) {
+		// For odd ROI sizes the central patch is half a pixel off center.
+		double const u = -.5 * (width % 2), v = -.5 * (height % 2);
+		auto const focus = defocus_reference_->MeasureSimilarity(request.image,
+			center_x + (h[0] * u) + (h[1] * v), center_y + (h[3] * u) + (h[4] * v), h[0], h[3]);
+		if (focus.failure == video_analysis::Failure::None && std::hypot(focus.dx, focus.dy) < 2)
+			result.defocus = focus.width;
 	}
 	result.status = TrackStatus::Ok;
-	result.confidence = std::clamp(ncc, 0.0, 1.0);
-
-	result.candidate_center_x = request.search_center_x + (radius * h[2]);
-	result.candidate_center_y = request.search_center_y + (radius * h[5]);
+	result.candidate_center_x = request.image_origin_x + center_x;
+	result.candidate_center_y = request.image_origin_y + center_y;
 	// Remove the tracked center from the numerator before publishing the
 	// shape. This also removes translation * perspective from its 2x2 part.
 	result.transform.matrix = {h[0] - (h[2] * h[6]), h[1] - (h[2] * h[7]), 0,

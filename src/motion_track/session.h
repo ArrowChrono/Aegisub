@@ -63,8 +63,7 @@ struct MotionTrackSnapshot {
 	[[nodiscard]] bool CanRepair(FrameInterval range) const;
 };
 
-/// Apply and Continue must use the same model and direction as the analyzed
-/// samples. Changing a control does not reinterpret an existing trajectory.
+/// Only Continue needs matching choices. Apply uses the accepted snapshot.
 inline bool MotionTrackSettingsMatch(MotionTrackSnapshot const& snapshot,
 									 TrackDirection direction, TrackModel model) {
 	return snapshot.direction == direction && snapshot.model == model;
@@ -98,12 +97,12 @@ struct RoiRideAnchor {
 
 /// From the anchor frame to absolute storage pixels, before ROI or ASS rounding.
 [[nodiscard]] std::optional<TrackTransform> RelativeStorageTransform(
-	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model);
+	TrackSample const& sample, RoiRideAnchor const& anchor, TrackModel model, SimilarityChannels channels = {});
 
 /// Map the source outline into reference storage coordinates so its projection
 /// on the line's binding frame matches the user's unrounded target.
 [[nodiscard]] std::optional<TrackTransform> BindOutline(MotionTrackSnapshot const& track, int frame,
-	perspective::Quad const& source, perspective::Quad const& target);
+	perspective::Quad const& source, perspective::Quad const& target, SimilarityChannels channels = {});
 
 RoiRideAnchor RideAnchorAtFrame(MotionTrackSnapshot const& snap, int frame);
 
@@ -208,11 +207,10 @@ class MotionTrackSession {
 
 	private:
 	struct DirectionState {
-		bool has_center = false;
 		double last_x = 0.0, last_y = 0.0;
-		double v_pred_x = 0.0, v_pred_y = 0.0; // EMA of accepted velocities
-		double prev_x = 0.0, prev_y = 0.0;
-		bool has_prev = false;
+		double v_pred_x = 0.0, v_pred_y = 0.0;
+		std::optional<SimilarityPose> prediction;
+		void Accept(TrackStepResult const& step, TrackModel model);
 		/// Seed-relative shape of the last accepted step, reset on re-seed.
 		TrackTransform last_transform;
 		int consecutive_failures = 0;

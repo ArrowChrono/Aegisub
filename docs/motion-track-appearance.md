@@ -1,7 +1,6 @@
 # Sharing appearance measurements with Align Video
 
-Translation tracking shares measurements with Align Video and Auto Blur. The
-remaining sections describe extensions to other motion models.
+Translation and Similarity tracking share measurements with Align Video and Auto Blur.
 
 ## Existing contracts
 
@@ -21,20 +20,27 @@ remaining sections describe extensions to other motion models.
   measurement](../src/video_analysis/blur_measurement.cpp) share weighted
   [intensity statistics](../src/video_analysis/photometric_moments.h) for
   contrast gain and correlation. Each consumer sets its own texture and gain
-  limits. Translation can also use the Auto Blur estimator.
+  limits. Translation and Similarity can both use the Auto Blur estimator.
 - [Apply planning](../src/motion_track/apply_plan.cpp) can write detected fades
   and scale an authored blur radius with geometric growth. A change in geometric
   scale alone is no evidence of optical blur.
 
-## Translation defocus
+## Translation and Similarity defocus
 
 The worker takes a 64 by 64 patch at the center of a rectangular seed and
-keeps it separate from the adaptive motion template. After registration, it
+keeps it separate from the motion template. After registration, Translation
 reads the matching patch on the integer pixel grid. Auto Blur fits the residual
 translation and additional Gaussian width. Only a reliable fit within two
 pixels of the accepted position contributes. With a valid reference, template
 refresh requires a sharp measurement. Tracking can continue without a usable
 blur reference.
+
+Similarity samples the observed patch in the seed coordinates with cubic
+interpolation, then converts the fitted width to storage pixels using the
+measured zoom. The registration templates help find the pose and are never
+used as a substitute for a successful Auto Blur measurement. In Exact output,
+if geometric effect scaling is enabled, the planner combines the optical
+increment with the scaled blur of each part.
 
 The debug bundle stores `defocus` in video pixels per sample. Negative values
 mean unmeasured. Reseeding clears measurements from the previous reference.
@@ -44,7 +50,7 @@ curve fitting and ASS readback for each covered event at its rounded start and
 end. It checks the original line for conflicts before writing a curve to any
 split part. Both preview and publication use that plan.
 
-## Proposed extension to moving planes
+## Proposed extension to affine and perspective planes
 
 Keep the decoder, search direction and pose solver in Motion Track. Run a shared
 measurement on the worker after proposing a pose and before accepting a template

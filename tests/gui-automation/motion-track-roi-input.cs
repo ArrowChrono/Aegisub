@@ -15,9 +15,9 @@ using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--inspect" or "--toolbar-only" or "--toolbar-native" or "--track" or "--layout-first" or "--unbind")))
+if (args.Length is < 3 or > 5 || (args.Length == 5 && args[4] is not ("--inspect" or "--toolbar-only" or "--toolbar-native" or "--track" or "--layout-first" or "--unbind" or "--autohide")))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect|--toolbar-only|--toolbar-native|--track|--layout-first|--unbind]");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/motion-track-roi-input.cs -- EXE VIDEO ARTIFACTS [PROVIDER] [--inspect|--toolbar-only|--toolbar-native|--track|--layout-first|--unbind|--autohide]");
     return 2;
 }
 
@@ -26,7 +26,9 @@ var video = Path.GetFullPath(args[1]);
 var artifacts = Path.GetFullPath(args[2]);
 var provider = args.Length >= 4 ? args[3] : "libass";
 var inspect = args.Length == 5 && args[4] == "--inspect";
-var tracking = args.Length == 5 && args[4] is "--track" or "--layout-first" or "--unbind";
+var tracking = args.Length == 5 && args[4] is "--track" or "--layout-first" or "--unbind" or "--autohide";
+var autohide = args.Length == 5 && args[4] == "--autohide";
+var width = autohide ? 816 : 640;
 var layoutFirst = args.Length == 5 && args[4] == "--layout-first";
 var invokeToolbar = args.Length == 5 && args[4] == "--toolbar-only";
 var toolbarOnly = invokeToolbar || (args.Length == 5 && args[4] == "--toolbar-native");
@@ -52,13 +54,13 @@ int Run(PrivateDesktop? desktop)
     try
     {
         var fixture = Path.Combine(artifacts, "scenario.ass");
-        File.WriteAllText(fixture, """
+        File.WriteAllText(fixture, $$"""
             [Script Info]
             Title: Motion track ROI input contracts
             ScriptType: v4.00+
-            PlayResX: 640
+            PlayResX: {{width}}
             PlayResY: 480
-            LayoutResX: 640
+            LayoutResX: {{width}}
             LayoutResY: 480
             ScaledBorderAndShadow: yes
             YCbCr Matrix: TV.601
@@ -77,7 +79,11 @@ int Run(PrivateDesktop? desktop)
         Directory.CreateDirectory(Path.Combine(profile, "user"));
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), JsonSerializer.Serialize(new
         {
-            App = new Dictionary<string, object> { ["Auto"] = new Dictionary<string, object> { ["Check For Updates"] = false, ["Load Linked Files"] = 0 } },
+            App = new Dictionary<string, object> { ["Language"] = "en_US", ["Auto"] = new Dictionary<string, object> { ["Check For Updates"] = false, ["Load Linked Files"] = 0 } },
+            Tool = new Dictionary<string, object> {
+                ["Visual"] = new { Autohide = autohide },
+                ["Motion Track"] = new Dictionary<string, object> { ["Apply Mode"] = 0, ["Model"] = autohide ? 1 : 0 }
+            },
             Subtitle = new Dictionary<string, object> { ["Provider"] = provider, ["Use STC"] = !tracking },
             Video = new Dictionary<string, object> { ["Open Audio"] = false, ["Scale with DPI"] = false, ["Default Zoom"] = 7,
                 ["Renderer"] = new { Backend = "opengl" } },
@@ -93,6 +99,7 @@ int Run(PrivateDesktop? desktop)
                 commands.Add(new JsonObject { ["command"] = "video/tool/motion_track/" + action, ["text"] = action });
             commands.Add(new JsonObject { ["command"] = "subtitle/select/all", ["text"] = "select-all" });
             commands.Add(new JsonObject { ["command"] = "grid/line/next", ["text"] = "next-line" });
+            commands.Add(new JsonObject { ["command"] = "video/zoom/100", ["text"] = "zoom-one" });
             menus["plane-test"] = commands;
             File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menus.ToJsonString());
         }
@@ -149,11 +156,11 @@ int Run(PrivateDesktop? desktop)
             var model = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h)
                 && Native.ClassName(h) == "ComboBox" && Native.ReadText(h) == "Position only");
             desktop?.VerifyWindow(model, app);
-            foreach (var key in new[] { 0x23, 0x24 })
+            foreach (var key in new[] { 0x28, 0x23, 0x24 }) // Similarity, Perspective, Position only
             {
                 Native.Send(model, 0x0100, key, 1);
                 Native.Send(model, 0x0101, key, 1);
-                if (Native.IsWindowVisible(defocus) != (key == 0x24) || Native.Send(defocus, 0x00F0, 0, 0) != 1)
+                if (Native.IsWindowVisible(defocus) != (key != 0x23) || Native.Send(defocus, 0x00F0, 0, 0) != 1)
                     throw new InvalidOperationException("Model switch lost or exposed Defocus");
                 if (Native.IsWindowVisible(refresh) != (key == 0x24) || (Native.Send(refresh, 0x00F0, 0, 0) == 1) == initialRefresh)
                     throw new InvalidOperationException("Model switch lost the template preference or exposed an unsupported control");
@@ -167,8 +174,16 @@ int Run(PrivateDesktop? desktop)
             return 0;
         }
         var canvas = Native.Children(mainHwnd).FirstOrDefault(h => Native.ClassName(h) == "wxGLCanvas" && Native.IsWindowVisible(h));
-        if (canvas == 0 || !Native.GetClientRect(canvas, out var rect) || rect.Right != 640 || rect.Bottom != 480)
-            throw new InvalidOperationException("This exact-coordinate fixture requires a 640x480 video at 100% zoom");
+        if (canvas == 0 || !Native.GetClientRect(canvas, out var rect)) throw new InvalidOperationException("Missing video canvas");
+        if (autohide && (rect.Right != width || rect.Bottom != 480))
+        {
+            ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Plane Test", "zoom-one"));
+            var limit = Stopwatch.GetTimestamp() + 3 * Stopwatch.Frequency;
+            while (Native.GetClientRect(canvas, out rect) && (rect.Right != width || rect.Bottom != 480) && Stopwatch.GetTimestamp() < limit)
+                if (app.WaitForExit(25)) throw new InvalidOperationException("Host exited during zoom");
+        }
+        if (rect.Right != width || rect.Bottom != 480)
+            throw new InvalidOperationException($"Expected {width}x480 at 100% zoom, observed {rect.Right}x{rect.Bottom}");
         var failures = new List<string>();
         var staticUndo = layoutFirst ? ObservedWindowsCommand.FindMenuCommand(mainHwnd, app.Id, "Edit", "Nothing to undo") : 0;
         ActivateTracking(main, app, toolbar, desktop, layoutCanvas: layoutFirst ? canvas : 0);
@@ -185,6 +200,8 @@ int Run(PrivateDesktop? desktop)
                     if (app.WaitForExit(50)) throw new InvalidOperationException("Host exited during tracking");
                 }
                 ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "tracking-timeout.png"));
+                File.WriteAllLines(Path.Combine(artifacts, "tracking-controls.txt"), Native.Children(mainHwnd)
+                    .Where(Native.IsWindowVisible).Select(h => Native.ClassName(h) + " " + Native.Title(h)));
                 throw new TimeoutException("Missing tracking action " + label);
             }
             void PlaneCommand(string action) => ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id,
@@ -210,6 +227,50 @@ int Run(PrivateDesktop? desktop)
                 if (taskButton is null) ClickButton(button);
                 else Native.Send(handle, 0x0466, id, 0); // TDM_CLICK_BUTTON
                 WaitForDialogClose(handle, app);
+            }
+            void MoreAction(string label)
+            {
+                var more = Native.Children(mainHwnd).Single(h => Native.IsWindowVisible(h) && Native.ClassName(h) == "Button"
+                    && Native.Title(h) is "More" or "More actions");
+                desktop.VerifyWindow(more, app);
+                ObservedWindowsCommand.PostButtonClick(more, app.Id);
+                var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
+                void CheckDeadline()
+                {
+                    if (Stopwatch.GetTimestamp() >= deadline || app.WaitForExit(15)) throw new TimeoutException("Menu navigation failed for " + label);
+                }
+                nint popup;
+                while ((popup = desktop.Windows(app).SingleOrDefault(h => Native.IsWindowVisible(h) && Native.ClassName(h) == "#32768")) == 0)
+                    CheckDeadline();
+                desktop.VerifyWindow(popup, app);
+                var menu = Native.Send(popup, 0x01E1, 0, 0); // MN_GETHMENU
+                var count = Native.GetMenuItemCount(menu);
+                int selected = Enumerable.Range(0, count).Single(i => {
+                    var text = new StringBuilder(128);
+                    return Native.GetMenuString(menu, i, text, text.Capacity, 0x400) > 0 && text.ToString() == label;
+                });
+                if ((Native.GetMenuState(menu, selected, 0x400) & 3) != 0) throw new InvalidOperationException(label + " is disabled");
+                int Highlighted() => Enumerable.Range(0, count).FirstOrDefault(i => (Native.GetMenuState(menu, i, 0x400) & 0x80) != 0, -1);
+                for (int step = 0; step < count && Highlighted() != selected; ++step)
+                {
+                    var before = Highlighted();
+                    if (!Native.PostMessage(popup, 0x100, 0x28, 1) || !Native.PostMessage(popup, 0x101, 0x28, unchecked((int)0xC0000001)))
+                        throw new InvalidOperationException("Cannot move through More actions");
+                    while (Highlighted() == before || Highlighted() < 0) CheckDeadline();
+                }
+                if (Highlighted() != selected || !Native.PostMessage(popup, 0x100, 0x0D, 1))
+                    throw new InvalidOperationException("Cannot activate " + label);
+            }
+            void EndTracking(bool accept)
+            {
+                Click("End tracking");
+                Confirm(WaitDialog(app, "Motion Track"), accept);
+                if (!accept) return;
+                WaitButton("Start tracking");
+                PlaneMode(main, "Motion Track", false);
+                if (Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title)
+                    .Any(title => title is "Region" or "Tracking coverage" or "End tracking" or "Apply tracking" or "Text box"))
+                    throw new InvalidOperationException("Ending tracking must release the entire group and return to sampling");
             }
             void Choose(string current, int key)
             {
@@ -257,6 +318,9 @@ int Run(PrivateDesktop? desktop)
                 var written = Native.ReadText(textBox);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(written, @"\\pos\(360(?:\.0+)?,360(?:\.0+)?\)"))
                     throw new InvalidOperationException("Tracked position lost the static translation: " + written);
+                EndTracking(false);
+                WaitButton("Apply tracking");
+                if (Native.ReadText(textBox) != written) throw new InvalidOperationException("Cancelling End tracking changed the applied subtitle");
                 ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, staticUndo);
                 WaitButton("Update layout");
                 if (Native.ReadText(textBox) != before) throw new InvalidOperationException("Undo tracking must restore the static edit");
@@ -274,14 +338,13 @@ int Run(PrivateDesktop? desktop)
                 WaitButton("Apply tracking");
                 foreach (var (answer, last) in new[] { ("No", false), ("Yes", false), ("Yes", true) })
                 {
-                    if (answer != "No" && UiaDriver.FindEnabledInvokableButton(main, "Unbind...") is { } buttonOnBar && !buttonOnBar.Current.IsOffscreen)
-                        Click("Unbind...");
-                    else PlaneCommand("unbind");
+                    if (answer == "No") PlaneCommand("unbind");
+                    else MoreAction("Remove current line from group...");
                     Confirm(WaitDialog(app, "Motion Track"), answer == "Yes");
                     if (answer == "No")
                     {
                         WaitButton("Apply tracking");
-                        if (UiaDriver.FindEnabledInvokableButton(main, "Unbind...") == null) WaitButton("More");
+                        WaitButton("End tracking");
                     }
                     else
                     {
@@ -289,7 +352,7 @@ int Run(PrivateDesktop? desktop)
                         PlaneMode(main, "Motion Track", false);
                         var visible = Native.Children(mainHwnd).Where(Native.IsWindowVisible).Select(Native.Title).ToArray();
                         if (visible.Contains("Region") == last || (!last && Native.Send(PlaneControl(mainHwnd, "Region"), 0x00F0, 0, 0) != 1) ||
-                            visible.Any(title => title is "Redraw" or "Apply tracking") || visible.Contains("Tracking coverage") == last)
+                            visible.Any(title => title is "Redraw" or "Apply tracking") || visible.Contains("Tracking coverage") == last || visible.Contains("End tracking") == last)
                             throw new InvalidOperationException("Unbind must return to sampling and retain coverage only for a remaining group");
                         if (!last)
                         {
@@ -301,17 +364,93 @@ int Run(PrivateDesktop? desktop)
                     if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                         throw new InvalidOperationException("Changing track membership edited the subtitle document");
                 }
+                PlaneCommand("select-all");
+                Drag(canvas, new(200, 60), [new(250, 110)], new(320, 180), true);
+                Click("Start tracking");
+                WaitButton("Apply tracking");
+                EndTracking(false);
+                WaitButton("Apply tracking");
+                SelectPlaneObject(mainHwnd, "Sample region");
+                EndTracking(true);
+                if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                    throw new InvalidOperationException("Ending tracking edited the subtitle document");
                 Close(15);
                 File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, passed = true }));
                 return 0;
             }
             WaitButton("Apply tracking");
+            int sequence = 0;
+            void Dispatch(string kind, int x, int y)
+            {
+                ++sequence;
+                var token = Guid.NewGuid().ToString("N");
+                File.WriteAllText(Path.Combine(host, "wx-boundary-request.json"), JsonSerializer.Serialize(new {
+                    sequence, token, kind, canvas_identity = (long)canvas, x, y,
+                    left_down = false, shift_down = false, control_down = false, alt_down = false
+                }));
+                Native.Send(mainHwnd, 0x0111, 0x7FF6, 0);
+                using var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, $"wx-boundary-{sequence}.json")));
+                var reply = receipt.RootElement;
+                if (reply.GetProperty("status").GetString() != "dispatched" || reply.GetProperty("token").GetString() != token ||
+                    reply.GetProperty("assertions").GetArrayLength() != 0)
+                    throw new InvalidOperationException(reply.ToString());
+                if (kind is "motion" or "leave" && reply.GetProperty("after").GetProperty("display_mouse_valid").GetBoolean() != (kind == "motion"))
+                    throw new InvalidOperationException("Unexpected canvas pointer visibility after " + kind);
+            }
+            var visits = new List<(long Start, long End)>();
+            if (autohide)
+            {
+                desktop.VerifyWindow(canvas, app);
+                // On a private desktop Windows can synthesize WM_MOUSELEAVE between
+                // injected moves. Dispatch one continuous visit at the wx boundary.
+                Dispatch("motion", 300, 260);
+                var button = PlaneControl(mainHwnd, "Reduce jitter");
+                desktop.VerifyWindow(button, app);
+                foreach (bool enabled in new[] { true, false })
+                {
+                    Dispatch("leave", 0, 0);
+                    Native.Send(button, 0x00F5, 0, 0);
+                    if ((Native.Send(button, 0x00F0, 0, 0) == 1) != enabled)
+                        throw new InvalidOperationException("Reduce jitter did not toggle");
+                    WaitButton("Apply tracking");
+                    var begin = MonotonicNanoseconds();
+                    for (int i = 0; i < 12; ++i) Dispatch("motion", 300 + i, 260 + i);
+                    WaitButton("Apply tracking");
+                    if (!app.WaitForInputIdle(3000)) throw new TimeoutException("Host did not become idle after re-entry");
+                    visits.Add((begin, MonotonicNanoseconds()));
+                    if (Native.Send(PlaneControl(mainHwnd, "All frames"), 0x00F0, 0, 0) != 1)
+                        throw new InvalidOperationException("Re-entry lost text layout");
+                }
+                SelectPlaneObject(mainHwnd, "Sample region");
+                Choose("Similarity", 0x23);
+                WaitButton("Reset choices");
+                SelectPlaneObject(mainHwnd, "Text box");
+                WaitButton("Apply tracking");
+                foreach (var (scale, rotation, toggle, action) in new[] {
+                    (true, true, "Follow scale", "Cancel"), (true, true, "Follow scale", "OK"),
+                    (false, true, "Follow rotation", "OK"), (false, false, "Follow scale", "OK") })
+                {
+                    PlaneCommand("settings");
+                    var dialog = WaitDialog(app, "Output settings");
+                    var handle = new nint(dialog.Current.NativeWindowHandle);
+                    var zoom = PlaneControl(handle, "Follow scale");
+                    var angle = PlaneControl(handle, "Follow rotation");
+                    if ((Native.Send(zoom, 0x00F0, 0, 0) == 1) != scale || (Native.Send(angle, 0x00F0, 0, 0) == 1) != rotation)
+                        throw new InvalidOperationException("Incorrect Similarity follow settings");
+                    Native.Send(PlaneControl(handle, toggle), 0x00F5, 0, 0);
+                    ClickButton(UiaDriver.FindEnabledInvokableButton(dialog, action) ?? throw new InvalidOperationException("Missing " + action));
+                    WaitForDialogClose(handle, app);
+                    WaitButton("Apply tracking");
+                }
+            }
             int expectedDigits = 2;
             foreach (var action in new[] { "Cancel", "OK", "OK" })
             {
                 PlaneCommand("settings");
                 var draft = WaitDialog(app, "Output settings");
                 var fields = draft.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
+                if (!autohide && fields.Any(e => e.Current.Name is "Follow scale" or "Follow rotation"))
+                    throw new InvalidOperationException("Position only exposed Similarity options");
                 if (fields.Any(e => e.Current.Name is "ROI X" or "Template refresh")) throw new InvalidOperationException("Output exposed sampling options");
                 var output = new nint(fields.Single(e => e.Current.ControlType == ControlType.ComboBox).Current.NativeWindowHandle);
                 var deviation = fields.Single(e => e.Current.ControlType == ControlType.Spinner && e.Current.Name != "Position decimals");
@@ -336,7 +475,9 @@ int Run(PrivateDesktop? desktop)
             foreach (bool save in new[] { false, true })
             {
                 SelectPlaneObject(mainHwnd, "Sample region");
-                Click("Export...");
+                if (UiaDriver.FindEnabledInvokableButton(main, "Export...") is { } export && !export.Current.IsOffscreen)
+                    ClickButton(export);
+                else MoreAction("Export...");
                 const string title = "Export Motion Track debug data";
                 Confirm(WaitDialog(app, title), save);
                 if (save)
@@ -354,12 +495,40 @@ int Run(PrivateDesktop? desktop)
                     WaitForDialogClose(pickerWindow, app);
                     WaitButton("Start tracking");
                     using var bundle = JsonDocument.Parse(File.ReadAllText(file));
-                    if (bundle.RootElement.GetProperty("input").GetProperty("options").GetProperty("position_decimals").GetInt32() != 2 ||
+                    var options = bundle.RootElement.GetProperty("input").GetProperty("options");
+                    if (autohide && (!options.GetProperty("follow_scale").GetBoolean() || options.GetProperty("follow_rotation").GetBoolean()))
+                        throw new InvalidOperationException("Export lost independent scale and rotation settings with a pending model");
+                    if (options.GetProperty("position_decimals").GetInt32() != 2 ||
                         bundle.RootElement.GetProperty("tracking").GetProperty("roi").GetProperty("x").GetInt32() != 200)
                         throw new InvalidOperationException("Debug bundle included unconfirmed edits");
                 }
                 SelectPlaneObject(mainHwnd, "Text box");
                 WaitButton("Apply tracking");
+            }
+            if (autohide)
+            {
+                if (Native.Title(mainHwnd).TrimStart().StartsWith('*')) throw new InvalidOperationException("Preview edited the subtitles");
+                Close(15);
+                var trace = Directory.GetFiles(Path.Combine(profile, "user", "perf-sessions"), "trace.ndjson", SearchOption.AllDirectories).Single();
+                var draws = new List<long>();
+                var feedback = new List<long>();
+                foreach (var line in File.ReadLines(trace))
+                {
+                    using var entry = JsonDocument.Parse(line);
+                    var root = entry.RootElement;
+                    if (root.GetProperty("name").GetString() != "video_ui_duration") continue;
+                    var time = root.GetProperty("t_monotonic_ns").GetInt64();
+                    var phase = root.GetProperty("payload").GetProperty("phase").GetString();
+                    if (phase == "video_display.tool_live.draw") draws.Add(time);
+                    if (phase == "video_display.tool_feedback_request.begin") feedback.Add(time);
+                }
+                var returns = visits.Select(v => new { v.Start, v.End,
+                    draws = draws.Count(t => t >= v.Start && t <= v.End), feedback = feedback.Count(t => t >= v.Start && t <= v.End) }).ToArray();
+                File.WriteAllText(Path.Combine(artifacts, "reentry.json"), JsonSerializer.Serialize(returns));
+                if (returns.Any(v => v.draws == 0 || v.feedback != 1))
+                    throw new InvalidOperationException("Each re-entry must request feedback once and redraw the live overlay");
+                File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, returns, passed = true }));
+                return 0;
             }
             PlaneCommand("repair");
             var range = WaitDialog(app, "Repair range");
@@ -383,15 +552,7 @@ int Run(PrivateDesktop? desktop)
             WaitButton("Repair");
             Drag(timeline, right, [], left, false);
             WaitButton("End repair");
-            var token = Guid.NewGuid().ToString("N");
-            File.WriteAllText(Path.Combine(host, "wx-boundary-request.json"), JsonSerializer.Serialize(new {
-                sequence = 1, token, kind = "plane-timeline-keys", canvas_identity = (long)canvas, x = 0, y = 0
-            }));
-            Native.Send(mainHwnd, 0x0111, 0x7FF6, 0);
-            using var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, "wx-boundary-1.json")));
-            if (receipt.RootElement.GetProperty("status").GetString() != "dispatched" || receipt.RootElement.GetProperty("token").GetString() != token ||
-                receipt.RootElement.GetProperty("assertions").GetArrayLength() != 0)
-                throw new InvalidOperationException(receipt.RootElement.ToString());
+            Dispatch("plane-timeline-keys", 0, 0);
             WaitButton("End repair");
             ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "repair-range.png"));
             Drag(canvas, new(320, 345), [], new(330, 345), false);
@@ -400,7 +561,9 @@ int Run(PrivateDesktop? desktop)
             WaitButton("Repair");
             if (UiaDriver.FindEnabledInvokableButton(main, "Undo repair") != null || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                 throw new InvalidOperationException("Undo repair must clear the only repair without editing subtitles");
-            Click("Stabilize view");
+            if (UiaDriver.FindEnabledInvokableButton(main, "Lock target view") is { } targetLock && !targetLock.Current.IsOffscreen)
+                ClickButton(targetLock);
+            else MoreAction("Lock target view");
             WaitButton("Restore view");
             LoseFocusDuringDrag(canvas, new(320, 360), new(320, 280));
             WaitButton("Apply tracking");
@@ -437,27 +600,34 @@ int Run(PrivateDesktop? desktop)
                 throw new InvalidOperationException("A text edit must refresh the layout automatically");
             SelectPlaneObject(mainHwnd, "Sample region");
             Choose("Two-way", 0x24);
-            WaitButton("Restore last track");
+            WaitButton("Reset choices");
             SelectPlaneObject(mainHwnd, "Text box");
-            if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
-                throw new InvalidOperationException("A different direction must disable Apply");
+            WaitButton("Apply tracking");
             SelectPlaneObject(mainHwnd, "Sample region");
-            Click("Restore last track");
+            Click("Reset choices");
             SelectPlaneObject(mainHwnd, "Text box");
             WaitButton("Apply tracking");
             SelectPlaneObject(mainHwnd, "Sample region");
             Choose("Position only", 0x23);
-            WaitButton("Restore last track");
+            WaitButton("Reset choices");
             SelectPlaneObject(mainHwnd, "Text box");
-            if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
-                throw new InvalidOperationException("A different model must disable Apply");
+            WaitButton("Apply tracking");
+            Drag(canvas, new(320, 345), [], new(330, 345), false);
+            WaitButton("Reset layout");
+            WaitButton("Apply tracking");
+            Click("Reset layout");
             SelectPlaneObject(mainHwnd, "Sample region");
-            Click("Restore last track");
+            Click("Reset choices");
             SelectPlaneObject(mainHwnd, "Text box");
             WaitButton("Apply tracking");
             ObservedWindowsCommand.PostMenuCommand(mainHwnd, app.Id, undo);
             WaitButton("Update layout");
             if (Native.ReadText(editor) != initial) throw new InvalidOperationException("Undo did not restore the translation");
+            if (UiaDriver.FindEnabledInvokableButton(main, "Apply tracking") != null)
+                throw new InvalidOperationException("Stale subtitles must disable Apply");
+            EndTracking(true);
+            if (Native.ReadText(editor) != initial || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
+                throw new InvalidOperationException("Ending a stale track changed the document");
             Close(15);
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbar, passed = true }));
             return 0;
@@ -558,7 +728,7 @@ int Run(PrivateDesktop? desktop)
         if (app is { HasExited: false })
             foreach (var window in Native.TopWindows(app.Id).Where(Native.IsWindowVisible))
                 Console.Error.WriteLine($"Open window: {Native.ClassName(window)} {Native.Title(window)}");
-        File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbarOnly, toolbar, outcomes, error = error.Message, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { exitCode, toolbarOnly, toolbar, outcomes, error = error.Message, stack = error.StackTrace, passed = false }, new JsonSerializerOptions { WriteIndented = true }));
         Console.Error.WriteLine(error);
         return 1;
     }
@@ -571,6 +741,12 @@ int Run(PrivateDesktop? desktop)
         }
         app?.Dispose();
     }
+}
+
+static long MonotonicNanoseconds()
+{
+    var ticks = Stopwatch.GetTimestamp();
+    return ticks / Stopwatch.Frequency * 1_000_000_000L + ticks % Stopwatch.Frequency * 1_000_000_000L / Stopwatch.Frequency;
 }
 
 static nint PlaneControl(nint main, string label) => Native.Children(main).Single(h =>
@@ -798,6 +974,10 @@ static class Native
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint window, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(nint menu);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(nint menu, int item, StringBuilder text, int capacity, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetMenuState(nint menu, int item, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(nint window, ref Point point);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint window);

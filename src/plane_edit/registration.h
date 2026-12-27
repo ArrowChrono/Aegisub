@@ -1,9 +1,11 @@
 #pragma once
 
 #include "../motion_track/types.h"
+#include "../video_analysis/blur_measurement.h"
 #include "../video_analysis/ncc.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace aegisub::plane_edit {
@@ -24,7 +26,7 @@ struct PlanarTrackerConfig {
 
 class PlanarTrackerBackend final : public motion_track::TrackerBackend {
 	public:
-	explicit PlanarTrackerBackend(motion_track::TrackModel model);
+	explicit PlanarTrackerBackend(motion_track::TrackModel model, bool track_defocus = false);
 	PlanarTrackerBackend(motion_track::TrackModel model, PlanarTrackerConfig config);
 	[[nodiscard]] motion_track::TrackModel Model() const override;
 	[[nodiscard]] std::string_view Name() const noexcept override;
@@ -38,6 +40,7 @@ class PlanarTrackerBackend final : public motion_track::TrackerBackend {
 
 	private:
 	SeedTexture BuildLevels();
+	void BuildBlurredTemplates();
 	SeedTexture texture_ = SeedTexture::Unknown;
 	struct Fit;
 	struct Point {
@@ -51,8 +54,13 @@ class PlanarTrackerBackend final : public motion_track::TrackerBackend {
 		std::vector<Point> points;
 		std::size_t blocks = 0;
 	};
+	motion_track::TrackFailureReason SolveCandidate(Fit& work, motion_track::TrackStepRequest const& request,
+		std::array<double, 9>& h, Level const*& reference);
 	motion_track::TrackModel model_;
 	PlanarTrackerConfig config_;
+	bool track_defocus_ = false;
+	std::optional<video_analysis::Reference> defocus_reference_;
+	std::vector<Level> blurred_;
 	std::vector<Level> levels_;
 	double texture_balance_ = 0;
 };
