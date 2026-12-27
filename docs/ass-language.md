@@ -216,9 +216,53 @@ local block = ass.override{
 - `fn(family)` accepts a nonempty UTF-8 family up to 128 bytes, excluding the reset sentinel `0`. `r()` resets to the event style and `r(style)` names a style. Names cannot contain braces, backslashes, parentheses, commas, ASCII controls or surrounding spaces. Ambiguous command prefixes are refused.
 - `alpha(byte)` sets all channels and `alpha(channel,byte)` selects 1–4. `org(x,y)` supplies a static origin. `fad(in_ms,out_ms)` takes two nonnegative integer durations. `fade(a1,a2,a3,t1,t2,t3,t4)` takes three alpha bytes and four nondecreasing nonnegative integer event-relative times in milliseconds.
 - Construction does not authorize replacing the corresponding original tag. Drawing mode changes and style resets can reinterpret the rest of a line, so `p` and `r` are available only in newly serialized blocks.
-- `replace` takes a supported top-level tag and one command or an array. `insert_before` and `insert_after` take top-level tags or text units. `append(doc:block(i), commands)` targets an override block by its one-based source block index. The existing `blocks()` descriptions are informational. Use handles from the same parse. Typed edits refuse unknown tags, syntax diagnostics, disputed braces, overlapping replacements and conflicting deletions. They give no additional permission to change final properties.
+- For top-level edits, `replace` takes a supported tag and one command or an array. `insert_before` and `insert_after` take top-level tags or text units. `append(doc:block(i), commands)` targets an override block by its one-based source block index. The existing `blocks()` descriptions are informational. Use handles from the same parse. Typed edits refuse unknown tags, syntax diagnostics, disputed braces, overlapping replacements and conflicting deletions. They give no additional permission to change final properties.
 - `require('aegisub.unicode').graphemes(text)` yields original byte substrings and one-based ordinals. `grapheme_len(text)` counts clusters. Embedded NUL and malformed UTF-8 retain their byte ranges. The code point operations remain unchanged.
 - `doc:text_units()` returns handles with `raw`, zero-based byte `span` and `kind`. Kinds are `grapheme`, `hard_break` (`\N`), `soft_break` (`\n`), and `hard_space` (`\h`). Drawing data, comments and overrides contribute no units. A cluster split by markup raises `split_grapheme`. Uncertain drawing mode, damaged input and escaped braces are rejected. Unit insertions wrap supplied commands in braces. A soft break depends on wrap mode for display.
+
+#### Editing explicit arguments
+
+Use `set_argument` when rebuilding a whole tag would normalize unrelated values. The slot is one-based. A supported scalar has one parameter even though its raw `arguments` array is empty. `tag.parameters` returns independent descriptions with a zero-based UTF-8 byte `span` (including padding), `type` (`integer`, `number` or `opaque`), `unit`, `role`, lexical `status` and optional numeric `value`. `tag.parent` returns the owning transform handle when present. The array index addresses the authored slot. A missing argument has no entry. A present, empty slot has status `empty`. Descriptions alone grant no write permission.
+
+```lua
+local ass = require 'aegisub.ass'
+local doc = ass.parse([[{\move(10,20, 30 ,40,0,800)\t(0,800,2,\blur4)}字]])
+local edit = doc:edit()
+if not edit.set_argument then return nil, 'argument_edit_unavailable' end
+edit:set_argument(doc:find('move'), 3, 50)
+local blur = doc:find('blur', {transform='only'})
+edit:set_argument(blur.parent, 2, 600)
+edit:set_value(blur, 6)
+assert(edit:apply() == [[{\move(10,20, 50 ,40,0,800)\t(0,600,2,\blur6)}字]])
+```
+
+- Supported values include existing writable scalars, absolute `fs`, `fscx`, `fscy`, `be` and karaoke centiseconds. Signed `fs` is a relative size in tenths and stays read-only. Existing `set_value`, `remove` and whole-tag permissions remain separate.
+- Gradient tags `1vc`–`4vc` and `1va`–`4va` are read-only. `tag.arguments` preserves the raw slots, including malformed values. `tag.parameters` returns an empty table and `set_argument` rejects writes with `invalid_tag_arguments`.
+- Function roles include `x` and `y` for point, motion and rectangular clip coordinates, `duration` for `fad`, `alpha` and `time` for `fade`, and optional `time` and `acceleration` before `modifiers` in `t`. Explicit transform intervals accept signed increasing integer milliseconds. Acceleration must be positive. Other domains follow the constructors. Modifier lists and vector drawings are opaque. Never infer absent times from the slot count of a different tag.
+- Every `set_argument` write, including a top-level writable scalar, rejects unknown tags (`unknown_tag`) and damaged syntax (`unsafe_span`) anywhere on the line. Editing a transform or one of its children validates all its children before and after editing. A valid relative `fs` may remain unchanged. Using `set_value` alone retains its local checks.
+- Apply once after registering the entire line. Source and final coordinates and time intervals must be valid. Conflicting writes to one slot, a replaced parent, a foreign handle, nested transforms and ambiguous modifier consumption fail. Only interpolatable children are eligible. A rectangular clip must be last. Within a transform, `replace` accepts a single color for the same channel and preserves the authored alias. Numeric edits keep other spellings, including whitespace and duplicate tags.
+
+The [motion fixture](../tests/gui-automation/automation-neutral-runtime/fixtures/ass-cycles.lua) translates both X coordinates without touching times. The [Lua checks](../tests/tests/lua_ass_module.cpp) independently edit scale, transform endpoints and fade durations. The [frame controls](../tests/support/sweep_frames.h) compare a mixed edit to explicit source and a negative control within each renderer. Use `ass_query_batch` for inherited or sampled fields. A sampled alpha already includes the event fade. To generate a new fade from it, first rule out existing fade composition. Keep multi-line preflight and selection expansion in the macro and publish once through the Auto4 transaction.
+
+#### Authoring colors
+
+```lua
+local util = require 'aegisub.util'
+local r, g, b = util.mix_color('&H0000FF&', '&HFF0000&', 0.5)
+local color = ass.tag.color(3, r, g, b)
+local alpha = ass.tag.alpha(3, util.mix_alpha(255, 0, 0.5))
+```
+
+`mix_color` accepts ASS override colors (`&HBBGGRR&`) or style colors (`&HAABBGGRR`) and returns three RGB bytes. `mix_alpha` takes two integer ASS transparency bytes and returns one byte. Both require finite progress in [0, 1], preserve endpoints and round once to the nearest integer, with halves toward the larger integer. The older `interpolate_color` and `interpolate_alpha` clamp progress and retain their original truncating string output. The [color tests](../automation/tests/color.lua) redistribute the same gradient across different text lengths. Spatial stripes and time samples choose their own progress. These functions do not change renderer quantization.
+
+#### Using the migrated macros
+
+The external macros load independently. On hosts without argument editing, Recalculator and FadeWorkS keep their legacy editing paths. The new Hydra command requires both argument editing and the updated utility module. Reload automation scripts after updating the files.
+
+- Recalculator separates regular tags from transform children. With both scopes selected, adding 5 to horizontal scale in `{\fscx90\t(0,500,\fscx110)}` yields scales 95 and 115. Selecting only transforms leaves 90 intact. Explicit time fields edit transform headers. Style defaults are inserted separately from changes to existing tags.
+- FadeWorkS edits ordinary fades in place. Per-letter fades count visible graphemes and skip spaces and breaks. By Clip samples source coverage at the event midpoint and intersects it with any existing rectangle. An empty frame, missing coverage, movement, or an unsupported clip stops the selection with a row error.
+- Hydra's **Gradient across rows** takes its endpoints from the first and last selected rows. It preserves both and uses selection order unless **Use start frames** is on. Frame mode requires timecodes and distinct endpoint frames. Rule `12h,21t` selects the second occurrence in block one and the first in block two, counting transform children. In insertion mode the letters select the head and tail. Exact mode edits matching occurrences. Use exact mode for `t1` and `t2`. Vector clips must agree in direction, scale, contour commands and node counts. Keep the original C Gradient entry for extended forms such as `1vc`.
+- Hydra's spatial HSL gradient retains linear progress by default. **Accelerated HSL** opts into the selected exponent, borrows the chromatic endpoint's hue for grey and preserves endpoints. **Shorter** crosses zero when the hue difference exceeds half a turn. A half-turn tie retains the original direction. HSL remains local to this macro.
 
 ### Querying a staged subtitle
 
@@ -270,11 +314,49 @@ if result.coverage.state == 'ok' then
 end
 ```
 
-- Defaults are `provider='kasane'`, `bounds={'coverage'}`, `scene='track'` and `coordinates='script'`. Only measurement maps `vsfilter` to Kasane. Check `requested_provider` and `provider`. This alias leaves `ass_query` models, CSRI and desktop provider selection unchanged. There is no automatic fallback.
+- Defaults are `provider='kasane'`, `scene='track'`, `coordinates='script'` and `bounds={'coverage'}`. With `detail='runs'`, omitted bounds default to `{'logical','ink'}`. Only measurement maps `vsfilter` to Kasane. Check `requested_provider` and `provider`. This alias leaves `ass_query` models, CSRI and desktop provider selection unchanged. There is no automatic fallback.
 - Supply all four dimensions for a full-frame viewport, or omit all four to use video storage dimensions and the display aspect at storage height. Without video, `canvas='playres'` explicitly chooses square pixels at script resolution. A complete LayoutRes pair supplies PlayRes only when both PlayRes fields are absent. Results include available `play_*`, `layout_*`, `output_*` and `storage_*` dimensions, `display_aspect`, `video_ms`, `scene`, `coordinates` and `fonts`. System font fallback can differ by renderer. Attached or transient fonts return `unsupported`.
 - Kasane measures the whole track with collision placement or a single event with `scene='isolated'`. Its optional `lines` counts layout lines. `line_bounds` lists the requested logical and ink boxes in layout order. `logical` is the pre-transform layout box (`pre_transform=true`). `ink` measures projected glyphs before clipping and effects. `coverage` measures nonzero source alpha after effects and clipping, before occlusion by other events. It requires Kasane event coverage support (ABI 1.4). libass supports only isolated coverage. Isolated positions can differ from track placement.
 - Each requested box has its own `state` and `reason`. Only `ok` supplies half-open floating-point edges in script units or, with `coordinates='output'`, output pixels. A successful layout can coexist with unsupported coverage. Check the required box before using it. Other states include `empty`, `inactive` (including comments), `unsupported`, `unavailable`, `missing_context` and `render_failed`.
 - A batch takes a dense array, groups matching frame requests and preserves order and independent duplicate results. Malformed options, non-dialogue indices or malformed pairs raise an error for the entire call. Cancellation is checked between frame groups. Existing scripts can continue using `aegisub.text_extents` for style-based extents. Check for measurement support before enabling renderer-dependent actions on older hosts.
+
+#### Locating styled runs
+
+Pass `detail='runs'` to either measurement method. Without this option the host omits `layout` and does no run or span enumeration. Explicit `bounds` still controls the event and `line_bounds` fields. Only requesting `coverage` adds pixel rendering. Measurement never copies an alpha mask.
+
+```lua
+local options = {canvas='playres', scene='track', detail='runs'}
+-- Guard both method lookup and option validation on older hosts.
+if not pcall(function() subs.ass_measure_batch({}, options) end) then
+    return nil, 'layout_unavailable'
+end
+local text = subs[i].text
+local result = subs.ass_measure(i, video_ms, options)
+local layout = result.layout
+if not layout or layout.state ~= 'ok' then
+    return nil, layout and layout.reason or 'layout_unavailable'
+end
+for _, run in ipairs(layout.runs) do
+    local line = layout.lines[run.line_index]
+    for _, span in ipairs(run.source_spans) do
+        local raw = text:sub(span.start + 1, span.start + span.length)
+        inspect(line.index, run.index, raw, run.mapping, run.logical, run.ink)
+    end
+end
+```
+
+- `layout.lines` and `layout.runs` are dense arrays in display order. Each `index` is one-based within its array and local to the sampled event. The original numeric `result.lines` remains the line count. Both kinds of node include `logical` and `ink` with independent states. When the logical metrics are valid, `advance` is horizontal, `baseline` is absolute Y, and `ascent` and `descent` are vertical distances. These pre-transform metrics use PlayRes units in script coordinates. Output coordinates scale X and Y independently. Ink uses projected coordinates before clipping and effects.
+- `source_spans` contains half-open ranges in the exact staged dialogue text, including override blocks in the byte count. Each has zero-based UTF-8 `start` and byte `length`. The host removes the serialized extradata prefix from offsets. Optional true flags mark an `escape` such as `\h`, a `line_break`, or a `trimmed` space. Breaks and trimmed bytes are recorded on lines. They have no individual run box. A run's `content` is `text`, `drawing` or `background`. Generated backgrounds have `mapping='generated'` and no authored spans.
+- `mapping='run'` covers the entire run even when the SDK reports many spans. `'character'` describes the backend mapping and gives no guarantee about grapheme boundaries. For a target range, check `doc:text_units()`, reject split clusters and partial runs, and union complete boxes separately on each line. Verify that all wanted text is covered. Never divide an advance among characters. For example, `{\k20}ka` can have a single positioned unit for both letters. Precise placement inside a ligature or bidirectional run would require glyph cluster ranges and visual positions from the renderer. The SDK exposes no resolved fallback face. Outline paths and pixel-dependent effective properties are separate views outside this request.
+- Check `layout.state` independently of the requested boxes. A missing detail view (`layout_details`), ambiguous source (`source_mapping`) or inconsistent node hierarchy (`invalid_layout`) omits the detail arrays while keeping usable bounds. libass keeps its isolated coverage contract. On unsupported hosts keep existing `text_extents` and code-point `perchar` behavior available.
+
+The [isolated Lua fixture](../tests/fixtures/ass-language/layout.lua) positions a reading over a stripped candidate, maps karaoke syllables in the staged track, and inspects automatically wrapped text. For furigana, measure the final base text on a disposable isolated row. Coordinates from the marked-up original become stale when the reading is removed. Use a track measurement of the intended scene when collisions matter. For comparisons, record the requested style font, installed fonts, OS, Kasane version, time, and both canvas sizes. The Windows x64 Kasane 0.1.0 SDK (ABI 1.4) uses GDI. Placement can vary across machines.
+
+#### Limits of the renderer data
+
+The [layout unit test](../tests/tests/kasane_inspection.cpp) uses Arial at 640×360 and 1100 ms. In `{\k20}ka{\k30}ra` the first unit covers two source spans with a single run mapping. For syllable highlighting and reading placement inside `لاA`, the missing renderer data is a list of source clusters with visual order, direction and positioned extents. For font auditing and annotation alignment on `A中👩🏽‍💻`, a requested family cannot identify the resolved face per cluster. Neither case can be resolved by shaping a second copy in Lua.
+
+Kasane paths require the path capability, a paths view, valid path data and command access. Local coordinates and projected output pixels serve different purposes. The ABI 1.4 event and run effective views additionally require an explicit CPU ASS/SSA pixel render, the effective capability and both accessors. Check each record's validity even after a successful call. An empty event or generated background may have no effective values. Run alpha precedes fading and differs from paint opacity. Neither optional view is requested by `detail='runs'`.
 
 ## In-process host queries
 

@@ -68,7 +68,8 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@alias AegisubMeasureState 'ok'|'empty'|'inactive'|'unsupported'|'unavailable'|'missing_context'|'render_failed'
 ---@class AegisubMeasureOptions
 ---@field provider? AegisubMeasureProvider
----@field bounds? ('logical'|'ink'|'coverage')[]
+---@field bounds? ('logical'|'ink'|'coverage')[] Defaults to coverage, or logical and ink with runs.
+---@field detail? 'runs'
 ---@field coordinates? 'script'|'output'
 ---@field scene? 'track'|'isolated'
 ---@field canvas? 'video'|'playres'
@@ -87,6 +88,28 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@class AegisubMeasureLine
 ---@field logical? AegisubMeasureBound
 ---@field ink? AegisubMeasureBound
+---@class AegisubMeasureSpan : AssSpan
+---@field escape? boolean
+---@field line_break? boolean
+---@field trimmed? boolean
+---@class AegisubMeasureNode
+---@field index integer One-based within the event's lines or runs.
+---@field source_spans AegisubMeasureSpan[] Zero-based UTF-8 bytes in the staged dialogue text.
+---@field logical AegisubMeasureBound
+---@field ink AegisubMeasureBound
+---@field advance? number Pre-transform horizontal distance in the requested coordinates.
+---@field baseline? number Pre-transform absolute Y.
+---@field ascent? number
+---@field descent? number
+---@class AegisubMeasureRun : AegisubMeasureNode
+---@field line_index integer One-based index in layout.lines.
+---@field content 'text'|'drawing'|'background'
+---@field mapping 'run'|'character'|'generated'
+---@class AegisubMeasureLayout
+---@field state AegisubMeasureState
+---@field reason string
+---@field lines? AegisubMeasureNode[]
+---@field runs? AegisubMeasureRun[]
 ---@class AegisubMeasureResult
 ---@field state AegisubMeasureState
 ---@field reason string
@@ -107,6 +130,7 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@field display_aspect? number
 ---@field lines? integer
 ---@field line_bounds? AegisubMeasureLine[]
+---@field layout? AegisubMeasureLayout
 ---@field logical? AegisubMeasureBound
 ---@field ink? AegisubMeasureBound
 ---@field coverage? AegisubMeasureBound
@@ -171,7 +195,18 @@ constexpr auto automation_globals = R"lua(
 ---@field raw string
 ---@field span AssSpan
 ---@field kind string
+---@class AssParameter
+---@field span AssSpan
+---@field role string
+---@field type 'integer'|'number'|'opaque'
+---@field unit string
+---@field value number?
+---@field status 'valid'|'empty'|'invalid'|'opaque'
 ---@class AssTag
+---@field parent AssTag?
+---@field parameters AssParameter[]
+---@field raw string
+---@field block_index integer
 ---@field name string
 ---@field span AssSpan
 ---@field in_transform boolean
@@ -230,6 +265,7 @@ constexpr auto automation_globals = R"lua(
 ---@field append fun(self:AssEdit,block:AssAnchor,tags:AssBuiltTag|AssBuiltTag[])
 ---@field apply fun(self:AssEdit):string
 ---@field set_value fun(self:AssEdit,node:AssTag,value:number)
+---@field set_argument fun(self:AssEdit,node:AssTag,slot:integer,value:number)
 ---@field remove fun(self:AssEdit,node:AssTag)
 ---@field prepend_tag fun(self:AssEdit,name:string,value:number)
 ---@class AssDocument
@@ -242,10 +278,17 @@ constexpr auto automation_globals = R"lua(
 ---@field tag AssTagFactory
 ---@field override fun(tags:AssBuiltTag[]):string
 ---@field parse fun(text:string):AssDocument
+---@class AegisubUtil
+---@field mix_color fun(first:string,last:string,progress:number):integer,integer,integer
+---@field mix_alpha fun(first:integer,last:integer,progress:number):integer
+---@field ass_color fun(r:integer,g:integer,b:integer):string
+---@field ass_alpha fun(a:integer):string
+---@field [string] any
 ---@class AegisubUnicode
 ---@field graphemes fun(text:string):fun():string,integer
 ---@field grapheme_len fun(text:string):integer
 ---@overload fun(name:'aegisub.ass'):AegisubAss
+---@overload fun(name:'aegisub.util'):AegisubUtil
 ---@overload fun(name:'aegisub.unicode'):AegisubUnicode
 ---@param name string
 ---@return any

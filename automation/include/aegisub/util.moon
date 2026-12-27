@@ -218,7 +218,30 @@ interpolate_color = (pct, first, last) ->
 interpolate_alpha = (pct, first, last) ->
   ass_alpha interpolate pct, select(4, extract_color first), select(4, extract_color last)
 
+-- Authoring rounds once. The legacy string interpolators above truncate.
+check_progress = (p) ->
+  error 'invalid progress' unless type(p) == 'number' and 0 <= p and p <= 1
+
+mix_byte = (a, b, p) -> math.floor a + (b - a) * p + 0.5
+
+valid_byte = (byte) -> type(byte) == 'number' and 0 <= byte and byte <= 255 and byte % 1 == 0
+
+mix_alpha = (first, last, p) ->
+  check_progress p
+  error 'invalid alpha' unless valid_byte(first) and valid_byte(last)
+  mix_byte first, last, p
+
+rgb = (color) ->
+  error 'expected ASS color' unless type(color) == 'string' and (color\match('^&H%x%x%x%x%x%x&$') or color\match('^&H%x%x%x%x%x%x%x%x$'))
+  extract_color color
+
+mix_color = (first, last, p) ->
+  check_progress p
+  r, g, b = rgb first
+  rr, gg, bb = rgb last
+  mix_byte(r, rr, p), mix_byte(g, gg, p), mix_byte(b, bb, p)
+
 { :copy, :deep_copy, :ass_color, :ass_alpha, :ass_style_color,
   :extract_color, :alpha_from_style, :color_from_style, :HSV_to_RGB,
   :HSL_to_RGB, :trim, :headtail, :words, :clamp, :interpolate,
-  :interpolate_color, :interpolate_alpha }
+  :interpolate_color, :interpolate_alpha, :mix_color, :mix_alpha }

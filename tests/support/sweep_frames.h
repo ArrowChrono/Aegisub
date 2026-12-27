@@ -34,6 +34,28 @@ void CheckSweep(Render render) {
 	EXPECT_NE(lit, render(script(R"(\1c&H0000FF&)"), 700));
 	EXPECT_NE(lit, render(script(R"(\kf100)"), 700));
 	EXPECT_NE(lit, render(script(highlight + R"(\clip(180,150,460,210))"), 700));
+	// Compare authored edits to an independent spelling within each renderer.
+	ASSERT_EQ(0, luaL_dostring(L, R"lua(
+	    local ass = require 'aegisub.ass'
+	    local d = ass.parse([[{\an5\pos(280,180)\fs144\bord10\shad0\t(0,500,\1c&H00FF00&\1a&H00&\fscx100)}HHHH]])
+	    local edit, scope = d:edit(), {transform='only'}
+	    edit:set_argument(d:find('pos'),1,320)
+	    edit:set_argument(d:find('t'),2,1000)
+	    edit:replace(d:find('1c',scope),ass.tag.color(1,255,0,0))
+	    edit:set_value(d:find('1a',scope),96)
+	    edit:set_argument(d:find('fscx',scope),1,80)
+	    return edit:apply()
+	)lua")) << lua_tostring(L, -1);
+	auto edited = Script(lua_tostring(L, -1));
+	lua_pop(L, 1);
+	auto reference = Script(event(R"(\t(0,1000,\1c&H0000FF&\1a&H60&\fscx80))"));
+	auto negative = Script(event(R"(\1c&H00FF00&\fscx75)"));
+	for (int ms : {0, 500, 1999}) {
+		SCOPED_TRACE(ms);
+		auto expected = render(reference, ms);
+		EXPECT_TRUE(expected == render(edited, ms));
+		EXPECT_TRUE(expected != render(negative, ms));
+	}
 	for (bool vertical : {false, true}) {
 		lua_pushboolean(L, vertical);
 		lua_setglobal(L, "vertical");

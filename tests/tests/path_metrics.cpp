@@ -40,12 +40,24 @@ TEST(PathMetrics, IsolatedLogicalWidthMatchesSingleGlyphAdvance) {
 	row.Text = R"({\pos(300,200)}A)";
 	auto metric = Measure(file, row);
 	ASSERT_TRUE(metric);
-	aegisub::measure::Options options{.isolated = true, .play_canvas = true, .logical = true, .coverage = false};
+	aegisub::measure::Options options{.isolated = true, .play_canvas = true, .logical = true, .coverage = false, .runs = true};
 	std::vector<aegisub::measure::Sample> samples{{.index = row.Id, .video_ms = 0}};
 	aegisub::measure::Measure(file, options, samples, [] {});
 	auto box = samples.front().logical.rect;
 	ASSERT_TRUE(box);
 	EXPECT_DOUBLE_EQ(metric->advance, box->right - box->left);
+	ASSERT_TRUE(samples.front().layout);
+	auto const& layout = *samples.front().layout;
+	ASSERT_STREQ("ok", layout.status.state) << layout.status.reason;
+	ASSERT_EQ(1u, layout.lines.size());
+	ASSERT_EQ(1u, layout.runs.size());
+	for (auto node : {&layout.lines.front(), &layout.runs.front().node}) {
+		ASSERT_TRUE(node->metrics);
+		EXPECT_DOUBLE_EQ(metric->advance, node->metrics->advance);
+		EXPECT_DOUBLE_EQ(metric->baseline, node->metrics->baseline);
+		EXPECT_DOUBLE_EQ(metric->ascent, node->metrics->ascent);
+		EXPECT_DOUBLE_EQ(metric->descent, node->metrics->descent);
+	}
 }
 
 TEST(PathMetrics, DistinctEventsMatchIsolatedLayoutAcrossStylesAndPositions) {

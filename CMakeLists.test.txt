@@ -5,6 +5,7 @@ target_link_libraries(aegisub-lua PRIVATE libaegisub luabins luajit)
 
 if(UNIX)
     add_custom_target(test-automation
+        COMMAND aegisub-lua tests/color.lua
         COMMAND sh -c "$(luarocks path); ${PROJECT_BINARY_DIR}/aegisub-lua tests/busted.lua -p moon tests/modules"
         VERBATIM
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/automation"
@@ -13,6 +14,7 @@ if(UNIX)
 elseif(WIN32)
     add_custom_target(test-automation
         COMMAND aegisub-lua tests/unicode_regex.lua
+        COMMAND aegisub-lua tests/color.lua
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/automation"
         VERBATIM
     )

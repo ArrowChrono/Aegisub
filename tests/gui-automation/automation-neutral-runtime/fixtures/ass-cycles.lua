@@ -2,6 +2,45 @@ script_name = "Scalar cycles"
 local ass = require("aegisub.ass")
 include("karaskel.lua")
 
+local function shift_motion(subs, selected, active, cancel, invalid)
+    local pending = {}
+    for z, index in ipairs(selected) do
+        local line = subs[index]
+        local doc = ass.parse(line.text)
+        local move = assert(doc:find('move'))
+        local edit, params = doc:edit(), move.parameters
+        for _, slot in ipairs{1, 3} do
+            edit:set_argument(move, slot, params[slot].value + 5)
+        end
+        if invalid and z == #selected then
+            if invalid == 'child' then
+                edit:set_argument(assert(doc:find('t')), 2, 200)
+            else
+                edit:set_argument(move, 6, 0)
+            end
+        end
+        line.text = edit:apply()
+        pending[index] = line
+    end
+    for _, index in ipairs(selected) do
+        subs[index] = pending[index]
+        if cancel then aegisub.cancel() end
+    end
+    return selected, active
+end
+
+aegisub.register_macro('Motion/Shift', 'Translate both X coordinates', shift_motion)
+aegisub.register_macro('Motion/Cancel', 'Cancel after staging the first row', function(s, sel, active)
+    return shift_motion(s, sel, active, true)
+end)
+aegisub.register_macro('Motion/Invalid', 'Invalid final motion interval', function(s, sel, active)
+    return shift_motion(s, sel, active, false, true)
+end)
+
+aegisub.register_macro('Motion/Child', 'Invalid final transform child', function(s, sel, active)
+    return shift_motion(s, sel, active, false, 'child')
+end)
+
 local function cycle(name, sequence)
     return function(subs, selected)
         local result = {}

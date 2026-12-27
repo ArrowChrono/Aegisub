@@ -21,6 +21,7 @@
 #include "../../src/selection_controller.h"
 #include "../../src/subtitle_format.h"
 #include "../../src/subtitle_history.h"
+#include "../../src/subtitle_grid_folding.h"
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/writer.h>
@@ -725,6 +726,52 @@ void ExerciseResetEdit(fs::path const& fixtures, fs::path const& artifacts, std:
 	results.Check("reset_one_undo", history.Undo(ass, [](SubtitleHistoryBookmark const&) {}) && !history.CanUndo() && DialogueData(ass) == original);
 }
 
+void ExerciseMotionEdit(fs::path const& fixtures, fs::path const& artifacts, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("motion_edit");
+	auto ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	Line(ass, 0).Text = R"({\move(1, 2.0,3,4,0,800)}A)";
+	Line(ass, 2).Text = R"({\move(-4,5,6,7,10,900)\t(2,\blur4)}B)";
+	results.Check("create_fold", ass.Folding().Create(ass, 0, 2));
+	auto const original = DialogueData(ass);
+	SubtitleHistory history;
+	agi::signal::Connection connection = ass.AddUndoManager([&](AssFileCommit commit) { history.Record(ass, commit, {}, 10); });
+	ass.Commit("Initialize motion", AssFile::COMMIT_NEW);
+	{
+		Selection selection;
+		selection.Select(ass, {0, 2}, 0);
+		auto host = std::make_shared<Host>(ass);
+		AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host};
+		auto registry = std::make_shared<FeatureRegistry>();
+		auto script = AutomationEngineRegistry::CreateForEngine("Lua", fixtures / "ass-cycles.lua", services);
+		script->SetAutomationHost(host);
+		script->SetFeatureRegistry(registry);
+		script->CommitPendingFeatures();
+		using enum AutomationInvocationOutcome;
+		results.Check("cancel", registry->Find("Motion/Cancel").Run(context) == Cancelled && DialogueData(ass) == original && !history.CanUndo());
+		results.Check("late_failure", registry->Find("Motion/Invalid").Run(context) == Failed && DialogueData(ass) == original && !history.CanUndo());
+		auto& last = Line(ass, 2);
+		auto const valid = last.Text.get();
+		last.Text = R"({\move(-4,5,6,7,10,900)\t(0,100,\clip(1,,3,4))}B)";
+		auto const malformed = DialogueData(ass);
+		results.Check("late_child_failure", registry->Find("Motion/Child").Run(context) == Failed &&
+			DialogueData(ass) == malformed && !history.CanUndo());
+		Line(ass, 2).Text = valid;
+		results.Check("shift", registry->Find("Motion/Shift").Run(context) == Completed &&
+			Line(ass, 0).Text.get() == R"({\move(6, 2.0,8,4,0,800)}A)" && Line(ass, 1).Text.get() == "Second line" &&
+			Line(ass, 2).Text.get() == R"({\move(1,5,11,7,10,900)\t(2,\blur4)}B)");
+		results.Check("selection_and_fold", selection.Rows() == std::vector<int>{0, 2} && selection.GetActiveLine() == &Line(ass, 0) &&
+			ass.Folding().Groups().size() == 1 && ass.Folding().SourceToDisplay(2) == -1);
+	}
+	auto const edited = DialogueData(ass);
+	auto restore = [](SubtitleHistoryBookmark const&) {};
+	results.Check("one_undo", history.Undo(ass, restore) && !history.CanUndo() && DialogueData(ass) == original);
+	results.Check("redo", history.Redo(ass, restore) && DialogueData(ass) == edited);
+	auto const path = artifacts / "motion.ass";
+	WriteAssFileForCore(&ass, path, {}, "utf-8", {.write_extradata = true});
+	auto reopened = ReadAssFileForCore(path, "utf-8");
+	results.Check("reopen", DialogueData(reopened) == edited && reopened.Folding().Groups().size() == 1);
+}
+
 void ExerciseScalarCycles(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
 	results.Begin("ass_scalar_cycles");
 	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
@@ -1249,6 +1296,7 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	ExerciseStripTags(fixtures, services, results);
 	ExerciseCleanTags(fixtures, services, results);
 	ExerciseScalarCycles(fixtures, services, results);
+	ExerciseMotionEdit(fixtures, artifacts, services, results);
 	ExerciseResetEdit(fixtures, artifacts, services, results);
 	ExerciseMacroSelection(fixtures, services, results);
 	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");

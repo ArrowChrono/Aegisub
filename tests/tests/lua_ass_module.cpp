@@ -89,6 +89,160 @@ TEST(lua_ass_module, typed_replacement_rejects_malformed_arguments) {
  end
  )lua");
 }
+TEST(lua_ass_module, authored_slots_preserve_scope_and_spelling) {
+	RunAssScript(R"lua(
+ local ass = require 'aegisub.ass'
+ local d = ass.parse([[{note\move( -1.00,2, 3 ,4,0,800)\fs18\K12\t(\blur1)\t(2,\blur2)\t(0,800,\blur3)\t(0,800,2,\fscx100\c&H112233&\1a&H00&\clip(1,2,3,4))}字]])
+ local e, ts = d:edit(), d:tags('t')
+ local m = d:find('move')
+ assert(m.parameters[3].type=='number' and m.parameters[5].type=='integer')
+ assert(m.parameters[3].role=='x' and m.parameters[5].unit=='ms' and m.parameters[1].value==-1)
+ assert(m.arguments[3]==' 3 ' and m.parameters[3].span.start==m.span.start+#([[\move( -1.00,2,]]))
+ assert(ts[1].parameters[1].role=='modifiers' and ts[2].parameters[1].role=='acceleration')
+ e:set_argument(m,3,50)
+ e:set_argument(m,5,900)
+ e:set_argument(m,6,950)
+ e:set_argument(d:find('fs'),1,20)
+ e:set_argument(d:find('K'),1,15)
+ e:set_argument(ts[2],1,1.5)
+ e:set_argument(ts[3],2,600)
+ e:set_argument(ts[4],3,3)
+ local child = {transform='only'}
+ local axis = d:find('fscx',child)
+ assert(axis.parent.span.start==ts[4].span.start and not ts[4].parent)
+ e:set_argument(axis,1,120)
+ e:replace(d:find('c',child),ass.tag.color(1,1,2,3))
+ e:set_value(d:find('1a',child),128)
+ e:set_argument(d:find('clip',child),1,-2)
+ assert(e:apply()==[[{note\move( -1.00,2, 50 ,4,900,950)\fs20\K15\t(\blur1)\t(1.5,\blur2)\t(0,600,\blur3)\t(0,800,3,\fscx120\c&H030201&\1a&H80&\clip(-2,2,3,4))}字]])
+ local fade=ass.parse([[{\fad(10, 020)\fade(255,0,255,0,20,80,100)\org(-1,2)\rAlt\fs+2}A]])
+ local edit=fade:edit()
+ edit:set_argument(fade:find('fad'),1,15)
+ edit:set_argument(fade:find('fade'),5,30)
+ edit:set_argument(fade:find('org'),2,-3)
+ assert(fade:find('fs').parameters[1].role=='relative_size')
+ assert(edit:apply()==[[{\fad(15, 020)\fade(255,0,255,0,30,80,100)\org(-1,-3)\rAlt\fs+2}A]])
+ )lua");
+}
+
+TEST(lua_ass_module, gradient_arguments_are_read_only) {
+	RunAssScript(R"lua(
+ local ass = require 'aegisub.ass'
+ local function check(name, args)
+   local src = '{\\'..name..'('..table.concat(args, ',')..')}A'
+   local d = ass.parse(src)
+   local tag = d:tags()[1]
+   assert(tag.name == name and #tag.parameters == 0, src)
+   local raw = tag.arguments
+   assert(#raw == #args, src)
+   local e = d:edit()
+   for i, arg in ipairs(args) do
+     assert(raw[i] == arg, src)
+     local ok, err = pcall(function() e:set_argument(tag, i, 1) end)
+     assert(not ok and tostring(err):find('invalid_tag_arguments', 1, true), src)
+   end
+   assert(e:apply() == src and d:serialize() == src)
+ end
+ for channel = 1, 4 do
+   check(channel..'vc', {'&H0000FF&', ' &H00FF00&', '&HFF0000&', '&HFFFFFF&'})
+   check(channel..'va', {'&H00&', '&H40&', '&H80&', '&HFF&'})
+   check(channel..'vc', {'foo'})
+   check(channel..'va', {'1', '', '3', '4'})
+   local d = ass.parse('{\\'..channel..'c&H112233&}A')
+   local tag = d:tags()[1]
+   assert(#tag.parameters == 0)
+   local e = d:edit()
+   e:replace(tag, ass.tag.color(channel, 1, 2, 3))
+   assert(e:apply() == '{\\'..channel..'c&H030201&}A')
+ end
+ )lua");
+}
+
+TEST(lua_ass_module, authored_slots_validate_source_and_transform_scope) {
+	RunAssScript(R"lua(
+ local ass=require 'aegisub.ass'
+ local function reject(src,code,register)
+   local doc=ass.parse(src)
+   local ok,err=pcall(function()
+     local edit=doc:edit()
+     register(edit,doc)
+     edit:apply()
+   end)
+   assert(not ok and tostring(err):find(code,1,true),src..' '..tostring(err))
+   assert(doc:serialize()==src)
+ end
+ local unknown=[[{\unknown9\bord2\fscx90}A]]
+ local doc=ass.parse(unknown)
+ local old=doc:edit()
+ old:set_value(doc:find('bord'),5)
+ assert(old:apply()==[[{\unknown9\bord5\fscx90}A]])
+ for _,case in ipairs{{unknown,'unknown_tag'},{[[{\bord2\fscx90}A{]],'unsafe_span'}} do
+   for _,names in ipairs{{'bord'},{'fscx'},{'bord','fscx'},{'fscx','bord'}} do
+     reject(case[1],case[2],function(e,d)
+       for _,name in ipairs(names) do e:set_argument(d:find(name),1,5) end
+     end)
+   end
+ end
+ for _,body in ipairs{[[0,100,\clip(1,,3,4)]],[[0,100,\clip(3,2,1,4)]],
+                       [[0,100,\fscx-1]],[[0,100,\blur]]} do
+   reject([[{\t(]]..body..[[)}A]],'invalid_tag_arguments',function(e,d)
+     e:set_argument(d:find('t'),1,10)
+   end)
+ end
+ reject([[{\t(0,,\blur2)}A]],'unsafe_span',function(e,d)
+   e:set_argument(d:find('t'),1,10)
+ end)
+ local src=[[{\t(0,100,\fs+2\bord2)}A]]
+ for _,conflict in ipairs{
+   function(e,d) e:set_argument(d:find('t'),2,150) end,
+   function(e,d) e:replace(d:find('t'),ass.tag.blur(1)) end} do
+   reject(src,'overlapping_edits',function(e,d)
+     e:set_argument(d:find('t'),2,200)
+     conflict(e,d)
+   end)
+ end
+ local d=ass.parse(src)
+ local e=d:edit()
+ e:set_argument(d:find('t'),1,120)
+ e:set_argument(d:find('t'),2,200)
+ e:set_argument(d:find('bord',{transform='only'}),1,3)
+ assert(e:apply()==[[{\t(120,200,\fs+2\bord3)}A]])
+ )lua");
+}
+
+TEST(lua_ass_module, authored_slots_reject_ambiguous_or_conflicting_writes) {
+	RunAssScript(R"lua(
+ local ass=require 'aegisub.ass'
+ for _,v in ipairs{
+   {[[\fs+2]],1,4},{[[\fs-2]],1,4},{[[\fs]],1,2},{[[\fs20]],1,0},{[[\fscx100]],1,-1},
+   {[[\move(1,,3,4)]],1,0},{[[\pos(1,2)junk]],2,1},{[[\move(1,2,3,4)]],5,2},
+   {[[\t(\blur1)]],1,4},{[[\t(0,10,\blur1)]],1,11},{[[\t(2,\blur1)]],1,0},
+   {[[\t(,1,\blur1)]],2,2},{[[\t(1,\t(\blur2))]],1,2},{[[\t(2,\clip(1,2,3,4)\blur2)]],1,3},
+   {[[\clip(2,m 0 0 l 1 1)]],1,4},{[[\clip(0,1,2,3)]],1,3},{[[\fad(1,2)]],1,1.5},
+   {[[\fade(0,1,2,0,10,20,30)]],2,256},{[[\fnArial]],1,2},{[[\org(1,2)]],0,3},
+   {[[\pos(1,2)]],1,'3'},{[[\pos(1,2)]],1,0/0},{[[\pos(1,2)]],1,math.huge}} do
+   local d=ass.parse('{'..v[1]..'}x')
+   assert(not pcall(function() local e=d:edit(); e:set_argument(d:tags()[1],v[2],v[3]); e:apply() end),v[1])
+ end
+ local d=ass.parse([[{\t(0,20,\fscx100)}]])
+ local t=d:find('t')
+ for _,src in ipairs{[[{\t(0,10,\blur2\t(\blur3))}]],[[{\t(0,10,\blur2\clip(1,2,3,4)\bord2)}]]} do
+   local bad=ass.parse(src)
+   assert(not pcall(function()
+     local e=bad:edit()
+     e:set_argument(bad:find('blur',{transform='only'}),1,4)
+     e:apply()
+   end),src)
+ end
+ for _,action in ipairs{
+   function(e) e:set_argument(t,2,40) end,
+   function(e) e:replace(t,ass.tag.blur(1)) end,
+   function(e) e:set_argument(ass.parse(d:serialize()):find('t'),1,5) end} do
+   assert(not pcall(function() local e=d:edit(); e:set_argument(t,2,30); action(e); e:apply() end))
+ end
+ )lua");
+}
+
 TEST(lua_ass_module, typed_edits) {
 	RunAssScript(R"lua(
  local ass = require'aegisub.ass'

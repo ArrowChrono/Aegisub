@@ -1,6 +1,7 @@
 #include "../../src/kasane_inspection.h"
 #include "../../src/kasane_runtime.h"
 #include "../../src/ass_file.h"
+#include "../../src/ass_style.h"
 #include "../../src/ass/measure.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/subtitles_provider_input.h"
@@ -37,18 +38,26 @@ TEST_F(KasaneInspection, RejectsDifferentInput) {
 }
 TEST_F(KasaneInspection, MeasurementReportsRuntimeCapabilities) {
 	using namespace aegisub::measure;
-	Options options{.play_canvas = true, .logical = true};
+	Options options{.play_canvas = true, .logical = true, .runs = true};
 	std::vector<Sample> samples{{.index = query.id, .video_ms = 1000}};
 	Measure(file, options, samples, [] {});
 	auto const& result = samples.front();
+	ASSERT_TRUE(result.layout);
 #ifdef WITH_KASANE
 	auto api = Load();
 	if (api) {
 		if (!HasLayout(*api) || !api->event_at || !api->frame_info) {
 			EXPECT_STREQ("unsupported", result.status.state);
+			EXPECT_STREQ("layout_abi", result.layout->status.reason);
 			return;
 		}
 		EXPECT_STREQ("ok", result.logical.status.state);
+		ASSERT_STREQ("ok", result.layout->status.state) << result.layout->status.reason;
+		ASSERT_EQ(1u, result.layout->runs.size());
+		auto const& run = result.layout->runs.front();
+		EXPECT_STREQ("drawing", run.content);
+		ASSERT_FALSE(run.node.source_spans.empty());
+		EXPECT_EQ(file.Events.front().Text.get().find("m 0 0"), run.node.source_spans.front().start);
 #ifdef KASANE_CAP_EVENT_COVERAGE
 		if (HasCoverage(*api)) {
 			auto legacy = *api;
@@ -71,6 +80,7 @@ TEST_F(KasaneInspection, MeasurementReportsRuntimeCapabilities) {
 	EXPECT_STREQ("kasane_not_built", result.status.reason);
 #endif
 	EXPECT_STREQ("unavailable", result.status.state);
+	EXPECT_STREQ(result.status.reason, result.layout->status.reason);
 }
 
 TEST_F(KasaneInspection, ReportsUnavailableCapabilities) {
@@ -100,7 +110,7 @@ TEST_F(KasaneInspection, MeasurementKeepsTrackCollisionsSeparateFromIsolation) {
 	first.Text = "ABC";
 	auto *second = new AssDialogue(first);
 	file.Events.push_back(*second);
-	Options options{.play_canvas = true, .ink = true, .coverage = false};
+	Options options{.play_canvas = true, .ink = true, .coverage = false, .runs = true};
 	std::vector<Sample> track{{.index = first.Id, .video_ms = 1001}, {.index = second->Id, .video_ms = 1001}};
 	auto isolated = track;
 	Measure(file, options, track, [] {});
@@ -109,6 +119,131 @@ TEST_F(KasaneInspection, MeasurementKeepsTrackCollisionsSeparateFromIsolation) {
 	ASSERT_TRUE(track[0].ink.rect && track[1].ink.rect && isolated[0].ink.rect && isolated[1].ink.rect);
 	EXPECT_NE(track[0].ink.rect->top, track[1].ink.rect->top);
 	EXPECT_EQ(isolated[0].ink.rect->top, isolated[1].ink.rect->top);
+	for (auto const *result : {&track[0], &track[1], &isolated[0], &isolated[1]}) {
+		ASSERT_TRUE(result->layout);
+		ASSERT_EQ(1u, result->layout->runs.size()) << result->layout->status.reason;
+		auto const& run = result->layout->runs.front();
+		EXPECT_EQ(1u, run.line_index);
+		ASSERT_TRUE(run.node.ink.rect);
+		EXPECT_DOUBLE_EQ(result->ink.rect->top, run.node.ink.rect->top);
+	}
+}
+
+TEST_F(KasaneInspection, LayoutUnitMayRepresentAWholeRunWithoutPixels) {
+	auto runtime = Load();
+	if (!runtime || !HasLayout(*runtime)) GTEST_SKIP() << "Requires Kasane layout";
+	file.Styles.front().font = "Arial";
+	file.Styles.front().UpdateData();
+	file.Events.front().Text = R"({\k20}ka{\k30}ra)";
+	std::vector<char> bytes;
+	SerializeSubtitleInput(file, -1, nullptr, bytes);
+	Session session(runtime);
+	auto const& api = session.api;
+	SCOPED_TRACE(testing::Message() << "Kasane ABI " << api.major << '.' << api.minor << " Windows x64, Arial, 640x360");
+	kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
+	kasane_parse_options parse{.size = sizeof(parse), .format = KASANE_FORMAT_ASS};
+	ASSERT_EQ(KASANE_OK, session.Initialize(&config));
+	ASSERT_EQ(KASANE_OK, api.read_memory(session.library, reinterpret_cast<uint8_t const *>(bytes.data()), bytes.size(), &parse, &session.track, nullptr));
+	kasane_request request{.size = sizeof(request), .time_ns = 1100000000, .output_width = 640, .output_height = 360,
+		.storage_width = 640, .storage_height = 360, .mode = KASANE_INDEPENDENT, .views = KASANE_VIEW_LAYOUT};
+	kasane_frame *frame = nullptr;
+	ASSERT_EQ(KASANE_OK, api.render_frame(session.renderer, session.track, &request, &frame, nullptr));
+	std::unique_ptr<kasane_frame, decltype(api.frame_release)> guard(frame, api.frame_release);
+	kasane_frame_info info{.size = sizeof(info)};
+	ASSERT_EQ(KASANE_OK, api.frame_info(frame, &info));
+	EXPECT_EQ(0u, info.views & KASANE_VIEW_PIXELS);
+	kasane_node parent{.size = sizeof(parent)};
+	ASSERT_EQ(KASANE_OK, api.event_layout(frame, 0, &parent));
+	for (auto kind : {KASANE_NODE_LINE, KASANE_NODE_RUN, KASANE_NODE_UNIT}) {
+		ASSERT_GT(parent.children.count, 0u);
+		kasane_node child{.size = sizeof(child)};
+		ASSERT_EQ(KASANE_OK, api.node_at(frame, kind, parent.children.first, &child));
+		EXPECT_EQ(parent.index, child.parent);
+		EXPECT_EQ(parent.children.first, child.index);
+		EXPECT_EQ(0u, child.event_id);
+		EXPECT_EQ(kind, child.kind);
+		parent = child;
+	}
+	EXPECT_EQ(KASANE_MAP_RUN, parent.mapping);
+	ASSERT_EQ(2u, parent.spans.count);
+	for (uint32_t i = 0; i < 2; ++i) {
+		kasane_span span{.size = sizeof(span)};
+		ASSERT_EQ(KASANE_OK, api.span_at(frame, parent.spans.first + i, &span));
+		EXPECT_EQ(6u + i, span.begin);
+		EXPECT_EQ(7u + i, span.end);
+	}
+}
+
+TEST_F(KasaneInspection, LayoutMapsEscapesAndTrimmedBytesAfterExtradataAndScalesMetrics) {
+	using namespace aegisub::measure;
+	auto api = Load();
+	if (!api || !HasLayout(*api)) GTEST_SKIP() << "Requires Kasane layout";
+	file.Styles.front().font = "Arial";
+	file.Styles.front().UpdateData();
+	auto& row = file.Events.front();
+	row.ExtradataIds = std::vector<uint32_t>{17, 20};
+	row.Text = R"({\an7\pos(10,20)}A\h中  \N  B{\b1}Yo)";
+	Options o{.logical = true, .ink = true, .coverage = false, .runs = true,
+		.output_width = 1280, .output_height = 540, .storage_width = 640, .storage_height = 360};
+	std::vector<Sample> script{{.index = row.Id, .video_ms = 1000}, {.index = row.Id, .video_ms = 1500}, {.index = row.Id, .video_ms = 1999}};
+	auto output = script;
+	Measure(file, o, script, [] {});
+	o.output = true;
+	Measure(file, o, output, [] {});
+	for (size_t i = 0; i < script.size(); ++i) {
+		ASSERT_TRUE(script[i].layout && output[i].layout);
+		auto const& layout = *script[i].layout;
+		ASSERT_STREQ("ok", layout.status.state) << layout.status.reason;
+		ASSERT_EQ(2u, layout.lines.size());
+		ASSERT_EQ(3u, layout.runs.size());
+		ASSERT_EQ(3u, output[i].layout->runs.size());
+		auto const& spans = layout.lines[0].source_spans;
+		ASSERT_EQ(6u, spans.size());
+		EXPECT_EQ(row.Text.get().find('A'), spans[0].start);
+		EXPECT_TRUE(spans[1].escape);
+		EXPECT_EQ(2u, spans[1].length);
+		EXPECT_EQ(3u, spans[2].length);
+		EXPECT_TRUE(spans[3].trimmed && spans[4].trimmed);
+		EXPECT_TRUE(spans[5].line_break && spans[5].escape);
+		EXPECT_EQ(2u, layout.runs[1].line_index);
+		EXPECT_STREQ("character", layout.runs[1].mapping);
+		auto const& a = layout.runs[0].node;
+		auto const& b = output[i].layout->runs[0].node;
+		ASSERT_EQ(3u, a.source_spans.size());
+		ASSERT_TRUE(a.metrics && b.metrics && a.ink.rect && b.ink.rect && a.logical.rect && b.logical.rect);
+		EXPECT_DOUBLE_EQ(a.logical.rect->left * 2, b.logical.rect->left);
+		EXPECT_DOUBLE_EQ(a.ink.rect->top * 1.5, b.ink.rect->top);
+		EXPECT_DOUBLE_EQ(a.metrics->advance * 2, b.metrics->advance);
+		EXPECT_DOUBLE_EQ(a.metrics->baseline * 1.5, b.metrics->baseline);
+		EXPECT_DOUBLE_EQ(a.metrics->ascent * 1.5, b.metrics->ascent);
+		EXPECT_DOUBLE_EQ(a.metrics->descent * 1.5, b.metrics->descent);
+	}
+}
+
+TEST_F(KasaneInspection, LayoutDistinguishesGeneratedBackgroundAndRetainsBoxesOnSourceMismatch) {
+	using namespace aegisub::measure;
+	auto api = Load();
+	if (!api || !HasLayout(*api)) GTEST_SKIP() << "Requires Kasane layout";
+	file.Styles.front().borderstyle = 3;
+	file.Styles.front().UpdateData();
+	auto& row = file.Events.front();
+	row.Text = "ABC";
+	Options o{.play_canvas = true, .logical = true, .coverage = false, .runs = true};
+	std::vector<Sample> samples{{.index = row.Id, .video_ms = 1000}};
+	Measure(file, o, samples, [] {});
+	auto const& s = samples.front();
+	ASSERT_TRUE(s.layout);
+	ASSERT_EQ(2u, s.layout->runs.size()) << s.layout->status.reason;
+	EXPECT_STREQ("background", s.layout->runs[0].content);
+	EXPECT_STREQ("generated", s.layout->runs[0].mapping);
+	EXPECT_TRUE(s.layout->runs[0].node.source_spans.empty());
+	EXPECT_STREQ("text", s.layout->runs[1].content);
+	row.Text = "A\r\nBC"; // Serialization removes literal line endings.
+	Measure(file, o, samples, [] {});
+	ASSERT_TRUE(s.layout && s.logical.rect && s.line_bounds.size() == 1 && s.line_bounds.front().logical.rect);
+	EXPECT_STREQ("ok", s.status.state);
+	EXPECT_STREQ("source_mapping", s.layout->status.reason);
+	EXPECT_TRUE(s.layout->runs.empty() && s.layout->lines.empty());
 }
 
 TEST_F(KasaneInspection, ContinuousKaraoke) {

@@ -26,6 +26,7 @@ std::string_view Text(lua_State *L, int index) {
 Options ReadOptions(lua_State *L, int index) {
 	if (!lua_istable(L, index)) throw std::invalid_argument("expected_measure_options");
 	Options o;
+	bool has_bounds = false;
 	auto choice = [&](char const *first, char const *second) {
 		auto value = Text(L, -1);
 		if (value != first && value != second) throw std::invalid_argument("invalid_measure_option");
@@ -57,7 +58,12 @@ Options ReadOptions(lua_State *L, int index) {
 			o.storage_width = dimension();
 		else if (name == "storage_height")
 			o.storage_height = dimension();
+		else if (name == "detail") {
+			if (Text(L, -1) != "runs") throw std::invalid_argument("invalid_measure_detail");
+			o.runs = true;
+		}
 		else if (name == "bounds") {
+			has_bounds = true;
 			int count = ArrayLength(L, lua_gettop(L));
 			if (count < 1 || count > 3) throw std::invalid_argument("invalid_bounds");
 			o.coverage = false;
@@ -79,6 +85,10 @@ Options ReadOptions(lua_State *L, int index) {
 			throw std::invalid_argument("unknown_measure_option");
 		lua_pop(L, 1);
 	}
+	if (o.runs && !has_bounds) {
+		o.logical = o.ink = true;
+		o.coverage = false;
+	}
 	if (o.play_canvas && (o.output_width || o.output_height || o.storage_width || o.storage_height)) throw std::invalid_argument("conflicting_canvas");
 	return o;
 }
@@ -97,6 +107,54 @@ void PushBound(lua_State *L, char const *name, Bound const& b, bool logical = fa
 		set_field(L, "bottom", b.rect->bottom);
 	}
 	lua_setfield(L, -2, name);
+}
+void PushLayoutNode(lua_State *L, LayoutNode const& node, int index) {
+	lua_createtable(L, 0, 11);
+	set_field(L, "index", index);
+	PushBound(L, "logical", node.logical, true);
+	PushBound(L, "ink", node.ink);
+	if (node.metrics) {
+		set_field(L, "advance", node.metrics->advance);
+		set_field(L, "baseline", node.metrics->baseline);
+		set_field(L, "ascent", node.metrics->ascent);
+		set_field(L, "descent", node.metrics->descent);
+	}
+	lua_createtable(L, static_cast<int>(node.source_spans.size()), 0);
+	int i = 0;
+	for (auto const& span : node.source_spans) {
+		lua_createtable(L, 0, 2);
+		set_field(L, "start", span.start);
+		set_field(L, "length", span.length);
+		if (span.escape) set_field(L, "escape", true);
+		if (span.line_break) set_field(L, "line_break", true);
+		if (span.trimmed) set_field(L, "trimmed", true);
+		lua_rawseti(L, -2, ++i);
+	}
+	lua_setfield(L, -2, "source_spans");
+}
+void PushLayout(lua_State *L, Layout const& layout) {
+	lua_createtable(L, 0, 4);
+	PushStatus(L, layout.status);
+	if (std::string_view(layout.status.state) == "ok") {
+		lua_createtable(L, static_cast<int>(layout.lines.size()), 0);
+		int i = 0;
+		for (auto const& line : layout.lines) {
+			PushLayoutNode(L, line, ++i);
+			lua_rawseti(L, -2, i);
+		}
+		lua_setfield(L, -2, "lines");
+		lua_createtable(L, static_cast<int>(layout.runs.size()), 0);
+		i = 0;
+		for (auto const& run : layout.runs) {
+			PushLayoutNode(L, run.node, ++i);
+			set_field(L, "line_index", run.line_index);
+			set_field(L, "content", run.content);
+			set_field(L, "mapping", run.mapping);
+			lua_rawseti(L, -2, i);
+		}
+		lua_setfield(L, -2, "runs");
+	}
+	lua_setfield(L, -2, "layout");
 }
 void PushSample(lua_State *L, Sample const& s, Options const& o) {
 	lua_createtable(L, 0, 20);
@@ -132,6 +190,7 @@ void PushSample(lua_State *L, Sample const& s, Options const& o) {
 	if (o.logical) PushBound(L, "logical", s.logical, true);
 	if (o.ink) PushBound(L, "ink", s.ink);
 	if (o.coverage) PushBound(L, "coverage", s.coverage);
+	if (s.layout) PushLayout(L, *s.layout);
 }
 }
 int LuaAssFile::LuaAssMeasure(lua_State *L) { return Measure(L, false); }

@@ -146,6 +146,14 @@ enum class Placement : std::uint8_t { Before,
 									  Replace,
 									  Append };
 
+struct SourceParameter {
+	TextSpan span;
+	std::string_view role, unit, type;
+	std::optional<double> value;
+	ValueStatus status;
+};
+std::vector<SourceParameter> SourceParameters(SyntaxTree const& tree, Tag const& tag);
+
 // A plan never mutates its source. Handles retain their own snapshot through GC.
 class StructuredEdit {
 	struct Change {
@@ -153,6 +161,7 @@ class StructuredEdit {
 		std::optional<double> number;
 		std::string replacement;
 		TextSpan digits;
+		bool validate_scope = false;
 	};
 	Snapshot tree;
 	struct Patch {
@@ -160,18 +169,21 @@ class StructuredEdit {
 		std::optional<size_t> anchor;
 		std::vector<BuiltTag> tags;
 		bool wrap;
+		std::optional<std::string> argument;
 	};
 	std::vector<Patch> patches;
 	[[nodiscard]] std::string ApplyPatches() const;
 	std::vector<Change> changes;
 	std::vector<std::pair<std::string, double>> additions;
 	[[nodiscard]] Tag const& Check(TagHandle const& node) const;
+	void RegisterScalar(TagHandle const& node, double value, bool validate_scope);
 
 	public:
 	explicit StructuredEdit(Snapshot source);
 	void Write(TagHandle const& node, Placement where, std::vector<BuiltTag> tags);
 	void Write(SourceAnchor const& anchor, Placement where, std::vector<BuiltTag> tags);
 	void SetValue(TagHandle const& node, double value);
+	void SetArgument(TagHandle const& node, size_t slot, double value);
 	void Remove(TagHandle const& node);
 	void Prepend(std::string_view name, double value);
 	[[nodiscard]] std::string Apply() const;

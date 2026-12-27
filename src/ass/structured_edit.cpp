@@ -955,24 +955,19 @@ std::string BuildOverride(std::span<BuiltTag const> tags) {
 	return result;
 }
 
-BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<BuiltTag const> children) {
-	auto def = Lookup(name);
-	if (!def || !def->Constructible()) throw std::invalid_argument("unsupported_type");
+static void ValidateTagValues(TagDefinition const& def, std::span<double const> v) {
+	auto name = def.name;
 	auto require = [](bool ok) { if (!ok) throw std::invalid_argument("invalid_tag_arguments"); };
 	for (double n : v) require(std::isfinite(n) && n >= INT32_MIN && n <= INT32_MAX);
 	auto integer = [](double n) { return n >= 0 && n == std::trunc(n); };
-	BuiltTag tag{.raw = "\\" + std::string(name), .name = def->name};
-	if (name != "t") require(children.empty());
-	if (def->unit == "bgr") {
+	if (def.unit == "bgr") {
 		require(v.size() == 3);
 		for (double byte : v) require(integer(byte) && byte <= 255);
-		tag.raw += FormatAbsolute(name, v[0] + 256 * v[1] + 65536 * v[2]);
 	}
-	else if (def->Writable()) {
+	else if (def.Writable()) {
 		require(v.size() == 1);
-		tag.raw += Format(name, v[0]);
 	}
-	else if (def->shape == Shape::Scalar) {
+	else if (def.shape == Shape::Scalar) {
 		require(v.size() == 1);
 		double n = v[0];
 		if (name == "b") require(n == 0 || n == 1 || (integer(n) && n >= 100 && n <= 900));
@@ -982,11 +977,10 @@ BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<Bu
 		else if (name == "fs") require(n > 0);
 		else if (name == "fscx" || name == "fscy") require(n >= 0);
 		else require(integer(n));
-		tag.raw += Format("fsp", n);
 	}
 	else {
 		if (name == "t")
-			require(!children.empty() && (v.size() == 2 || (v.size() == 3 && v[2] > 0)) && integer(v[0]) && integer(v[1]) && v[0] < v[1]);
+			require((v.size() == 2 || (v.size() == 3 && v[2] > 0)) && integer(v[0]) && integer(v[1]) && v[0] < v[1]);
 		else if (name == "pos" || name == "org")
 			require(v.size() == 2);
 		else if (name == "fad")
@@ -998,7 +992,24 @@ BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<Bu
 		else if (name == "move")
 			require(v.size() == 4 || (v.size() == 6 && integer(v[4]) && integer(v[5]) && v[4] < v[5]));
 		else
-			require(def->writes == field::Clip && v.size() == 4 && v[0] <= v[2] && v[1] <= v[3]);
+			require(def.writes == field::Clip && v.size() == 4 && v[0] <= v[2] && v[1] <= v[3]);
+	}
+}
+
+BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<BuiltTag const> children) {
+	auto def = Lookup(name);
+	if (!def || !def->Constructible()) throw std::invalid_argument("unsupported_type");
+	auto require = [](bool ok) { if (!ok) throw std::invalid_argument("invalid_tag_arguments"); };
+	require((name == "t") == !children.empty());
+	ValidateTagValues(*def, v);
+	BuiltTag tag{.raw = "\\" + std::string(name), .name = def->name};
+	if (def->unit == "bgr")
+		tag.raw += FormatAbsolute(name, v[0] + 256 * v[1] + 65536 * v[2]);
+	else if (def->Writable())
+		tag.raw += Format(name, v[0]);
+	else if (def->shape == Shape::Scalar)
+		tag.raw += Format("fsp", v[0]);
+	else {
 		tag.raw += '(';
 		for (size_t i = 0; i < v.size(); ++i) {
 			if (i) tag.raw += ',';
@@ -1017,6 +1028,154 @@ BuiltTag BuildTag(std::string_view name, std::span<double const> v, std::span<Bu
 	return tag;
 }
 
+static TextSpan NumericToken(SyntaxTree const& tree, TextSpan span) {
+	auto raw = tree.Slice(span);
+	auto first = raw.find_first_not_of(" \t");
+	if (first == raw.npos) return {.start = span.start};
+	return {.start = span.start + first, .length = raw.find_last_not_of(" \t") + 1 - first};
+}
+
+namespace {
+// The editor exposes only this subset of the constructible tags as numeric slots.
+size_t ParameterCount(TagDefinition const& def, Tag const& tag) {
+	if (def.shape == Shape::Function || def.shape == Shape::Transform) return tag.slots.size();
+	auto name = def.name;
+	return def.Writable() || name == "fs" || name == "fscx" || name == "fscy" || name == "be" || def.writes == field::Karaoke;
+}
+
+SourceParameter ScalarParameter(TagDefinition const& def, Tag const& tag) {
+	bool integer = def.scalar == ScalarType::Alpha || def.scalar == ScalarType::Alignment;
+	return {.span = tag.argument, .role = "scalar", .unit = def.unit, .type = integer ? "integer" : "number",
+			.value = tag.value.number, .status = tag.value.status};
+}
+
+SourceParameter ReadParameter(SyntaxTree const& tree, Tag const& tag, TagDefinition const& def,
+	std::span<EditorParameter const> signature, size_t i) {
+	bool scalar = def.shape == Shape::Scalar;
+	auto count = scalar ? 1 : tag.slots.size();
+	auto name = def.name;
+	TransformArguments form{.count = count};
+	auto span = scalar ? tag.argument : tag.slots[i];
+	auto token = tree.Slice(NumericToken(tree, span));
+	std::string_view role = "scalar", unit = def.unit;
+	bool opaque = false;
+	if (name == "fs" && (token.starts_with('+') || token.starts_with('-'))) {
+		role = "relative_size";
+		unit = "tenths";
+	}
+	else if (def.writes == field::Clip && count != 4) {
+		role = i + 1 == count ? "drawing" : "scale";
+		opaque = true;
+	}
+	else if (name == "t" && i + 1 == count) {
+		role = "modifiers";
+		opaque = true;
+	}
+	else if (name == "t" && form.HasAcceleration() && i + 2 == count) {
+		role = "acceleration";
+		unit = "ratio";
+	}
+	else if (name == "fade" && i < 3) {
+		role = "alpha";
+		unit = "byte";
+	}
+	else if (!scalar && i < signature.size()) {
+		using enum AssParameterClass;
+		switch (signature[i].classification) {
+			case ABSOLUTE_POS_X: role = "x"; unit = "script"; break;
+			case ABSOLUTE_POS_Y: role = "y"; unit = "script"; break;
+			case RELATIVE_TIME_START:
+			case RELATIVE_TIME_END: role = name == "fad" ? "duration" : "time"; unit = "ms"; break;
+			default: opaque = true; break;
+		}
+	}
+	else if (!scalar) opaque = true;
+	bool integer = unit == "ms" || unit == "cs" || unit == "byte" || name == "be";
+	std::optional<double> value;
+	if (!opaque) value = integer ? std::optional<double>(ParseTagInteger(token)) : ParseTagDecimal(token);
+	auto status = token.empty() ? ValueStatus::Empty : opaque ? ValueStatus::Opaque : value ? ValueStatus::Valid : ValueStatus::Invalid;
+	std::string_view type = opaque ? "opaque" : integer ? "integer" : "number";
+	return {.span = span, .role = role, .unit = opaque ? "" : unit, .type = type, .value = value, .status = status};
+}
+}
+
+std::vector<SourceParameter> SourceParameters(SyntaxTree const& tree, Tag const& tag) {
+	auto def = Lookup(tree.Slice(tag.name));
+	if (!def || !def->Constructible()) return {};
+	if (def->Writable()) return {ScalarParameter(*def, tag)};
+	auto count = ParameterCount(*def, tag);
+	if (!count) return {};
+	auto signature = def->EditorParameters(count);
+	std::vector<SourceParameter> result;
+	result.reserve(count);
+	for (size_t i = 0; i < count; ++i)
+		result.push_back(ReadParameter(tree, tag, *def, signature, i));
+	return result;
+}
+
+// Source and result both need a complete, unambiguous signature. Check the
+// result only after all writes, so moving both ends past the old end is legal.
+static void ValidateArguments(SyntaxTree const& tree, size_t index) {
+	auto const& tag = tree.Tags()[index];
+	auto name = tree.Slice(tag.name);
+	auto def = Lookup(name);
+	auto require = [](bool valid) { if (!valid) throw std::invalid_argument("invalid_tag_arguments"); };
+	require(def && def->Constructible() && (!tag.parent || def->transform == TransformMode::Interpolate));
+	if (def->unit == "bgr") {
+		require(ColorValue(tree.Slice(NumericToken(tree, tag.argument))).has_value());
+		return;
+	}
+	if (def->shape == Shape::Function || name == "t") {
+		auto raw = tree.Slice(NumericToken(tree, tag.argument));
+		require(raw.starts_with('(') && raw.ends_with(')'));
+	}
+	auto count = ParameterCount(*def, tag);
+	require(count != 0);
+	auto signature = def->EditorParameters(count);
+	std::vector<double> values;
+	for (size_t i = 0; i < count; ++i) {
+		auto p = def->Writable() ? ScalarParameter(*def, tag) : ReadParameter(tree, tag, *def, signature, i);
+		if (p.role == "modifiers") continue;
+		require(p.value.has_value());
+		if (p.role == "relative_size") {
+			require(tag.parent && std::isfinite(*p.value) && *p.value >= INT32_MIN && *p.value <= INT32_MAX);
+			return;
+		}
+		values.push_back(*p.value);
+	}
+	if (name != "t") {
+		// ParseValue already checked the scalar domain that Format enforces for new tags.
+		ValidateTagValues(*def, values);
+		return;
+	}
+	TransformArguments form{.count = count};
+	require(form.Valid() && !tag.parent && index + 1 < tree.Tags().size() && tree.Tags()[index + 1].parent == index);
+	if (form.HasTimes()) require(values[0] < values[1]);
+	if (form.HasAcceleration()) require(values.back() > 0);
+	for (size_t i = index + 1; i < tree.Tags().size() && tree.Tags()[i].parent == index; ++i) {
+		ValidateArguments(tree, i);
+	}
+}
+
+void StructuredEdit::SetArgument(TagHandle const& node, size_t slot, double value) {
+	if (node.tree != tree || node.index >= tree->Tags().size()) throw std::invalid_argument("foreign_node");
+	auto const& tag = tree->Tags()[node.index];
+	auto def = Lookup(tree->Slice(tag.name));
+	if (!def || !def->Constructible()) throw std::invalid_argument("invalid_tag_arguments");
+	auto count = ParameterCount(*def, tag);
+	if (!slot || slot > count || !std::isfinite(value) || value < INT32_MIN || value > INT32_MAX)
+		throw std::invalid_argument("invalid_tag_arguments");
+	if (def->Writable()) {
+		RegisterScalar(node, value, true);
+		return;
+	}
+	auto p = ReadParameter(*tree, tag, *def, def->EditorParameters(count), slot - 1);
+	if (!p.value || p.role == "relative_size") throw std::invalid_argument("unsafe_span");
+	auto token = NumericToken(*tree, p.span);
+	auto replacement = value == p.value ? std::string(tree->Slice(token)) : Format("fsp", value);
+	patches.push_back({.span = token, .anchor = node.index, .wrap = false, .argument = std::move(replacement)});
+}
+
 // Drawing mode and resets can reinterpret the untouched suffix of a source line.
 static void CheckInsertion(std::span<BuiltTag const> items) {
 	for (auto const& item : items)
@@ -1028,7 +1187,16 @@ void StructuredEdit::Write(TagHandle const& node, Placement where, std::vector<B
 	if (node.tree != tree || node.index >= tree->Tags().size()) throw std::invalid_argument("foreign_node");
 	auto const& tag = tree->Tags()[node.index];
 	auto def = Lookup(tree->Slice(tag.name));
-	if (!def || tag.parent || where == Placement::Append || items.empty()) throw std::invalid_argument("unsafe_span");
+	if (!def || where == Placement::Append || items.empty()) throw std::invalid_argument("unsafe_span");
+	if (tag.parent) {
+		// Keep the authored channel alias and surrounding padding inside a transform.
+		auto replacement = Lookup(items[0].name);
+		if (where != Placement::Replace || items.size() != 1 || def->unit != "bgr" || !replacement || replacement->writes != def->writes)
+			throw std::invalid_argument("unsafe_span");
+		patches.push_back({.span = NumericToken(*tree, tag.argument), .anchor = node.index, .wrap = false,
+						   .argument = items[0].raw.substr(1 + items[0].name.size())});
+		return;
+	}
 	if (where == Placement::Replace) {
 		if (!def->ReplaceableCompound() && !tag.editable) throw std::invalid_argument("unsafe_span");
 		auto argument = tree->Slice(tag.argument);
@@ -1041,7 +1209,7 @@ void StructuredEdit::Write(TagHandle const& node, Placement where, std::vector<B
 				values.push_back(*value);
 			}
 			if (!argument.starts_with('(') || !argument.ends_with(')')) throw std::invalid_argument("unsafe_span");
-			BuildTag(def->name, values);
+			ValidateTagValues(*def, values);
 		}
 		if (def->unit == "bgr" && !ColorValue(argument)) throw std::invalid_argument("invalid_color");
 	}
@@ -1063,14 +1231,28 @@ void StructuredEdit::Write(SourceAnchor const& anchor, Placement where, std::vec
 std::string StructuredEdit::ApplyPatches() const {
 	auto const& source = tree->Source();
 	auto const& tags = tree->Tags();
-	if (!tree->Diagnostics().empty() || agi::ass::HasDisputedBraceBlock(source)) throw std::invalid_argument("unsafe_span");
+	if (source.find('\0') != source.npos || !tree->Diagnostics().empty() || agi::ass::HasDisputedBraceBlock(source)) throw std::invalid_argument("unsafe_span");
 	for (auto const& tag : tags)
 		if (!Lookup(tree->Slice(tag.name))) throw std::invalid_argument("unknown_tag");
 	std::vector<Patch const *> order;
-	std::vector<bool> replaced(tags.size());
+	std::vector<bool> replaced(tags.size()), validate(tags.size());
 	for (auto const& patch : patches) {
 		order.push_back(&patch);
-		if (patch.span.length) replaced[*patch.anchor] = true;
+		if (patch.argument) {
+			auto index = *patch.anchor;
+			// Validating a transform already covers every modifier in both snapshots.
+			validate[tags[index].parent.value_or(index)] = true;
+		}
+		else if (patch.span.length) replaced[*patch.anchor] = true;
+	}
+	for (auto const& change : changes) {
+		if (!change.validate_scope) continue;
+		validate[tags[change.index].parent.value_or(change.index)] = true;
+	}
+	for (size_t i = 0; i < tags.size(); ++i) {
+		if (!validate[i]) continue;
+		if (replaced[i]) throw std::invalid_argument("overlapping_edits");
+		ValidateArguments(*tree, i);
 	}
 	auto less = [](Patch const *a, Patch const *b) {
 		return a->span.start != b->span.start ? a->span.start < b->span.start : a->span.length < b->span.length;
@@ -1106,6 +1288,7 @@ std::string StructuredEdit::ApplyPatches() const {
 		while (next < order.size() && order[next]->span.start <= end) {
 			auto p = order[next++];
 			copy(p->span);
+			if (p->argument) output += *p->argument;
 			if (p->wrap) output += '{';
 			for (auto const& item : p->tags) emit(item.raw);
 			if (p->wrap) output += '}';
@@ -1143,6 +1326,7 @@ std::string StructuredEdit::ApplyPatches() const {
 		auto const& original = tags[old];
 		if (tree->Slice(original.name) != candidate->Slice(tag.name) || (original.parent ? tag.parent != mapping[*original.parent] : tag.parent.has_value()) ||
 			tag.value.number != (scalar[old] ? scalar[old]->number : original.value.number)) throw std::invalid_argument("unsafe_span");
+		if (validate[old]) ValidateArguments(*candidate, i);
 		mapping[old++] = i;
 	}
 	skip();
@@ -1160,12 +1344,16 @@ Tag const& StructuredEdit::Check(TagHandle const& node) const {
 	return tag;
 }
 void StructuredEdit::SetValue(TagHandle const& node, double value) {
+	RegisterScalar(node, value, false);
+}
+void StructuredEdit::RegisterScalar(TagHandle const& node, double value, bool validate_scope) {
 	auto const& tag = Check(node);
 	auto name = tree->Slice(tag.name);
 	auto result = Format(name, value);
 	if (Lookup(name)->scalar == ScalarType::Alpha) result = result.substr(2, 2);
 	if (tag.value.number == value) result = tree->Slice(tag.value.digits);
-	changes.push_back({.index = node.index, .number = value, .replacement = std::move(result), .digits = tag.value.digits});
+	changes.push_back({.index = node.index, .number = value, .replacement = std::move(result),
+					   .digits = tag.value.digits, .validate_scope = validate_scope});
 }
 void StructuredEdit::Remove(TagHandle const& node) {
 	(void)Check(node);
@@ -1177,7 +1365,7 @@ void StructuredEdit::Prepend(std::string_view name, double value) {
 
 std::string StructuredEdit::Apply() const {
 	auto const& source = tree->Source();
-	if (!patches.empty()) return ApplyPatches();
+	if (!patches.empty() || std::ranges::any_of(changes, &Change::validate_scope)) return ApplyPatches();
 	if (changes.empty() && additions.empty()) return source;
 	if (source.find('\0') != source.npos) throw std::invalid_argument("unsafe_span");
 	auto const& tags = tree->Tags();

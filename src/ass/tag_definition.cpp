@@ -493,7 +493,7 @@ bool TagDefinition::Constructible() const {
 
 bool TagDefinition::ReplaceableCompound() const {
 	return name == "clip" || name == "iclip" || name == "pos" || name == "move" || name == "t" ||
-		   unit == "bgr" || writes == field::Karaoke;
+		   (shape == Shape::Scalar && unit == "bgr") || writes == field::Karaoke;
 }
 
 std::optional<std::string> FormatValue(std::string_view name, double number) {

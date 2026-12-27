@@ -114,6 +114,26 @@ int Field(lua_State *L) {
 		Push(L, tree.Slice(tag.span));
 	else if (key == "raw_value")
 		Push(L, tree.Slice(tag.argument));
+	else if (key == "parent" && tag.parent)
+		make<TagHandle>(L, node, TagHandle{.tree = handle.tree, .index = *tag.parent});
+	else if (key == "parameters") {
+		lua_newtable(L);
+		int index = 0;
+		for (auto const& parameter : SourceParameters(tree, tag)) {
+			lua_createtable(L, 0, 6);
+			Push(L, parameter.type);
+			lua_setfield(L, -2, "type");
+			Push(L, parameter.role);
+			lua_setfield(L, -2, "role");
+			Push(L, parameter.unit);
+			lua_setfield(L, -2, "unit");
+			set_field(L, "status", states[static_cast<size_t>(parameter.status)]);
+			if (parameter.value) set_field(L, "value", *parameter.value);
+			Span(L, parameter.span);
+			lua_setfield(L, -2, "span");
+			lua_rawseti(L, -2, ++index);
+		}
+	}
 	else if (key == "arguments") {
 		lua_createtable(L, static_cast<int>(tag.slots.size()), 0);
 		int index = 0;
@@ -300,6 +320,12 @@ int Set(lua_State *L) {
 	get<StructuredEdit>(L, 1, plan).SetValue(get<TagHandle>(L, 2, node), Number(L, 3));
 	return 0;
 }
+int SetArgument(lua_State *L) {
+	int slot = LanguageInteger(L, 3);
+	if (slot < 1 || lua_gettop(L) != 4) throw std::invalid_argument("invalid_tag_arguments");
+	get<StructuredEdit>(L, 1, plan).SetArgument(get<TagHandle>(L, 2, node), static_cast<size_t>(slot), Number(L, 4));
+	return 0;
+}
 int Remove(lua_State *L) {
 	get<StructuredEdit>(L, 1, plan).Remove(get<TagHandle>(L, 2, node));
 	return 0;
@@ -349,6 +375,7 @@ int Open(lua_State *L) {
 	Metatable<StructuredEdit>(L, plan);
 	lua_newtable(L);
 	set_field<Set>(L, "set_value");
+	set_field<SetArgument>(L, "set_argument");
 	set_field<Remove>(L, "remove");
 	set_field<Prepend>(L, "prepend_tag");
 	set_field<Write<Placement::Before>>(L, "insert_before");

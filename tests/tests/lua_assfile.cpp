@@ -14,6 +14,7 @@
 #include "../../src/subtitle_history.h"
 #include "../../src/transient_font_set.h"
 
+#include <libaegisub/lua/script_reader.h>
 #include <lua.hpp>
 
 #include <iterator>
@@ -504,6 +505,10 @@ TEST_F(lua_assfile, measurement_validates_batches_and_tracks_staged_indices) {
  assert(#batch({}, o) == 0)
  assert(not pcall(measure, 2, 1000, {provider='other'}))
  assert(not pcall(measure, 2, 1000, {bounds={'ink','unknown'}}))
+ assert(not pcall(measure, 2, 1000, {detail='units'}))
+ assert(not pcall(batch, {}, {detail=true}))
+ assert(measure(2,1000,o).layout == nil)
+ o.detail = 'runs'
  assert(not pcall(batch, {{2,1000},{1,1000}}, o))
  assert(not pcall(batch, {[2]={2,1000}}, o))
  assert(not pcall(batch, {{2,1000.5}}, o))
@@ -514,6 +519,8 @@ TEST_F(lua_assfile, measurement_validates_batches_and_tracks_staged_indices) {
  saved = batch({{3,2000},{2,1000},{3,999},{3,1000}},o)
  assert(saved[1].state == 'inactive' and saved[2].reason == 'comment')
  assert(saved[3].state == 'inactive' and saved[4].state == 'missing_context')
+ assert(saved[2].layout.reason == 'comment' and saved[2].layout.runs == nil)
+ assert(saved[4].layout.state == 'missing_context')
  subs.delete(2)
  line.comment = false
  line.style = 'Absent'
@@ -538,7 +545,8 @@ TEST_F(lua_assfile, measurement_read_only_reports_canvas_and_font_limits) {
 	ASSERT_EQ(0, luaL_dostring(state.get(), R"lua(
  local partial = subs.ass_measure(4, 0, {output_width=640})
  assert(partial.state == 'missing_context' and partial.reason == 'incomplete_canvas')
- local r = subs.ass_measure(4, 0, {canvas='playres'})
+ local r = subs.ass_measure(4, 0, {canvas='playres', bounds={'coverage'}, detail='runs'})
+ assert(r.layout.state == 'unsupported' and r.layout.reason == 'font_environment')
  assert(r.play_width == 640 and r.layout_height == 360 and r.output_width == 640 and r.storage_height == 360)
  assert(r.state == 'unsupported' and r.reason == 'font_environment' and r.coverage.left == nil)
  )lua")) << lua_tostring(state.get(), -1);
@@ -563,6 +571,7 @@ TEST_F(lua_assfile, measurement_alias_and_isolated_coverage_follow_staged_styles
  local b = r[2]
  assert(a.requested_provider == 'vsfilter' and a.provider == 'kasane' and b.requested_provider == 'kasane')
  assert(a.state == b.state and a.reason == b.reason and b.provider == a.provider)
+ assert(a.layout == nil and b.layout == nil)
  assert(a.state == 'ok' or a.state == 'unavailable' or a.state == 'unsupported')
  for _,name in ipairs(o.bounds) do
    assert(a[name].state == b[name].state and a[name].reason == b[name].reason)
@@ -608,8 +617,11 @@ TEST_F(lua_assfile, measurement_alias_and_isolated_coverage_follow_staged_styles
  local row = subs[5]
  row.text = [[{\alpha&HFF&}Transparent]]
  subs[5] = row
+ o.detail = 'runs'
  local pair = subs.ass_measure_batch({{4,500},{5,500}},o)
  if pair[1].state == 'unavailable' then return end
+ assert(pair[1].layout.state == 'unsupported' and pair[1].layout.reason == 'isolated_coverage_only')
+ assert(pair[1].layout.runs == nil and pair[2].layout.state == 'unsupported')
  assert(pair[2].state == 'empty' and pair[2].coverage.left == nil)
  local c = pair[1].coverage
  assert(c.state == 'ok' and c.left < 160 and c.right > 160 and c.top < 90 and c.bottom > 90)
@@ -624,6 +636,33 @@ TEST_F(lua_assfile, measurement_alias_and_isolated_coverage_follow_staged_styles
  )lua")) << lua_tostring(state.get(), -1);
 	subtitles->Cancel();
 	EXPECT_EQ(file.Events.front().Text.get(), std::next(file.Events.begin())->Text.get());
+}
+
+TEST_F(lua_assfile, layout_consumers_use_staged_source_and_keep_owned_results) {
+	file.SetScriptInfo("PlayResX", "320");
+	file.SetScriptInfo("PlayResY", "180");
+	auto style = new AssStyle;
+	style->font = "Arial";
+	style->fontsize = 32;
+	style->UpdateData();
+	file.Styles.push_back(*style);
+	auto& row = file.Events.front();
+	row.Text = R"({\an7\pos(15,25)}漢字|かんじ)";
+	row.End = 2000;
+	Automation4::PreloadAss(state.get());
+	BeginScript();
+	ASSERT_TRUE(agi::lua::LoadFile(state.get(), AEGISUB_PROJECT_SOURCE_DIR "/tests/fixtures/ass-language/layout.lua")) << lua_tostring(state.get(), -1);
+	ASSERT_EQ(0, lua_pcall(state.get(), 0, 1, 0)) << lua_tostring(state.get(), -1);
+	subtitles->Cancel();
+	EXPECT_EQ(4U, file.Events.size());
+	EXPECT_EQ(R"({\an7\pos(15,25)}漢字|かんじ)", row.Text.get());
+	if (lua_isstring(state.get(), -1)) GTEST_SKIP() << lua_tostring(state.get(), -1);
+	lua_setglobal(state.get(), "saved_layout");
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"lua(
+ collectgarbage('collect')
+ local run = saved_layout.runs[1]
+ assert(run.logical.left == 15 and run.source_spans[1].start == #[[{\an7\pos(15,25)}]])
+ )lua")) << lua_tostring(state.get(), -1);
 }
 
 TEST_F(lua_assfile, language_query_uses_explicit_storage_and_staged_play_resolution) {
