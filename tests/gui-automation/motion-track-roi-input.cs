@@ -224,6 +224,8 @@ int Run(PrivateDesktop? desktop)
         {
             Dispatch("plane-rows", 0, 0);
             Dispatch("draft-history", 0, 0);
+            Dispatch("draft-panels", 0, 0);
+            Dispatch("draft-measurements", 0, 0);
             if (!original.SequenceEqual(File.ReadAllBytes(fixture)) || Native.Title(mainHwnd).TrimStart().StartsWith('*'))
                 throw new InvalidOperationException("Draft history changed the saved document or modified flag");
             Close(15);

@@ -1326,6 +1326,7 @@ add_executable(Aegisub WIN32
     src/plane_editing_session.cpp
     src/plane_tracking_timeline.cpp
     src/dialog_auto_blur.cpp
+    src/ui/draft_dialog.cpp
     src/dialog_match_style.cpp
     src/dialog_typesetting_assist.cpp
     src/dialog_attachments.cpp

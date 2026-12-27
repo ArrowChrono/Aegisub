@@ -9,7 +9,7 @@
 #include "auto4_base.h"
 #include "compat.h"
 #include "dialog_manager.h"
-#include "frame_main.h"
+#include "ui/draft_dialog.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "project.h"
@@ -36,8 +36,7 @@
 
 namespace {
 using namespace aegisub::typesetting;
-class DraftPanel : public wxDialog {
-	std::vector<agi::signal::Connection> connections;
+class DraftPanel : public DraftDialog {
 	int id;
 	int64_t revision;
 	uint64_t generation;
@@ -45,36 +44,30 @@ class DraftPanel : public wxDialog {
 	std::optional<aegisub::ink::Environment> measured_env;
 	int measured_version = 0;
 	Draft draft;
-	wxButton *original, *apply;
-	wxCheckBox *live;
-	bool held = false;
+	[[nodiscard]] virtual bool SelectionCurrent() const { return true; }
+	void StopRequests() override { measurement.reset(); }
 	[[nodiscard]] AssDialogue *Current() const {
-		auto core = c->GetCore();
+		auto core = context->GetCore();
 		auto line = core.selectionController->GetActiveLine();
-		if (!line || line->Id != id || revision != core.subsController->GetDocumentRevision() || generation != core.subsController->GetDocumentGeneration() || font_generation != aegisub::measure::AssMeasurementService::FontGeneration()) return nullptr;
+		if (!line || line->Id != id || !SelectionCurrent() || revision != core.subsController->GetDocumentRevision() || generation != core.subsController->GetDocumentGeneration() || font_generation != aegisub::measure::AssMeasurementService::FontGeneration()) return nullptr;
 		if (measured_env && (!core.project->VideoProvider() || *measured_env != Environment() ||
 			measured_version != aegisub::measure::AssMeasurementService::Describe(measured_env->backend).version)) return nullptr;
 		return line;
-	}
-	void Clear() {
-		apply->Disable();
-		c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
 	}
 	void Insert(AssFile& file, AssDialogue& line, AssDialogue& extra) {
 		extra.Text = draft.extra;
 		SubtitleGridFolding::StripMarkers(file, extra);
 		file.Events.insert(std::next(file.iterator_to(line)), extra);
 	}
-	void Publish() {
-		auto core = c->GetCore();
+	void Publish() override {
+		auto core = context->GetCore();
 		auto line = Current();
-		if (!line || !apply->IsEnabled() || !core.videoController->OwnsSubtitlePreview(this)) return Clear();
+		if (!line) return Invalidate();
 		auto& file = *core.ass;
 		decltype(line->Text) text(draft.text);
 		auto extra = draft.extra.empty() ? nullptr : std::make_unique<AssDialogue>(*line);
 		auto label = from_wx(GetTitle());
 		int commit = -1;
-		apply->Disable();
 		if (extra) Insert(file, *line, *extra);
 		std::swap(line->Text, text);
 		try {
@@ -98,14 +91,13 @@ class DraftPanel : public wxDialog {
 	}
 
 	protected:
-	agi::Context *c;
 	std::optional<Source> source;
 	wxBoxSizer *body = new wxBoxSizer(wxVERTICAL);
 	wxStaticText *status;
 	bool ready = false;
 	agi::ui::Lifetime measurement;
 	[[nodiscard]] aegisub::ink::Environment Environment() const {
-		auto core = c->GetCore();
+		auto core = context->GetCore();
 		auto *video = core.project->VideoProvider();
 		return MeasurementEnvironment(*core.ass, {.width = video->GetWidth(), .height = video->GetHeight()});
 	}
@@ -113,7 +105,7 @@ class DraftPanel : public wxDialog {
 		measured_env = Environment();
 		measured_version = aegisub::measure::AssMeasurementService::Describe(measured_env->backend).version;
 		measurement = agi::ui::MakeLifetime();
-		apply->Disable();
+		DiscardCandidate(true);
 		status->SetLabel(_("Measuring..."));
 		agi::dispatch::Background().Async([this, lifetime = agi::ui::WeakLifetime(measurement), env = *measured_env, compute = std::move(compute)] {
 			if (lifetime.expired()) return;
@@ -127,9 +119,9 @@ class DraftPanel : public wxDialog {
 			}
 			agi::ui::MainAsyncIfAlive(lifetime, [this, update, error] {
 				if (!ready || IsBeingDeleted()) return;
-				if (!Current()) return RefreshDraft();
+				if (!Current()) return Invalidate();
 				if (update) update();
-				RefreshDraft();
+				RequestPreview();
 				if (!error.empty()) {
 					status->SetLabelText(to_wx(error));
 					status->Wrap(FromDIP(345));
@@ -139,25 +131,45 @@ class DraftPanel : public wxDialog {
 	}
 	virtual Draft Compute() = 0;
 	virtual void InvalidateOutput() {}
-	void RefreshDraft(bool force = false) {
-		measurement.reset();
-		if (!ready || held) return;
-		auto core = c->GetCore();
-		auto line = Current();
-		apply->Disable();
+	void Invalidate() {
+		ready = false;
+		StopRequests();
+		ResetHistory();
+		DiscardCandidate();
+		InvalidateOutput();
+		status->SetLabel(_("The target changed. Reopen the panel."));
+	}
+	void Fail(std::exception const& error) {
+		DiscardCandidate();
+		status->SetLabelText(to_wx(error.what()));
+		status->Wrap(FromDIP(345));
+	}
+	void RequestPreview(bool force = false) override {
+		StopRequests();
+		if (!ready) return;
+		DiscardCandidate(true);
+		if (source && !Current()) return Invalidate();
 		try {
 			draft = Compute();
-			if (!line && source) throw std::invalid_argument(from_wx(_("The target changed. Reopen the panel.")));
-			if (!line || !source || (!live->IsChecked() && !force)) {
-				Clear();
-				status->SetLabel(!source ? _("Copy only. Select a static single line to apply.") : _("Click Preview to update."));
-				return;
-			}
+		}
+		catch (std::exception const& e) {
+			return Fail(e);
+		}
+		if (!source || (!live->IsChecked() && !force)) {
+			DiscardCandidate();
+			status->SetLabel(!source ? _("Copy only. Select a static single line to apply.") : _("Click Preview to update."));
+			return;
+		}
+		RestorePreview();
+	}
+	void RestorePreview() override {
+		auto *line = Current();
+		if (!line) return Invalidate();
+		auto core = context->GetCore();
+		try {
 			bool shown;
-			if (draft.extra.empty()) {
-				if (split_preview) Clear();
+			if (draft.extra.empty())
 				shown = core.videoController->PreviewLineText(this, *line, draft.text);
-			}
 			else {
 				auto copy = std::make_unique<AssFile>(*core.ass);
 				auto row = std::next(copy->Events.begin(), line->Row);
@@ -169,22 +181,18 @@ class DraftPanel : public wxDialog {
 				for (auto& item : copy->Events) item.Row = i++;
 				shown = core.videoController->SetSubtitlePreview(this, std::move(copy));
 			}
-			split_preview = !draft.extra.empty();
 			if (!shown) throw std::invalid_argument(from_wx(_("Another tool is previewing subtitles.")));
 			status->SetLabel(wxString::Format(wxS("#%d"), line->Row + 1));
-			apply->Enable(draft.text != line->Text.get() || split_preview);
+			CandidateShown(draft.text != line->Text.get() || !draft.extra.empty());
 		}
 		catch (std::exception const& e) {
-			Clear();
-			status->SetLabelText(to_wx(e.what()));
-			status->Wrap(FromDIP(345));
+			Fail(e);
 		}
 		Layout();
 	}
-	bool split_preview = false;
-	explicit DraftPanel(agi::Context *context, wxString const& title, bool copy_only_allowed = false) : wxDialog(context->GetUI().parent, wxID_ANY, title), c(context) {
+	explicit DraftPanel(agi::Context *context, wxString const& title, bool copy_only_allowed = false) : DraftDialog(context, title) {
 		SetSizer(body);
-		auto core = c->GetCore();
+		auto core = context->GetCore();
 		auto line = core.selectionController->GetActiveLine();
 		id = line ? line->Id : -1;
 		revision = core.subsController->GetDocumentRevision();
@@ -201,61 +209,18 @@ class DraftPanel : public wxDialog {
 	void Finish() {
 		status = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(350, 42)), wxST_NO_AUTORESIZE);
 		body->Add(status, 0, wxALL, 5);
-		auto row = new wxBoxSizer(wxHORIZONTAL);
-		live = new wxCheckBox(this, wxID_ANY, _("Live preview"));
-		live->SetValue(true);
-		row->Add(live, 0, wxALIGN_CENTER_VERTICAL);
-		original = new wxButton(this, wxID_ANY, _("Hold original"));
-		row->Add(original, 0, wxLEFT, 5);
-		auto preview = new wxButton(this, wxID_ANY, _("Preview"));
-		row->Add(preview, 0, wxLEFT, 5);
-		body->Add(row, 0, wxALL, 5);
-		auto buttons = new wxBoxSizer(wxHORIZONTAL);
-		apply = new wxButton(this, wxID_APPLY);
-		buttons->Add(apply);
-		buttons->Add(new wxButton(this, wxID_CANCEL), 0, wxLEFT, 5);
-		body->Add(buttons, 0, wxALL | wxALIGN_RIGHT, 5);
-		original->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
-			held = true;
-			original->CaptureMouse();
-			Clear();
-		});
-		auto restore = [this](auto&) {
-			if (!held) return;
-			held = false;
-			if (original->HasCapture()) original->ReleaseMouse();
-			RefreshDraft(true);
-		};
-		original->Bind(wxEVT_LEFT_UP, restore);
-		original->Bind(wxEVT_MOUSE_CAPTURE_LOST, restore);
-		apply->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Publish(); });
-		preview->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { RefreshDraft(true); });
-		Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
-			RefreshDraft();
-			event.Skip();
-		});
-		Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { RefreshDraft(); });
-		auto core = c->GetCore();
-		auto invalidate = [this] {
-			measurement.reset();
-			Clear();
-			ready = false;
-			InvalidateOutput();
-			status->SetLabel(_("The target changed. Reopen the panel."));
-		};
-		connections.emplace_back(core.ass->AddCommitListener([invalidate](int, AssDialogue const *) { invalidate(); }));
-		connections.emplace_back(core.selectionController->AddActiveLineListener([this, invalidate](AssDialogue *line) {
-			if (!line || line->Id != id) invalidate();
+		AddActions(*body);
+		auto core = context->GetCore();
+		connections.emplace_back(core.ass->AddCommitListener([this](int, AssDialogue const *) { Invalidate(); }));
+		connections.emplace_back(core.selectionController->AddActiveLineListener([this](AssDialogue *line) {
+			if (!line || line->Id != id) Invalidate();
 		}));
-		connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener(invalidate));
-		connections.emplace_back(core.project->AddVideoProviderListener([invalidate](AsyncVideoProvider *) { invalidate(); }));
+		connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] { Invalidate(); }));
+		connections.emplace_back(core.project->AddVideoProviderListener([this](AsyncVideoProvider *) { Invalidate(); }));
 		Fit();
-		if (auto frame = c->GetUI().frame)
-			Move(wxRect(GetSize()).CentreIn(frame->GetScreenRect()).GetPosition());
-		else
-			CentreOnParent();
+		PositionDraftDialog(*this, context);
 		ready = true;
-		RefreshDraft();
+		RequestPreview();
 	}
 	static double Read(wxTextCtrl *field, double min = -100000, double max = 100000) {
 		double n = 0;
@@ -265,20 +230,7 @@ class DraftPanel : public wxDialog {
 
 	public:
 	[[nodiscard]] bool Reusable() const {
-		return ready && (id == -1 ? !c->GetCore().selectionController->GetActiveLine() : Current() != nullptr);
-	}
-	void Dismiss() {
-		ready = false;
-		Clear();
-		Close();
-	}
-	~DraftPanel() override {
-		connections.clear();
-		c->GetCore().videoController->SetSubtitlePreview(this, nullptr);
-#if defined(__WXMSW__) && wxUSE_ACCESSIBILITY
-		for (auto child : GetChildren())
-			if (auto box = wxDynamicCast(child, wxCheckBox)) box->SetAccessible(nullptr);
-#endif
+		return ready && (id == -1 ? !context->GetCore().selectionController->GetActiveLine() : Current() != nullptr);
 	}
 };
 class GlyphPanel final : public DraftPanel {
@@ -293,12 +245,12 @@ class GlyphPanel final : public DraftPanel {
 	}
 
 	public:
-	[[nodiscard]] bool Reusable() const {
-		auto const& selection = c->GetCore().textSelectionController;
-		return DraftPanel::Reusable() && std::cmp_equal(start, selection->GetSelectionStart()) && std::cmp_equal(end, selection->GetSelectionEnd());
+	[[nodiscard]] bool SelectionCurrent() const override {
+		auto const& selection = context->GetCore().textSelectionController;
+		return std::cmp_equal(start, selection->GetSelectionStart()) && std::cmp_equal(end, selection->GetSelectionEnd());
 	}
 	explicit GlyphPanel(agi::Context *context) : DraftPanel(context, _("Replace Selected Glyphs")) {
-		auto core = c->GetCore();
+		auto core = context->GetCore();
 		start = core.textSelectionController->GetSelectionStart();
 		end = core.textSelectionController->GetSelectionEnd();
 		auto& style = source->style;
@@ -338,10 +290,17 @@ class GlyphPanel final : public DraftPanel {
 			StartMeasurement([this, reference = source->style, target, from, to, failure = from_wx(_("Unable to measure the replacement position."))](auto const& env) {
 				auto fit = aegisub::ink::Meter(env).Solve(reference, target, from, to, 1);
 				if (!fit.accepted) throw std::invalid_argument(failure);
-				return [this, value = Number(fit.size)] { size->ChangeValue(to_wx(value)); };
+				return [this, value = Number(fit.size)] {
+					size->ChangeValue(to_wx(value));
+					SyncParameters({size});
+				};
 			});
 		});
+		TrackParameters({font, size, sx, sy, dx, dy, split});
 		Finish();
+		connections.emplace_back(core.textSelectionController->AddSelectionListener([this] {
+			if (!SelectionCurrent()) Invalidate();
+		}));
 	}
 };
 class ScreenPanel final : public DraftPanel {
@@ -352,6 +311,7 @@ class ScreenPanel final : public DraftPanel {
 	std::map<std::string, Field> fields;
 	wxButton *copy;
 	wxStaticText *dimensions;
+	std::optional<VisualGuide> segment;
 	std::string tags;
 	void InvalidateOutput() override { copy->Disable(); }
 	void Set(std::string const& key, std::string const& value, bool enabled = true) {
@@ -362,6 +322,7 @@ class ScreenPanel final : public DraftPanel {
 	Draft Compute() override {
 		copy->Disable();
 		tags.clear();
+		std::string checked;
 		for (auto const& [name, f] : fields) {
 			if (!f.check->IsChecked()) continue;
 			auto value = from_wx(f.input->GetValue());
@@ -385,10 +346,11 @@ class ScreenPanel final : public DraftPanel {
 				if ((name == "an" && (n < 1 || n > 9 || n != std::floor(n))) || ((name == "fs" || name == "fscx" || name == "fscy") && !(n > 0 && n <= 10000)) || ((name == "bord" || name == "blur") && !(n >= 0 && n <= 1000))) throw std::invalid_argument(from_wx(_("Invalid numeric value.")));
 				value = Number(n);
 			}
-			tags += '\\';
-			tags += name;
-			tags += value;
+			checked += '\\';
+			checked += name;
+			checked += value;
 		}
+		tags = std::move(checked);
 		if (tags.empty()) throw std::invalid_argument(from_wx(_("Select at least one field.")));
 		copy->Enable();
 		return source ? source->Edit(tags) : Draft{};
@@ -405,6 +367,7 @@ class ScreenPanel final : public DraftPanel {
 			auto check = new wxCheckBox(this, wxID_ANY, wxS("\\") + to_wx(key));
 			auto input = new wxTextCtrl(this, wxID_ANY, wxS("0"), wxDefaultPosition, FromDIP(wxSize(120, -1)));
 			fields.emplace(key, Field{.check = check, .input = input});
+			TrackParameters({check, input});
 			grid->Add(check, 0, wxALIGN_CENTER_VERTICAL);
 			grid->Add(input, 0, wxEXPAND);
 		}
@@ -423,10 +386,14 @@ class ScreenPanel final : public DraftPanel {
 		Set("3c", style.outline.GetAssOverrideFormatted(), false);
 		copy = new wxButton(this, wxID_ANY, _("Copy tags"));
 		body->Add(copy, 0, wxALL, 5);
-		copy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { SetClipboard("{" + tags + "}"); });
+		copy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+			if (ready && !tags.empty()) SetClipboard("{" + tags + "}");
+		});
 		Finish();
 	}
 	void Measure(VisualGuide const& guide, bool rectangle) {
+		if (!rectangle && segment == guide) return;
+		segment = rectangle ? std::nullopt : std::optional{guide};
 		auto m = CalculateVisualGuideMetrics(guide);
 		auto w = std::abs(m.delta_x), h = std::abs(m.delta_y);
 		auto x = (guide.first.x + guide.second.x) / 2, y = (guide.first.y + guide.second.y) / 2;
@@ -440,7 +407,8 @@ class ScreenPanel final : public DraftPanel {
 		fields.at("fs").check->SetValue(false);
 		fields.at("fscx").check->SetValue(false);
 		Set("pos", pair(x, y));
-		RefreshDraft();
+		ResetHistory();
+		RequestPreview();
 		if (ready && rectangle && source && source->style.angle == 0) {
 			StartMeasurement([this, style = source->style, text = source->plain, w, h, x, y, pair](auto const& env) {
 				auto fit = FitScreen(env, style, text, w, h, x, y);
@@ -448,6 +416,7 @@ class ScreenPanel final : public DraftPanel {
 					Set("pos", pos);
 					Set("fs", size);
 					Set("fscx", scale);
+					SyncParameters();
 				};
 			});
 		}
@@ -457,7 +426,7 @@ class ScreenPanel final : public DraftPanel {
 template <class Panel>
 Panel *OpenPanel(agi::Context *c) {
 	auto& manager = c->GetUI().dialog;
-	if (auto *panel = manager->Get<Panel>(); panel && !panel->Reusable()) panel->Dismiss();
+	if (auto *panel = manager->Get<Panel>(); panel && !panel->Reusable()) panel->Close();
 	return manager->ShowOnce<Panel>(c);
 }
 }
@@ -469,7 +438,7 @@ void ShowScreenTextMatch(agi::Context *c, VisualGuide const& guide, bool rectang
 	}
 }
 void CloseScreenTextMatch(agi::Context *c) {
-	if (auto panel = c->GetUI().dialog->Get<ScreenPanel>()) panel->Dismiss();
+	if (auto panel = c->GetUI().dialog->Get<ScreenPanel>()) panel->Close();
 }
 void ShowGlyphReplacement(agi::Context *c) {
 	auto core = c->GetCore();

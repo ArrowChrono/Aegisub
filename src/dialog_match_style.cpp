@@ -1,7 +1,7 @@
 #include "dialogs.h"
 #include "dialog_progress.h"
 #include "dialog_manager.h"
-#include "frame_main.h"
+#include "ui/draft_dialog.h"
 #include "video_controller.h"
 #include "font_family_catalog_cache.h"
 #include <future>
@@ -163,22 +163,23 @@ namespace f = aegisub::ass::field;
 using aegisub::ass::MatchRequest;
 using aegisub::ass::SharedStyleMatch;
 
-class MatchPanel final : public wxDialog {
-	agi::Context *context;
+class MatchPanel final : public DraftDialog {
 	wxChoice *target, *axis;
 	wxStaticText *source, *status;
 	wxTextCtrl *from, *to, *report;
 	wxStaticBitmap *overlay;
 	wxSpinCtrlDouble *ratio;
-	wxCheckBox *margin, *automatic, *apply_inline;
+	wxCheckBox *margin, *apply_inline, *samples;
+	wxSizer *sample;
+	wxStaticText *hint;
+	wxButton *resample;
 	std::vector<int> locked_selection;
-	wxButton *apply, *original, *copy_tags;
+	wxButton *copy_tags;
 	std::vector<std::pair<aegisub::ass::Fields, wxCheckBox *>> fields;
-	std::vector<agi::signal::Connection> connections;
 	wxTimer timer{this};
 	int reference = -1;
 	unsigned revision = 0, running = 0;
-	bool pending = false, held = false, preview_active = false;
+	bool pending = false;
 	std::unique_ptr<SharedStyleMatch> draft;
 	std::future<std::unique_ptr<SharedStyleMatch>> work;
 	// Only one task at a time can borrow this panel's measurement environment.
@@ -220,35 +221,36 @@ class MatchPanel final : public wxDialog {
 		auto text = count ? wxString::Format(_("At this frame: %d"), static_cast<int>(count)) : _("No target lines at this frame.");
 		status->SetLabel(text + wxS("\n") + wxString::Format(_("Whole script: %d lines, %d with overrides"), static_cast<int>(draft->Total()), static_cast<int>(draft->Overrides())));
 	}
-	void InvalidateDraft() {
+	void StopRequests() override {
+		timer.Stop();
 		++revision;
 		pending = false;
+	}
+	void InvalidateDraft(bool keep_picture) {
+		StopRequests();
 		copy_tags->Disable();
 		draft.reset();
-		apply->Disable();
-		held = false;
-		if (original->HasCapture()) original->ReleaseMouse();
-		original->Disable();
+		DiscardCandidate(keep_picture);
 	}
 	void Clear() {
-		InvalidateDraft();
-		report->Clear();
+		InvalidateDraft(false);
+		report->ChangeValue({});
 		overlay->SetBitmap(wxNullBitmap);
 		status->SetLabel(_("Preview again to see the current references."));
-		context->GetCore().videoController->SetSubtitlePreview(this, nullptr);
-		preview_active = false;
 	}
-	void Queue(bool force = false) {
+	void RequestPreview(bool force = false) override {
 		// Keep the last track on screen until its replacement is ready. The old
 		// candidate must no longer be available for publication or comparison.
-		InvalidateDraft();
-		pending = force || automatic->IsChecked();
+		InvalidateDraft(true);
+		pending = force || live->IsChecked();
 		if (pending) {
 			status->SetLabel(_("Updating preview..."));
 			timer.StartOnce(force ? 1 : 120);
 		}
-		else if (preview_active)
+		else if (HasPreview()) {
 			status->SetLabel(_("Showing previous preview. Click Preview to update."));
+			timer.StartOnce(500);
+		}
 		else
 			status->SetLabel(_("Preview again to see the current references."));
 	}
@@ -260,11 +262,9 @@ class MatchPanel final : public wxDialog {
 			status->SetLabel(_("Another tool is previewing subtitles."));
 			return;
 		}
-		preview_active = true;
+		CandidateShown(draft->Changed());
 		copy_tags->Enable(!draft->InlineTags().empty());
 		Visibility();
-		apply->Enable(draft->Changed());
-		original->Enable();
 	}
 	void DrawMasks() {
 		if (!draft->Masks()) {
@@ -288,21 +288,25 @@ class MatchPanel final : public wxDialog {
 		overlay->SetBitmap(wxBitmap(image.Scale(std::max(1, static_cast<int>(w * scale)), std::max(1, static_cast<int>(h * scale)))));
 	}
 	void Tick() {
+		if (Closing()) return;
 		try {
 			if (work.valid()) {
 				if (work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
 					timer.StartOnce(50);
 					return;
 				}
-				auto result = work.get();
 				if (running == revision) {
-					draft = std::move(result);
+					draft = work.get();
 					report->ChangeValue(to_wx(draft->Report()));
 					DrawMasks();
 					ShowDraft();
 				}
+				else work = {}; // A stale failure must not cancel the newer request.
 			}
-			if (preview_active && font_generation != font_family_catalog_cache::GetGeneration()) Clear();
+			if ((HasPreview() || draft) && font_generation != font_family_catalog_cache::GetGeneration()) {
+				ResetHistory();
+				Clear();
+			}
 			if (pending) {
 				pending = false;
 				running = revision;
@@ -318,7 +322,7 @@ class MatchPanel final : public wxDialog {
 				work = task->get_future();
 				agi::dispatch::Background().Async([task] { (*task)(); });
 			}
-			if (work.valid() || preview_active || draft) timer.StartOnce(work.valid() ? 50 : 500);
+			if (work.valid() || HasPreview() || draft) timer.StartOnce(work.valid() ? 50 : 500);
 		}
 		catch (std::exception const& e) {
 			Fail(e);
@@ -328,12 +332,18 @@ class MatchPanel final : public wxDialog {
 		Clear();
 		report->ChangeValue(to_wx(std::string(e.what())));
 	}
-	void RestoreDraft() {
-		if (!held) return;
-		held = false;
-		if (original->HasCapture()) original->ReleaseMouse();
+	void RestorePreview() override {
 		try {
 			if (draft) ShowDraft();
+		}
+		catch (std::exception const& e) {
+			Fail(e);
+		}
+	}
+	void Publish() override {
+		auto match = std::move(draft);
+		try {
+			match->Publish(*context->GetCore().ass, Current(), from_wx(GetTitle()));
 		}
 		catch (std::exception const& e) {
 			Fail(e);
@@ -342,6 +352,7 @@ class MatchPanel final : public wxDialog {
 	void ResetAuthorization() {
 		apply_inline->SetValue(false);
 		locked_selection.clear();
+		ResetHistory();
 		Clear();
 	}
 	void SampleSelection(bool preserve_edits = false) {
@@ -353,12 +364,13 @@ class MatchPanel final : public wxDialog {
 			keep_source ? from_wx(from->GetValue()) : std::string{});
 		if (!keep_source) from->ChangeValue(to_wx(source_text));
 		if (!preserve_edits || !to->IsModified()) to->ChangeValue(to_wx(target_text));
-		Queue();
+		SyncParameters({from, to});
+		RequestPreview();
 	}
 	void Pick() {
 		auto row = context->GetCore().selectionController->GetActiveLine();
 		if (!row) return;
-		if (apply_inline->IsChecked()) ResetAuthorization();
+		ResetAuthorization();
 		reference = row->Id;
 		source->SetLabelText(wxString::Format(wxS("#%d  "), row->Row + 1) + to_wx(row->Text.get()).Left(22));
 		SampleSelection();
@@ -370,8 +382,24 @@ class MatchPanel final : public wxDialog {
 		if (!target->SetStringSelection(selected) && target->GetCount()) target->SetSelection(0);
 	}
 
+	void ParametersChanged(wxWindow *field) override {
+		if (field == live) {
+			if (live->IsChecked() && !draft && !pending && (!work.valid() || running != revision)) RequestPreview();
+		}
+		else if (field == samples) {
+			auto *body = GetSizer();
+			body->Show(resample, samples->IsChecked());
+			body->Show(hint, samples->IsChecked());
+			body->Show(sample, samples->IsChecked());
+			body->SetSizeHints(this);
+			Layout();
+		}
+		else
+			RequestPreview();
+	}
+
 	public:
-	explicit MatchPanel(agi::Context *c) : wxDialog(c->GetUI().parent, wxID_ANY, _("Match Styles")), context(c) {
+	explicit MatchPanel(agi::Context *c) : DraftDialog(c, _("Match Styles")) {
 		auto body = new wxBoxSizer(wxVERTICAL);
 		auto row = [&] {
 			auto s = new wxBoxSizer(wxHORIZONTAL);
@@ -406,6 +434,7 @@ class MatchPanel final : public wxDialog {
 			auto box = new wxCheckBox(this, wxID_ANY, text);
 			box->SetValue(on);
 			fields.emplace_back(mask, box);
+			TrackParameters({box});
 			checks->Add(box);
 		};
 		field(f::Border, _("Outline width"), true);
@@ -429,11 +458,11 @@ class MatchPanel final : public wxDialog {
 			}
 			else
 				Clear();
-			Queue();
+			RequestPreview();
 		});
-		auto samples = new wxCheckBox(this, wxID_ANY, _("Compare sample glyphs"));
+		samples = new wxCheckBox(this, wxID_ANY, _("Compare sample glyphs"));
 		body->Add(samples, 0, wxLEFT | wxRIGHT, FromDIP(6));
-		auto sample = row();
+		sample = row();
 		auto inputs = new wxFlexGridSizer(2, FromDIP(4), FromDIP(6));
 		inputs->AddGrowableCol(1);
 		from = new wxTextCtrl(this, wxID_ANY);
@@ -445,35 +474,20 @@ class MatchPanel final : public wxDialog {
 		sample->Add(inputs, 1, wxALIGN_CENTER_VERTICAL);
 		overlay = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap, wxDefaultPosition, FromDIP(wxSize(68, 68)));
 		sample->Add(overlay, 0, wxLEFT, 6);
-		auto resample = new wxButton(this, wxID_ANY, _("Sample selection"));
+		resample = new wxButton(this, wxID_ANY, _("Sample selection"));
 		resample->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { SampleSelection(); });
 		body->Add(resample, 0, wxLEFT | wxRIGHT, FromDIP(6));
 		body->Hide(resample);
-		auto hint = new wxStaticText(this, wxID_ANY, _("Samples come from the reference and selected target lines. Edit 3 to 12 samples separated by |. The first pair shows glyphs without outlines. White marks overlap."));
+		hint = new wxStaticText(this, wxID_ANY, _("Samples come from the reference and selected target lines. Edit 3 to 12 samples separated by |. The first pair shows glyphs without outlines. White marks overlap."));
 		hint->Wrap(FromDIP(310));
 		body->Add(hint, 0, wxLEFT | wxRIGHT, FromDIP(6));
 		body->Hide(hint);
 		body->Hide(sample);
-		samples->Bind(wxEVT_CHECKBOX, [this, body, sample, hint, resample](wxCommandEvent& event) {
-			body->Show(resample, event.IsChecked());
-			body->Show(hint, event.IsChecked());
-			body->Show(sample, event.IsChecked());
-			body->SetSizeHints(this);
-			Layout();
-		});
 		status = new wxStaticText(this, wxID_ANY, {}, wxDefaultPosition, FromDIP(wxSize(320, 40)), wxST_NO_AUTORESIZE);
 		body->Add(status, 0, wxEXPAND | wxALL, 4);
 		report = new wxTextCtrl(this, wxID_ANY, {}, wxDefaultPosition, FromDIP(wxSize(320, 72)), wxTE_MULTILINE | wxTE_READONLY);
 		body->Add(report, 1, wxEXPAND | wxALL, 4);
-		auto controls = row();
-		automatic = new wxCheckBox(this, wxID_ANY, _("Live preview"));
-		automatic->SetValue(true);
-		controls->Add(automatic, 1, wxALIGN_CENTER_VERTICAL);
-		auto preview = new wxButton(this, wxID_ANY, _("Preview"));
-		controls->Add(preview);
-		original = new wxButton(this, wxID_ANY, _("Hold original"));
-		controls->Add(original);
-		auto actions = row();
+		auto *actions = new wxBoxSizer(wxHORIZONTAL);
 		auto lines = new wxButton(this, wxID_ANY, _("Selected lines..."));
 		actions->Add(lines);
 		copy_tags = new wxButton(this, wxID_ANY, _("Copy tags"));
@@ -481,15 +495,11 @@ class MatchPanel final : public wxDialog {
 		copy_tags->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
 			if (draft && !draft->InlineTags().empty()) SetClipboard(draft->InlineTags());
 		});
-		actions->AddStretchSpacer();
-		apply = new wxButton(this, wxID_ANY, _("Apply"));
-		actions->Add(apply);
-		actions->Add(new wxButton(this, wxID_CANCEL, _("Close")));
+		// The target and the explicit line grant must never be replayed by Undo.
+		TrackParameters({axis, ratio, margin, samples, from, to});
+		AddActions(*body, actions);
 		SetSizerAndFit(body);
-		if (auto frame = c->GetUI().frame)
-			Move(wxRect(GetSize()).CentreIn(frame->GetScreenRect()).GetPosition());
-		else
-			CentreOnParent();
+		PositionDraftDialog(*this, c);
 		pick->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Pick(); });
 		lines->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
 			auto selection = context->GetCore().selectionController.get();
@@ -501,55 +511,20 @@ class MatchPanel final : public wxDialog {
 			Clear();
 			MatchSelectedLines(context);
 		});
-		original->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
-			if (!draft || held) return;
-			held = true;
-			original->CaptureMouse();
-			context->GetCore().videoController->SetSubtitlePreview(this, nullptr);
-			preview_active = false;
-			apply->Disable();
-		});
-		original->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { RestoreDraft(); });
-		original->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { RestoreDraft(); });
-		Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) {
-			if (!e.GetActive()) RestoreDraft();
-			e.Skip();
-		});
-		preview->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Queue(true); });
-		apply->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-			if (!draft || held) return;
-			auto match = std::move(draft);
-			try {
-				match->Publish(*context->GetCore().ass, Current(), from_wx(GetTitle()));
-				Clear();
-			}
-			catch (std::exception const& e) {
-				Fail(e);
-			}
-		});
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Tick(); });
-		Bind(wxEVT_CHOICE, [this](wxCommandEvent& event) {
-			if (event.GetEventObject() == target) {
-				if (apply_inline->IsChecked()) ResetAuthorization();
-				return SampleSelection(true);
-			}
-			Queue();
+		target->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+			ResetAuthorization();
+			SampleSelection(true);
 		});
-		automatic->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) {
-			if (event.IsChecked() && !draft && !pending && (!work.valid() || running != revision)) Queue();
-		});
-		Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { Queue(); });
-		Bind(wxEVT_TEXT, [this](wxCommandEvent& e) {
-			if (e.GetEventObject() != report) Queue();
-			e.Skip();
-		});
-		Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { Queue(); });
-		connections.emplace_back(core.project->AddTimecodesListener([this](auto const&) { Clear(); }));
+		connections.emplace_back(core.project->AddTimecodesListener([this](auto const&) { ResetAuthorization(); }));
 		connections.emplace_back(core.videoController->AddFramePresentedListener([this](int) { Visibility(); }));
-		connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] { Clear(); }));
+		connections.emplace_back(core.videoController->AddLayoutPreviewInvalidatedListener([this] { ResetAuthorization(); }));
 		connections.emplace_back(core.ass->AddCommitListener([this](int type, AssDialogue const *) {
 			ResetAuthorization();
-			if (type == AssFile::COMMIT_NEW || type & AssFile::COMMIT_STYLES) Styles();
+			if (type == AssFile::COMMIT_NEW || type & AssFile::COMMIT_STYLES) {
+				Styles();
+				SyncParameters();
+			}
 			auto& events = context->GetCore().ass->Events;
 			auto row = std::ranges::find_if(events, [this](auto const& line) { return line.Id == reference; });
 			if (row == events.end() || type == AssFile::COMMIT_NEW) {
@@ -559,20 +534,8 @@ class MatchPanel final : public wxDialog {
 			else
 				source->SetLabelText(wxString::Format(wxS("#%d  "), row->Row + 1) + to_wx(row->Text.get()).Left(22));
 		}));
-		connections.emplace_back(core.project->AddVideoProviderListener([this](AsyncVideoProvider *video) { Clear(); if (!video) Close(); }));
+		connections.emplace_back(core.project->AddVideoProviderListener([this](AsyncVideoProvider *video) { ResetAuthorization(); if (!video) Close(); }));
 		Pick();
-	}
-	~MatchPanel() override {
-		timer.Stop();
-		connections.clear();
-		context->GetCore().videoController->SetSubtitlePreview(this, nullptr);
-#if defined(__WXMSW__) && wxUSE_ACCESSIBILITY
-		// wxMSW 3.4 can query the checkbox through MSAA during native focus transfer
-		// after its derived destructor has run. Release the typed adapter first.
-		for (auto *child : GetChildren()) {
-			if (auto *box = wxDynamicCast(child, wxCheckBox)) box->SetAccessible(nullptr);
-		}
-#endif
 	}
 };
 }

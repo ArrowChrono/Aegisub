@@ -22,7 +22,7 @@
 #include "subtitle_grid_folding.h"
 #include "utils.h"
 #include "ui_services.h"
-#include "frame_main.h"
+#include "ui/draft_dialog.h"
 #include "video_controller.h"
 #include "video_display.h"
 #include "video_overlay_draw_context.h"
@@ -475,10 +475,7 @@ void VisualToolPath::SetToolbar(wxToolBar *toolbar) {
 			Exit();
 	}));
 	RefreshPath();
-	if (auto *frame = c->GetUI().frame)
-		panel->Move(wxRect(panel->GetSize()).CentreIn(frame->GetScreenRect()).GetPosition());
-	else
-		panel->CentreOnParent();
+	PositionDraftDialog(*panel, c);
 	panel->Show();
 }
 void VisualToolPath::OnSubTool(wxCommandEvent& e) {

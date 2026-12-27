@@ -34,6 +34,14 @@
 #include "motion_track/raw_batch_motion_frame_reader.h"
 #include "plane_edit/translation_backend.h"
 #include "dialog_manager.h"
+#include "dialogs.h"
+#include "dialog_typesetting_assist.h"
+#include "async_video_provider.h"
+#include "video_frame.h"
+#include <wx/checkbox.h>
+#include <wx/app.h>
+#include <wx/evtloop.h>
+#include <wx/stattext.h>
 #include "dialog_styling_assistant.h"
 #include "project.h"
 #include <wx/combobox.h>
@@ -58,6 +66,7 @@
 #include "subs_controller.h"
 #include "status_sink.h"
 #include "subtitle_grid_folding.h"
+#include "subtitle_format.h"
 #include "transient_font_set.h"
 #include "video_box.h"
 #include "video_controller.h"
@@ -1229,6 +1238,382 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		}
 	}
 
+	struct DraftPanelProbe {
+		agi::Context& context;
+		agi::ContextCoreSession core = context.GetCore();
+		AssFile& file = *core.ass;
+		SubsController& history = *core.subsController;
+		SelectionController& selection = *core.selectionController;
+		VideoController& video = *core.videoController;
+		VisualGuide const guide{.first = {.x = 100, .y = 100}, .second = {.x = 300, .y = 150}};
+		// One deadline for the entire request, within the driver's 15-second budget.
+		std::chrono::steady_clock::time_point const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(11);
+
+		using DocumentState = std::pair<int64_t, std::vector<std::string>>;
+		[[nodiscard]] DocumentState Document() const {
+			std::vector<std::string> rows;
+			for (auto const& style : file.Styles) rows.push_back(style.GetEntryData());
+			for (auto const& row : file.Events) rows.push_back(row.GetEntryData());
+			return {history.GetDocumentRevision(), std::move(rows)};
+		}
+		[[nodiscard]] auto Pixels() const {
+			auto frame = core.project->VideoProvider()->GetFrameBgra(0, 0);
+			if (!frame || frame->data.empty()) throw std::runtime_error("Missing panel video frame");
+			return frame->data;
+		}
+		static wxDialog& Panel(wxString const& title) {
+			for (auto *window : wxTopLevelWindows)
+				if (auto *dialog = dynamic_cast<wxDialog *>(window); dialog && dialog->IsShown() && !dialog->IsBeingDeleted() && dialog->GetTitle() == title)
+					return *dialog;
+			throw std::runtime_error("Missing panel " + from_wx(title));
+		}
+		template <class T = wxControl>
+		static T& Control(wxDialog& dialog, wxString const& name) {
+			for (auto *child : dialog.GetChildren())
+				if (auto *item = dynamic_cast<T *>(child); item && item->GetLabelText() == name) return *item;
+			throw std::runtime_error("Missing panel control " + from_wx(name));
+		}
+		static wxTextCtrl& Input(wxDialog& dialog, wxString const& name) {
+			auto& label = Control(dialog, name);
+			// Match Styles creates both text boxes before their labels. Follow layout order.
+			if (auto *grid = label.GetContainingSizer()) {
+				for (size_t i = 1; i < grid->GetItemCount(); ++i) {
+					if (grid->GetItem(i - 1)->GetWindow() != &label) continue;
+					if (auto *text = dynamic_cast<wxTextCtrl *>(grid->GetItem(i)->GetWindow()); text && text->IsEditable()) return *text;
+				}
+			}
+			throw std::runtime_error("Missing input for " + from_wx(name));
+		}
+		static void Click(wxWindow& child) {
+			auto *box = dynamic_cast<wxCheckBox *>(&child);
+			wxCommandEvent event(box ? wxEVT_CHECKBOX : wxEVT_BUTTON, child.GetId());
+			event.SetEventObject(&child);
+			if (box) {
+				box->SetValue(!box->IsChecked());
+				event.SetInt(box->IsChecked());
+			}
+			child.ProcessWindowEvent(event);
+		}
+		static void Shortcut(wxWindow& child, int key) {
+			child.SetFocus();
+			wxKeyEvent event(wxEVT_CHAR_HOOK);
+			event.m_keyCode = key;
+			event.SetControlDown(key != WXK_ESCAPE);
+			event.SetEventObject(&child);
+			if (!child.ProcessWindowEvent(event)) throw std::runtime_error("Panel shortcut escaped");
+		}
+		void Wait(wxDialog& dialog, auto done) const {
+			while (!done()) {
+				if (std::chrono::steady_clock::now() >= deadline) {
+					auto message = "Missing preview for " + from_wx(dialog.GetTitle());
+					for (auto *child : dialog.GetChildren()) {
+						if (auto *label = dynamic_cast<wxStaticText *>(child)) message += " / " + from_wx(label->GetLabel());
+						if (auto *text = dynamic_cast<wxTextCtrl *>(child); text && !text->IsEditable()) message += " / " + from_wx(text->GetValue());
+					}
+					throw std::runtime_error(message);
+				}
+				// Match Styles polls a native timer. Screen and glyph measurements
+				// return through wxApp::QueueEvent, outside the native message pump.
+				wxEventLoopBase::GetActive()->DispatchTimeout(10);
+				wxTheApp->ProcessPendingEvents();
+			}
+		}
+		void WaitForStyleMeasurement(wxDialog& dialog) const {
+			Wait(dialog, [&] { return wxWindow::FindWindowByLabel(_("Measuring representative text..."), &dialog) != nullptr; });
+		}
+
+		void CheckScreenMeasurement(DocumentState const& before) const {
+			// The first measurement can still finish after newer edits and Undo.
+			ShowScreenTextMatch(&context, guide, true);
+			auto& screen = Panel(_("Match screen text"));
+			auto& position = Input(screen, wxS("\\pos"));
+			auto& preview = Control(screen, _("Preview"));
+			auto& apply = Control(screen, _("Apply"));
+			position.SetValue(wxS("240,12"));
+			position.AppendText(wxS("0"));
+			Shortcut(preview, 'Z');
+			if (position.GetValue() != wxS("200,125")) throw std::runtime_error("Text edit was not grouped");
+			Shortcut(preview, 'Y');
+			if (position.GetValue() != wxS("240,120")) throw std::runtime_error("Panel redo lost input");
+			// Let the next measurement complete after the superseded one.
+			ShowScreenTextMatch(&context, {.first = {.x = 200, .y = 120}, .second = {.x = 400, .y = 180}}, true);
+			Wait(screen, [&] { return apply.IsEnabled(); });
+			preview.SetFocus();
+			if (!Control<wxCheckBox>(screen, wxS("\\fs")).IsChecked() || position.GetValue() == wxS("240,120"))
+				throw std::runtime_error("Missing fitted parameters");
+			if (cmd::get("edit/undo")->Validate(&context)) throw std::runtime_error("Measurement recorded a parameter edit");
+			auto& hold = Control(screen, _("Hold original"));
+			wxMouseEvent down(wxEVT_LEFT_DOWN), up(wxEVT_LEFT_UP);
+			hold.ProcessWindowEvent(down);
+			if (!video.PreviewLineText(&video, file.Events.front(), "Other tool")) throw std::runtime_error("Comparison kept ownership");
+			hold.ProcessWindowEvent(up);
+			Click(apply);
+			if (apply.IsEnabled() || !video.OwnsSubtitlePreview(&video) || Document() != before) throw std::runtime_error("Comparison took another preview");
+			video.SetSubtitlePreview(&video, nullptr);
+			Click(preview);
+			selection.SetSelectionAndActive({&file.Events.back()}, &file.Events.back());
+			Click(apply);
+			if (apply.IsEnabled() || video.OwnsSubtitlePreview(&screen) || Document() != before) throw std::runtime_error("Screen target drifted");
+			screen.Close();
+		}
+
+		void CheckGlyphSelection(DocumentState const& before) const {
+			selection.SetSelectionAndActive({&file.Events.front()}, &file.Events.front());
+			auto start = static_cast<long>(file.Events.front().Text.get().find("Example"));
+			core.textSelectionController->SetSelection(start, start + 3);
+			ShowGlyphReplacement(&context);
+			auto& glyph = Panel(_("Replace Selected Glyphs"));
+			auto& font = Input(glyph, _("Replacement font"));
+			font.SetFocus();
+			auto previous = font.GetValue();
+			font.SetInsertionPointEnd();
+			for (auto ch : std::wstring_view(L"\u4e2d\u6587"))
+				::SendMessageW(static_cast<HWND>(font.GetHandle()), WM_CHAR, ch, 1);
+			if (!font.GetValue().ends_with(wxS("\u4e2d\u6587"))) throw std::runtime_error("Lost Chinese input");
+			cmd::call("edit/undo", &context);
+			if (font.GetValue() != previous || Document() != before) throw std::runtime_error("Panel stole native text undo");
+			Control(glyph, _("Preview")).SetFocus();
+			if (cmd::get("edit/undo")->Validate(&context)) throw std::runtime_error("Native undo left a no-op parameter edit");
+			Click(Control(glyph, _("Match ink height")));
+			Input(glyph, _("Font size")).SetValue(wxS("48"));
+			auto& publish = Control(glyph, _("Apply"));
+			if (!publish.IsEnabled()) throw std::runtime_error("Inline preview missing");
+			core.textSelectionController->SetSelection(start, start + 1);
+			Click(publish);
+			if (publish.IsEnabled() || Document() != before) throw std::runtime_error("Glyph selection drifted");
+			glyph.Close();
+			ShowGlyphReplacement(&context);
+			auto& inline_panel = Panel(_("Replace Selected Glyphs"));
+			Input(inline_panel, _("Font size")).SetValue(wxS("48"));
+			Click(Control(inline_panel, _("Apply")));
+			if (file.Events.size() != 2 || file.Events.front().Text.get().find("\\fs48") == std::string::npos) throw std::runtime_error("Inline glyph Apply failed");
+			history.Undo();
+			if (Document() != before) throw std::runtime_error("Inline glyph undo failed");
+		}
+
+		void CheckCopyOnly() const {
+			ShowScreenTextMatch(&context, guide, true);
+			auto& stale = Panel(_("Match screen text"));
+			file.Events.front().Text = R"(Complex{\b1}text)";
+			file.Commit("copy-only fixture", AssFile::COMMIT_DIAG_TEXT);
+			Click(Control(stale, _("Apply")));
+			if (video.OwnsSubtitlePreview(&stale)) throw std::runtime_error("External edit retained preview");
+			ShowScreenTextMatch(&context, guide, false);
+			auto& copy = Panel(_("Match screen text"));
+			auto complex = Document();
+			Click(Control(copy, _("Preview")));
+			Click(Control(copy, _("Apply")));
+			if (!Control(copy, _("Copy tags")).IsEnabled() || Control(copy, _("Apply")).IsEnabled() || video.OwnsSubtitlePreview(&copy) || Document() != complex)
+				throw std::runtime_error("Copy-only panel acquired a candidate");
+			copy.Close();
+			history.Undo();
+		}
+
+		void CheckStyleAxis(wxDialog& dialog, wxWindow& refresh, wxWindow& apply) const {
+			WaitForStyleMeasurement(dialog);
+			// Supersede the outstanding height measurement with an outline-only preview.
+			wxChoice *axis_control = nullptr;
+			for (auto *child : dialog.GetChildren()) {
+				auto *choice = dynamic_cast<wxChoice *>(child);
+				if (choice && choice->GetStringSelection() == _("Ink height")) axis_control = choice;
+			}
+			if (!axis_control) throw std::runtime_error("Missing style axis");
+			auto& axis = *axis_control;
+			axis.SetSelection(0);
+			wxCommandEvent change(wxEVT_CHOICE, axis.GetId());
+			change.SetEventObject(&axis);
+			axis.ProcessWindowEvent(change);
+			Shortcut(refresh, 'Z');
+			if (axis.GetSelection() != 1) throw std::runtime_error("Lost style option history");
+			Shortcut(refresh, 'Y');
+			if (axis.GetSelection() != 0) throw std::runtime_error("Lost style option redo");
+			Wait(dialog, [&] { return apply.IsEnabled(); });
+			Shortcut(refresh, 'Z');
+			if (apply.IsEnabled() || !video.OwnsSubtitlePreview(&dialog)) throw std::runtime_error("Style undo did not retain only the picture");
+		}
+
+		void CheckStyleSamples(wxDialog& dialog, wxWindow& refresh, wxWindow& apply, wxWindow& hold) const {
+			auto& live = Control<wxCheckBox>(dialog, _("Live preview"));
+			auto& samples = Control<wxCheckBox>(dialog, _("Compare sample glyphs"));
+			auto& resample = Control(dialog, _("Sample selection"));
+			auto& copy = Control(dialog, _("Copy tags"));
+			auto lease = video.SubtitlePreviewLease(&dialog);
+			auto check = [&](bool automatic, bool expanded) {
+				if (live.IsChecked() != automatic || samples.IsChecked() != expanded || resample.IsShown() != expanded)
+					throw std::runtime_error("Style panel option was not restored");
+				if (!apply.IsEnabled() || !hold.IsEnabled() || !copy.IsEnabled() || video.SubtitlePreviewLease(&dialog) != lease)
+					throw std::runtime_error("Display-only change discarded the current style match");
+			};
+			Shortcut(refresh, 'Z');
+			check(true, false);
+			Shortcut(refresh, 'Y');
+			check(false, false);
+			Click(samples);
+			check(false, true);
+			Shortcut(refresh, 'Z');
+			check(false, false);
+			Shortcut(refresh, 'Y');
+			check(false, true);
+
+			auto& target = Input(dialog, _("Target (magenta)"));
+			auto old_sample = target.GetValue();
+			target.SetFocus();
+			target.SetValue(wxS("X|Y|Z"));
+			selection.SetSelectedSet({&file.Events.front()});
+			resample.SetFocus();
+			Click(resample);
+			auto sampled = target.GetValue();
+			if (sampled == old_sample || sampled == wxS("X|Y|Z")) throw std::runtime_error("Missing fresh style samples");
+			Shortcut(refresh, 'Z');
+			if (samples.IsChecked() || target.GetValue() != sampled) throw std::runtime_error("Undo crossed the new sample baseline");
+			Shortcut(refresh, 'Y');
+			if (!samples.IsChecked() || target.GetValue() != sampled) throw std::runtime_error("Redo replaced the fresh samples");
+			selection.SetSelectedSet({&file.Events.front(), &file.Events.back()});
+		}
+
+		void CheckInlinePermission(wxDialog& dialog, wxWindow& option, wxWindow& refresh) const {
+			auto& grant = Control<wxCheckBox>(dialog, _("Also apply inline effects"));
+			Click(grant);
+			Click(option);
+			Click(grant);
+			Shortcut(refresh, 'Z');
+			if (grant.IsChecked()) throw std::runtime_error("Undo restored inline permission");
+			Click(grant);
+			selection.SetSelectedSet({&file.Events.front()});
+		}
+
+		void CheckSaved(agi::fs::path const& path, wxString const& title) const {
+			SubtitleFormat::GetWriter(path)->WriteFile(&file, path, {}, "UTF-8");
+			AssFile saved;
+			SubtitleFormat::GetReader(path, "UTF-8")->ReadFile(&saved, path, {}, "UTF-8", {});
+			if (!std::ranges::equal(file.Styles, saved.Styles) || !std::ranges::equal(file.Events, saved.Events, [](auto const& a, auto const& b) {
+					return a.GetEntryData() == b.GetEntryData() && a.ExtradataIds == b.ExtradataIds;
+				})) throw std::runtime_error("Panel save mismatch " + from_wx(title));
+		}
+
+		[[nodiscard]] auto CheckComparison(wxDialog& dialog, DocumentState const& before, std::vector<unsigned char> const& original) const {
+			auto& hold = Control(dialog, _("Hold original"));
+			auto& apply = Control(dialog, _("Apply"));
+			auto preview = Pixels();
+			if (preview == original) throw std::runtime_error("Invisible panel preview " + from_wx(dialog.GetTitle()));
+			enum class Finish : std::uint8_t { CaptureLoss,
+											   Deactivation,
+											   Release };
+			for (auto finish : {Finish::CaptureLoss, Finish::Deactivation, Finish::Release}) {
+				wxMouseEvent down(wxEVT_LEFT_DOWN), up(wxEVT_LEFT_UP);
+				hold.ProcessWindowEvent(down);
+				if (!hold.HasCapture() || apply.IsEnabled() || Pixels() != original) throw std::runtime_error("Original comparison failed");
+				Click(apply);
+				if (finish == Finish::CaptureLoss && !::ReleaseCapture()) throw std::runtime_error("Capture loss failed");
+				if (finish == Finish::Deactivation) {
+					wxActivateEvent inactive(wxEVT_ACTIVATE, false);
+					dialog.ProcessWindowEvent(inactive);
+				}
+				if (finish == Finish::Release) hold.ProcessWindowEvent(up);
+				auto lease = video.SubtitlePreviewLease(&dialog);
+				hold.ProcessWindowEvent(up);
+				if (!lease.owner || video.SubtitlePreviewLease(&dialog) != lease || hold.HasCapture() || !apply.IsEnabled() || Pixels() != preview || Document() != before)
+					throw std::runtime_error("Panel failed to restore the same preview " + from_wx(dialog.GetTitle()));
+			}
+			return preview;
+		}
+
+		enum class Tool : std::uint8_t { Screen,
+										 Glyph,
+										 Style };
+		void CheckPanel(Tool tool, wxString const& title, wxString const& option_name, agi::fs::path const& path,
+						DocumentState const& before, std::vector<unsigned char> const& original) const {
+			bool const style = tool == Tool::Style, glyph = tool == Tool::Glyph;
+			auto open = [&] {
+				if (style)
+					ShowMatchStyleDialog(&context);
+				else if (glyph)
+					ShowGlyphReplacement(&context);
+				else
+					ShowScreenTextMatch(&context, guide, false);
+			};
+			auto *first = &file.Events.front();
+			selection.SetSelectionAndActive({first, &file.Events.back()}, first);
+			auto start = static_cast<long>(first->Text.get().find("Example"));
+			core.textSelectionController->SetSelection(start, start + 3);
+			open();
+			auto& dialog = Panel(title);
+			auto& apply = Control(dialog, _("Apply"));
+			auto& refresh = Control(dialog, _("Preview"));
+			auto& hold = Control(dialog, _("Hold original"));
+			auto& option = Control<wxCheckBox>(dialog, option_name);
+			auto centered = wxRect(dialog.GetSize()).CentreIn(context.GetUI().frame->GetScreenRect()).GetPosition();
+			if (dialog.GetPosition() != centered) throw std::runtime_error("Misplaced panel " + from_wx(title));
+			dialog.Move(centered + wxPoint(12, 18));
+			Shortcut(refresh, 'Z');
+			if (Document() != before || cmd::get("edit/undo")->Validate(&context)) throw std::runtime_error("Empty panel history escaped");
+			if (glyph && apply.IsEnabled()) throw std::runtime_error("Unchanged replacement is writable");
+			Click(option);
+			Shortcut(refresh, 'Z');
+			if (option.IsChecked() || (tool == Tool::Screen && !Control<wxCheckBox>(dialog, wxS("\\pos")).IsChecked()))
+				throw std::runtime_error("Linked panel undo failed");
+			cmd::call("edit/redo", &context);
+			if (!option.IsChecked() || Document() != before) throw std::runtime_error("Panel redo failed");
+			if (style) CheckStyleAxis(dialog, refresh, apply);
+			Wait(dialog, [&] { return apply.IsEnabled(); });
+			open();
+			if (&Panel(title) != &dialog || dialog.GetPosition() != centered + wxPoint(12, 18) || !option.IsChecked())
+				throw std::runtime_error("Reactivation replaced draft or position");
+			Click(Control<wxCheckBox>(dialog, _("Live preview")));
+			if (apply.IsEnabled() != style) throw std::runtime_error("Unexpected manual preview policy");
+			if (style) CheckStyleSamples(dialog, refresh, apply, hold);
+			Click(option);
+			if (apply.IsEnabled() || hold.IsEnabled() || video.OwnsSubtitlePreview(&dialog) != style)
+				throw std::runtime_error("Previous preview retained authority");
+			Click(apply);
+			if (Document() != before) throw std::runtime_error("Disabled command published");
+			Click(option);
+			if (style) CheckInlinePermission(dialog, option, refresh);
+			Click(refresh);
+			Wait(dialog, [&] { return apply.IsEnabled(); });
+			auto preview = CheckComparison(dialog, before, original);
+			Click(apply);
+			if (Document() == before || Pixels() != preview || (style && (file.Events.back().Text.get().find("\\blur3") == std::string::npos || file.Styles.front().outline_w != 6)))
+				throw std::runtime_error("Applied panel differs from preview " + from_wx(title));
+			CheckSaved(path, title);
+			if (glyph && (file.Events.size() != 3 || !std::next(file.Events.begin())->ExtradataIds.get().empty())) throw std::runtime_error("Invalid split or copied fold marker");
+			if (style) {
+				if (apply.IsEnabled()) throw std::runtime_error("Repeated style Apply");
+				dialog.Close();
+			}
+			history.Undo();
+			if (Document() != before || Pixels() != original || file.Folding().Groups().size() != 1) throw std::runtime_error("Panel Apply was not one undo");
+			if (glyph) core.textSelectionController->SetSelection(start, start + 3);
+			open();
+			auto& cancel = Panel(title);
+			if (glyph) Click(Control(cancel, _("Match ink height")));
+			if (style) WaitForStyleMeasurement(cancel);
+			Shortcut(Control(cancel, _("Preview")), WXK_ESCAPE);
+			if ((!cancel.IsBeingDeleted() && cancel.IsShown()) || video.OwnsSubtitlePreview(&cancel) || Document() != before) throw std::runtime_error("Escape retained preview");
+		}
+
+		void Run(agi::fs::path const& artifacts, bool measurements) const {
+			auto initial = Document();
+			file.Events.front().Text = R"({\bord6\blur3}Example)";
+			SubtitleGridFolding::AddCopiedGroup(file, file.Events.front(), file.Events.back(), false);
+			file.Commit("panel fixture", AssFile::COMMIT_DIAG_FULL);
+			auto before = Document();
+			auto original = Pixels();
+			if (measurements) {
+				CheckScreenMeasurement(before);
+				CheckGlyphSelection(before);
+				CheckCopyOnly();
+			}
+			else {
+				CheckPanel(Tool::Screen, _("Match screen text"), wxS("\\move"), artifacts / "screen.ass", before, original);
+				CheckPanel(Tool::Glyph, _("Replace Selected Glyphs"), _("Place replacement on a separate line"), artifacts / "split.ass", before, original);
+				CheckPanel(Tool::Style, _("Match Styles"), _("Spacing"), artifacts / "match.ass", before, original);
+			}
+			history.Undo();
+			if (Document() != initial) throw std::runtime_error("Panel fixture not restored");
+		}
+	};
+
 	static void CheckDraftHistory(agi::Context& context, VideoDisplay& display) {
 		auto core = context.GetCore();
 		auto& history = *core.subsController;
@@ -1344,8 +1729,23 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			if (drawing) {
 				display.SetTool(std::make_unique<VisualToolPath>(&display, &context, true));
 				auto& tool = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+				auto centered = [&](wxDialog& inspector) {
+					if (inspector.GetPosition() != wxRect(inspector.GetSize()).CentreIn(context.GetUI().frame->GetScreenRect()).GetPosition())
+						throw std::runtime_error("Path inspector missed the main window");
+				};
+				centered(*tool.panel);
 				tool.LoadReference({.path = aegisub::drawing::MakeShape({})});
-				tool.Apply();
+				tool.panel->Move(tool.panel->GetPosition() + wxPoint(12, 18));
+				auto moved = tool.panel->GetScreenRect();
+				tool.Focus();
+				if (tool.panel->GetScreenRect() != moved) throw std::runtime_error("Drawing inspector moved on focus");
+				tool.SwitchEditor(aegisub::drawing::ReferenceCopy{.path = tool.path});
+				auto& text = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+				centered(*text.panel);
+				text.SwitchEditor(std::nullopt);
+				auto& resumed = dynamic_cast<VisualToolPath&>(*display.CurrentTool());
+				if (resumed.panel->GetScreenRect() != moved || !resumed.CanStepHistory(false)) throw std::runtime_error("Lost suspended drawing");
+				resumed.Apply();
 			}
 			else {
 				display.SetTool(std::make_unique<VisualToolMotionTrack>(&display, &context, true));
@@ -1901,7 +2301,12 @@ class GuiTestWxBoundary final : public wxEventFilter {
 						saved_position.reset();
 					}
 					else if (kind == "plane-rows") CheckPlaneRows(context, *display);
-					else if (kind == "draft-history") CheckDraftHistory(context, *display);
+					else if (kind == "draft-history") {
+						CheckDraftHistory(context, *display);
+						cmd::call("video/tool/drag", &context);
+					}
+					else if (kind == "draft-panels" || kind == "draft-measurements")
+						DraftPanelProbe{.context = context}.Run(artifacts, kind == "draft-measurements");
 					else if (kind == "plane-history") {
 						auto& tool = dynamic_cast<VisualToolMotionTrack&>(*display->CurrentTool());
 						tool.timeline->SetFocus();
