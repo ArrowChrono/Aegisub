@@ -497,7 +497,9 @@ void TemplateCallTip() {
 	for (auto line : {first, other, first}) {
 		selection.SetSelectionAndActive({line}, line);
 		control.SetTextTo(line->Text.get(), line->Effect.get());
-		control.GotoPos(6);
+		control.GetEventHandler()->ProcessEvent(idle);
+		Require(!control.CallTipActive(), "switching template mode opened a tip at the restored caret");
+		control.GotoPos(line == first ? 6 : 7);
 		control.GetEventHandler()->ProcessEvent(idle);
 		Require(control.CallTipActive() == (line == first), line == first ? "legacy tip missing" : "template retained legacy tip");
 	}
@@ -593,6 +595,64 @@ void SignatureHints() {
 	check(R"({\bord})", 5, wxS("leave empty to reset"));
 	check(nested, 27, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
 	check(R"({\t(0,1000, \clip(0,0,80,80))})", 12, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
+}
+
+void LineSwitchCallTip() {
+	AssFile file;
+	file.LoadDefault();
+	auto *plain = &file.Events.front();
+	plain->Text = "甲乙丙丁戊己庚辛";
+	auto *tagged = new AssDialogue;
+	tagged->Text = R"({\pos(1,2)}A)";
+	file.Events.push_back(*tagged);
+	auto *same = new AssDialogue;
+	same->Text = tagged->Text;
+	file.Events.push_back(*same);
+	SelectionController selection(&file);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
+	agi::signal::Connection active = selection.AddActiveLineListener([&](AssDialogue *line) { control.SetTextTo(line->Text.get()); });
+	wxIdleEvent idle;
+	auto switch_line = [&](AssDialogue *line, int pos) {
+		selection.SetSelectionAndActive({line}, line);
+		RequireCaret(control, pos);
+		Require(!control.CallTipActive(), "line change opened a synchronous tip");
+		fixture.DrainPaintWithoutRefresh();
+		control.GetEventHandler()->ProcessEvent(idle);
+		Require(!control.CallTipActive(), "restoring the caret opened a tip on idle");
+	};
+	OPT_SET("App/Call Tips")->SetBool(true);
+	for (bool hints : {false, true}) {
+		OPT_SET("App/ASS Language Hints")->SetBool(hints);
+		selection.SetSelectionAndActive({plain}, plain);
+		control.GotoPos(18);
+		switch_line(tagged, 6);
+		control.GotoPos(7);
+		control.GetEventHandler()->ProcessEvent(idle);
+		Require(control.CallTipActive(), "moving the caret into a parameter lost its signature");
+		switch_line(same, 7);
+	}
+	HoverOver(control, 3);
+	switch_line(tagged, 7);
+	// Clicking the restored position requests help even when the caret does not move.
+	wxMouseEvent down(wxEVT_LEFT_DOWN);
+	wxMouseEvent up(wxEVT_LEFT_UP);
+	down.SetPosition(control.PointFromPosition(7));
+	down.SetLeftDown(true);
+	up.SetPosition(down.GetPosition());
+	control.ProcessWindowEvent(down);
+	control.ProcessWindowEvent(up);
+	RequireCaret(control, 7);
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "clicking the restored caret did not show the signature");
+	OPT_SET("App/Call Tips")->SetBool(false);
+	plain->Text = R"({\bord8px}A)";
+	switch_line(plain, 7);
+	Require(control.IndicatorValueAt(11, 7) != 0, "line switch hid the diagnostic marker");
+	control.GotoPos(8);
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "moving into a diagnostic lost its explanation");
 }
 
 void MouseHover() {
@@ -2851,6 +2911,7 @@ int main(int argc, char **argv) {
 								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
 								 std::pair{"LanguageWrites", LanguageWrites},
 								 std::pair{"SignatureHints", SignatureHints},
+								 std::pair{"LineSwitchCallTip", LineSwitchCallTip},
 								 std::pair{"TemplateCallTip", TemplateCallTip},
 								 std::pair{"LanguageComparison", LanguageComparison},
 								 std::pair{"TextHover", TextHover},

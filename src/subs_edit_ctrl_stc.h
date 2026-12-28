@@ -99,7 +99,7 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	/// Position of the currently show calltip
 	size_t calltip_position = 0;
 
-	/// Cursor position which the current calltip is for
+	/// Last caret position handled by the idle calltip check, including dismissed hints
 	int cursor_pos = -1;
 
 	aegisub::subtitle_edit_ops::DialogueAnalysis analysis;
@@ -174,7 +174,7 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 	aegisub::subtitle_edit_ops::DialogueAnalysis AnalyzeText(std::string text) const;
 	void PrepareStyles(aegisub::subtitle_edit_ops::DialogueAnalysis& line) const;
-	void ApplyStyles();
+	void ApplyStyles(bool rebound = false);
 	void UpdateStyle();
 	void StyleCurrentText(bool force);
 

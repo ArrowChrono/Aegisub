@@ -414,6 +414,7 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_CHAR, &SubsStyledTextEditCtrl::OnChar, this);
 	Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
 		CancelHover();
+		cursor_pos = -1;
 		int const pos = PositionFromPoint(event.GetPosition());
 		if (pos < repeat_tag_name_bounds.first ||
 			pos >= repeat_tag_name_bounds.first + repeat_tag_name_bounds.second)
@@ -1296,7 +1297,7 @@ void SubsStyledTextEditCtrl::UpdateStyle() {
 	else StyleCurrentText(true);
 }
 
-void SubsStyledTextEditCtrl::ApplyStyles() {
+void SubsStyledTextEditCtrl::ApplyStyles(bool rebound) {
 	styles_applied = true;
 	if (code_mode) {
 		Colourise(0, -1);
@@ -1321,10 +1322,13 @@ void SubsStyledTextEditCtrl::ApplyStyles() {
 		UpdateColorSwatches();
 	}
 	UpdateLanguageHints();
-	cursor_pos = -1;
+	// Restoring the previous row's character offset is not a request for parameter help.
+	cursor_pos = rebound ? GetCurrentPos() : -1;
 	// The existing idle handler can show the final hint once a burst of edits
 	// finishes. Creating a native popup during every splice blocks input.
-	if (actions.Models().empty()) UpdateCallTip();
+	if (!rebound && actions.Models().empty()) {
+		UpdateCallTip();
+	}
 }
 
 void SubsStyledTextEditCtrl::UpdateBraceHighlight() {
@@ -1955,12 +1959,18 @@ void SubsStyledTextEditCtrl::UpdateCallTip() {
 
 void SubsStyledTextEditCtrl::SetTextTo(std::string const& text, std::string const& effect, bool has_extradata) {
 	bool const rebound = actions.SyncBuffer();
+	if (rebound && CallTipActive()) {
+		CallTipCancel();
+	}
 	wxCharBuffer const buffer = GetTextRaw();
 	std::string const current_text(buffer.data(), buffer.length());
 	bool const template_line = actions.IsTemplateLine();
 	if (text == current_text && text == analysis.text && styles_applied && (code_mode || template_line == analysis.template_line) && GetEndStyled() == GetTextLength()) {
 		RefreshEventMode(effect, has_extradata);
-		if (rebound) UpdateLanguageHints();
+		if (rebound) {
+			UpdateLanguageHints();
+			cursor_pos = GetCurrentPos();
+		}
 		return;
 	}
 	actions.SyncEvent(effect, has_extradata);
@@ -2029,7 +2039,7 @@ void SubsStyledTextEditCtrl::SetTextTo(std::string const& text, std::string cons
 	}
 	{
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style", text_bytes);
-		ApplyStyles();
+		ApplyStyles(rebound);
 	}
 	{
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.brace", text_bytes);
