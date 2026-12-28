@@ -771,7 +771,7 @@ void BuildAudioPage(OptionPage *p) {
 		"Horizontal mouse movement ignored before marker dragging begins. "
 		"Set to 0 to require any horizontal movement."));
 	binder->AddInt(_("Line boundary thickness (px)"), "Audio/Line Boundaries Thickness", 1, 5);
-	binder->AddInt(_("Maximum snap distance (px)"), "Audio/Snap/Distance", 0, 25);
+	binder->AddInt(_("Maximum snap distance (px)"), "Audio/Snap/Distance", 0, 100);
 
 	const wxString dtl_arr[] = {_("Don't show"), _("Show previous"), _("Show previous and next"), _("Show all")};
 	wxArrayString choice_dtl(4, dtl_arr);
