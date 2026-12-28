@@ -119,7 +119,8 @@ namespace {
 	constexpr int ASS_SCOPE_INDICATOR = 13;
 	constexpr int ASS_WARNING_INDICATOR = 14;
 	constexpr int ASS_INCOMPLETE_INDICATOR = 16;
-	constexpr int CHAR_MARKER_DWELL_MS = 500;
+	constexpr int HOVER_DELAY_MS = 250;
+	constexpr int HOVER_DURATION_MS = 5000;
 
 #ifdef __WXMSW__
 	std::int64_t PaintTimingNowNs() noexcept {
@@ -363,7 +364,7 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 : wxStyledTextCtrl(parent, -1, wxDefaultPosition, wsize, style)
 , context(context)
 , actions(*this, context, [this] { return composing; }, [this] { return code_mode; },
-	[this] { CancelCompletion(); RefreshLanguageTime(); }, [this] { UpdateLanguageHints(); })
+	[this] { CancelCompletion(); CancelHover(); }, [this] { UpdateLanguageHints(); })
 {
 	ApplyScintillaTuning();
 
@@ -397,6 +398,7 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	using std::bind;
 
 	Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+		CancelHover();
 		int const key = event.GetKeyCode();
 		bool const paste_shortcut =
 			((key == 'V' || key == 'v' || key == WXK_CONTROL_V) && event.GetModifiers() == wxMOD_CMD) ||
@@ -411,6 +413,7 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_CHAR_HOOK, &SubsStyledTextEditCtrl::OnKeyDown, this);
 	Bind(wxEVT_CHAR, &SubsStyledTextEditCtrl::OnChar, this);
 	Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+		CancelHover();
 		int const pos = PositionFromPoint(event.GetPosition());
 		if (pos < repeat_tag_name_bounds.first ||
 			pos >= repeat_tag_name_bounds.first + repeat_tag_name_bounds.second)
@@ -457,6 +460,9 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 		}
 	});
 	Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent& event) {
+		if (event.GetUpdated() & (wxSTC_UPDATE_V_SCROLL | wxSTC_UPDATE_H_SCROLL)) {
+			CancelHover();
+		}
 		if (completion_current && (!AutoCompActive() || !completion_current())) CancelCompletion();
 		UpdateBraceHighlight();
 		event.Skip();
@@ -503,9 +509,14 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 		}));
 
 	SubscribeCharacterMarkerOptions();
-	SetMouseDwellTime(CHAR_MARKER_DWELL_MS);
-	Bind(wxEVT_STC_DWELLSTART, &SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart, this);
-	Bind(wxEVT_STC_DWELLEND, &SubsStyledTextEditCtrl::OnCharacterMarkerDwellEnd, this);
+	Bind(wxEVT_MOTION, &SubsStyledTextEditCtrl::OnHoverMotion, this);
+	Bind(wxEVT_TIMER, &SubsStyledTextEditCtrl::OnHoverTimer, this, hover_timer.GetId());
+	for (auto type : {wxEVT_LEAVE_WINDOW, wxEVT_MOUSEWHEEL, wxEVT_RIGHT_DOWN, wxEVT_MIDDLE_DOWN}) {
+		Bind(type, [this](wxMouseEvent& event) {
+			CancelHover();
+			event.Skip();
+		});
+	}
 	ApplyCharacterMarkerSettings();
 }
 
@@ -515,6 +526,7 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	if (code_mode == enabled)
 		return;
 	CancelTextDragPreview();
+	CancelHover();
 	code_mode = enabled;
 	styles_applied = false;
 	analysis = {};
@@ -523,7 +535,6 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	calltip_text.clear();
 	calltip_position = static_cast<size_t>(-1);
 	cursor_pos = -1;
-	marker_calltip_active = false;
 	ClearCharacterMarkerIndicators();
 	marker_indicators_active = false;
 	ApplyCharacterMarkerSettings();
@@ -557,7 +568,6 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 		composing = true;
 		actions.InvalidateLanguageActions();
 		CallTipCancel();
-		marker_calltip_active = false;
 		cursor_pos = -1;
 		actions.NotifyDiagnostics();
 	}
@@ -648,16 +658,9 @@ END_EVENT_TABLE()
 
 void SubsStyledTextEditCtrl::OnLoseFocus(wxFocusEvent &event) {
 	CancelCompletion();
-	RefreshLanguageTime();
+	CancelHover();
 	repeat_tag_name_bounds = {-1, 0};
 	CallTipCancel();
-	if (marker_calltip_active) {
-		marker_calltip_active = false;
-		// Allow syntax calltips to resume after focus returns.
-		calltip_position = static_cast<size_t>(-1);
-		calltip_text.clear();
-		cursor_pos = -1;
-	}
 	event.Skip();
 }
 
@@ -1488,8 +1491,7 @@ bool SubsStyledTextEditCtrl::CompleteParameter() {
 		labels += to_wx(choice.text) + wxS("    ") + description + wxS(" — ") + targets;
 	}
 	if (!current()) return false;
-	RefreshLanguageTime();
-	marker_calltip_active = false;
+	CancelHover();
 	CallTipCancel();
 	completions = std::move(choices);
 	completion_current = std::move(current);
@@ -1717,6 +1719,9 @@ wxString FormatTextHover(std::vector<aegisub::ass::Evaluation> const& models, ae
 		}
 		(split || unknown ? priority : changed).push_back(std::move(text));
 	}
+	if (priority.empty() && changed.empty() && !separate_styles && events.front().event_style >= 0) {
+		return {};
+	}
 	size_t total = 0;
 	for (auto *fields : {&priority, &changed})
 		for (auto const& text : *fields)
@@ -1825,23 +1830,18 @@ bool SubsStyledTextEditCtrl::HoverLanguage(int pos) {
 	std::vector<TextSpan> scope;
 	auto tip = FormatHints(models, pos, &scope, actions.Diagnostics(), false, true);
 	if (tip.empty()) tip = FormatTextHover(models, events, pos);
-	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
-	IndicatorClearRange(0, GetTextLength());
 	if (tip.empty()) return false;
+	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
 	for (auto span : scope) IndicatorFillRange(static_cast<int>(span.start), static_cast<int>(span.length));
-	language_hover_active = true;
 	CallTipShow(pos, tip);
 	return true;
 }
 
 void SubsStyledTextEditCtrl::RefreshLanguageTime() {
 	// A playback tick changes the hover sample, but static menu actions remain valid.
-	if (!language_hover_active) return;
-	language_hover_active = false;
-	CallTipCancel();
-	SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
-	IndicatorClearRange(0, GetTextLength());
-	cursor_pos = -1;
+	if (hover_tip == HoverTip::Language) {
+		CancelHover();
+	}
 }
 
 void SubsStyledTextEditCtrl::SyncCommit(int type, std::function<bool()> const& synchronize) {
@@ -1870,11 +1870,13 @@ void SubsStyledTextEditCtrl::UpdateLanguageHints() {
 	}
 	hints_pending = false;
 	auto notify = agi::make_scope_exit([this] { actions.NotifyDiagnostics(); });
-	if ((!actions.Models().empty() || analysis.template_line) && !marker_calltip_active && CallTipActive()) CallTipCancel();
+	CancelHover();
+	if ((!actions.Models().empty() || analysis.template_line) && CallTipActive()) {
+		CallTipCancel();
+	}
 	if (!actions.Models().empty()) {
 		CancelCompletion();
-		language_hover_active = false;
-		for (int indicator : {ASS_DIAGNOSTIC_INDICATOR, ASS_WARNING_INDICATOR, ASS_INCOMPLETE_INDICATOR, ASS_RELATED_INDICATOR, ASS_SCOPE_INDICATOR}) {
+		for (int indicator : {ASS_DIAGNOSTIC_INDICATOR, ASS_WARNING_INDICATOR, ASS_INCOMPLETE_INDICATOR, ASS_RELATED_INDICATOR}) {
 			SetIndicatorCurrent(indicator);
 			IndicatorClearRange(0, GetTextLength());
 		}
@@ -1909,9 +1911,9 @@ void SubsStyledTextEditCtrl::UpdateLanguageHints() {
 void SubsStyledTextEditCtrl::UpdateCallTip() {
 	if (code_mode || composing || analysis.template_line)
 		return;
-	// Marker tooltips own the calltip while active; do not overwrite them.
-	if (context_menu_active || marker_calltip_active || language_hover_active || AutoCompActive())
+	if (context_menu_active || hover_tip != HoverTip::None || AutoCompActive()) {
 		return;
+	}
 
 	bool const tips = OPT_GET("App/Call Tips")->GetBool();
 	if (!tips && actions.Models().empty()) {
@@ -2110,8 +2112,7 @@ void SubsStyledTextEditCtrl::PasteText(std::string data) {
 
 void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent&) {
 	CancelCompletion();
-	RefreshLanguageTime();
-	marker_calltip_active = false;
+	CancelHover();
 	CallTipCancel();
 	context_menu_active = true;
 	auto finish = agi::make_scope_exit([this] {
@@ -2313,13 +2314,6 @@ void SubsStyledTextEditCtrl::UpdateCharacterMarkers() {
 			ClearCharacterMarkerIndicators();
 		}
 		marker_indicators_active = false;
-		if (marker_calltip_active) {
-			CallTipCancel();
-			marker_calltip_active = false;
-			calltip_position = static_cast<size_t>(-1);
-			calltip_text.clear();
-			cursor_pos = -1;
-		}
 		return;
 	}
 
@@ -2401,51 +2395,72 @@ wxString SubsStyledTextEditCtrl::BuildCharacterMarkerTooltip(aegisub::CharacterM
 		status);
 }
 
-void SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart(wxStyledTextEvent& event) {
-	if (code_mode || composing || context_menu_active || AutoCompActive()) {
-		event.Skip();
-		return;
-	}
-	int const pos = event.GetPosition();
-	if (pos < 0) {
-		event.Skip();
+void SubsStyledTextEditCtrl::OnHoverMotion(wxMouseEvent& event) {
+	event.Skip();
+	if (event.Dragging() || code_mode || composing || context_menu_active || AutoCompActive()
+		|| (actions.Models().empty() && !marker_indicators_active)) {
+		CancelHover();
 		return;
 	}
 
-	auto const* span = aegisub::FindCharacterMarkerAtByte(analysis.markers, static_cast<std::size_t>(pos));
-	if (!span) {
-		if (HoverLanguage(pos)) return;
-		event.Skip();
+	// Scintilla's dwell position is the nearest caret. Track the character instead
+	// so both halves of a glyph share one delay, even with small mouse movements.
+	int const pos = CharPositionFromPointClose(event.GetX(), event.GetY());
+	if (pos == hover_pos) {
 		return;
 	}
-
-	auto const show = ReadCharacterMarkerShowConfig();
-	auto const error = ReadCharacterMarkerErrorConfig();
-	if (!aegisub::CharacterMarkerNeedsVisual(*span, show, error)) {
-		event.Skip();
-		return;
+	CancelHover();
+	hover_pos = pos;
+	if (pos != wxSTC_INVALID_POSITION) {
+		hover_timer.StartOnce(HOVER_DELAY_MS);
 	}
-
-	marker_calltip_active = true;
-	CallTipShow(static_cast<int>(span->byte_start), BuildCharacterMarkerTooltip(*span));
-	event.Skip(false);
 }
 
-void SubsStyledTextEditCtrl::OnCharacterMarkerDwellEnd(wxStyledTextEvent& event) {
-	if (!actions.Models().empty()) {
+void SubsStyledTextEditCtrl::OnHoverTimer(wxTimerEvent&) {
+	if (hover_tip != HoverTip::None) {
+		CancelHover();
+		return;
+	}
+	if (hover_pos == wxSTC_INVALID_POSITION || AutoCompActive() || HasCapture()) {
+		return;
+	}
+
+	bool const replacing_caret_tip = CallTipActive();
+	if (auto const* span = aegisub::FindCharacterMarkerAtByte(analysis.markers, static_cast<size_t>(hover_pos))) {
+		if (!aegisub::CharacterMarkerNeedsVisual(*span, ReadCharacterMarkerShowConfig(), ReadCharacterMarkerErrorConfig())) {
+			return;
+		}
+		CallTipShow(static_cast<int>(span->byte_start), BuildCharacterMarkerTooltip(*span));
+		hover_tip = HoverTip::Marker;
+	}
+	else {
+		if (!HoverLanguage(hover_pos)) {
+			return;
+		}
+		hover_tip = HoverTip::Language;
+	}
+	// Restore only a visible caret hint on idle. A dismissed one stays dismissed.
+	if (replacing_caret_tip) {
+		cursor_pos = -1;
+	}
+	hover_timer.StartOnce(HOVER_DURATION_MS);
+}
+
+void SubsStyledTextEditCtrl::CancelHover() {
+	if (hover_pos == wxSTC_INVALID_POSITION) {
+		return;
+	}
+	hover_timer.Stop();
+	hover_pos = wxSTC_INVALID_POSITION;
+	if (hover_tip == HoverTip::None) {
+		return;
+	}
+	CallTipCancel();
+	if (hover_tip == HoverTip::Language) {
 		SetIndicatorCurrent(ASS_SCOPE_INDICATOR);
 		IndicatorClearRange(0, GetTextLength());
 	}
-	if (marker_calltip_active || language_hover_active) {
-		CallTipCancel();
-		marker_calltip_active = false;
-		language_hover_active = false;
-		// Invalidate syntax calltip cache so the next idle pass can restore it.
-		calltip_position = static_cast<size_t>(-1);
-		calltip_text.clear();
-		cursor_pos = -1;
-	}
-	event.Skip();
+	hover_tip = HoverTip::None;
 }
 
 void SubsStyledTextEditCtrl::ClearColorSwatchIndicators() {

@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <wx/stc/stc.h>
+#include <wx/timer.h>
 
 namespace aegisub::ass {
 struct Evaluation;
@@ -99,7 +100,7 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	size_t calltip_position = 0;
 
 	/// Cursor position which the current calltip is for
-	int cursor_pos;
+	int cursor_pos = -1;
 
 	aegisub::subtitle_edit_ops::DialogueAnalysis analysis;
 	bool styles_applied = false;
@@ -184,9 +185,10 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	bool marker_indicators_active = false;
 	/// Encoded characters currently installed via SetRepresentation for this feature
 	std::set<std::string> installed_character_representations;
-	/// True while a character-marker calltip owns the calltip UI
-	bool marker_calltip_active = false;
-	bool language_hover_active = false;
+	enum class HoverTip { None, Marker, Language };
+	HoverTip hover_tip = HoverTip::None;
+	int hover_pos = wxSTC_INVALID_POSITION;
+	wxTimer hover_timer{this};
 	/// Coalesce multiple option callbacks into one CallAfter refresh
 	bool character_marker_refresh_queued = false;
 	bool syncing_commit = false;
@@ -202,8 +204,9 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	void ApplyCharacterMarkerSettings();
 	void UpdateCharacterMarkers();
 	void ClearCharacterMarkerIndicators();
-	void OnCharacterMarkerDwellStart(wxStyledTextEvent& event);
-	void OnCharacterMarkerDwellEnd(wxStyledTextEvent& event);
+	void OnHoverMotion(wxMouseEvent& event);
+	void OnHoverTimer(wxTimerEvent& event);
+	void CancelHover();
 	wxString BuildCharacterMarkerTooltip(aegisub::CharacterMarkerSpan const& span) const;
 
 public:

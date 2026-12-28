@@ -40,6 +40,7 @@
 
 
 #include <wx/app.h>
+#include <wx/evtloop.h>
 #include <wx/frame.h>
 #include <wx/init.h>
 #include <wx/utils.h>
@@ -502,6 +503,33 @@ void TemplateCallTip() {
 	}
 }
 
+void MouseAt(SubsStyledTextEditCtrl& control, wxPoint point) {
+	wxMouseEvent move(wxEVT_MOTION);
+	move.SetPosition(point);
+	control.GetEventHandler()->ProcessEvent(move);
+}
+
+void LeaveEditor(SubsStyledTextEditCtrl& control) {
+	wxMouseEvent leave(wxEVT_LEAVE_WINDOW);
+	control.GetEventHandler()->ProcessEvent(leave);
+}
+
+bool WaitForTip(SubsStyledTextEditCtrl& control, bool visible, std::chrono::milliseconds timeout) {
+	wxEventLoop loop;
+	wxEventLoopActivator activate(&loop);
+	auto deadline = std::chrono::steady_clock::now() + timeout;
+	while (control.CallTipActive() != visible && std::chrono::steady_clock::now() < deadline) {
+		loop.DispatchTimeout(20);
+	}
+	return control.CallTipActive() == visible;
+}
+
+void HoverOver(SubsStyledTextEditCtrl& control, int byte) {
+	MouseAt(control, control.PointFromPosition(byte));
+	Require(!control.CallTipActive(), "another tip was already visible before hover");
+	Require(WaitForTip(control, true, std::chrono::milliseconds(1500)), "hover did not open at byte " + std::to_string(byte));
+}
+
 void SignatureHints() {
 	using namespace aegisub::ass;
 	Fixture fixture;
@@ -518,13 +546,15 @@ void SignatureHints() {
 	Require(!control.CallTipActive() && Text(control) == source && !control.CanUndo(), "legacy cancel edited text");
 	OPT_SET("App/ASS Language Hints")->SetBool(true);
 	control.SetReadOnly(true);
-	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
-	hover.SetPosition(9);
-	control.GetEventHandler()->ProcessEvent(hover);
-	Require(control.CallTipActive(), "read-only fade hover missing");
-	wxStyledTextEvent leave(wxEVT_STC_DWELLEND, control.GetId());
-	control.GetEventHandler()->ProcessEvent(leave);
-	Require(!control.CallTipActive() && Text(control) == source && control.GetCurrentPos() == 9
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(control.CallTipActive(), "caret hint missing before hover");
+	control.CallTipCancel();
+	HoverOver(control, 9);
+	LeaveEditor(control);
+	Require(!control.CallTipActive(), "read-only hover remained after leaving the editor");
+	control.GetEventHandler()->ProcessEvent(idle);
+	Require(!control.CallTipActive(), "leaving a hover reopened a dismissed caret hint");
+	Require(Text(control) == source && control.GetCurrentPos() == 9
 		&& fixture.text_modifications == edits && !control.CanUndo(), "hover cancel changed the buffer");
 
 	auto check = [](std::string const& text, size_t pos, wxString const& signature) {
@@ -565,6 +595,49 @@ void SignatureHints() {
 	check(R"({\t(0,1000, \clip(0,0,80,80))})", 12, wxS("\\t(Start Time,End Time,Tags) [Tags]"));
 }
 
+void MouseHover() {
+	using namespace std::chrono_literals;
+	AssFile file;
+	file.LoadDefault();
+	SelectionController selection(&file);
+	auto *line = &file.Events.front();
+	selection.SetSelectionAndActive({line}, line);
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.SetTextTo("甲 乙");
+	fixture.DrainPaintWithoutRefresh();
+	auto left = control.PointFromPosition(3);
+	auto right = control.PointFromPosition(4);
+	// The right half of the space has the next caret position, but is still part of the marker.
+	auto point = wxPoint(right.x - 1, left.y + (control.TextHeight(0) / 2));
+	Require(point.x > left.x && control.PositionFromPoint(point) == 4, "space has no trailing hit area");
+	MouseAt(control, point);
+	Require(!control.CallTipActive(), "passing over a marker opened a tip immediately");
+	Require(WaitForTip(control, true, 1500ms), "right half of a marked space missed the hover");
+	MouseAt(control, {left.x + 1, point.y});
+	Require(control.CallTipActive(), "motion within the same marker dismissed the tip");
+	LeaveEditor(control);
+	Require(!control.CallTipActive(), "marker tip survived leaving the editor");
+
+	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1, .video_ms = 24}; });
+	OPT_SET("App/ASS Language Hints")->SetBool(true);
+	control.SetTextTo(R"({\bord5}甲{\r}乙\N丙)");
+	auto tag = control.PointFromPosition(3);
+	MouseAt(control, tag);
+	LeaveEditor(control);
+	Require(!WaitForTip(control, true, 650ms), "pending hover opened after leaving the editor");
+	MouseAt(control, tag);
+	Require(WaitForTip(control, true, 1500ms) && control.IndicatorValueAt(13, 8) != 0, "tag hover missing after re-entry");
+	MouseAt(control, control.PointFromPosition(control.GetTextLength() - 3));
+	Require(!control.CallTipActive() && control.IndicatorValueAt(13, 8) == 0, "moving to plain text retained a tag or its scope");
+	Require(!WaitForTip(control, true, 650ms), "plain dialogue after a reset showed a style-only tip");
+	HoverOver(control, 8);
+	Require(control.IndicatorValueAt(13, 8) == 0, "text hover retained tag scope");
+	HoverOver(control, 3);
+	Require(control.IndicatorValueAt(13, 8) != 0, "returning to the tag lost its scope");
+	Require(WaitForTip(control, false, 6500ms) && control.IndicatorValueAt(13, 8) == 0, "stationary hover or scope did not expire");
+}
+
 void TextHover() {
 	using namespace aegisub::ass;
 	AssFile file;
@@ -591,7 +664,10 @@ void TextHover() {
 	auto equal = hint(R"({\rAlt\bord9\bord}ABC)", 1);
 	Require(equal.Contains(wxS("libass  2")) && equal.Contains(wxS("VSFilter  2")), "equal values hid different style sources");
 	Require(hint(R"({\fs42\bord4\shad6\fsp3\fscx120\fscy130\frz30\i1\b1}A)", 1).Contains(wxS("more fields")), "long hover did not fold");
-	Require(hint("ABC", 1).Contains(wxS("Default")) && !hint(R"({\fs40\r}ABC)", 2).Contains(wxS("40")), "lost event style after reset");
+	Require(hint("ABC", 1).empty() && hint(R"(甲\N乙)", 3, 24).empty(), "plain text showed only the event style or time");
+	Require(hint(R"({\fs40\r}ABC)", 2).empty(), "reset text kept a redundant hover");
+	auto changed = hint(R"({\fs40}ABC)", 1, 24);
+	Require(changed.Contains(wxS("Default")) && changed.Contains(wxS("40")) && changed.Contains(wxS("24 ms")), "changed text lost its style context");
 	Require(hint(R"({\fad(1000,0)}ABC)", 1).Contains(wxS("video time")), "unsampled fade was static");
 	auto fade = hint(R"({\fad(1000,0)}ABC)", 1, 0);
 	Require(fade.Contains(wxS("255")) && fade.Contains(wxS("0 ms")), "composed alpha missing");
@@ -1146,14 +1222,12 @@ void LanguageActions() {
 	first->Text = R"({\rAlt}A)";
 	std::string const overlay = R"({\bord2\t(0,1000,\bord10)}A)";
 	control.SetTextTo(overlay);
-	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
-	hover.SetPosition(3);
-	control.GetEventHandler()->ProcessEvent(hover);
+	HoverOver(control, 3);
 	Require(control.CallTipActive() && control.IndicatorValueAt(13, overlay.find('A')), "temporary text lost its 500 ms input");
 	time = 1000;
 	control.RefreshLanguageTime();
 	Require(!control.CallTipActive() && !control.IndicatorValueAt(13, overlay.find('A')), "seek retained previous hover");
-	control.GetEventHandler()->ProcessEvent(hover);
+	HoverOver(control, 3);
 	Require(control.CallTipActive() && !control.IndicatorValueAt(13, overlay.find('A')), "hover reused the previous time");
 	wxMenu pending;
 	control.Language().AppendLanguageActions(pending);
@@ -2275,10 +2349,7 @@ void MissingDelimiterHints() {
 		auto tip = FormatLanguageHints({line}, insertion, nullptr);
 		Require(!tip.empty() && FormatLanguageHints({line}, opening, nullptr) == tip, "marked delimiter lost its insertion hint");
 		Require(control.IndicatorValueAt(16, opening) != 0, "missing delimiter not marked");
-		wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
-		hover.SetPosition(static_cast<int>(opening));
-		control.GetEventHandler()->ProcessEvent(hover);
-		Require(control.CallTipActive(), "marked delimiter has no hover");
+		HoverOver(control, static_cast<int>(opening));
 		control.CallTipCancel();
 	};
 	std::string const unfinished = R"(甲😀{\bord2)";
@@ -2421,24 +2492,21 @@ void LanguageHints() {
 	control.PasteText("0");
 	Require(!control.CallTipActive(), "correcting the diagnostic retained its explanation");
 	control.SetTextTo(R"({\bord2}A{\bord4}B)");
-	wxStyledTextEvent hover(wxEVT_STC_DWELLSTART, control.GetId());
-	hover.SetPosition(3);
-	control.GetEventHandler()->ProcessEvent(hover);
+	HoverOver(control, 3);
 	Require(control.CallTipActive() && control.IndicatorValueAt(13, 8) && !control.IndicatorValueAt(13, 17), "hover crossed an overriding border");
-	wxStyledTextEvent leave(wxEVT_STC_DWELLEND, control.GetId());
-	control.GetEventHandler()->ProcessEvent(leave);
+	LeaveEditor(control);
 	Require(!control.IndicatorValueAt(13, 8), "hover scope remained after leaving");
 	std::string const song = ass_cases::Cumulative;
 	control.SetTextTo(song);
-	control.GetEventHandler()->ProcessEvent(hover);
+	HoverOver(control, 3);
 	Require(control.CallTipActive() && control.IndicatorValueAt(13, song.find('A')) && control.IndicatorValueAt(13, song.find('B'))
 		&& !control.IndicatorValueAt(13, song.find('C')), "karaoke hover lost cumulative scope or crossed kt");
-	control.GetEventHandler()->ProcessEvent(leave);
+	LeaveEditor(control);
 	std::string const timed = ass_cases::TimedBorder;
 	control.SetTextTo(timed);
-	control.GetEventHandler()->ProcessEvent(hover);
+	HoverOver(control, 3);
 	Require(control.CallTipActive() && control.IndicatorValueAt(13, timed.find('A')), "missing time hid a possible input");
-	control.GetEventHandler()->ProcessEvent(leave);
+	LeaveEditor(control);
 	control.Language().BindLanguageDocument(file, selection, [] { return LanguageViewState{.document = 1, .revision = 1}; });
 	row->Text = R"({\an})";
 	control.SetTextTo(row->Text.get());
@@ -2480,12 +2548,17 @@ void LanguageHints() {
 		std::cout << "STC single-byte replacement, models=" << count << " us/edit="
 			<< std::chrono::duration<double, std::micro>(elapsed).count() / 200 << '\n';
 		Require(Text(control) == line, "single-byte updates changed other text");
-		if (enabled) check();
-		hover.SetPosition(static_cast<int>(line.rfind("pos")));
-		start = std::chrono::steady_clock::now();
-		control.GetEventHandler()->ProcessEvent(hover);
-		std::cout << "STC native hover us=" << std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() << '\n';
-		control.GetEventHandler()->ProcessEvent(leave);
+		if (enabled) {
+			check();
+			start = std::chrono::steady_clock::now();
+			HoverOver(control, static_cast<int>(line.rfind("pos")));
+			std::cout << "STC hover including dwell ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << '\n';
+			LeaveEditor(control);
+		}
+		else {
+			MouseAt(control, control.PointFromPosition(static_cast<int>(line.rfind("pos"))));
+			Require(!WaitForTip(control, true, std::chrono::milliseconds(650)), "disabled language hints showed a tag hover");
+		}
 		start = std::chrono::steady_clock::now();
 		for (int i = 0; i < 40; ++i) mod->SetBool(i % 2 != 0);
 		std::cout << "STC target switch us=" << std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 40 << '\n';
@@ -2781,6 +2854,7 @@ int main(int argc, char **argv) {
 								 std::pair{"TemplateCallTip", TemplateCallTip},
 								 std::pair{"LanguageComparison", LanguageComparison},
 								 std::pair{"TextHover", TextHover},
+								 std::pair{"MouseHover", MouseHover},
 								 std::pair{"DiagnosticSources", DiagnosticSources},
 								 std::pair{"LargeOutputReview", LargeOutputReview},
 								 std::pair{"ProblemTiming", ProblemTiming},
