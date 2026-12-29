@@ -64,6 +64,7 @@ class ZipWriter final : public FontCollectionArchiveWriter {
 	std::stop_token cancel;
 	void *handle = nullptr;
 	uint32_t created = 0;
+	int32_t write_error = 0;
 
 	public:
 	ZipWriter(ZipApi const& api, agi::fs::path const& destination, std::stop_token cancel)
@@ -85,7 +86,10 @@ class ZipWriter final : public FontCollectionArchiveWriter {
 	~ZipWriter() override {
 		if (handle) {
 			auto error = api.abort(std::exchange(handle, nullptr));
-			if (error != 0) std::fprintf(stderr, "ZIP cleanup failed (%d)\n", error);
+			// Abort repeats the write error unless closing the archive added a failure.
+			if (error != 0 && error != write_error) {
+				std::fprintf(stderr, "ZIP cleanup failed (%d)\n", error);
+			}
 		}
 		if (created) {
 			std::error_code ec;
@@ -98,13 +102,15 @@ class ZipWriter final : public FontCollectionArchiveWriter {
 		if (!IsOk()) return false;
 		auto entry = agi::fs::PathToString(name);
 		auto path = agi::fs::PathToString(source);
-		Check(api.add_file(handle, entry.data(), Length(entry), path.data(), Length(path)), "add file");
+		write_error = api.add_file(handle, entry.data(), Length(entry), path.data(), Length(path));
+		Check(write_error, "add file");
 		return true;
 	}
 	bool AddMemory(agi::fs::path const& name, std::span<char const> data) override {
 		if (!IsOk()) return false;
 		auto entry = agi::fs::PathToString(name);
-		Check(api.add_memory(handle, entry.data(), Length(entry), data.data(), data.size()), "add memory");
+		write_error = api.add_memory(handle, entry.data(), Length(entry), data.data(), data.size());
+		Check(write_error, "add memory");
 		return true;
 	}
 	bool Finish() override {

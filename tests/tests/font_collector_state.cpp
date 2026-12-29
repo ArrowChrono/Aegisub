@@ -15,6 +15,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -518,6 +519,16 @@ TEST(font_collector_state, cancellation_before_finish_preserves_old_archive) {
 	}
 	EXPECT_EQ("original", ReadBytes(archive));
 	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
+}
+
+TEST(font_collector_state, abort_after_missing_source_does_not_report_a_second_failure) {
+	ExportDirectory temp;
+	auto writer = OpenFontArchive(temp.path / "fonts.zip");
+	EXPECT_THROW(writer->AddFile(temp.path / "missing.ttf", "font.ttf"), std::runtime_error);
+	::testing::internal::CaptureStderr();
+	writer.reset();
+	EXPECT_EQ("", ::testing::internal::GetCapturedStderr());
+	EXPECT_TRUE(std::filesystem::is_empty(temp.path));
 }
 
 TEST(font_collector_state, abandoned_zip_discards_staged_entries) {
