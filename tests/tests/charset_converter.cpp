@@ -42,7 +42,7 @@ TEST(lagi_charset, StrLen1) {
 TEST(lagi_charset, StrLen2) {
 	CharsetConverter conv("UTF-16LE", "UTF-16LE", false);
 	for (int i = 0; i < 10; i++) {
-		std::basic_string<int16_t> str(i, ' ');
+		std::u16string str(i, ' ');
 		ASSERT_EQ(2 * i, conv.SrcStrLen((const char *)str.c_str()));
 		ASSERT_EQ(2 * i, conv.DstStrLen((const char *)str.c_str()));
 	}
@@ -50,7 +50,7 @@ TEST(lagi_charset, StrLen2) {
 TEST(lagi_charset, StrLen4) {
 	CharsetConverter conv("UTF-32LE", "UTF-32LE", false);
 	for (int i = 0; i < 10; i++) {
-		std::basic_string<int32_t> str(i, ' ');
+		std::u32string str(i, ' ');
 		ASSERT_EQ(4 * i, conv.SrcStrLen((const char *)str.c_str()));
 		ASSERT_EQ(4 * i, conv.DstStrLen((const char *)str.c_str()));
 	}

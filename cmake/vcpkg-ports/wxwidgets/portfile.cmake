@@ -22,6 +22,7 @@ vcpkg_from_github(
 # Submodule dependencies
 vcpkg_from_github(
     OUT_SOURCE_PATH lexilla_SOURCE_PATH
+    PATCHES lexilla-stdlib.patch
     REPO wxWidgets/lexilla
     REF "696ee989b52f718a54869c89576604354f30e153"
     SHA512 b741e784c51c21c4db6becda38fb7f11fe57c3d22e4d058f2587ab85b477c6f0a90a08f5d92c81bff10da7702949be99f2eddb6289305e0b08df2081294d92ee

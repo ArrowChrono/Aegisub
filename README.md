@@ -28,9 +28,10 @@ existing directory's configuration when rebuilding.
 - [vcpkg.json](vcpkg.json): vcpkg dependencies, optional features and pinned baseline.
 - [CMakeLists.txt](CMakeLists.txt): dependency discovery and `WITH_*` / `AEGISUB_*` options.
 - [CMakePresets.json](CMakePresets.json) and [cmake](cmake): build presets and Windows vcpkg triplets.
-- [build/package-win-portable.cs](build/package-win-portable.cs) and
-  [its dependency manifest](build/package-win-portable.thirdparty.json): preparation
-  of external headers and runtimes not supplied by vcpkg. On Windows,
+- [The portable packager](build/package-portable.cs) stages shared resources and
+  creates Windows ZIP or [Linux tar.xz](docs/build-clang.md#linux-portable-package)
+  archives with SHA-256 checksums. The [Windows manifest](build/package-win-portable.thirdparty.json)
+  also supplies external headers and runtimes. On Windows,
   `prepare-dependency` populates `runtimes/`. Building a consumer stages its
   enabled DLLs in the output's `runtimes/` directory. Missing DLLs are skipped
   and existing output copies are preserved. With CMake 3.19 or newer, rebuilding
@@ -73,8 +74,12 @@ to the build command to run the test targets.
 ### Clang, Linux
 
 [Building with Clang](docs/build-clang.md) covers prerequisites, dependency setup,
-Windows clang-cl and Linux clang presets, tests, and WSLC containers. Start there
-rather than reusing the Windows MSVC presets on Linux.
+Windows clang-cl and Linux clang presets, tests, and WSLC containers.
+Use [linux-xclang](docs/build-clang.md#linux-xclang) for an x86-64 executable
+requiring at most glibc 2.28, [linux-vcpkg](docs/build-clang.md#run-the-linux-vcpkg-workflow) for the
+Ubuntu 26.04 Release builder or `linux-clang` for distribution dependencies.
+The [Linux runtime contract](docs/linux-runtime.md) defines the release layout,
+provider ABI requirements and checks for independently built shared libraries.
 For macOS, see the [platform notes](https://github.com/wangqr/Aegisub/wiki/Special-notice-for-macOS).
 
 ### macOS

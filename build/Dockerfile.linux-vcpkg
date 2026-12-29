@@ -1,0 +1,54 @@
+# .NET 11.0.101 NativeAOT SDK, Ubuntu 26.04 (resolute).
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot@sha256:a0a791b4c4c8256cd3dcb83006c110222cfdd806fbce556604ccf8da02b24bff AS base
+
+# The Linux vcpkg X11 ports use system headers by default. Leave the application
+# libraries (including wxWidgets and GTK) to the pinned manifest.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential clang cmake ninja-build pkg-config gettext python3 python3-venv \
+    autoconf autoconf-archive automake libtool libltdl-dev bison flex gperf nasm \
+    git curl ca-certificates zip unzip xz-utils patch fonts-dejavu-core fontconfig-config \
+    libgl-dev libegl-dev libgles-dev libselinux1-dev libsm-dev libdbus-1-3 \
+    libx11-dev libxext-dev libxft-dev libxi-dev libxrandr-dev libxtst-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CC=clang CXX=clang++ LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+    VCPKG_ROOT=/opt/vcpkg VCPKG_DISABLE_METRICS=1 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+
+# Run builds and permission-sensitive tests as the SDK's unprivileged user.
+RUN mkdir -p "$VCPKG_ROOT" /work && chown app:app "$VCPKG_ROOT" /work
+USER app
+WORKDIR /work
+# Version resolution can read older port trees even at the manifest baseline.
+ARG VCPKG_REF
+RUN test -n "$VCPKG_REF" \
+    && git init -q "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" fetch --no-tags https://github.com/microsoft/vcpkg.git "$VCPKG_REF" \
+    && git -C "$VCPKG_ROOT" checkout -q --detach FETCH_HEAD \
+    && test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_REF" \
+    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+COPY build-linux-vcpkg-container.sh /usr/local/bin/build-linux-vcpkg-container.sh
+CMD ["bash", "/usr/local/bin/build-linux-vcpkg-container.sh"]
+
+FROM base AS xclang
+ENV AEGISUB_XCLANG_ROOT=/work/xclang NUGET_PACKAGES=/work/nuget
+
+FROM xclang AS dependencies
+WORKDIR /work/inputs
+COPY --chown=app:app . .
+RUN bash build/install-linux-builder.sh
+
+FROM xclang AS builder
+LABEL org.opencontainers.image.source="https://github.com/ArrowChrono/Aegisub"
+ARG BUILDER_IMAGE
+ENV AEGISUB_BUILDER_IMAGE=$BUILDER_IMAGE \
+    AEGISUB_LINUX_PRESET=linux-xclang AEGISUB_PACKAGE_PROVIDERS=lsmasnative,ass,placebo
+COPY --from=dependencies --chown=app:app /work/xclang/toolchain /work/xclang/toolchain
+COPY --from=dependencies --chown=app:app /work/xclang/sysroot /work/xclang/sysroot
+COPY --from=dependencies --chown=app:app /work/xclang/ports /work/xclang/ports
+COPY --from=dependencies --chown=app:app /work/vcpkg_installed /work/vcpkg_installed
+COPY --from=dependencies --chown=app:app /work/nuget /work/nuget
+
+# Preserve the default build/ context for the system Clang workflow.
+FROM base AS system

@@ -2,7 +2,7 @@
   <!-- Consume the installed SDK's selected GC, bootstrapper and native libraries.
        The executable owns its entry point, so it must not link the DLL entry stub. -->
   <Target Name="WriteAegisubHostLibraries" AfterTargets="SetupOSSpecificProps"
-          Condition="'$(NativeLib)' == 'Static' and '$(AegisubHostLibraries)' != ''">
+          Condition="'$(NativeLib)' == 'Static' and '$(AegisubHostLibraries)' != '' and '$(RuntimeIdentifier)' == 'win-x64'">
     <ItemGroup>
       <HostLibrary Include="@(NativeLibrary)" Exclude="$(IlcSdkPath)dllmain$(ObjectSuffix)" />
       <HostLibrary Include="@(SdkNativeLibrary)" />
@@ -11,6 +11,22 @@
            Text="Review NativeAOT host linkage for this SDK before building the static runtime." />
     <WriteLinesToFile File="$(AegisubHostLibraries)" Lines="@(HostLibrary->'&quot;%(Identity)&quot;')"
                       Encoding="UTF-8" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(AegisubHostLibraries)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="WriteAegisubLinuxHostLibraries" AfterTargets="SetupOSSpecificProps"
+          Condition="'$(NativeLib)' == 'Static' and '$(AegisubHostLibraries)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">
+    <ItemGroup>
+      <HostSystemLibrary Include="@(NativeSystemLibrary)" Exclude="stdc++" />
+    </ItemGroup>
+    <Error Condition="'@(NativeLibrary->WithMetadataValue('Filename', 'libbootstrapperdll'))' == '' or '$(LinkStandardCPlusPlusLibrary)' != 'true'"
+           Text="Review NativeAOT host linkage for this SDK before building the static runtime." />
+    <!-- GNU ld expects a response file without a byte order mark. -->
+    <WriteLinesToFile File="$(AegisubHostLibraries)"
+                      Lines="@(NativeLibrary->'&quot;%(Identity)&quot;');@(HostSystemLibrary->'-l%(Identity)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
       <FileWrites Include="$(AegisubHostLibraries)" />
     </ItemGroup>

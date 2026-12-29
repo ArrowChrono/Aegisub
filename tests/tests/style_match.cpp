@@ -343,6 +343,10 @@ TEST_F(StyleMatch, IntegerSizeEvenForFractionalStartingPoint) {
 	Canvas canvas{.width = 640, .height = 360};
 	Meter meter({.play = canvas, .layout = canvas, .storage = canvas, .output = canvas});
 	AssStyle target;
+#ifdef __linux__
+	// The measurement rejects fallback faces. Use the font supplied by the Linux builder.
+	target.font = "DejaVu Sans";
+#endif
 	target.fontsize = 39.9;
 	auto result = meter.Solve(target, target, "H|M|E", "H|M|E", 1);
 	ASSERT_TRUE(result.accepted);

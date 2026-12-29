@@ -7,6 +7,7 @@
 #include "../../src/async_video_trace.h"
 #include "../../src/export_fixstyle.h"
 #include "../../src/include/aegisub/subtitles_provider.h"
+#include "../../src/options.h"
 #include "../../src/scenechange_native_api.h"
 #include "../../src/subtitle_overlay_blend.h"
 #include "../../src/ui_services.h"
@@ -1042,38 +1043,47 @@ AssFile MakeSubtitleFile(std::string const& first, std::string const& second, st
 	return file;
 }
 
-std::function<std::unique_ptr<VideoProvider>()> g_video_provider_factory;
-std::function<std::unique_ptr<SubtitlesProvider>(SubtitleRenderEnvironment const&)> g_subtitles_provider_factory;
-std::shared_ptr<const TransientFontSet> g_last_factory_transient_fonts;
-std::shared_ptr<agi::SingleChoiceInteractionSink> g_last_factory_choice_sink;
-agi::BackgroundRunner *g_last_factory_background_runner = nullptr;
-
 struct ScopedFactoryOverride final {
+	static inline ScopedFactoryOverride *active = nullptr;
+	agi::Options options{"", R"({"Video":{"Provider":"AsyncVideoTest"}})", agi::Options::FLUSH_SKIP};
+	agi::Options *previous_options = config::opt;
+	std::shared_ptr<const TransientFontSet> transient_fonts;
+	std::optional<std::shared_ptr<agi::SingleChoiceInteractionSink>> choice_sink;
+	agi::BackgroundRunner *background_runner = nullptr;
+
+	ScopedFactoryOverride() {
+		// Defining GetProvider in the test collides with the factory in aegisub_core
+		// whenever the linker pulls in video_provider_manager.cpp for another symbol.
+		RegisterVideoProviderFactory({.name = "AsyncVideoTest", .create = CreateVideoProvider});
+		config::opt = &options;
+		active = this;
+	}
+
 	~ScopedFactoryOverride() {
-		g_video_provider_factory = nullptr;
-		g_subtitles_provider_factory = nullptr;
-		g_last_factory_transient_fonts.reset();
-		g_last_factory_choice_sink.reset();
-		g_last_factory_background_runner = nullptr;
+		active = nullptr;
+		config::opt = previous_options;
+	}
+
+	static std::unique_ptr<VideoProvider> CreateVideoProvider(agi::fs::path const& filename, std::string const&,
+	                                                        agi::BackgroundRunner *, std::shared_ptr<agi::SingleChoiceInteractionSink> sink) {
+		if (active == nullptr || filename != "dummy.mkv") {
+			return {};
+		}
+		active->choice_sink = std::move(sink);
+		return std::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>());
 	}
 };
 }
 
-std::vector<std::string> VideoProviderFactory::GetClasses() { return {}; }
-std::vector<std::pair<std::string, std::string>> VideoProviderFactory::GetChoices() { return {}; }
-std::unique_ptr<VideoProvider> VideoProviderFactory::GetProvider(agi::fs::path const&, std::string const&, agi::BackgroundRunner *, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) {
-	g_last_factory_choice_sink = std::move(choice_sink);
-	if (g_video_provider_factory)
-		return g_video_provider_factory();
-	return nullptr;
-}
 std::vector<std::string> SubtitlesProviderFactory::GetClasses() { return {}; }
 std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(SubtitleRenderEnvironment const& env) {
-	g_last_factory_background_runner = env.background_runner;
-	g_last_factory_transient_fonts = env.transient_fonts;
-	if (g_subtitles_provider_factory)
-		return g_subtitles_provider_factory(env);
-	return nullptr;
+	auto *scope = ScopedFactoryOverride::active;
+	if (scope == nullptr) {
+		return {};
+	}
+	scope->background_runner = env.background_runner;
+	scope->transient_fonts = env.transient_fonts;
+	return std::make_unique<FakeSubtitlesProvider>();
 }
 void SubtitlesProvider::LoadSubtitles(AssFile *subs, int time, agi::vfr::Framerate const* fps) {
 	if (g_subtitle_load_recorder)
@@ -5059,15 +5069,6 @@ TEST(async_video_provider, replacement_activates_new_provider_before_old_is_dest
 
 TEST(async_video_provider, filename_constructor_forwards_transient_fonts_to_factory) {
 	ScopedFactoryOverride scope;
-	auto state = std::make_shared<VideoProviderState>();
-	auto *subs = new FakeSubtitlesProvider;
-
-	g_video_provider_factory = [state] {
-		return agi::make_unique<FakeVideoProvider>(state);
-	};
-	g_subtitles_provider_factory = [subs](SubtitleRenderEnvironment const&) {
-		return std::unique_ptr<SubtitlesProvider>(subs);
-	};
 
 	auto fonts = std::make_shared<TransientFontSet>();
 	fonts->generation = 42;
@@ -5075,12 +5076,12 @@ TEST(async_video_provider, filename_constructor_forwards_transient_fonts_to_fact
 
 	AsyncVideoProvider provider(agi::fs::path("dummy.mkv"), "", AsyncVideoProviderEventSink{}, nullptr, fonts);
 
-	ASSERT_TRUE(g_last_factory_transient_fonts);
-	EXPECT_EQ(fonts, g_last_factory_transient_fonts);
-	EXPECT_EQ(nullptr, g_last_factory_background_runner);
-	EXPECT_EQ(42u, g_last_factory_transient_fonts->generation);
-	ASSERT_EQ(1u, g_last_factory_transient_fonts->fonts.size());
-	EXPECT_EQ("embedded.ttf", g_last_factory_transient_fonts->fonts.front().original_name);
+	ASSERT_TRUE(scope.transient_fonts);
+	EXPECT_EQ(fonts, scope.transient_fonts);
+	EXPECT_EQ(nullptr, scope.background_runner);
+	EXPECT_EQ(42U, scope.transient_fonts->generation);
+	ASSERT_EQ(1U, scope.transient_fonts->fonts.size());
+	EXPECT_EQ("embedded.ttf", scope.transient_fonts->fonts.front().original_name);
 
 	auto subtitle_file = MakeSubtitleFile("embedded");
 	provider.LoadSubtitles(&subtitle_file);
@@ -5093,38 +5094,21 @@ TEST(async_video_provider, filename_constructor_forwards_transient_fonts_to_fact
 
 TEST(async_video_provider, filename_constructor_forwards_choice_sink_to_video_factory) {
 	ScopedFactoryOverride scope;
-	auto state = std::make_shared<VideoProviderState>();
-	auto *subs = new FakeSubtitlesProvider;
-
-	g_video_provider_factory = [state] {
-		return agi::make_unique<FakeVideoProvider>(state);
-	};
-	g_subtitles_provider_factory = [subs](SubtitleRenderEnvironment const&) {
-		return std::unique_ptr<SubtitlesProvider>(subs);
-	};
 
 	auto choice_sink = std::make_shared<agi::NullSingleChoiceInteractionSink>();
 	AsyncVideoProvider provider(agi::fs::path("dummy.mkv"), "", AsyncVideoProviderEventSink{}, nullptr, {}, choice_sink);
 
-	ASSERT_TRUE(g_last_factory_choice_sink);
-	EXPECT_EQ(choice_sink, g_last_factory_choice_sink);
+	ASSERT_TRUE(scope.choice_sink.has_value());
+	EXPECT_EQ(choice_sink, *scope.choice_sink);
 }
 
 TEST(async_video_provider, filename_constructor_does_not_create_default_choice_sink) {
 	ScopedFactoryOverride scope;
-	auto state = std::make_shared<VideoProviderState>();
-	auto *subs = new FakeSubtitlesProvider;
-
-	g_video_provider_factory = [state] {
-		return agi::make_unique<FakeVideoProvider>(state);
-	};
-	g_subtitles_provider_factory = [subs](SubtitleRenderEnvironment const&) {
-		return std::unique_ptr<SubtitlesProvider>(subs);
-	};
 
 	AsyncVideoProvider provider(agi::fs::path("dummy.mkv"), "", AsyncVideoProviderEventSink{}, nullptr);
 
-	EXPECT_EQ(nullptr, g_last_factory_choice_sink);
+	ASSERT_TRUE(scope.choice_sink.has_value());
+	EXPECT_EQ(nullptr, *scope.choice_sink);
 }
 
 TEST(async_video_provider, subtitle_timecodes_override_source_fps_for_visibility_updates) {

@@ -40,6 +40,66 @@ jobs:
           echo 'tagged=true' >> "$GITHUB_OUTPUT"
         fi
 
+  build-linux:
+    needs: check-release-tag
+    if: needs.check-release-tag.outputs.tagged != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Resolve the Linux Builder
+      run: |
+        image=$(python3 build/linux-builder.py)
+        if docker pull "$image"; then
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+        elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          echo "::error::Publish the matching public Builder before tagging a release."
+          exit 1
+        else
+          echo "::notice::Building $image locally without registry credentials."
+          python3 build/linux-builder.py --build docker
+        fi
+        echo "Using $image"
+        echo "BUILDER=$image" >> "$GITHUB_ENV"
+    - name: Build, test and package Linux x64
+      run: |
+        docker run --name linux-build --mount "type=bind,source=$PWD,target=/source,readonly" \
+          -e AEGISUB_LINUX_PRESET=linux-xclang -e AEGISUB_PACKAGE_PROVIDERS=lsmasnative,ass,placebo \
+          -e CMAKE_BUILD_PARALLEL_LEVEL=4 "$BUILDER"
+        docker cp linux-build:/work/aegisub/artifacts/release artifacts-linux
+    - name: Test the extracted archive on Ubuntu 24.04
+      run: |
+        docker build -f build/Dockerfile.linux-runtime -t aegisub-runtime build
+        docker run --rm --network none --mount "type=bind,source=$PWD/artifacts-linux,target=/release,readonly" \
+          --mount "type=bind,source=$PWD/tests/smoke/linux_portable_runtime.sh,target=/check.sh,readonly" \
+          --mount "type=bind,source=$PWD/tests/fixtures/media-seek/cfr-aac.mp4,target=/clip.mp4,readonly" \
+          aegisub-runtime bash /check.sh /release /clip.mp4
+    - name: Upload Linux portable archive
+      uses: actions/upload-artifact@v7
+      with:
+        name: aegisub-linux-x64-portable
+        path: |
+          artifacts-linux/*.tar.xz
+          artifacts-linux/*.tar.xz.sha256
+        if-no-files-found: error
+        compression-level: 0
+    - name: Collect CTest results
+      if: always()
+      run: docker cp linux-build:/work/aegisub/build-dir-linux-xclang/clang-unit-tests.xml linux-tests.xml
+    - name: Upload Linux CTest report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: linux-ctest
+        path: linux-tests.xml
+        if-no-files-found: warn
+
   build-win:
     needs: check-release-tag
     if: needs.check-release-tag.outputs.tagged != 'true'

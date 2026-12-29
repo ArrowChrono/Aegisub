@@ -1,0 +1,11 @@
+diff --git a/lexlib/OptionSet.h b/lexlib/OptionSet.h
+--- a/lexlib/OptionSet.h
++++ b/lexlib/OptionSet.h
+@@ -10,6 +10,7 @@
+ #ifndef OPTIONSET_H
+ #define OPTIONSET_H
+ 
++#include <stdlib.h>
+ #include "LexillaCompat.h"
+ 
+ namespace Lexilla {

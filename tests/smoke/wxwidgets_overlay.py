@@ -25,7 +25,7 @@ def main(vcpkg):
     with ZipFile(BytesIO(archive)) as source:
         expected = {f.filename: source.read(f) for f in source.infolist() if not f.is_dir()}
 
-    # Keep the listed patches and optional GL canvas as the only local changes.
+    # Apply the main wxWidgets patches separately from the Lexilla submodule patch.
     first, end, rest = expected["portfile.cmake"].partition(b"\n)\n")
     if not end or b"\n    PATCHES\n" not in first:
         sys.exit("Upstream wxWidgets patch list changed. Review cmake/vcpkg-ports/README.md.")
@@ -33,6 +33,9 @@ def main(vcpkg):
     expected["portfile.cmake"] = first + additions + end + rest
 
     expected["portfile.cmake"] = expected["portfile.cmake"].replace(
+        b"    OUT_SOURCE_PATH lexilla_SOURCE_PATH\n",
+        b"    OUT_SOURCE_PATH lexilla_SOURCE_PATH\n    PATCHES lexilla-stdlib.patch\n"
+    ).replace(
         b"        -DwxUSE_GLCANVAS=ON\n", b""
     ).replace(b"        media   wxUSE_MEDIACTRL", b"        glcanvas wxUSE_OPENGL\n        media   wxUSE_MEDIACTRL")
     glcanvas = b'''    "glcanvas": {
@@ -49,7 +52,7 @@ def main(vcpkg):
 
     root = Path("cmake/vcpkg-ports/wxwidgets")
     files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-    drift = files.symmetric_difference(set(expected).union(PATCHES))
+    drift = files.symmetric_difference(set(expected).union(PATCHES, {"lexilla-stdlib.patch"}))
     drift.update(name for name in files.intersection(expected) if (root / name).read_bytes() != expected[name])
     if drift:
         sys.exit(f"wxWidgets overlay differs from vcpkg {baseline} in {', '.join(sorted(drift))}. "

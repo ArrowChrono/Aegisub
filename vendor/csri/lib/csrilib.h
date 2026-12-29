@@ -27,7 +27,7 @@
 
 #include "visibility.h"
 
-#define CSRIAPI export
+#define CSRIAPI CSRI_EXPORT
 
 #include <csri/csri.h>
 #include <csri/stream.h>

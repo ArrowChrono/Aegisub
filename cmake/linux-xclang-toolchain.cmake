@@ -1,0 +1,6 @@
+if(NOT EXISTS "$ENV{AEGISUB_XCLANG_ROOT}/sysroot/usr/include/features.h")
+    message(FATAL_ERROR "Run build/prepare-linux-xclang.sh and set AEGISUB_XCLANG_ROOT")
+endif()
+set(CMAKE_C_COMPILER "$ENV{AEGISUB_XCLANG_ROOT}/toolchain/bin/clang")
+set(CMAKE_CXX_COMPILER "$ENV{AEGISUB_XCLANG_ROOT}/toolchain/bin/clang++")
+include("$ENV{VCPKG_ROOT}/scripts/toolchains/linux.cmake")

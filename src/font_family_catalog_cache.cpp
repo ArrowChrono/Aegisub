@@ -1,5 +1,7 @@
 #include "font_family_catalog_cache.h"
 
+#include <libaegisub/atomic_shared_ptr.h>
+
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -43,7 +45,7 @@ std::mutex g_mutex;
 std::uint64_t g_generation = 0;
 // Published snapshots are immutable; readers can take this fast path without
 // contending with in-flight build coordination.
-std::atomic<Snapshot> g_snapshot;
+agi::AtomicSharedPtr<FontFamilyCatalog const> g_snapshot;
 SnapshotFuture g_inflight;
 std::uint64_t g_inflight_generation = 0;
 std::uint64_t g_inflight_attempt = 0;

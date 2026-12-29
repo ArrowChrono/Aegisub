@@ -93,7 +93,7 @@ flowchart TD
 | **正式保留** | `libass` + `CSRI` | 主字幕渲染引擎与外部兼容字幕渲染插件接口均保留 |
 | **正式保留** | `LuaJIT` + DAP + LuaLS | 唯一内置自动化脚本引擎与外部调试/语言服务协议 |
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
-| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 在首次订阅时协商监听接口。Windows x64 `/MT` 候选可静态链接 NativeAOT，其他配置按需加载随包库。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
+| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 在首次订阅时协商监听接口。Linux x64 `linux-vcpkg`、`linux-xclang` Release 和 Windows x64 `/MT` 的 `static-aot-x64` 静态链接 NativeAOT，其他配置默认按需加载随包库。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **默认关闭，保留可选实现** | `Skia Audio Display`（`src/skia/audio/`） | Windows 预设默认使用 wx 音频显示，不请求 vcpkg 的 `skia` 功能。其他平台可按需启用 Skia。待各平台替代路径通过下方四项验收后再移除。 |
 | **已退役** | Skia 字幕 Grid | 经维护者明确要求移除。各平台默认使用 wx，Windows 可选 DirectWrite CPU 渲染，失败时仅当前窗口回退到 wx。[原生 Grid 对比](docs/subtitle-grid-editor-performance.md#windows-native-grid-trial-on-2026-12-21) 仍有像素、延迟和跨 DPI 验证缺口 |

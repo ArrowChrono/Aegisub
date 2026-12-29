@@ -16,9 +16,9 @@
 
 #include "libaegisub/dispatch.h"
 
+#include "libaegisub/atomic_shared_ptr.h"
 #include "libaegisub/util.h"
 
-#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -33,7 +33,7 @@ namespace {
 		std::function<bool ()> is_main;
 		std::function<std::size_t ()> flush;
 	};
-	std::atomic<std::shared_ptr<const MainHooks>> main_hooks{std::make_shared<MainHooks>()};
+	agi::AtomicSharedPtr<const MainHooks> main_hooks{std::make_shared<MainHooks>()};
 
 	class ThreadPool {
 		std::mutex mutex;

@@ -1,0 +1,85 @@
+{
+  "common": "package-portable.common.json",
+  "providers": ["lsmasnative", "ass", "placebo", "ffms2", "scenechange_xvid"],
+  "dependency": [
+    {
+      "sourceType": "archive",
+      "name": "lsmasnative",
+      "url": "https://github.com/ArrowChrono/LsmasSharp/releases/download/202612/lsmasnative-linux64-akarinvs_202612.zip",
+      "sha256": "99738a57ba7bc7c744b1342e798b9e1acae9c5d229dbe3950ea8bf9e648a2d3c",
+      "path": [
+        { "source": "liblsmasnative.so", "target": "runtimes/liblsmasnative.so", "required": true }
+      ],
+      "notices": [
+        { "source": "build-manifest.json", "target": "build-manifest.json", "required": true },
+        { "source": "licenses/*", "target": "licenses/*", "required": true }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "ffms2-headers",
+      "url": "https://github.com/FFMS/ffms2/releases/download/5.0/ffms2-5.0-msvc.7z",
+      "sha256": "e867a3df7262865107df40f230f5b8e1455905eba9b8852e6f35b1227537caeb",
+      "path": [
+        { "source": "ffms2-5.0-msvc/include/*", "target": "include/ffms2/*", "required": true }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "ragbag-headers",
+      "url": "https://github.com/ArrowChrono/RagbagSubtitle/releases/download/v0.2.0/ragbag-subtitle-ffmpeg-windows-x64-v0.2.0.zip",
+      "sha256": "3a74d04baf4fed3b5409b59c75c7a8ff88993c06967334fe93776a7a7d11cfb4",
+      "path": [
+        { "source": "subtitle_plugin_api.h", "target": "include/ragbag/subtitle_plugin_api.h", "required": true }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "ass",
+      "url": "https://github.com/AmusementClub/assrender/releases/download/libass-0.17.5/libass-0.17.5-linux-x64.tar.gz",
+      "sha256": "81fe2c6647fb185a8bd87a06d32f3cb1604418c76eb4a80d19da197583d35b32",
+      "path": [
+        { "source": "libass-0.17.5-linux-x64/include/ass/*", "target": "include/ass/*", "required": true },
+        { "source": "libass-0.17.5-linux-x64/runtimes/libass.so", "target": "runtimes/libass.so", "required": true }
+      ],
+      "notices": [
+        { "source": "libass-0.17.5-linux-x64/LICENSES/*", "target": "LICENSES/*", "required": true },
+        { "source": "libass-0.17.5-linux-x64/NOTICE.txt", "target": "NOTICE.txt", "required": true },
+        { "source": "libass-0.17.5-linux-x64/VERSIONS.txt", "target": "VERSIONS.txt", "required": true }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "placebo",
+      "url": "https://github.com/MIRIMIRIM/build-libplacebo/releases/download/v7.387.0-20261228/libplacebo-v7.387.0-linux-x86_64-binary.tar.gz",
+      "sha256": "5431bb12fd59b3dc358eb94a919433f62fc8859da4e9a320df192d7288f51c88",
+      "path": [
+        { "source": "release/include/libplacebo/*", "target": "include/libplacebo/*", "required": true },
+        { "source": "release/libplacebo.so", "target": "runtimes/libplacebo.so", "required": true }
+      ],
+      "notices": [
+        { "source": "release/share/licenses/*", "target": "share/licenses/*", "required": true },
+        { "source": "release/*.txt", "target": "*.txt", "required": true }
+      ]
+    }
+  ],
+  "package": [
+    {
+      "sourceType": "build",
+      "path": [
+        { "source": "aegisub", "target": "bin/aegisub", "required": true },
+        { "source": "watch/linux-x64/Release/notices/LICENSE.TXT", "target": "licenses/NativeAOT/LICENSE.TXT", "required": true },
+        { "source": "watch/linux-x64/Release/notices/THIRD-PARTY-NOTICES.TXT", "target": "licenses/NativeAOT/THIRD-PARTY-NOTICES.TXT", "required": true },
+        { "source": "watch/linux-x64/Release/notices/MIR.SceneChange.txt", "target": "licenses/NativeAOT/MIR.SceneChange.txt", "required": true }
+      ]
+    },
+    {
+      "sourceType": "repo",
+      "path": [
+        { "source": "packages/linux/aegisub.sh", "target": "aegisub", "required": true },
+        { "source": "vendor/skia-pathops/LICENSE", "target": "licenses/skia-pathops.txt", "required": true },
+        { "source": "build/Unicode-3.0.txt", "target": "licenses/Unicode-3.0.txt", "required": true }
+      ]
+    }
+  ]
+}

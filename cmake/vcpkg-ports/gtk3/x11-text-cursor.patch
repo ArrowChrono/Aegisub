@@ -1,0 +1,13 @@
+diff --git a/gdk/x11/gdkcursor-x11.c b/gdk/x11/gdkcursor-x11.c
+--- a/gdk/x11/gdkcursor-x11.c
++++ b/gdk/x11/gdkcursor-x11.c
+@@ -891,5 +891,9 @@
+ _gdk_x11_display_get_cursor_for_name (GdkDisplay  *display,
+                                       const gchar *name)
+ {
++  /* GtkLabel needs a text cursor even when built without libXcursor. */
++  if (g_strcmp0 (name, "text") == 0)
++    return _gdk_x11_display_get_cursor_for_type (display, GDK_XTERM);
++
+   return NULL;
+ }

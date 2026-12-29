@@ -87,7 +87,12 @@ inline constexpr PropertyCase Properties[] = {
 	{.name = "fs", .value = "60", .reference = R"({\fs60}ABC)"},
 	{.name = "fscx", .value = "150", .reference = R"({\fscx150}ABC)"},
 	{.name = "fscy", .value = "150", .reference = R"({\fscy150}ABC)"},
+#ifdef __linux__
+	// The Linux builder falls back to the same face for Arial and Courier New.
+	{.name = "fn", .value = "DejaVu Sans Mono", .reference = R"({\fnDejaVu Sans Mono}ABC)"},
+#else
 	{.name = "fn", .value = "Courier New", .reference = R"({\fnCourier New}ABC)"},
+#endif
 	{.name = "b", .value = "1", .reference = R"({\b1}ABC)"},
 	{.name = "i", .value = "1", .reference = R"({\i1}ABC)"},
 	{.name = "u", .value = "1", .reference = R"({\u1}ABC)"},

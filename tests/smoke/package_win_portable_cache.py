@@ -1,5 +1,6 @@
 """Exercise the Windows portable packager through its CLI."""
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -17,7 +18,7 @@ class PackageCliTestCase(unittest.TestCase):
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
 
-    def run_package(self, spec, *, refresh=False, static_aot=False, mode="package", cwd=None):
+    def run_package(self, spec, *, refresh=False, static_aot=False, mode="package", cwd=None, error=None):
         manifest = self.root / "spec.json"
         manifest.write_text(json.dumps(spec), encoding="utf-8")
         output = self.root / "out"
@@ -31,8 +32,16 @@ class PackageCliTestCase(unittest.TestCase):
         if refresh:
             command.append("--refresh")
         run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120)
+        if error:
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(error, run.stdout + run.stderr)
+            return
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        return output / "aegisub-portable.zip"
+        archive = output / "aegisub-portable.zip"
+        if mode == "package":
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(archive.with_suffix(".zip.sha256").read_text(), f"{digest}  {archive.name}\n")
+        return archive
 
 
 class ManifestTest(PackageCliTestCase):
@@ -63,7 +72,8 @@ class ManifestTest(PackageCliTestCase):
         legacy = next(item for item in manifest["package"] if item.get("name") == "aegisub9212")
         self.assertFalse(any(rule["source"].startswith("licenses/") for rule in legacy["path"]))
         repo = [item for item in manifest["package"] if item["sourceType"] == "repo"]
-        with ZipFile(self.run_package({"package": repo})) as package:
+        common = (Path("build") / manifest["common"]).resolve()
+        with ZipFile(self.run_package({"package": repo, "common": str(common)})) as package:
             for name in ("Light.json", "Dark.json"):
                 self.assertEqual(package.read(f"themes/{name}"), (Path("themes") / name).read_bytes())
                 self.assertNotIn(f"defaults/themes/{name}", package.namelist())
@@ -125,6 +135,16 @@ class ArchiveCacheTest(PackageCliTestCase):
             item["url"] = url
         with ZipFile(self.run_package(spec, refresh=refresh, cwd=self.root)) as package:
             return package.read("runtimes/runtime.dll")
+
+    def test_pinned_digest_checked_even_after_cache_hit(self):
+        url = self.archive("pinned", b"original")
+        digest = hashlib.sha256((self.root / "pinned/runtime.zip").read_bytes()).hexdigest()
+        item = {"sourceType": "archive", "name": "runtime", "url": url, "sha256": digest}
+        spec = {"dependency": [item]}
+        self.run_package(spec, mode="prepare-dependency", cwd=self.root)
+        cached = next(self.cache.rglob("runtime.zip"))
+        cached.write_bytes(b"damaged archive")
+        self.run_package(spec, mode="prepare-dependency", cwd=self.root, error="SHA-256 mismatch")
 
     def test_legacy_extraction_without_download(self):
         old = self.cache / "sources" / "runtime"

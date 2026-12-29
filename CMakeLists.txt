@@ -10,6 +10,10 @@ endif()
 include(CheckIncludeFiles)
 include(CMakePackageConfigHelpers)
 
+if(VCPKG_TARGET_TRIPLET STREQUAL "x64-linux-xclang" AND
+   NOT EXISTS "$ENV{AEGISUB_XCLANG_ROOT}/ports/dbus/vcpkg.json")
+    message(FATAL_ERROR "Set AEGISUB_XCLANG_ROOT and run build/prepare-linux-xclang.sh first")
+endif()
 project(Aegisub)
 
 # vcpkg can replace libraries during project(), but find_library trusts cached paths.
@@ -1776,6 +1780,11 @@ if(WITH_WXSTC)
     target_sources(Aegisub PRIVATE src/subs_edit_ctrl_stc.cpp src/ass_language_actions.cpp src/ass_diagnostics.cpp src/dialog_ass_problems.cpp src/ass_video_inspector.cpp)
 endif()
 include(${wxWidgets_USE_FILE})
+if(VCPKG_TARGET_TRIPLET STREQUAL "x64-linux-xclang")
+    # Static wxGTK uses SmcOpenConnection but wx-config omits libSM.
+    find_library(AEGISUB_SM_LIBRARY NAMES SM REQUIRED)
+    list(APPEND wxWidgets_LIBRARIES "${AEGISUB_SM_LIBRARY}")
+endif()
 target_link_libraries(Aegisub LINK_PRIVATE ${wxWidgets_LIBRARIES})
 
 # ZLIB::ZLIB is already available (found in the shared discovery block above);
@@ -2179,6 +2188,14 @@ if(WITH_SMOKE)
 endif()
 
 include(cmake/DirectoryWatch.cmake)
+
+if(VCPKG_TARGET_TRIPLET STREQUAL "x64-linux-xclang")
+    add_custom_target(check-linux-xclang
+        COMMAND bash "${PROJECT_SOURCE_DIR}/build/check-linux-xclang.sh"
+            "$<TARGET_FILE:Aegisub>" "$<BOOL:${WITH_DISCORD_PRESENCE}>"
+        DEPENDS Aegisub
+        VERBATIM)
+endif()
 include(cmake/WindowsPortable.cmake)
 
 # Optional developer overlay (gitignored). Example:

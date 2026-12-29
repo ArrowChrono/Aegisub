@@ -1,4 +1,5 @@
 {
+  "common": "package-portable.common.json",
   "dependency": [
     {
       "sourceType": "archive",
@@ -131,29 +132,7 @@
         {
           "source": "themes/Dark.json", "target": "themes/Dark.json", "required": true
         },
-        {
-          "source": "vendor/luajit/COPYRIGHT", "target": "licenses/LuaJIT.txt", "required": true
-        },
-        { "source": "vendor/luasocket/LICENSE", "target": "licenses/LuaSocket.txt", "required": true },
-        { "source": "vendor/luabins/COPYRIGHT", "target": "licenses/Luabins.txt", "required": true },
-        { "source": "vendor/csri/LICENSE", "target": "licenses/CSRI.txt", "required": true },
-        { "source": "build/windows-notices.txt", "target": "licenses/README.txt", "required": true },
-        {
-          "source": "LICENCE",
-          "target": "licenses/Aegisub.txt"
-        },
-        {
-          "source": "automation/autoload/*",
-          "target": "automation/autoload/*"
-        },
-        {
-          "source": "automation/demos/*",
-          "target": "automation/demos/*"
-        },
-        {
-          "source": "automation/include/*",
-          "target": "automation/include/*"
-        }
+        { "source": "build/windows-notices.txt", "target": "licenses/README.txt", "required": true }
       ]
     },
     {

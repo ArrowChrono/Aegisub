@@ -27,15 +27,15 @@
 #endif
 
 #if defined(_WIN32) && !defined(CSRI_NO_EXPORT)
-#define export __declspec(dllexport)
+#define CSRI_EXPORT __declspec(dllexport)
 #define internal
 #define hidden
 #elif HAVE_GCC_VISIBILITY
-#define export __attribute__((visibility ("default")))
+#define CSRI_EXPORT __attribute__((visibility ("default")))
 #define internal __attribute__((visibility ("internal")))
 #define hidden __attribute__((visibility ("hidden")))
 #else
-#define export
+#define CSRI_EXPORT
 #define internal
 #define hidden
 #endif

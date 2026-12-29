@@ -116,6 +116,59 @@
         "WITH_LSMASNATIVE": "OFF",
         "WITH_SCENECHANGE": "OFF"
       }
+    },
+    {
+      "name": "linux-vcpkg",
+      "displayName": "Release x64 (Linux Clang + vcpkg)",
+      "inherits": "linux-clang",
+      "binaryDir": "${sourceDir}/build-dir-linux-vcpkg",
+      "environment": {
+        "CC": "clang",
+        "CXX": "clang++",
+        "LD_LIBRARY_PATH": "${sourceDir}/build-dir-linux-vcpkg/vcpkg_installed/x64-linux-release/lib"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "AEGISUB_STATIC_RUNTIME": "ON",
+        "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc -Wl,--as-needed",
+        "CMAKE_SKIP_RPATH": "ON",
+        "CMAKE_TOOLCHAIN_FILE": "$penv{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-release",
+        "VCPKG_HOST_TRIPLET": "x64-linux-release",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
+        "ass_INCLUDE_DIR": "${sourceDir}/include",
+        "FFMS2_INCLUDE_DIR": "${sourceDir}/include/ffms2",
+        "LibPlacebo_INCLUDE_DIR": "${sourceDir}/include",
+        "LUA_WITH_LUASOCKET": "ON",
+        "WITH_FFMS2": "ON",
+        "WITH_LIBPLACEBO": "ON",
+        "WITH_LSMASNATIVE": "ON",
+        "WITH_SCENECHANGE": "ON",
+        "WITH_PFFFT": "ON",
+        "WITH_FFTW3": "OFF",
+        "WITH_TRANSLATION": "ON"
+      }
+    },
+    {
+      "name": "linux-xclang",
+      "displayName": "Release x64 (xclang, glibc <= 2.28)",
+      "inherits": "linux-vcpkg",
+      "binaryDir": "${sourceDir}/build-dir-linux-xclang",
+      "environment": {
+        "PATH": "$penv{AEGISUB_XCLANG_ROOT}/toolchain/bin:$penv{PATH}",
+        "LD_LIBRARY_PATH": "${sourceDir}/build-dir-linux-xclang/vcpkg_installed/x64-linux-xclang/lib"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "$penv{AEGISUB_XCLANG_ROOT}/toolchain/bin/clang",
+        "CMAKE_CXX_COMPILER": "$penv{AEGISUB_XCLANG_ROOT}/toolchain/bin/clang++",
+        "CMAKE_SYSROOT": "$penv{AEGISUB_XCLANG_ROOT}/sysroot",
+        "CMAKE_LIBRARY_PATH": "$penv{AEGISUB_XCLANG_ROOT}/sysroot/usr/lib/x86_64-linux-gnu",
+        "CMAKE_EXE_LINKER_FLAGS": "-Wl,--as-needed,-z,nostart-stop-gc",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-xclang",
+        "VCPKG_HOST_TRIPLET": "x64-linux-xclang",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake",
+        "VCPKG_OVERLAY_PORTS": "$penv{AEGISUB_XCLANG_ROOT}/ports;${sourceDir}/cmake/vcpkg-ports"
+      }
     }
   ],
   "buildPresets": [
@@ -160,6 +213,24 @@
       "name": "linux-clang",
       "inherits": "clang-base",
       "configurePreset": "linux-clang"
+    },
+    {
+      "name": "linux-vcpkg",
+      "inherits": "clang-base",
+      "configurePreset": "linux-vcpkg",
+      "inheritConfigureEnvironment": false,
+      "targets": [
+        "Aegisub",
+        "translations",
+        "gtest-run",
+        "font-collector-state-test"
+      ]
+    },
+    {
+      "name": "linux-xclang",
+      "inherits": "linux-vcpkg",
+      "configurePreset": "linux-xclang",
+      "targets": ["check-linux-xclang", "translations", "gtest-run", "font-collector-state-test"]
     }
   ],
   "testPresets": [
@@ -190,6 +261,17 @@
       "name": "linux-clang",
       "inherits": "clang-base",
       "configurePreset": "linux-clang"
+    },
+    {
+      "name": "linux-vcpkg",
+      "inherits": "clang-base",
+      "configurePreset": "linux-vcpkg",
+      "inheritConfigureEnvironment": false
+    },
+    {
+      "name": "linux-xclang",
+      "inherits": "linux-vcpkg",
+      "configurePreset": "linux-xclang"
     }
   ],
   "workflowPresets": [
@@ -225,6 +307,31 @@
           "type": "test",
           "name": "linux-clang"
         }
+      ]
+    },
+    {
+      "name": "linux-vcpkg",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-vcpkg"
+        },
+        {
+          "type": "build",
+          "name": "linux-vcpkg"
+        },
+        {
+          "type": "test",
+          "name": "linux-vcpkg"
+        }
+      ]
+    },
+    {
+      "name": "linux-xclang",
+      "steps": [
+        { "type": "configure", "name": "linux-xclang" },
+        { "type": "build", "name": "linux-xclang" },
+        { "type": "test", "name": "linux-xclang" }
       ]
     }
   ]

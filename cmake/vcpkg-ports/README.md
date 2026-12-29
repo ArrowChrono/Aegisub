@@ -1,4 +1,10 @@
-# Windows vcpkg overlays
+# vcpkg overlays
+
+## GTK3 on Linux
+
+[gtk3](gtk3/) tracks [vcpkg GTK 3.24.52](https://github.com/microsoft/vcpkg/tree/0b14ddd0667ab8d95dc47ecc7d175ae066a7faff/ports/gtk3) under the [MIT license](LICENSE.txt). The static Linux build uses Adwaita’s bundled symbolic PNGs for checks, radio buttons and indeterminate states. Its built-in GdkPixbuf loaders cannot decode the SVG alternatives. Keep the light and dark CSS in sync with the Sass input.
+
+Without libXcursor, GDK returns null for every named cursor. GtkLabel assumes it owns a text cursor when creating a selectable label. [The X11 patch](gtk3/x11-text-cursor.patch) supplies the standard X font cursor in that configuration. When updating the port, check the upstream fallbacks and remove each change once covered. Run the GUI under `G_DEBUG=fatal-criticals`, inspect checked menu entries and open an ASS file and an unlinked video together to exercise the linked-file prompt.
 
 ## Boost.Regex and Windows ICU
 
@@ -12,7 +18,7 @@ When updating the vcpkg baseline, compare the overlay with the new registry port
 
 The Windows CMake preset and the MSVC and clang-cl build scripts pass this directory as `VCPKG_OVERLAY_PORTS`. The overlay keeps the wxWidgets version and features selected by the [manifest](../../vcpkg.json) and the dynamic linkage from the [Windows triplet](../x64-windows-release.cmake). For a manual Windows manifest install, use `--x-no-default-features --overlay-ports=cmake/vcpkg-ports --overlay-triplets=cmake` for system ICU. Reconfigure after changing a patch. With `VCPKG_MANIFEST_INSTALL=OFF`, rebuild the dependency separately or the existing installation will keep its original DLLs.
 
-[wxwidgets/](wxwidgets/) is a copy of [microsoft/vcpkg's wxwidgets 3.4.0 port](https://github.com/microsoft/vcpkg/tree/0b14ddd0667ab8d95dc47ecc7d175ae066a7faff/ports/wxwidgets) under the [MIT license](LICENSE.txt). The overlay adds the Windows patches listed in the [portfile](wxwidgets/portfile.cmake) and makes OpenGL support an optional `glcanvas` feature. Aegisub keeps debug support, disables wxSound and requests wxGLCanvas on non-Windows platforms and with the `skia` manifest feature. The Windows video host uses WGL directly and needs the OpenGL registry headers even without wxGLCanvas. The [CI check](../../tests/smoke/wxwidgets_overlay.py) compares the files against the Git tree at the manifest baseline, including the original line endings. It needs a vcpkg checkout containing that commit.
+[wxwidgets/](wxwidgets/) is a copy of [microsoft/vcpkg's wxwidgets 3.4.0 port](https://github.com/microsoft/vcpkg/tree/0b14ddd0667ab8d95dc47ecc7d175ae066a7faff/ports/wxwidgets) under the [MIT license](LICENSE.txt). The overlay patches Windows UI behavior and makes OpenGL support an optional `glcanvas` feature. A [separate Lexilla patch](wxwidgets/lexilla-stdlib.patch) includes the declaration of `atoi` required by libc++. Retire it when the pinned Lexilla source includes the header directly. Aegisub keeps debug support, disables wxSound and requests wxGLCanvas on non-Windows platforms and with the `skia` manifest feature. The Windows video host uses WGL directly and needs the OpenGL registry headers even without wxGLCanvas. The [CI check](../../tests/smoke/wxwidgets_overlay.py) compares the files against the Git tree at the manifest baseline, including the original line endings. It needs a vcpkg checkout containing that commit.
 
 ### Property grid color previews
 

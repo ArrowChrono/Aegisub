@@ -4,6 +4,9 @@
     <PublishAot>true</PublishAot>
     <IsAotCompatible>true</IsAotCompatible>
     <NativeLib>Shared</NativeLib>
+    <!-- ZIP timestamps initialize CultureInfo. The private service uses ordinal paths
+         and invariant protocols, while the C++ host owns localized text via vcpkg ICU. -->
+    <InvariantGlobalization Condition="'$(RuntimeIdentifier)' == 'linux-x64' and '$(NativeLib)' == 'Static'">true</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -15,14 +18,16 @@
     <Compile Remove="DiscordClient.cs;DiscordExports.cs" Condition="'$(WithDiscordPresence)' == 'OFF'" />
   </ItemGroup>
   <ItemGroup Condition="'$(WithSceneChange)' == 'ON'">
-    <PackageReference Include="MIR.SceneChange" Version="[0.0.3]" />
+    <PackageReference Include="MIR.SceneChange" Version="[0.0.3]" GeneratePathProperty="true" />
     <UnmanagedEntryPointsAssembly Include="SceneChange" />
   </ItemGroup>
-  <Target Name="CopyWindowsRuntimeNotices" AfterTargets="Publish"
-          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishAot)' == 'true'">
+  <Target Name="CopyRuntimeNotices" AfterTargets="Publish"
+          Condition="('$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'linux-x64') and '$(PublishAot)' == 'true'">
     <ItemGroup>
       <RuntimeNotice Include="$(IlcSdkPath)../../../LICENSE.TXT;$(IlcSdkPath)../../../THIRD-PARTY-NOTICES.TXT" />
     </ItemGroup>
+    <Copy Condition="'$(WithSceneChange)' == 'ON' and '$(RuntimeIdentifier)' == 'linux-x64'"
+          SourceFiles="$(PkgMIR_SceneChange)/LICENSE" DestinationFiles="$(PublishDir)notices/MIR.SceneChange.txt" />
     <Copy SourceFiles="@(RuntimeNotice)" DestinationFolder="$(PublishDir)notices" SkipUnchangedFiles="true" />
   </Target>
 </Project>

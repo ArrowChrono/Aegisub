@@ -9,7 +9,8 @@
 #include "types.h"
 #include "../video/provider_lease.h"
 
-#include <atomic>
+#include <libaegisub/atomic_shared_ptr.h>
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -239,7 +240,7 @@ class MotionTrackSession {
 	FadeInterval fade_interval_;
 
 	std::uint64_t revision_ = 0;
-	std::atomic<std::shared_ptr<const MotionTrackSnapshot>> published_;
+	agi::AtomicSharedPtr<const MotionTrackSnapshot> published_;
 	AnalyzeStopReason last_stop_ = AnalyzeStopReason::None;
 	AnalyzeStopDetail stop_detail_;
 	std::string diagnostic_;

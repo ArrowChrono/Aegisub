@@ -1,0 +1,17 @@
+{
+  "package": [
+    {
+      "sourceType": "repo",
+      "path": [
+        {"source": "vendor/luajit/COPYRIGHT", "target": "licenses/LuaJIT.txt", "required": true},
+        {"source": "vendor/luasocket/LICENSE", "target": "licenses/LuaSocket.txt", "required": true},
+        {"source": "vendor/luabins/COPYRIGHT", "target": "licenses/Luabins.txt", "required": true},
+        {"source": "vendor/csri/LICENSE", "target": "licenses/CSRI.txt", "required": true},
+        {"source": "LICENCE", "target": "licenses/Aegisub.txt", "required": true},
+        {"source": "automation/autoload/*", "target": "automation/autoload/*", "required": true},
+        {"source": "automation/demos/*", "target": "automation/demos/*", "required": true},
+        {"source": "automation/include/*", "target": "automation/include/*", "required": true}
+      ]
+    }
+  ]
+}

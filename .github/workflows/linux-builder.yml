@@ -1,0 +1,52 @@
+name: Linux Builder
+
+on:
+  push:
+    branches: [exp]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'ArrowChrono/Aegisub' && github.ref == 'refs/heads/exp' && github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    concurrency: linux-builder-exp
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: Resolve dependency fingerprint
+      run: echo "IMAGE=$(python3 build/linux-builder.py)" >> "$GITHUB_ENV"
+    - name: Check for an existing version
+      id: registry
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        if docker manifest inspect "$IMAGE" > /dev/null 2> error.log; then
+          echo 'exists=true' >> "$GITHUB_OUTPUT"
+        else
+          cat error.log >&2
+          grep -Eiq 'manifest unknown|no such manifest|not found|name unknown' error.log
+        fi
+    - name: Build and publish new version
+      if: steps.registry.outputs.exists != 'true'
+      run: |
+        python3 build/linux-builder.py --build docker
+        docker push "$IMAGE"
+    - name: Verify anonymous access
+      run: |
+        export DOCKER_CONFIG=$(mktemp -d)
+        if ! docker manifest inspect "$IMAGE" > /dev/null; then
+          echo '::error::Check package visibility in GHCR. Set aegisub-linux-builder to Public and rerun.'
+          exit 1
+        fi
+        if [[ '${{ steps.registry.outputs.exists }}' != true || "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then
+          docker pull "$IMAGE"
+        fi
