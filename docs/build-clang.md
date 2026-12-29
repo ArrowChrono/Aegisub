@@ -632,15 +632,23 @@ From the repository root in Windows PowerShell:
 New-Item -ItemType Directory -Force build-dir-linux-clang-wslc | Out-Null
 wslc build -t aegisub-linux-clang:ubuntu24.04 -f build/Dockerfile.linux-clang --iidfile build-dir-linux-clang-wslc/image-id.txt build
 if ($LASTEXITCODE -ne 0) { throw 'WSLC image build failed' }
-wslc run --rm -e JOBS=8 `
+$gitMount = @()
+if (Test-Path .git -PathType Leaf) {
+    $common = git rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the Git common directory' }
+    $gitMount = @('--mount', "type=bind,source=$common,target=/git-common,readonly")
+}
+wslc run --rm -e JOBS=8 @gitMount `
     --mount "type=bind,source=$($PWD.Path),target=/source,readonly" `
     --mount "type=bind,source=$($PWD.Path)/build-dir-linux-clang-wslc,target=/artifacts" `
     aegisub-linux-clang:ubuntu24.04
 if ($LASTEXITCODE -ne 0) { throw 'Linux clang build/tests failed' }
 ```
 
-The container runner clones Git history into its Linux filesystem, overlays
-tracked working-tree files, and runs the `linux-clang` workflow. Other
+For a Windows linked worktree, the extra read-only mount lets Git resolve the
+worktree HEAD and index without following a Windows path inside Linux. Ordinary
+checkouts use their own `.git` directory. The runner clones Git history into the
+Linux filesystem, copies tracked working files and runs the `linux-clang` workflow. Other
 untracked/ignored source inputs are not copied except the required RagBag public
 ABI header at `include/ragbag/subtitle_plugin_api.h`, `include/miniaudio.h`
 and prepared `include/fast_float` and `include/stringzilla` directories if present. Source is mounted read-only;

@@ -10,8 +10,25 @@ if [[ ! -f /source/include/ragbag/subtitle_plugin_api.h ]]; then
 fi
 useradd --create-home --uid 1001 aegisub-build
 cd /source
-git -c safe.directory=/source clone --no-hardlinks . /work/source
-git -c safe.directory=/source ls-files -z | tar --exclude='.git' --null -T - -cf - | tar -xf - -C /work/source
+git_dir=/source/.git
+if [[ -f $git_dir ]]; then
+    # The gitfile contains a Windows path. Its worktree ID is also the directory
+    # name under the read-only common Git mount, where commondir resolves normally.
+    git_dir=/git-common/worktrees/$(basename "$(tr -d '\r' < .git)")
+    if [[ ! -f $git_dir/commondir ]]; then
+        echo 'Mount the common Git directory at /git-common (read-only) for linked checkouts' >&2
+        exit 2
+    fi
+fi
+# Populate from the current index and working files so deleted paths stay deleted.
+git -c safe.directory="$git_dir" clone --no-hardlinks --no-checkout "$git_dir" /work/source
+git -C /work/source read-tree HEAD
+git --git-dir="$git_dir" --work-tree=/source ls-files -z |
+    while IFS= read -r -d '' file; do
+        if [[ -e $file || -L $file ]]; then
+            printf '%s\0' "$file"
+        fi
+    done | tar --exclude='.git' --null -T - -cf - | tar -xf - -C /work/source
 mkdir -p /work/source/include/ragbag
 cp include/ragbag/subtitle_plugin_api.h /work/source/include/ragbag/
 if [[ -f include/miniaudio.h ]]; then
