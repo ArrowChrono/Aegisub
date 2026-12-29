@@ -667,7 +667,7 @@ namespace {
 // Analytic frames keep the expected centers and zoom independent of registration.
 struct MotionSequence final : MotionFrameReader {
 	std::vector<SimilarityMotion> poses;
-	double (*texture)(double, double) = ObjectTex;
+	double (*texture)(double, double, int) = [](double u, double v, int) { return ObjectTex(u, v); };
 	FrameInterval occlusion;
 	bool full_occlusion = false;
 
@@ -686,7 +686,7 @@ struct MotionSequence final : MotionFrameReader {
 				double const dx = roi.x + x - pose.cx;
 				double const dy = roi.y + y - pose.cy;
 				bool const hidden = frame >= occlusion.first && frame <= occlusion.last && (full_occlusion || dx > 16);
-				out.gray[(static_cast<size_t>(y) * roi.w) + x] = hidden ? 75 : Clamp8(texture((c * dx) + (s * dy), (c * dy) - (s * dx)));
+				out.gray[(static_cast<size_t>(y) * roi.w) + x] = hidden ? 75 : Clamp8(texture((c * dx) + (s * dy), (c * dy) - (s * dx), frame));
 			}
 		}
 		return {.status = FrameReadStatus::Ok};
@@ -738,7 +738,7 @@ TEST(motion_track_similarity, accelerated_pan_stops_without_skipping_or_advancin
 		MotionSequence scene;
 		// One mark distinguishes otherwise identical grid cells.
 		if (grid) {
-			scene.texture = [](double u, double v) {
+			scene.texture = [](double u, double v, int) {
 				double const mark = std::exp(-(((u + 17) * (u + 17)) + (v * v)) / 32);
 				return 128 + (50 * std::cos(2 * kPi * u / 13)) + (50 * std::cos(2 * kPi * v / 17)) - (90 * mark);
 			};
@@ -768,10 +768,14 @@ void ExpectDiscPose(TrackSample const& sample, SimilarityMotion const& truth) {
 	EXPECT_NEAR(truth.scale, std::hypot(m[0], m[3]), .005);
 }
 
-void CheckDiscMotion(MotionSequence& scene, int frames) {
+void SetDiscMotion(MotionSequence& scene, int frames) {
 	for (int i = 0; i < frames; ++i) {
 		scene.poses.push_back({.cx = 127.5 + (2.4 * i), .cy = 127.5 - (1.5 * i), .rot = .02 * i, .scale = 1 + (.015 * i)});
 	}
+}
+
+void CheckDiscMotion(MotionSequence& scene, int frames) {
+	SetDiscMotion(scene, frames);
 	auto const samples = scene.Track();
 	ASSERT_EQ(scene.poses.size(), samples.size());
 	for (size_t i = 1; i < samples.size(); ++i) {
@@ -789,7 +793,7 @@ double PaintDisc(double gray, double u, double v, Disc disc) {
 	return (gray * (1 - alpha)) + (disc.gray * alpha);
 }
 
-double SparseDiscs(double u, double v) {
+double SparseDiscs(double u, double v, bool permute) {
 	constexpr Disc spots[] = {
 		{.x = -21, .y = -18, .radius = 7, .gray = 40},
 		{.x = 9, .y = -23, .radius = 5, .gray = 200},
@@ -799,8 +803,10 @@ double SparseDiscs(double u, double v) {
 		{.x = -20, .y = 26, .radius = 4, .gray = 80},
 	};
 	double gray = 137;
-	for (auto const& spot : spots) {
-		gray = PaintDisc(gray, u, v, spot);
+	constexpr size_t order[] = {4, 3, 0, 1, 5, 2};
+	for (size_t i = 0; i < std::size(spots); ++i) {
+		auto const& appearance = spots[permute ? order[i] : i];
+		gray = PaintDisc(gray, u, v, {.x = spots[i].x, .y = spots[i].y, .radius = appearance.radius, .gray = appearance.gray});
 	}
 	return gray;
 }
@@ -810,11 +816,30 @@ TEST(motion_track_similarity, sparse_discs_preserve_motion_through_partial_occlu
 	for (bool occluded : {false, true}) {
 		SCOPED_TRACE(occluded);
 		MotionSequence scene;
-		scene.texture = SparseDiscs;
+		scene.texture = [](double u, double v, int) { return SparseDiscs(u, v, false); };
 		if (occluded) {
 			scene.occlusion = {.first = 6, .last = 12};
 		}
 		CheckDiscMotion(scene, 19);
+	}
+}
+
+TEST(motion_track_similarity, sparse_appearance_change_does_not_hold_the_previous_pose) {
+	MotionSequence scene;
+	SetDiscMotion(scene, 7);
+	scene.texture = [](double u, double v, int frame) { return SparseDiscs(u, v, frame == 6); };
+	scene.occlusion = {.first = 6, .last = 6};
+	auto const samples = scene.Track();
+	ASSERT_EQ(scene.poses.size(), samples.size());
+	for (size_t i = 1; i < 6; ++i) {
+		SCOPED_TRACE(i);
+		ExpectDiscPose(samples[i], scene.poses[i]);
+	}
+	if (samples[6].status == TrackStatus::Failed) {
+		EXPECT_EQ(TrackFailureReason::NccLow, samples[6].failure);
+	}
+	else {
+		ExpectDiscPose(samples[6], scene.poses[6]);
 	}
 }
 
@@ -823,11 +848,11 @@ TEST(motion_track_similarity, sparse_occlusion_rejects_missing_or_rotationally_a
 		SCOPED_TRACE(single_disc);
 		MotionSequence scene;
 		scene.poses = {{.cx = 127.5, .cy = 127.5}, {.cx = 127.5, .cy = 127.5, .rot = .02}};
-		scene.texture = SparseDiscs;
+		scene.texture = [](double u, double v, int) { return SparseDiscs(u, v, false); };
 		scene.occlusion = {.first = 1, .last = 1};
 		if (single_disc) {
 			// The small off-center mark disambiguates rotation only in the seed.
-			scene.texture = [](double u, double v) {
+			scene.texture = [](double u, double v, int) {
 				double const gray = PaintDisc(137, u, v, {.x = 0, .y = 0, .radius = 9, .gray = 40});
 				return PaintDisc(gray, u, v, {.x = 25, .y = -7, .radius = 4, .gray = 210});
 			};
@@ -845,7 +870,7 @@ TEST(motion_track_similarity, sparse_occlusion_rejects_missing_or_rotationally_a
 TEST(motion_track_similarity, partial_occlusion_during_zoom_preserves_real_rotation) {
 	MotionSequence scene;
 	scene.occlusion = {.first = 6, .last = 12};
-	scene.texture = [](double u, double v) {
+	scene.texture = [](double u, double v, int) {
 		// A field of soft discs has broad flat areas between short edges.
 		double gray = 137;
 		for (int i = 0; i < 42; ++i) {

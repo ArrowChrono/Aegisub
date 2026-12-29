@@ -471,7 +471,11 @@ struct PlanarTrackerBackend::Fit {
 		return fit;
 	}
 
-	double Score(Level const& full, TrackStepResult& result) {
+	static bool HasGradient(Point const& point) {
+		return point.gradient[0] != 0 || point.gradient[1] != 0;
+	}
+
+	TrackFailureReason ValidateAppearance(Level const& full, TrackStepResult& result) {
 		// Block rejection protects the estimate, but publication must be scored
 		// on all visible samples, including those excluded during refinement.
 
@@ -486,14 +490,34 @@ struct PlanarTrackerBackend::Fit {
 		result.residual = Median(absolute);
 		double const cutoff = std::max(6.0, 3 * 1.4826 * result.residual);
 		Moments inliers;
+		size_t edges = 0;
+		size_t matched_edges = 0;
 		for (size_t i = 0; i < full.points.size(); ++i) {
 			auto const& obs = observations[i];
-			if (obs.weight > 0 && obs.residual <= cutoff) {
+			bool const inlier = obs.weight > 0 && obs.residual <= cutoff;
+			if (inlier) {
 				inliers.Add(full.points[i].value, obs.value);
 			}
+			if (model == TrackModel::Similarity && HasGradient(full.points[i])) {
+				++edges;
+				matched_edges += static_cast<size_t>(inlier);
+			}
 		}
+		// A flat majority can meet the area budget and leave a high NCC on
+		// unrelated fragments. Apply the same budget to sparse edges even
+		// when a change in appearance made the median residual nonzero.
+		double const min_fraction = 1 - config.max_occlusion_fraction;
+		bool const lost_edges = edges * 2 < full.points.size() && matched_edges < min_fraction * edges;
 		result.inlier_fraction = inliers.count / static_cast<double>(full.points.size());
-		return inliers.Correlation();
+		double const ncc = inliers.Correlation();
+		if (lost_edges || result.inlier_fraction < min_fraction || ncc < config.ncc_min) {
+			return TrackFailureReason::NccLow;
+		}
+		if (result.residual > config.residual_max) {
+			return TrackFailureReason::ResidualHigh;
+		}
+		result.confidence = std::clamp(ncc, 0.0, 1.0);
+		return TrackFailureReason::None;
 	}
 
 	// A flat background can give a high inlier NCC even after all useful
@@ -508,10 +532,10 @@ struct PlanarTrackerBackend::Fit {
 		double edges = 0;
 		double matched = 0;
 		for (size_t i = 0; i < reference.points.size(); ++i) {
-			auto const& g = reference.points[i].gradient;
-			if (g[0] == 0 && g[1] == 0) {
+			if (!HasGradient(reference.points[i])) {
 				continue;
 			}
+			auto const& g = reference.points[i].gradient;
 			energy += (g[0] * g[0]) + (g[1] * g[1]);
 			++edges;
 			matched += observations[i].weight;
@@ -800,7 +824,7 @@ TrackFailureReason PlanarTrackerBackend::Fit::Align(std::vector<Level> const& le
 	double const raw_correlation = prior_fit.Correlation();
 	prior_fit = Reweight(full, prior_fit, true, config.max_occlusion_fraction);
 	bool const sparse = model == TrackModel::Similarity && median == 0 && raw_correlation < 1 - 1e-9 &&
-		std::ranges::count_if(full.points, [](Point const& p) { return p.gradient[0] == 0 && p.gradient[1] == 0; }) > std::ssize(full.points) / 2;
+		2 * std::ranges::count_if(full.points, HasGradient) < std::ssize(full.points);
 	double best_loss = std::numeric_limits<double>::infinity();
 	// Only the local prior can use the robust edge support. A new search
 	// peak must still pass the untrimmed FitEdges check.
@@ -909,15 +933,7 @@ TrackFailureReason PlanarTrackerBackend::Fit::Validate(Level const& reference, G
 		}
 	}
 	Observe(reference, image, h, 1);
-	double const ncc = Score(reference, result);
-	if (result.inlier_fraction < 1 - config.max_occlusion_fraction || ncc < config.ncc_min) {
-		return TrackFailureReason::NccLow;
-	}
-	if (result.residual > config.residual_max) {
-		return TrackFailureReason::ResidualHigh;
-	}
-	result.confidence = std::clamp(ncc, 0.0, 1.0);
-	return TrackFailureReason::None;
+	return ValidateAppearance(reference, result);
 }
 
 TrackStepResult PlanarTrackerBackend::Step(TrackStepRequest const& request) {
