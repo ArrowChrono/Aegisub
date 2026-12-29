@@ -8,6 +8,7 @@
 
 #include <dwrite.h>
 #include <dwrite_3.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cctype>
@@ -296,12 +297,36 @@ IDWriteFontFace *DWriteBridge::CreateFontFaceFromFont(IDWriteFont *font) const {
 	return face;
 }
 
+// The font set exposes localized names without opening every physical face. If the
+// index is unavailable, let the regular enumeration decide instead.
+static bool may_match_name(IDWriteFontFamily *family, std::string_view name) {
+	using Microsoft::WRL::ComPtr;
+	ComPtr<IDWriteFontFamily2> indexed;
+	ComPtr<IDWriteFontSet1> fonts;
+	if (FAILED(family->QueryInterface(IID_PPV_ARGS(&indexed))) || FAILED(indexed->GetFontSet(&fonts))) return true;
+	for (auto property : {DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME,
+						  DWRITE_FONT_PROPERTY_ID_FULL_NAME, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME}) {
+		ComPtr<IDWriteStringList> values;
+		if (FAILED(fonts->GetPropertyValues(property, &values)) || !values) return true;
+		for (UINT32 i = 0; i < values->GetCount(); ++i) {
+			UINT32 length = 0;
+			if (FAILED(values->GetStringLength(i, &length))) return true;
+			std::vector<wchar_t> value(length + 1);
+			if (FAILED(values->GetString(i, value.data(), length + 1)) ||
+				ascii_case_insensitive_equals(wide_to_utf8(value.data(), length), name))
+				return true;
+		}
+	}
+	return false;
+}
+
 bool DWriteBridge::BuildFontCatalog(
 	std::vector<FontMatchCandidate>& faces,
 	std::vector<IDWriteFontFace *>& dwrite_faces,
 	std::vector<std::string> const& additional_font_files,
 	bool include_system_fonts,
-	std::string& error) const {
+	std::string& error,
+	std::string_view requested_name) const {
 	error.clear();
 	if (!available_ || !factory)
 		return false;
@@ -372,20 +397,15 @@ bool DWriteBridge::BuildFontCatalog(
 		if (FAILED(collection->GetFontFamily(family_index, &family)) || !family)
 			continue;
 
+		if (!requested_name.empty() && !may_match_name(family, requested_name)) {
+			family->Release();
+			continue;
+		}
 		for (UINT32 font_index = 0; font_index < family->GetFontCount(); ++font_index) {
 			IDWriteFont *font = nullptr;
 			if (FAILED(family->GetFont(font_index, &font)) || !font)
 				continue;
-			if (font->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) {
-				font->Release();
-				continue;
-			}
-
-			IDWriteFontFace *face = CreateFontFaceFromFont(font);
-			if (!face) {
-				font->Release();
-				continue;
-			}
+			auto release_font = agi::make_scope_exit([&] { font->Release(); });
 
 			FontMatchCandidate metadata;
 			PreferredFontName english("en-US");
@@ -396,8 +416,18 @@ bool DWriteBridge::BuildFontCatalog(
 			metadata.english_family = english.Get();
 			metadata.fullnames = GetFullNamesFromFont(font);
 			metadata.postscript_name = GetPostScriptNameFromFont(font);
-			if (!metadata.families.empty())
-				metadata.extended_family = metadata.families.front();
+			if (metadata.families.empty()) continue;
+			// Keep every possible alias and tie. The matcher still checks outline type and weight.
+			if (!requested_name.empty()) {
+				auto matches = [&](auto const& name) { return ascii_case_insensitive_equals(name, requested_name); };
+				if (!std::ranges::any_of(metadata.families, matches) && !std::ranges::any_of(metadata.fullnames, matches) &&
+					!matches(metadata.postscript_name))
+					continue;
+			}
+			if (font->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) continue;
+			IDWriteFontFace *face = CreateFontFaceFromFont(font);
+			if (!face) continue;
+			metadata.extended_family = metadata.families.front();
 			metadata.face_index = static_cast<int>(face->GetIndex());
 			GetFontFilePath(face, metadata.path, metadata.face_index);
 			read_libass_attributes(face, font, metadata);
@@ -408,13 +438,8 @@ bool DWriteBridge::BuildFontCatalog(
 				type == DWRITE_FONT_FACE_TYPE_RAW_CFF ||
 				type == DWRITE_FONT_FACE_TYPE_TYPE1;
 
-			if (!metadata.families.empty()) {
-				faces.push_back(std::move(metadata));
-				dwrite_faces.push_back(face);
-			}
-			else
-				face->Release();
-			font->Release();
+			faces.push_back(std::move(metadata));
+			dwrite_faces.push_back(face);
 		}
 		family->Release();
 	}
@@ -1068,7 +1093,7 @@ class DWriteLibassFontProvider final : public ILibassFontProvider {
 	bool include_system_fonts = true;
 
 public:
-	explicit DWriteLibassFontProvider(FontCollectorEventSink& event_sink, FontProviderOptions const& options)
+	DWriteLibassFontProvider(FontCollectorEventSink& event_sink, FontProviderOptions const& options, std::string_view requested_name)
 	: bridge(std::make_unique<DWriteBridge>())
 	, include_system_fonts(options.include_system_fonts) {
 		std::string error;
@@ -1080,10 +1105,10 @@ public:
 			// resolution benefits from a prebuilt face list. Real libass DirectWrite
 			// is lazy (match_fonts on demand); catalog order may differ from GDI enum.
 			bool const catalog_ready = bridge->BuildFontCatalog(
-				faces, dwrite_faces, options.additional_font_files, options.include_system_fonts, error);
+				faces, dwrite_faces, options.additional_font_files, options.include_system_fonts, error, requested_name);
 			if (!catalog_ready && error.empty())
 				error = "failed to build the DirectWrite font catalog";
-			if (catalog_ready && faces.empty() && error.empty()) {
+			if (catalog_ready && requested_name.empty() && faces.empty() && error.empty()) {
 				error = options.include_system_fonts
 					? "DirectWrite system font catalog is empty"
 					: "DirectWrite private font catalog is empty";
@@ -1165,6 +1190,7 @@ public:
 
 std::unique_ptr<ILibassFontProvider> CreateDWriteLibassFontProvider(
 	FontCollectorEventSink& event_sink,
-	FontProviderOptions const& options) {
-	return std::make_unique<DWriteLibassFontProvider>(event_sink, options);
+	FontProviderOptions const& options,
+	std::string_view requested_name) {
+	return std::make_unique<DWriteLibassFontProvider>(event_sink, options, requested_name);
 }

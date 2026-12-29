@@ -53,6 +53,7 @@ struct Meter::State {
 	measure::AssMeasurementService service;
 #ifdef _WIN32
 	std::unique_ptr<GdiFontResolver> gdi;
+	std::string catalog_name;
 #endif
 	FontCollectorEventSink sink = [](FontCollectorEvent const&) {};
 	std::unique_ptr<ILibassFontProvider> catalog;
@@ -66,13 +67,13 @@ struct Meter::State {
 		if (env.backend == measure::Backend::Kasane) {
 			gdi = std::make_unique<GdiFontResolver>();
 			Require(gdi->available(), _("Font catalog unavailable."));
-			return;
 		}
-		catalog = CreateDWriteLibassFontProvider(sink);
-#elif defined(AEGISUB_FONTCOLLECTOR_ENABLE_FONTCONFIG) || !defined(__APPLE__)
+#else
+#if defined(AEGISUB_FONTCOLLECTOR_ENABLE_FONTCONFIG) || !defined(__APPLE__)
 		catalog = std::make_unique<FontConfigFontFileLister>(sink, true);
 #endif
 		Require(catalog != nullptr, _("Font catalog unavailable."));
+#endif
 	}
 	void Verify(AssStyle const& s, std::vector<std::string> const& samples) {
 		Require(!s.font.empty() && s.font.front() != '@' && s.font.find_first_of(",\r\n") == s.font.npos &&
@@ -108,18 +109,35 @@ struct Meter::State {
 			Require(covered, _("Missing sample glyphs."));
 			return;
 		}
+		if (!catalog || (!catalog_name.empty() && catalog_name != s.font)) {
+			catalog = CreateDWriteLibassFontProvider(sink, {}, s.font);
+			catalog_name = s.font;
+		}
 #endif
-		auto result = SelectLibassFontFaces(
-			catalog->GetLibassFaces(),
-			{.family = s.font, .weight = s.bold ? 700 : 400, .italic = s.italic, .default_family = "Arial"}, codes,
-			[&](size_t f, uint32_t c) {
-				return catalog->HasLibassGlyph(f, c);
-			},
-			{},
-			[&](auto name, auto c) {
-				return catalog->GetLibassFallback(name, c);
-			},
-			true);
+		auto select = [&] {
+			return SelectLibassFontFaces(
+				catalog->GetLibassFaces(),
+				{.family = s.font, .weight = s.bold ? 700 : 400, .italic = s.italic, .default_family = "Arial"}, codes,
+				[&](size_t f, uint32_t c) {
+					return catalog->HasLibassGlyph(f, c);
+				},
+				{},
+				[&](auto name, auto c) {
+					return catalog->GetLibassFallback(name, c);
+				},
+				true);
+		};
+		auto result = select();
+#ifdef _WIN32
+		// A failed direct match needs the full catalog for default and fallback diagnostics.
+		if (!catalog_name.empty() && (!result.missing_codepoints.empty() || std::ranges::any_of(result.candidates, [](auto const& candidate) {
+				return candidate.source != LibassFontMatchSource::Requested;
+			}))) {
+			catalog = CreateDWriteLibassFontProvider(sink);
+			catalog_name.clear();
+			result = select();
+		}
+#endif
 		Require(result.missing_codepoints.empty(), _("Missing sample glyphs."));
 		for (auto const& candidate : result.candidates)
 			if (!candidate.selected_codepoints.empty()) {

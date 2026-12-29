@@ -267,6 +267,27 @@ TEST(font_collector_state, prefers_us_english_then_other_english_family_records)
 	EXPECT_EQ("US family", name.Get());
 }
 
+#ifdef _WIN32
+TEST(font_collector_state, directwrite_name_filter_keeps_variants_and_alias_candidates) {
+	auto fixtures = std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/gdi-fonts";
+	FontProviderOptions options;
+	options.include_system_fonts = false;
+	for (auto const *file : {"regular.ttf", "bold.ttf"}) {
+		options.additional_font_files.push_back(agi::fs::PathToString(fixtures / file));
+	}
+	FontCollectorEventSink sink = [](FontCollectorEvent const& event) { ADD_FAILURE() << event.message; };
+	auto family = CreateDWriteLibassFontProvider(sink, options, "aegisub gdi variant fixture");
+	ASSERT_EQ(2U, family->GetLibassFaces().size());
+	for (auto const *name : {"Aegisub GDI Variant Fixture Bold", "AegisubGdiVariantFixture-Bold"}) {
+		auto catalog = CreateDWriteLibassFontProvider(sink, options, name);
+		auto faces = catalog->GetLibassFaces();
+		ASSERT_EQ(1U, faces.size()) << name;
+		EXPECT_EQ(700, faces.front().weight);
+		EXPECT_TRUE(catalog->HasLibassGlyph(0, 'A'));
+	}
+}
+#endif
+
 #if defined(_WIN32) || !defined(__APPLE__) || defined(AEGISUB_FONTCOLLECTOR_ENABLE_FONTCONFIG)
 TEST(font_collector_state, english_filenames_preserve_all_four_fixture_faces_and_bytes) {
 	ExportDirectory temp;

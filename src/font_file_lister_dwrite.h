@@ -117,7 +117,8 @@ public:
 	                      std::vector<IDWriteFontFace *>& dwrite_faces,
 	                      std::vector<std::string> const& additional_font_files,
 	                      bool include_system_fonts,
-	                      std::string& error) const;
+	                      std::string& error,
+	                      std::string_view requested_name = {}) const;
 
 	/// Resolve system-preferred fallback family for a codepoint via IDWriteTextLayout
 	/// (same approach as libass ass_directwrite.c get_fallback).

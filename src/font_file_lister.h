@@ -288,7 +288,8 @@ class GdiFontResolver;
 #ifdef _WIN32
 std::unique_ptr<ILibassFontProvider> CreateDWriteLibassFontProvider(
 	FontCollectorEventSink& event_sink,
-	FontProviderOptions const& options = {});
+	FontProviderOptions const& options = {},
+	std::string_view requested_name = {});
 
 class GdiFontFileLister : public IFontFileLister {
 	std::unique_ptr<GdiFontResolver> resolver;
