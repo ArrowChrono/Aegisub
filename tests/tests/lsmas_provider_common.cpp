@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <ostream>
 #include <random>
 #include <thread>
 #include <vector>
@@ -298,6 +299,10 @@ struct CompressedAudioCacheCase {
 	int64_t leading_silence = 0;
 	bool bipolar_tone = true;
 };
+
+void PrintTo(CompressedAudioCacheCase const& test, std::ostream *stream) {
+	*stream << test.name;
+}
 
 class LsmasCompressedAudioCacheTest : public ::testing::TestWithParam<CompressedAudioCacheCase> {};
 }
