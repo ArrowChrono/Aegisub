@@ -226,6 +226,32 @@ admission to 16 allocations on each platform. Emitting bound spans directly
 removed four more. The authored slot count is a bounded capacity hint only.
 The target reader still consumes the entire argument region it recognizes.
 
+## Live Boolean drag on Windows
+
+The December 2026 drawing workbench review closed with the **60 fps target
+unmet**. New content intervals exceeded the 16.67 ms frame budget. The
+foreground OpenGL runs on AMD Radeon Graphics used a Windows x64
+RelWithDebInfo build without diagnostic instrumentation or concurrent
+compilation. Each direction of the [star and disk drag](../tests/gui-automation/visual-tool-input-contracts.md#L61)
+lasted two seconds. Input was delivered by timed window messages. These
+intervals exclude monitor scanout.
+
+| Input cadence | Outward P95 / P99 (ms) | Return P95 / P99 (ms) | Submitted / presented versions |
+| --- | ---: | ---: | ---: |
+| 60 Hz | 18.50 / 19.18 | 18.41 / 21.62 | 240 / 240 |
+| 120 Hz | 16.75 / 16.88 | 16.76 / 16.81 | 479 / 249 |
+
+All eight final versions across foreground and private desktop runs matched.
+The longest foreground interval was 23.96 ms. Keep private desktop results
+separate. Earlier runs that left Pen selected added a node and cannot measure
+operand dragging. Verify Drag and all 13 disk handles before comparing builds.
+Record completed renders separately from newly presented content, including
+coalesced updates and release latency. Repeat on the same adapter with both
+OpenGL and native D3D11 before attributing changes to the renderer.
+
+Real cross-monitor DPI changes remain unverified. Keep the ASSDraw command
+and package until the replacement passes its performance and display checks.
+
 ## Correlating the preview pipeline
 
 `video_preview_pipeline` records numeric metadata, never subtitle text:
