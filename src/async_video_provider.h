@@ -122,6 +122,7 @@ class AsyncVideoProvider {
 
 	/// Subtitles provider
 	std::unique_ptr<SubtitlesProvider> subs_provider;
+	std::string subtitle_warning;
 	/// Video provider
 	std::unique_ptr<VideoProvider> source_provider;
 	/// Event sink for frame-ready and error events
@@ -242,6 +243,7 @@ private:
 	void DeliverSubtitlesError(std::string const& message);
 	void AdvanceOverlayUploadContinuity();
 	void TrimReusablePools();
+	void InitializeProviders();
 	bool ReconfigureSourceOutputMode();
 	void ScheduleProcessing();
 	bool ProcessPending();
@@ -361,7 +363,7 @@ public:
 	std::string GetRealColorSpace() const { return source_provider->GetRealColorSpace(); }
 	SourceFrameColorMetadata GetColorMetadata() const { return source_provider->GetColorMetadata(); }
 	SourceFrameColorMetadata GetRealColorMetadata() const { return source_provider->GetRealColorMetadata(); }
-	std::string GetWarning() const        { return source_provider->GetWarning(); }
+	[[nodiscard]] std::string GetWarning() const;
 	std::string GetDecoderName() const    { return source_provider->GetDecoderName(); }
 	std::string GetNativeFormatDescription() const { return source_provider->GetNativeFormatDescription(); }
 	bool ShouldSetVideoProperties() const { return source_provider->ShouldSetVideoProperties(); }

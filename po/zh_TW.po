@@ -12075,6 +12075,14 @@ msgstr "請先將幾何參數正規化，再套用透視。"
 msgid "Show ASS language hints and diagnostics"
 msgstr "顯示 ASS 語言提示和診斷"
 
+#: ../src/subtitles_provider.cpp
+msgid "Check the runtimes directory and the renderer dependencies. See the log for details."
+msgstr "請檢查 runtimes 目錄和算繪器的相依程式庫。詳情請查看記錄。"
+
+#: ../src/subtitles_provider.cpp
+msgid "No subtitles provider."
+msgstr "沒有可用的字幕算繪器。"
+
 msgid "Check ASS for libass"
 msgstr "依 libass 檢查 ASS"
 

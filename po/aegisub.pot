@@ -12685,7 +12685,11 @@ msgstr ""
 msgid "Invalid fill layer."
 msgstr ""
 
-#: ../src/dialog_auto_blur.cpp
+#: ../src/subtitles_provider.cpp
+msgid "Check the runtimes directory and the renderer dependencies. See the log for details."
+msgstr ""
+
+#: ../src/subtitles_provider.cpp
 msgid "No subtitles provider."
 msgstr ""
 

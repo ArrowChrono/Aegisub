@@ -179,13 +179,7 @@ void Run(agi::Context *c) {
 	if (other.runs.empty()) throw _("Select visible text.");
 	bool animated = ass::FindTag(tree, {.name = "blur", .nested = true}) || ass::FindTag(second, {.name = "blur", .nested = true});
 	DialogProgress progress(parent);
-	std::unique_ptr<SubtitlesProvider> renderer;
-	try {
-		renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = file.GetTransientFonts()});
-	}
-	catch (std::string const& details) {
-		throw _("No subtitles provider.") + wxS("\n") + to_wx(details);
-	}
+	auto renderer = SubtitlesProviderFactory::GetProvider({.background_runner = &progress, .transient_fonts = file.GetTransientFonts()});
 	renderer->OnActivated();
 	check();
 	wxDialog options(parent, -1, title);

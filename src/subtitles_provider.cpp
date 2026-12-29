@@ -21,7 +21,9 @@
 #include "provider_open_policy.h"
 #include "subtitles_provider_csri.h"
 #include "subtitles_provider_libass.h"
+#include "translation_service.h"
 
+#include <libaegisub/exception.h>
 #include <libaegisub/log.h>
 #include <libaegisub/string_utils.h>
 
@@ -93,7 +95,9 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 		if (auto unavailable_reason = aegisub::provider_catalog::ProviderUnavailableReason(descriptor)) {
 			LOG_W(kSubtitleProviderSelectLogTag) << "Subtitle provider unavailable: "
 				<< factory->name << ": " << *unavailable_reason;
-			aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(), *unavailable_reason);
+			// The loader diagnostic lists every attempted path and can exceed the screen height.
+			aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(),
+				_("Check the runtimes directory and the renderer dependencies. See the log for details."));
 			continue;
 		}
 
@@ -117,7 +121,7 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 		}
 	}
 
-	throw error;
+	throw agi::EnvironmentError(_("No subtitles provider.") + "\n" + error);
 }
 
 void SubtitlesProvider::LoadSubtitles(AssFile *subs, int time, agi::vfr::Framerate const* fps) {

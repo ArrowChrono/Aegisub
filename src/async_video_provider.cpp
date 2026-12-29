@@ -510,30 +510,23 @@ AsyncVideoProvider::RenderResult AsyncVideoProvider::ProcRenderPacket(int frame_
 	return result;
 }
 
-static std::unique_ptr<SubtitlesProvider> get_subs_provider(
-	AsyncVideoProviderEventSink const& event_sink,
-	agi::BackgroundRunner *br,
-	std::shared_ptr<const TransientFontSet> transient_fonts) {
-	try {
-		return SubtitlesProviderFactory::GetProvider({ br, std::move(transient_fonts) });
-	}
-	catch (agi::Exception const& err) {
-		if (event_sink.on_subtitles_error)
-			event_sink.on_subtitles_error(err.GetMessage());
-		return nullptr;
-	}
-}
-
 AsyncVideoProvider::AsyncVideoProvider(agi::fs::path const& video_filename, std::string const& colormatrix, AsyncVideoProviderEventSink event_sink, agi::BackgroundRunner *br, std::shared_ptr<const TransientFontSet> transient_fonts, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink)
-: AsyncVideoProvider(
-	VideoProviderFactory::GetProvider(
-		video_filename,
-		colormatrix,
-		br,
-		std::move(choice_sink)),
-	get_subs_provider(event_sink, br, std::move(transient_fonts)),
-	std::move(event_sink))
+: worker(agi::dispatch::Create())
+, source_provider(VideoProviderFactory::GetProvider(video_filename, colormatrix, br, std::move(choice_sink)))
+, event_sink(std::move(event_sink))
+, provider_version(next_provider_delivery_version.fetch_add(1, std::memory_order_relaxed))
 {
+	try {
+		subs_provider = SubtitlesProviderFactory::GetProvider({
+			.background_runner = br,
+			.transient_fonts = std::move(transient_fonts)
+		});
+	}
+	catch (agi::EnvironmentError const& err) {
+		// Opening video without subtitles is recoverable. A render error would stop playback.
+		subtitle_warning = err.GetMessage();
+	}
+	InitializeProviders();
 }
 
 AsyncVideoProvider::AsyncVideoProvider(std::unique_ptr<VideoProvider> source_provider, std::unique_ptr<SubtitlesProvider> subs_provider, AsyncVideoProviderEventSink event_sink)
@@ -543,13 +536,17 @@ AsyncVideoProvider::AsyncVideoProvider(std::unique_ptr<VideoProvider> source_pro
 , event_sink(std::move(event_sink))
 , provider_version(next_provider_delivery_version.fetch_add(1, std::memory_order_relaxed))
 {
-	subtitles_timecodes = std::make_shared<const agi::vfr::Framerate>(this->source_provider->GetFPS());
-	if (this->subs_provider) {
-		submitted_subtitle_input.renderer = this->subs_provider->GetDebugName();
+	InitializeProviders();
+}
+
+void AsyncVideoProvider::InitializeProviders() {
+	subtitles_timecodes = std::make_shared<const agi::vfr::Framerate>(source_provider->GetFPS());
+	if (subs_provider) {
+		submitted_subtitle_input.renderer = subs_provider->GetDebugName();
 		LOG_I(kSubtitleProviderUseLogTag) << "Activated subtitles provider: "
-			<< this->subs_provider->GetDebugName()
-			<< " (mode=" << SubtitleRenderModeName(this->subs_provider->GetRenderMode()) << ")";
-		this->subs_provider->OnActivated();
+			<< subs_provider->GetDebugName()
+			<< " (mode=" << SubtitleRenderModeName(subs_provider->GetRenderMode()) << ")";
+		subs_provider->OnActivated();
 	}
 	ReconfigureSourceOutputMode();
 }
@@ -1563,6 +1560,15 @@ bool AsyncVideoProvider::SetPreferredSourceModes(std::vector<SourceFrameOutputMo
 	return changed;
 }
 
+std::string AsyncVideoProvider::GetWarning() const {
+	auto warning = source_provider->GetWarning();
+	std::scoped_lock lock(pending_mutex);
+	if (!warning.empty() && !subtitle_warning.empty()) {
+		warning += '\n';
+	}
+	return warning + subtitle_warning;
+}
+
 void AsyncVideoProvider::ReplaceSubtitlesProvider(std::unique_ptr<SubtitlesProvider> provider) {
 	worker->Sync([&] {
 		WorkerSyncTracker sync_tracker(*this);
@@ -1573,6 +1579,9 @@ void AsyncVideoProvider::ReplaceSubtitlesProvider(std::unique_ptr<SubtitlesProvi
 			std::scoped_lock lock(pending_mutex);
 			old_provider = std::move(subs_provider);
 			subs_provider = std::move(provider);
+			if (subs_provider) {
+				subtitle_warning.clear();
+			}
 			submitted_subtitle_input.renderer = subs_provider ? subs_provider->GetDebugName() : "";
 			++content_version;
 		}

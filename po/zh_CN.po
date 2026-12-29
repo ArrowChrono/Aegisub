@@ -13318,7 +13318,11 @@ msgstr "自动排版可能发生碰撞。描边层号为 %d，请输入主体层
 msgid "Invalid fill layer."
 msgstr "主体层号无效。"
 
-#: ../src/dialog_auto_blur.cpp
+#: ../src/subtitles_provider.cpp
+msgid "Check the runtimes directory and the renderer dependencies. See the log for details."
+msgstr "请检查 runtimes 目录和渲染器的依赖库。详情请查看日志。"
+
+#: ../src/subtitles_provider.cpp
 msgid "No subtitles provider."
 msgstr "没有可用的字幕渲染器。"
 

@@ -1050,6 +1050,7 @@ struct ScopedFactoryOverride final {
 	std::shared_ptr<const TransientFontSet> transient_fonts;
 	std::optional<std::shared_ptr<agi::SingleChoiceInteractionSink>> choice_sink;
 	agi::BackgroundRunner *background_runner = nullptr;
+	bool subtitles_unavailable = false;
 
 	ScopedFactoryOverride() {
 		// Defining GetProvider in the test collides with the factory in aegisub_core
@@ -1080,6 +1081,9 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 	auto *scope = ScopedFactoryOverride::active;
 	if (scope == nullptr) {
 		return {};
+	}
+	if (scope->subtitles_unavailable) {
+		throw agi::EnvironmentError("libass unavailable");
 	}
 	scope->background_runner = env.background_runner;
 	scope->transient_fonts = env.transient_fonts;
@@ -5090,6 +5094,24 @@ TEST(async_video_provider, filename_constructor_forwards_transient_fonts_to_fact
 	ASSERT_GE(frame->data.size(), 2u);
 	EXPECT_EQ(3, frame->data[0]);
 	EXPECT_EQ(1, frame->data[1]);
+}
+
+TEST(async_video_provider, filename_constructor_warns_and_delivers_video_without_a_subtitle_renderer) {
+	ScopedFactoryOverride scope;
+	scope.subtitles_unavailable = true;
+	AsyncVideoProvider provider(agi::fs::path("dummy.mkv"), "", AsyncVideoProviderEventSink{}, nullptr);
+
+	EXPECT_NE(std::string::npos, provider.GetWarning().find("libass unavailable"));
+	auto subtitle_file = MakeSubtitleFile("visible");
+	provider.LoadSubtitles(&subtitle_file);
+	auto frame = provider.GetFrame(3, 3000);
+	ASSERT_TRUE(frame);
+	ASSERT_GE(frame->data.size(), 2U);
+	EXPECT_EQ(3, frame->data[0]);
+	EXPECT_EQ(0, frame->data[1]);
+
+	provider.ReplaceSubtitlesProvider(std::make_unique<FakeSubtitlesProvider>());
+	EXPECT_TRUE(provider.GetWarning().empty());
 }
 
 TEST(async_video_provider, filename_constructor_forwards_choice_sink_to_video_factory) {

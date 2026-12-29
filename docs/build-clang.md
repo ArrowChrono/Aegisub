@@ -488,6 +488,12 @@ and data files, plus desktop validation. For a relocatable package, set
 [`AEGISUB_DATA_DIR`](../libaegisub/unix/path.cpp) to the staged data root
 and launch the application from a different working directory.
 
+In a clean Linux image without system libass, run
+`python3 tests/smoke/linux_playback.py artifacts/linux/aegisub artifacts/linux/runtimes/libass.so`.
+The check opens a synthetic Y4M clip twice with isolated profiles. Video
+must play with a warning when no renderer is installed. The second process
+must activate the staged libass and deliver frames without that warning.
+
 ## Linux: clang/clang++ and distro dependencies
 
 Use the native clang drivers, not clang-cl, and do not inherit the Windows
