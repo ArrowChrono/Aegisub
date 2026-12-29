@@ -85,12 +85,13 @@ the complete saved ASS, including every nontext field and untouched comment.
    and live preview. Color inserts at grapheme ordinal 2 on all selected rows;
    active caret parks at UTF-16 [20,20], past the color tag before its closing
    brace. Cancel must restore exact original ASS and active [8,10] range.
+   Redo must still restore Bold on all selected rows. Undo Bold again.
 5. Reopen at nonzero caret [8,8]. Preview #654321 then #123456, capturing both
    actual input states. RGB-only input preserves chooser alpha 40. Since all
    selected rows already have effective alpha 40, existing styles/global alpha
    remain unchanged and no new alpha tag is expected. Accept and compare all
-   literal event records. One Undo must remove both amended previews; one Redo
-   restores only the final color.
+   literal event records. One Undo must restore Seed. One Redo restores
+   only the final color.
 6. Undo Color and compare the complete pristine Seed again. Keep all three
    dialogues selected and set the actual active range to UTF-16 [8,10]. Open
    **Font Face** and require Arial / size 24. Change only the size EDIT to 37,

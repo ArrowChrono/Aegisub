@@ -475,7 +475,8 @@ struct ColorEditTarget {
 struct PreparedColorEdit {
 	struct LineState {
 		agi::Color color; ///< Effective colour at this line's caret, incl. alpha
-		ParsedLine parsed;
+		AssDialogue *line;
+		decltype(AssDialogue::Text) original_text;
 		int sel_start;      ///< Raw caret position in this line's text
 		int norm_sel_start; ///< Plain-text caret position in this line's text
 	};
@@ -487,7 +488,6 @@ struct PreparedColorEdit {
 	int sel_end = 0;          ///< Active line raw selection end at prepare time
 	agi::Color initial_color; ///< Active line's colour, seeds dialogs
 	std::vector<LineState> lines;
-	int commit_id = -1; ///< Amended commit id from ApplyPreparedColorEdit
 };
 
 PreparedColorEdit PrepareColorEdit(agi::Context *c, ColorEditTarget target) {
@@ -540,86 +540,83 @@ PreparedColorEdit PrepareColorEdit(agi::Context *c, ColorEditTarget target) {
 		if (line == active_line)
 			edit.initial_color = color;
 
-		edit.lines.push_back({color, std::move(parsed), line_sel_start, line_norm_sel_start});
+		edit.lines.push_back({color, line, line->Text, line_sel_start, line_norm_sel_start});
 	}
 	return edit;
 }
 
-int ApplyPreparedColorEdit(
-	agi::Context *c,
-	PreparedColorEdit& edit,
+std::optional<int> ApplyPreparedColorEdit(
+	PreparedColorEdit const& edit,
 	agi::Color new_color,
-	std::string const& undo_text,
 	bool preserve_line_alpha = false) {
-	auto core = c->GetCore();
-	int active_shift = 0;
-	int active_written_block = -1;
-	for (auto& line : edit.lines) {
+	std::optional<int> caret;
+	for (auto const& snapshot : edit.lines) {
+		// Start from the entry text so earlier previews cannot leave alpha tags behind.
+		snapshot.line->Text = snapshot.original_text;
+		ParsedLine parsed(snapshot.line);
 		// Entry points without an alpha input (the video quick pick) must not
 		// rewrite transparency: keep each line's effective alpha instead of
 		// forcing the seed colour's alpha onto every selected line.
 		agi::Color const applied = preserve_line_alpha
-									   ? agi::Color(new_color.r, new_color.g, new_color.b, line.color.a)
+									   ? agi::Color(new_color.r, new_color.g, new_color.b, snapshot.color.a)
 									   : new_color;
-		bool const is_active = line.parsed.line == edit.active_line;
-		int shift = line.parsed.set_tag(
+		bool const is_active = snapshot.line == edit.active_line;
+		int active_written_block = -1;
+		int shift = parsed.set_tag(
 			edit.target.tag, AssCompat::FormatOverrideColor(applied),
-			line.norm_sel_start, line.sel_start,
+			snapshot.norm_sel_start, snapshot.sel_start,
 			is_active ? &active_written_block : nullptr);
-		if (applied.a != line.color.a) {
-			shift += line.parsed.set_tag(edit.target.alpha, AssCompat::FormatOverrideAlpha(applied.a), line.norm_sel_start, line.sel_start + shift);
-			line.color.a = applied.a;
-		}
+		if (applied.a != snapshot.color.a)
+			shift += parsed.set_tag(edit.target.alpha, AssCompat::FormatOverrideAlpha(applied.a), snapshot.norm_sel_start, snapshot.sel_start + shift);
 
-		if (is_active)
-			active_shift = shift;
+		if (!is_active)
+			continue;
+		// A length delta cannot locate an in-place replacement or distinguish
+		// same-named tags in neighbouring blocks. Prefer the block we wrote.
+		if (active_written_block >= 0)
+			caret = aegisub::subtitle_edit_ops::GetTagEndInWrittenBlock(
+				parsed.blocks, active_written_block, edit.target.tag, edit.target.alt);
+		if (!caret)
+			caret = aegisub::subtitle_edit_ops::GetTagEndInBlock(
+				parsed.blocks, edit.sel_start, edit.target.tag, edit.target.alt);
+		if (!caret && shift)
+			caret = edit.sel_start + shift;
 	}
+	return caret;
+}
 
-	edit.commit_id = core.ass->Commit(
-		undo_text,
-		AssFile::COMMIT_DIAG_TEXT,
-		edit.commit_id,
+void PublishColorEdit(agi::Context *c, PreparedColorEdit const& edit, std::string const& message, std::optional<int> caret) {
+	auto core = c->GetCore();
+	core.ass->Commit(message, AssFile::COMMIT_DIAG_TEXT, -1,
 		edit.selection.size() == 1 ? *edit.selection.begin() : nullptr);
-
-	// Park the caret just past the colour tag on the active line rather than
-	// shifting the old caret by the line-length delta: an in-place value
-	// replacement has a zero delta (leaving the caret wherever the edit-box
-	// reload put it), and re-serialization can shift positions by more than
-	// the delta anyway. Locate on the final text via the block set_tag
-	// reported writing into — a stale caret position resolves ambiguously
-	// between same-named tags in neighbouring blocks — falling back to the
-	// caret resolution, then the legacy remap.
-	auto active = std::find_if(
-		edit.lines.begin(), edit.lines.end(),
-		[&](PreparedColorEdit::LineState const& line) { return line.parsed.line == edit.active_line; });
-	auto const *active_parsed = active != edit.lines.end() ? &active->parsed : nullptr;
-	std::optional<int> tag_end;
-	if (active_parsed && active_written_block >= 0)
-		tag_end = aegisub::subtitle_edit_ops::GetTagEndInWrittenBlock(
-			active_parsed->blocks, active_written_block, edit.target.tag, edit.target.alt);
-	if (!tag_end && active_parsed)
-		tag_end = aegisub::subtitle_edit_ops::GetTagEndInBlock(
-			active_parsed->blocks, edit.sel_start, edit.target.tag, edit.target.alt);
-	if (tag_end)
-		core.textSelectionController->SetSelection(*tag_end, *tag_end);
-	else if (active_shift)
-		core.textSelectionController->SetSelection(edit.sel_start + active_shift, edit.sel_start + active_shift);
-	return edit.commit_id;
+	if (caret)
+		core.textSelectionController->SetSelection(*caret, *caret);
 }
 
 void show_color_picker(agi::Context *c, ColorEditTarget target) {
 	auto core = c->GetCore();
-	auto ui = c->GetUI();
-	auto edit = PrepareColorEdit(c, target);
-
-	bool ok = GetColorFromUser(ui.parent, edit.initial_color, true, [&](agi::Color new_color) {
-		ApplyPreparedColorEdit(c, edit, new_color, from_wx(_("set color")));
+	auto const edit = PrepareColorEdit(c, target);
+	std::optional<int> caret;
+	bool ok = GetColorFromUser(c->GetUI().parent, edit.initial_color, true, [&](agi::Color new_color) {
+		caret = ApplyPreparedColorEdit(edit, new_color);
+		// Empty messages refresh the editor and video without recording history.
+		PublishColorEdit(c, edit, "", caret);
 	});
 
-	if (!ok && edit.commit_id != -1) {
-		core.subsController->Undo();
-		core.textSelectionController->SetSelection(edit.sel_start, edit.sel_end);
+	// The cancel callback only knows the active line's original color.
+	// Restore the exact bytes of every row, including inherited colors.
+	bool const changed = std::ranges::any_of(edit.lines, [](auto const& snapshot) {
+		return snapshot.line->Text != snapshot.original_text;
+	});
+	if (!ok && changed) {
+		for (auto const& snapshot : edit.lines)
+			snapshot.line->Text = snapshot.original_text;
+		PublishColorEdit(c, edit, "", std::nullopt);
 	}
+	// Preview caret updates also move the current history bookmark.
+	core.textSelectionController->SetSelection(edit.sel_start, edit.sel_end);
+	if (ok && changed)
+		PublishColorEdit(c, edit, from_wx(_("set color")), caret);
 }
 
 void show_color_picker(agi::Context *c, agi::Color(AssStyle::*field), const char *tag, const char *alt, const char *alpha) {
@@ -788,9 +785,8 @@ class VideoQuickPickSession final {
 		}
 
 		agi::Color const chosen{result.color.r, result.color.g, result.color.b, 0};
-		ApplyPreparedColorEdit(
-			context, prepared, chosen, from_wx(_("set color from video")),
-			/*preserve_line_alpha=*/true);
+		auto const caret = ApplyPreparedColorEdit(prepared, chosen, /*preserve_line_alpha=*/true);
+		PublishColorEdit(context, prepared, from_wx(_("set color from video")), caret);
 
 		auto region_summary = [&]() {
 			std::ostringstream summary;
@@ -812,7 +808,7 @@ class VideoQuickPickSession final {
 			status << ", " << from_wx(_("capped at size limit"));
 		context->ShowStatus(status.str());
 		// The pick is done and the colour is in; the next keystroke belongs
-		// in the edit box, on the caret ApplyPreparedColorEdit just placed.
+		// in the edit box, on the caret PublishColorEdit just placed.
 		FocusEditBox();
 	}
 

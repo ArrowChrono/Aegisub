@@ -107,6 +107,9 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Capture("color-cancel-preview-input", dialog); Capture("color-cancel-preview-main", main);
             CloseDialog("Cancel"); Wait(() => ActiveText() == EventText(Seed[0]), "Cancel restores exact pre-preview active text");
             AssertRange(8, 10); AssertAss("color-cancel", Seed);
+            History("Redo toggle bold"); Wait(() => ActiveText() == EventText(Bold[0]), "Cancel preserves the previous Bold redo");
+            AssertAss("color-cancel-redo", Bold);
+            History("Undo toggle bold"); Wait(() => ActiveText() == EventText(Seed[0]), "Undo restored Bold before accepting color");
 
             phase = "color-accept"; SetRange(8, 8); OpenColor();
             html = ColorInput("HTML:"); alpha = ColorInput("Alpha:");
@@ -116,8 +119,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             AssertRange(20, 20); Require(Text(alpha) == "&H40&", "Repeated RGB previews retain alpha 40");
             Capture("color-final-preview-input", dialog); CloseDialog("OK");
             AssertRange(20, 20); Capture("color-result", main); AssertAss("color", Color);
-            History("Undo set color"); Wait(() => ActiveText() == EventText(Seed[0]), "One Undo removes both amended RGB previews"); AssertAss("color-undo", Seed);
-            History("Redo set color"); Wait(() => ActiveText() == EventText(Color[0]), "One Redo restores only final color, not first preview"); AssertAss("color-redo", Color);
+            History("Undo set color"); Wait(() => ActiveText() == EventText(Seed[0]), "One Undo removes the accepted color after both RGB previews"); AssertRange(8, 8); AssertAss("color-undo", Seed);
+            History("Redo set color"); Wait(() => ActiveText() == EventText(Color[0]), "One Redo restores only final color, not first preview"); AssertRange(20, 20); AssertAss("color-redo", Color);
 
             phase = "before-font"; History("Undo set color");
             Wait(() => ActiveText() == EventText(Seed[0]), "Return to pristine text before the independent Font Face operation");
@@ -243,7 +246,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Require(actual == (accept ? changed : original, 9, 18), $"Whole color argument selected after closing the picker, observed {actual}");
         }
         History("Undo set color");
-        Require(ReadEditor() == (original, 9, 18), "Undo restores the original swatch and its full selection");
+        // The popup can close before wx dispatches the selected command.
+        Wait(() => ReadEditor() == (original, 9, 18), "Undo restores the original swatch and its full selection");
     }
 
     void OpenColor()
