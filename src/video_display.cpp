@@ -661,6 +661,10 @@ bool VideoDisplay::InitContext() {
 
 	bool const created_context = !glContext;
 	if (created_context) {
+#if defined(__WXMSW__) && wxCHECK_VERSION(3, 3, 0)
+		// Match wxGLCanvas: a WS_EX_COMPOSITED ancestor can hide successful WGL swaps.
+		MSWDisableComposited();
+#endif
 		glContext = agi::make_unique<VideoGLContext>(this);
 	}
 
