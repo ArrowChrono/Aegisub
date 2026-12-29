@@ -86,6 +86,7 @@ int Run(PrivateDesktop? desktop)
                 ["Visual"] = new { Autohide = autohide },
                 ["Motion Track"] = new Dictionary<string, object> { ["Apply Mode"] = 0, ["Model"] = autohide ? 1 : 0 }
             },
+            Provider = new { Video = new { FFmpegSource = new Dictionary<string, bool> { ["Prompt for Scene Change"] = false } } },
             Subtitle = new Dictionary<string, object> { ["Provider"] = provider, ["Use STC"] = !tracking },
             Video = new Dictionary<string, object> { ["Open Audio"] = false, ["Scale with DPI"] = false, ["Default Zoom"] = 7, ["Detached"] = new { Enabled = detached },
                 ["Renderer"] = new { Backend = "opengl" } },

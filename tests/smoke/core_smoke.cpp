@@ -668,6 +668,32 @@ void CheckMotionFrames(SubtitlesProvider& provider, AssFile& control, AssFile& s
 	}
 }
 
+aegisub::motion_track::GeometryPreview CheckMotionPreview(AssFile& file, aegisub::motion_track::MotionTrackApplySource& source,
+	aegisub::motion_track::ApplyPlanInput const& input, size_t compact_events) {
+	using namespace aegisub::motion_track;
+	auto preview = PreviewGeometry(file, source, input, {}, aegisub::ass::OutputRank::Bytes);
+	if (preview.verified.size() != 2) {
+		throw std::runtime_error("missing motion preview candidate");
+	}
+	for (auto mode : {ApplyMode::Exact, ApplyMode::Compact}) {
+		auto copy = std::ranges::find(preview.verified, mode, &GeometryCopy::mode);
+		bool exact = mode == ApplyMode::Exact;
+		if (copy == preview.verified.end() || copy->events != (exact ? 8U : compact_events) ||
+			copy->errors.size() != 2 || copy->errors.front().target != aegisub::ass::Target::Libass ||
+			copy->errors.back().target != aegisub::ass::Target::VSFilter) {
+			throw std::runtime_error("unexpected motion coverage");
+		}
+		double limit = exact ? 0.05 : input.options.compact_epsilon;
+		for (auto const& error : copy->errors) {
+			if (error.corners != 32 || error.frame < 0 || error.frame >= input.video_frame_count ||
+				!(error.pixels >= 0 && error.pixels <= limit)) {
+				throw std::runtime_error("motion preview outside grid budget");
+			}
+		}
+	}
+	return preview;
+}
+
 void CheckMotionCopies(SubtitlesProvider& provider, AssFile const& script, std::filesystem::path const& directory) {
 	using namespace aegisub::motion_track;
 	AssFile file(script);
@@ -700,21 +726,17 @@ void CheckMotionCopies(SubtitlesProvider& provider, AssFile const& script, std::
 	}
 	MotionTrackApplySource source;
 	source.Capture(file, {&line}, input.timecodes, input.video_frame_count);
-	auto tight = PreviewGeometry(file, source, input, {}, aegisub::ass::OutputRank::Bytes);
-	if (tight.verified.size() != 1 || tight.verified.front().mode != ApplyMode::Exact) {
-		throw std::runtime_error("motion preview accepted an over-budget grid position");
-	}
+	CheckMotionPreview(file, source, input, 2);
 	input.options.compact_epsilon = 0.125;
-	auto preview = PreviewGeometry(file, source, input, {}, aegisub::ass::OutputRank::Bytes);
-	if (preview.verified.size() != 2 || preview.verified.front().mode == preview.verified.back().mode ||
-		file.Events.size() != 1 || file.Events.front().Text.get() != MotionDrawing(80, 80)) {
+	auto preview = CheckMotionPreview(file, source, input, 1);
+	if (file.Events.size() != 1 || file.Events.front().Text.get() != MotionDrawing(80, 80)) {
 		throw std::runtime_error("missing detached motion copies or changed source");
 	}
 	AssFile control(file);
 	for (auto const& copy : preview.verified) {
 		bool exact = copy.mode == ApplyMode::Exact;
-		if (copy.errors.size() != 2 || (exact ? copy.events != 8 : copy.events >= 8)) {
-			throw std::runtime_error("unexpected motion coverage");
+		if (!exact && (copy.errors.back().frame != 3 || copy.errors.back().pixels != input.options.compact_epsilon)) {
+			throw std::runtime_error("missing VSFilter motion grid boundary");
 		}
 		auto path = directory / (exact ? "exact-motion.ass" : "compact-motion.ass");
 		WriteAssFileForCore(copy.document.get(), path, input.timecodes, "UTF-8", {.write_extradata = true});

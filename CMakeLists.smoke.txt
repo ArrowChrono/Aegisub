@@ -548,7 +548,7 @@ if(WIN32)
     target_compile_features(video-presenter-d3d11-smoke PRIVATE cxx_std_20)
     find_path(OPENGL_REGISTRY_INCLUDE_DIR NAMES GL/glext.h REQUIRED)
     target_include_directories(video-presenter-d3d11-smoke PRIVATE "${OPENGL_REGISTRY_INCLUDE_DIR}")
-    target_link_libraries(video-presenter-d3d11-smoke PRIVATE OpenGL::GL d3d11 dxgi)
+    target_link_libraries(video-presenter-d3d11-smoke PRIVATE OpenGL::GL d3d11 dxgi dwmapi)
 
     add_executable(ass-dialogue-link-smoke EXCLUDE_FROM_ALL
         tests/smoke/ass_dialogue_link_smoke.cpp

@@ -95,6 +95,58 @@ public static class VideoPresentationProbe {
         EnumWindows((window, data) => { uint owner; GetWindowThreadProcessId(window,out owner); if(owner==process) result.Add(window); return true; }, IntPtr.Zero);
         return result.ToArray();
     }
+    public static bool DeclineKeyframes(int process) {
+        foreach (var dialog in Windows(process)) {
+            if (!IsWindowVisible(dialog) || Title(dialog) != "Generate keyframes?") continue;
+            const uint TDM_CLICK_BUTTON = 0x0400 + 102;
+            if (!PostMessage(dialog, TDM_CLICK_BUTTON, new IntPtr(7), IntPtr.Zero)) // IDNO
+                throw new InvalidOperationException("Could not decline keyframe generation");
+            return true;
+        }
+        return false;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("dwmapi.dll", PreserveSig=false)] public static extern void DwmFlush();
+    public static IntPtr VideoCanvas(IntPtr window) {
+        // The Skia audio canvas has the same class, but a different parent.
+        var box = GetParent(VideoToolbar(window));
+        var canvas = IntPtr.Zero;
+        EnumChildWindows(box, (child, data) => {
+            var name = new StringBuilder(128);
+            GetClassName(child, name, name.Capacity);
+            if (GetParent(child) == box && name.ToString() == "wxGLCanvas" && IsWindowVisible(child))
+                canvas = child;
+            return true;
+        }, IntPtr.Zero);
+        return canvas;
+    }
+    public static IEnumerable<Point> Samples(Rect bounds) {
+        int width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top;
+        for (int y = 1; y < 10; y += 2) for (int x = 1; x < 10; x += 2)
+            yield return new Point { X = width*x/10, Y = height*y/10 };
+    }
+    public static string VisibilityError(IntPtr window, IntPtr canvas, Rect bounds) {
+        if (canvas == IntPtr.Zero || !IsWindowVisible(canvas) || IsIconic(window)) return "Hidden or missing video canvas";
+        if (!GetWindowRect(canvas, out var now) || !now.Equals(bounds)) return "Canvas moved during capture";
+        if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) return "Empty canvas";
+        foreach (var sample in Samples(bounds)) {
+            var point = new Point { X = bounds.Left + sample.X, Y = bounds.Top + sample.Y };
+            if (MonitorFromPoint(point, 0) == IntPtr.Zero) return $"Off-screen at {point.X},{point.Y}";
+            var hit = WindowFromPoint(point);
+            if (hit == canvas) continue;
+            GetWindowThreadProcessId(hit, out var pid);
+            return $"Occluded at {point.X},{point.Y}: hwnd={hit} pid={pid}, expected canvas={canvas}";
+        }
+        return null;
+    }
+    public static void RequestViewport(IntPtr main) {
+        if (SendMessageTimeout(main, 0x111, new IntPtr(0x7FFE), IntPtr.Zero, 2, 3000, out var result) == IntPtr.Zero)
+            throw new InvalidOperationException("Paused viewport observer did not respond");
+    }
     public static int Area(IntPtr window) { Rect r; GetWindowRect(window,out r); return (r.Right-r.Left)*(r.Bottom-r.Top); }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
     public static string Title(IntPtr window) {var text=new StringBuilder(512); GetWindowText(window,text,512); return text.ToString();}
@@ -143,8 +195,6 @@ public static class VideoPresentationProbe {
 }
 '@
 
-$savedTrace = $env:AEGISUB_PERF_TRACE
-$savedPresentation = $env:AEGISUB_ENABLE_DXGI_PRESENTATION
 $oldDpi = [VideoPresentationProbe]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
 $app = $null
 $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -153,25 +203,93 @@ function Assert-Time {
     if ($app.HasExited) { throw 'GUI presentation probe exited unexpectedly.' }
 }
 function Wait-Probe([int]$milliseconds) { Assert-Time; Start-Sleep -Milliseconds $milliseconds; Assert-Time }
-function Capture-Probe([IntPtr]$window, [string]$name) {
-    $rect = [VideoPresentationProbe+Rect]::new()
-    if (![VideoPresentationProbe]::GetWindowRect($window, [ref]$rect)) { throw 'Window bounds query failed.' }
-    $bitmap = [Drawing.Bitmap]::new($rect.Right-$rect.Left, $rect.Bottom-$rect.Top)
-    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+$captures = [Collections.Generic.List[object]]::new()
+function Capture-Probe([IntPtr]$window, [string]$name, [int]$sequence = 0) {
+    $record = [ordered]@{ name=$name; status='invalid_capture'; window=$window.ToInt64() }
+    $captures.Add($record)
+    $reference = $null
+    $bitmap = $null
+    $graphics = $null
     try {
+        $canvas = [VideoPresentationProbe]::VideoCanvas($window)
+        $record.canvas = $canvas.ToInt64()
+        $bounds = [VideoPresentationProbe+Rect]::new()
+        $rect = [VideoPresentationProbe+Rect]::new()
+        if (![VideoPresentationProbe]::GetWindowRect($canvas, [ref]$bounds) -or
+            ![VideoPresentationProbe]::GetWindowRect($window, [ref]$rect)) { throw 'Missing video canvas or window bounds.' }
+        $record.bounds = $bounds
+        $width = $bounds.Right - $bounds.Left
+        $height = $bounds.Bottom - $bounds.Top
+        if ($sequence) {
+            # The host observes the active display (including the detached one) only while paused.
+            [VideoPresentationProbe]::RequestViewport($main)
+            $receipt = Get-Content "$output/host/viewport-$sequence.json" -Raw | ConvertFrom-Json
+            $record.viewport = $sequence
+            $record.frame = $receipt.frame
+            if ($receipt.sequence -ne $sequence) { throw 'Unexpected viewport sequence.' }
+            if (!$receipt.swapped -and $receipt.unswapped_image) { $record.status = 'swap_failed'; throw $receipt.error }
+            if (!$receipt.current -or !$receipt.swapped) { throw "No current viewport: $($receipt.error)" }
+            if (!$receipt.captured -or $receipt.physical_width -ne $width -or $receipt.physical_height -ne $height) {
+                throw "Viewport capture unavailable or wrong size: $($receipt.error)"
+            }
+            $reference = [Drawing.Bitmap]::new("$output/host/viewport-$sequence.png")
+        }
+        $bitmap = [Drawing.Bitmap]::new($rect.Right-$rect.Left, $rect.Bottom-$rect.Top)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        [VideoPresentationProbe]::DwmFlush()
+        $before = [VideoPresentationProbe]::VisibilityError($window, $canvas, $bounds)
+        if ($before) { throw $before }
         $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $after = [VideoPresentationProbe]::VisibilityError($window, $canvas, $bounds)
+        if ($after) { throw $after }
         $bitmap.Save("$output/$name.png", [Drawing.Imaging.ImageFormat]::Png)
-    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+        $different = $lit = $rendered = 0
+        foreach ($point in [VideoPresentationProbe]::Samples($bounds)) {
+            $rgb = $bitmap.GetPixel($bounds.Left-$rect.Left+$point.X, $bounds.Top-$rect.Top+$point.Y).ToArgb() -band 0xffffff
+            if ($rgb) { ++$lit }
+            if ($reference) {
+                $expected = $reference.GetPixel($point.X, $point.Y).ToArgb() -band 0xffffff
+                if ($expected) { ++$rendered }
+                if ($rgb -ne $expected) { ++$different }
+            }
+        }
+        $record.desktop_nonblack = $lit
+        $record.status = 'visible'
+        if ($reference) {
+            $record.viewport_nonblack = $rendered
+            $record.different_samples = $different
+            if (!$SourceVideo -and !$rendered) { $record.status = 'black_render' }
+            elseif ($different) { $record.status = 'desktop_mismatch' }
+        } elseif (!$SourceVideo -and !$lit) { $record.status = 'black_desktop' }
+    } catch {
+        $record.error = $_.Exception.Message
+    } finally {
+        if ($reference) { $reference.Dispose() }
+        if ($graphics) { $graphics.Dispose() }
+        if ($bitmap) { $bitmap.Dispose() }
+        $captures | ConvertTo-Json -AsArray -Depth 5 | Set-Content "$output/captures.json"
+    }
 }
 try {
-    $env:AEGISUB_PERF_TRACE = 'video,audio,log'
-    $env:AEGISUB_ENABLE_DXGI_PRESENTATION = if ($Presentation -eq 'Dxgi') { '1' } else { '0' }
-    $app = Start-Process $exe -ArgumentList @('gui-test','host','--profile-dir',"$output/profile",'--artifacts',"$output/host",'--open',"$output/fixture.ass",'--open',$media) -WindowStyle Normal -PassThru
-    while (!(Test-Path "$output/host/ready.json")) { Wait-Probe 100 }
+    $appInfo = [Diagnostics.ProcessStartInfo]::new($exe)
+    $appInfo.UseShellExecute = $false
+    $appInfo.Environment['AEGISUB_PERF_TRACE'] = 'video,audio,log'
+    # Native and Dxgi select presenters for the OpenGL canvas only.
+    $appInfo.Environment['AEGISUB_LIBPLACEBO_BACKEND'] = 'opengl'
+    $appInfo.Environment['AEGISUB_ENABLE_DXGI_PRESENTATION'] = if ($Presentation -eq 'Dxgi') { '1' } else { '0' }
+    foreach ($argument in @('gui-test','host','--profile-dir',"$output/profile",'--artifacts',"$output/host",'--open',"$output/fixture.ass",'--open',$media)) {
+        $appInfo.ArgumentList.Add($argument)
+    }
+    $app = [Diagnostics.Process]::Start($appInfo)
+    # LsmasNative asks about the empty scene cache before the host becomes ready.
+    $declined = $false
+    while (!(Test-Path "$output/host/ready.json")) {
+        if (!$declined) { $declined = [VideoPresentationProbe]::DeclineKeyframes($app.Id) }
+        Wait-Probe 100
+    }
     $main = [VideoPresentationProbe]::Windows($app.Id) | Where-Object {[VideoPresentationProbe]::Title($_).Contains('fixture.ass')} | Sort-Object { [VideoPresentationProbe]::Area($_) } -Descending | Select-Object -First 1
     if (!$main) { throw 'Main GUI window was not found.' }
     [VideoPresentationProbe]::ShowWindow($main, 5) | Out-Null
-    [VideoPresentationProbe]::SetWindowPos($main, [IntPtr]::Zero, 30, 30, 1600, 1100, 0x40) | Out-Null
     [VideoPresentationProbe]::SetForegroundWindow($main) | Out-Null
     Wait-Probe 200
     $toolbarReady = $false
@@ -180,30 +298,36 @@ try {
         catch { Wait-Probe 100 }
     }
     if (!$toolbarReady) { throw 'Video toolbar did not become ready within five seconds.' }
+    if (![VideoPresentationProbe]::SetWindowPos($main, [IntPtr]::new(-1), 30, 30, 1600, 1100, 0x40)) { throw 'Cannot position main window.' }
     [VideoPresentationProbe]::Playback($main,$true)
     Wait-Probe 2200
     Capture-Probe $main 'attached-playing'
     [VideoPresentationProbe]::Playback($main,$false)
     Wait-Probe 100
+    Capture-Probe $main 'attached-paused' 1
+    if (![VideoPresentationProbe]::SetWindowPos($main, [IntPtr]::new(-2), 0, 0, 0, 0, 0x13)) { throw 'Cannot change main window Z order.' }
     [VideoPresentationProbe]::Detach($main)
     Wait-Probe 300
     $detached = [VideoPresentationProbe]::Windows($app.Id) | Where-Object {[VideoPresentationProbe]::Title($_).Contains('fixture.mp4')} | Sort-Object { [VideoPresentationProbe]::Area($_) } -Descending | Select-Object -First 1
     if (!$detached) { throw 'Detached video window was not found.' }
-    [VideoPresentationProbe]::SetWindowPos($detached, [IntPtr]::Zero, 80, 80, 1100, 800, 0x40) | Out-Null
+    $left = [Math]::Max(0, [VideoPresentationProbe]::GetSystemMetrics(0) - 1100)
+    if (![VideoPresentationProbe]::SetWindowPos($detached, [IntPtr]::new(-1), $left, 80, 1100, 800, 0x40)) { throw 'Cannot position detached window.' }
     [VideoPresentationProbe]::SetForegroundWindow($detached) | Out-Null
     [VideoPresentationProbe]::Playback($detached,$true)
     Wait-Probe 2000
     Capture-Probe $detached 'detached-playing'
     [VideoPresentationProbe]::Playback($detached,$false)
     Wait-Probe 100
+    Capture-Probe $detached 'detached-paused' 2
     [VideoPresentationProbe]::Detach($main)
     Wait-Probe 300
+    if (![VideoPresentationProbe]::SetWindowPos($main, [IntPtr]::new(-1), 0, 0, 0, 0, 0x03)) { throw 'Cannot change main window Z order.' }
     [VideoPresentationProbe]::SetForegroundWindow($main) | Out-Null
     [VideoPresentationProbe]::Playback($main,$true)
     Wait-Probe 1600
     [VideoPresentationProbe]::Playback($main,$false)
     Wait-Probe 100
-    Capture-Probe $main 'reattached-paused'
+    Capture-Probe $main 'reattached-paused' 3
     [VideoPresentationProbe]::Save($main)
     Wait-Probe 200
     [VideoPresentationProbe]::Close($main)
@@ -224,7 +348,9 @@ try {
     if ($WithAudio -and ($audioBackend.Count -lt 1 -or @($audioBackend | Where-Object { $_ -ne $expected }).Count)) { throw 'Expected audio presentation backend was not used.' }
     if ($frames.Count -lt 48) { throw 'Fewer than 48 new video frames were rendered during playback.' }
     if ($warnings.Count) { throw 'Presentation fallback warnings occurred.' }
-    [ordered]@{status='passed';presentation=$Presentation;source_kind=$(if ($SourceVideo) {'remuxed excerpt'} else {'generated fixture'});backend_observations=$backend;audio_backend_observations=$audioBackend;audio_enabled=[bool]$WithAudio;rendered_new_frames=$frames.Count;render_max_ms=($frames | Measure-Object -Maximum).Maximum;gui_elapsed_ms=$watch.Elapsed.TotalMilliseconds;executable_sha256=(Get-FileHash $exe -Algorithm SHA256).Hash;visual_validation='screenshots require inspection'} | ConvertTo-Json -Depth 6 | Set-Content "$output/result.json"
+    $issues = @($captures | Where-Object status -ne 'visible')
+    [ordered]@{status=$(if ($issues.Count) {'failed'} else {'passed'});presentation=$Presentation;source_kind=$(if ($SourceVideo) {'remuxed excerpt'} else {'generated fixture'});backend_observations=$backend;audio_backend_observations=$audioBackend;audio_enabled=[bool]$WithAudio;rendered_new_frames=$frames.Count;render_max_ms=($frames | Measure-Object -Maximum).Maximum;gui_elapsed_ms=$watch.Elapsed.TotalMilliseconds;executable_sha256=(Get-FileHash $exe -Algorithm SHA256).Hash;visual_validation=$captures} | ConvertTo-Json -Depth 6 | Set-Content "$output/result.json"
+    if ($issues.Count) { throw "Visual checks failed: $($issues.status -join ', '). See captures.json." }
 } catch {
     if ($app -and !$app.HasExited) {
         $windows = [VideoPresentationProbe]::Windows($app.Id) | Where-Object {[VideoPresentationProbe]::Title($_).Contains('fixture.ass') -or [VideoPresentationProbe]::Title($_).Contains('fixture.mp4')}
@@ -242,6 +368,4 @@ try {
 } finally {
     if ($app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit(5000) | Out-Null }
     [VideoPresentationProbe]::SetThreadDpiAwarenessContext($oldDpi) | Out-Null
-    $env:AEGISUB_PERF_TRACE = $savedTrace
-    $env:AEGISUB_ENABLE_DXGI_PRESENTATION = $savedPresentation
 }

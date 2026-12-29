@@ -2,6 +2,7 @@
 #include "../../src/video_render_opengl_proc_loader.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
 
@@ -99,7 +100,12 @@ class Window {
 		Require(SetWindowPos(parent, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER), "Parent resize failed");
 		Require(SetWindowPos(canvas, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER), "Canvas resize failed");
 	}
-	void Hide(bool hide) { ShowWindow(parent, hide ? SW_HIDE : SW_SHOW); }
+	void Hide(bool hide) {
+		ShowWindow(parent, hide ? SW_HIDE : SW_SHOW);
+		Require((IsWindowVisible(canvas) != FALSE) == !hide, "Canvas visibility did not follow its parent");
+		// Pumping the window queue alone can coalesce both transitions into one desktop frame.
+		Require(SUCCEEDED(DwmFlush()), "Desktop composition failed during hide/show");
+	}
 	void NativePresent() { Require(SwapBuffers(dc) != FALSE, "Native OpenGL presentation failed"); }
 	[[nodiscard]] POINT Origin() const {
 		POINT point{};
@@ -184,16 +190,17 @@ std::vector<unsigned char> Capture(POINT origin, int width, int height) {
 	return pixels;
 }
 
-void CheckColors(std::vector<unsigned char> const& pixels, int width, Samples const& samples) {
+std::string ColorError(std::vector<unsigned char> const& pixels, int width, Samples const& samples) {
 	for (auto const& sample : samples) {
 		auto const pos = static_cast<std::size_t>((sample.y * width) + sample.x) * 4;
 		auto const& [red, green, blue] = sample.rgb;
 		if (std::abs(pixels[pos + 2] - red) > sample.tolerance || std::abs(pixels[pos + 1] - green) > sample.tolerance ||
 			std::abs(pixels[pos] - blue) > sample.tolerance) {
-			throw std::runtime_error(std::format("Displayed {} {}: expected RGB ({}, {}, {}), got ({}, {}, {})",
-					sample.name, sample.failure, red, green, blue, pixels[pos + 2], pixels[pos + 1], pixels[pos]));
+			return std::format("Displayed {} {}: expected RGB ({}, {}, {}), got ({}, {}, {})",
+					sample.name, sample.failure, red, green, blue, pixels[pos + 2], pixels[pos + 1], pixels[pos]);
 		}
 	}
+	return {};
 }
 
 void Save(std::filesystem::path const& path, std::vector<unsigned char> const& pixels, int width, int height) {
@@ -207,7 +214,7 @@ void Save(std::filesystem::path const& path, std::vector<unsigned char> const& p
 	Require(stream.good(), "Presentation image artifact write failed");
 }
 
-void CheckFrame(Window const& window, int width, int height, int frame, std::filesystem::path const& path) {
+void CheckFrame(Window const& window, int width, int height, int frame, bool native, std::filesystem::path const& path) {
 	auto const samples = FrameSamples(width, height, frame);
 	auto const origin = window.Origin();
 	// The foreground request cannot guarantee that the canvas stays uncovered during the desktop copy.
@@ -220,7 +227,31 @@ void CheckFrame(Window const& window, int width, int height, int frame, std::fil
 	if (!error.empty()) {
 		throw std::runtime_error(error);
 	}
-	CheckColors(pixels, width, samples);
+	error = ColorError(pixels, width, samples);
+	if (error.empty()) {
+		return;
+	}
+
+	// Keep the first failure authoritative. A later desktop copy can only diagnose it.
+	std::cerr << error << '\n';
+	if (native) {
+		glReadBuffer(GL_FRONT);
+		for (auto const& sample : samples) {
+			std::array<unsigned char, 4> rgba{};
+			glReadPixels(sample.x, height - 1 - sample.y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+			Require(glGetError() == GL_NO_ERROR, "Native front buffer read failed");
+			std::cerr << std::format("GL_FRONT {}: RGB ({}, {}, {})\n", sample.name, rgba[0], rgba[1], rgba[2]);
+		}
+	}
+	Require(SUCCEEDED(DwmFlush()), "Desktop composition failed after mismatch");
+	auto visibility = window.VisibilityError(origin, samples);
+	auto const after = Capture(origin, width, height);
+	if (visibility.empty()) {
+		visibility = window.VisibilityError(origin, samples);
+	}
+	Save(path.parent_path() / (path.stem().string() + "-after-flush.ppm"), after, width, height);
+	auto const mismatch = visibility.empty() ? ColorError(after, width, samples) : visibility;
+	throw std::runtime_error(std::format("After DwmFlush: {}", mismatch.empty() ? "all samples match" : mismatch));
 }
 }
 
@@ -291,7 +322,7 @@ int main(int argc, char **argv) try {
 				Sleep(35);
 			}
 			if (capture) {
-				CheckFrame(window, width, height, frame, directory / std::format("cycle-{}-frame-{}.ppm", cycle, frame));
+				CheckFrame(window, width, height, frame, native, directory / std::format("cycle-{}-frame-{}.ppm", cycle, frame));
 				++assertions;
 			}
 		}

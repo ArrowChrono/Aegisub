@@ -4272,10 +4272,17 @@ TEST(async_video_provider, request_frame_overrides_pending_current_frame_context
 		std::unique_ptr<SubtitlesProvider>(subs),
 		recorder);
 
+	// Keep the worker on frame 7 until the request replaces the pending context.
+	ScopedVideoProviderBlock block(state);
+	provider.RequestFrame(7, 7000);
+	ASSERT_TRUE(block.WaitUntilBlocked());
+
 	auto subtitle_file = MakeSubtitleFile("sync");
 	provider.LoadSubtitles(&subtitle_file);
 	provider.SetCurrentFrameContext(9, 9000);
 	provider.RequestFrame(2, 2000);
+	block.Release();
+	provider.CollectMemoryStats();
 
 	ASSERT_TRUE(recorder.WaitForCount(1));
 	auto frames = recorder.Snapshot();
@@ -4283,7 +4290,7 @@ TEST(async_video_provider, request_frame_overrides_pending_current_frame_context
 	EXPECT_EQ(2, frames.back().frame_number);
 
 	std::lock_guard<std::mutex> lock(state->mutex);
-	EXPECT_EQ((std::vector<int>{ 2 }), state->requested_frames);
+	EXPECT_EQ((std::vector<int>{ 7, 2 }), state->requested_frames);
 }
 
 TEST(async_video_provider, update_subtitles_reuses_latest_async_render_frame) {
