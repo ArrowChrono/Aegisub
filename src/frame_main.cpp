@@ -921,7 +921,8 @@ void FrameMain::UpdateEditGridSplitterMinimum(bool preserve_sash) {
 	editAreaPanel->Layout();
 }
 
-void FrameMain::UpdateEditGridSplitterForContentChange([[maybe_unused]] wxWindow *resizing_video) {
+void FrameMain::UpdateEditGridSplitterForContentChange([[maybe_unused]] wxWindow *resizing_video,
+	[[maybe_unused]] wxWindow *zoom_box) {
 	auto layout = [this] {
 		UpdateEditGridSplitterMinimum();
 		if (MainSizer != nullptr) {
@@ -947,11 +948,20 @@ void FrameMain::UpdateEditGridSplitterForContentChange([[maybe_unused]] wxWindow
 		// The video renderer owns the next frame. Leave the canvas out of
 		// the repaint so it cannot present the previous frame a second time.
 		wxRegion controls(editGridSplitter->GetClientRect());
-		auto canvas = resizing_video->GetScreenRect();
-		canvas.SetPosition(editGridSplitter->ScreenToClient(canvas.GetPosition()));
-		controls.Subtract(canvas);
-		::RedrawWindow(splitter, nullptr, static_cast<HRGN>(controls.GetHRGN()),
-			RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+		auto exclude = [&](wxWindow *window) {
+			auto rect = window->GetScreenRect();
+			rect.SetPosition(editGridSplitter->ScreenToClient(rect.GetPosition()));
+			controls.Subtract(rect);
+		};
+		exclude(resizing_video);
+		constexpr UINT repaint = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW;
+		if (zoom_box && zoom_box->IsShownOnScreen()) {
+			// The parent's background becomes visible before Windows reaches the
+			// combo's edit child. Paint the combo once before exposing its new row.
+			::RedrawWindow(zoom_box->GetHandle(), nullptr, nullptr, repaint);
+			exclude(zoom_box);
+		}
+		::RedrawWindow(splitter, nullptr, static_cast<HRGN>(controls.GetHRGN()), repaint);
 		return;
 	}
 #endif

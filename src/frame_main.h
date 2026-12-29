@@ -151,7 +151,7 @@ public:
 	void SetDisplayMode(int showVid, int showAudio, bool drawing_canvas = false);
 	/// Recalculate the edit/grid splitter after edit area contents change size.
 	/// A wheel zoom presents its own video canvas after the controls repaint.
-	void UpdateEditGridSplitterForContentChange(wxWindow *resizing_video = nullptr);
+	void UpdateEditGridSplitterForContentChange(wxWindow *resizing_video = nullptr, wxWindow *zoom_box = nullptr);
 
 	/// Update the window title to reflect current filename and modified state
 	void UpdateTitle();

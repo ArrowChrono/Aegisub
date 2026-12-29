@@ -685,7 +685,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
                 try {
                     int Read(int x, int y) {
                         int pixel = GetPixel(dc, x - origin.Left, y - origin.Top);
-                        if (pixel == -1) throw new InvalidOperationException("Unavailable zoom surface pixel");
+                        if (pixel == -1) throw new InvalidOperationException($"Unavailable zoom surface pixel at {x},{y}");
                         return pixel;
                     }
                     int barX = combo.Bounds.Left + dx;
@@ -695,10 +695,14 @@ public sealed class ResizeProbeDesktop : IDisposable {
                     int gridY = table.Bounds.Top + dy;
                     // Read each neighbour first. Once it has moved, its companion
                     // must not show black video pixels or the grey panel background.
+                    int border = Read(text.Bounds.Left + dx, textY);
                     return new[] {
                         Read(barX - 3, barY), Read(barX + 6, barY),
                         Read(gridX, gridY + 8), Read(gridX, gridY - 2),
-                        Read(text.Bounds.Left + dx + 26, textY), Read(text.Bounds.Right - 30, textY)
+                        // The video plane may retain the old white editor background.
+                        // Use the moving STC border to check both ends of its interior.
+                        border, Read(text.Bounds.Left + dx + 26, textY),
+                        border, Read(text.Bounds.Right - 30, textY)
                     };
                 } finally { ReleaseDC(MainWindow, dc); }
             }
@@ -715,7 +719,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
             PostZoom(new IntPtr(canvas), new[] {-3}, 0);
             var timer = Stopwatch.StartNew();
             var artifacts = new HashSet<string>();
-            string[] regions = { "zoom box", "splitter", "editor right edge" };
+            string[] regions = { "zoom box", "splitter", "editor left edge", "editor right edge" };
             while (true) {
                 var pixels = ReadSurface(dx, dy);
                 ++samples;
@@ -1015,6 +1019,14 @@ try {
             $size = $session.Client($canvas[0].Handle)
             # Four 12.5% steps on the 640x360 fixture, then a burst that reverses direction.
             $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(4), $size.Right + 320, $size.Bottom + 180)
+            # A zoom blocks size events while applying its own viewport. The next
+            # frame resize must not schedule another swap for that same canvas.
+            $afterZoomStartNs = [ResizeProbeDesktop]::ClockNs()
+            $session.Resize(($width + 4), $height)
+            $null = $session.WaitForGridStartup(($width + 4), $height, $watch, $TimeoutSeconds)
+            $afterZoomEndNs = [ResizeProbeDesktop]::ClockNs()
+            $session.Resize($width, $height)
+            $null = $session.WaitForGridStartup($width, $height, $watch, $TimeoutSeconds)
             $zoomStartNs = [ResizeProbeDesktop]::ClockNs()
             $session.ZoomAndWait($canvas[0].Handle, $grid, $editor[0].Handle, @(-1,-1,1,-1,-1,-1), $size.Right, $size.Bottom)
             $zoomEndNs = [ResizeProbeDesktop]::ClockNs()
@@ -1081,6 +1093,14 @@ try {
         $result.video_repaint.status = 'passed'
     }
     if ($VerifyVideoZoom) {
+        $afterZoom = @($allEntries | Where-Object { $_.t_monotonic_ns -ge $afterZoomStartNs -and $_.t_monotonic_ns -le $afterZoomEndNs })
+        $sizes = @($afterZoom | Where-Object { $_.payload.phase -eq 'video_display.resize' })
+        if (!$sizes.Count -or ($sizes | Where-Object { $_.payload.detail_a -ne ($size.Right + 320) -or $_.payload.detail_b -ne ($size.Bottom + 180) })) {
+            throw 'Expected a size event for the unchanged zoomed canvas.'
+        }
+        if ($afterZoom | Where-Object { $_.payload.phase -eq 'video_display.render_dispatch.scheduled' }) {
+            throw 'Resizing the frame scheduled another video render for the unchanged zoomed canvas.'
+        }
         $zoom = @($allEntries | Where-Object { $_.t_monotonic_ns -ge $zoomStartNs -and $_.t_monotonic_ns -le $zoomEndNs -and $_.name -eq 'video_ui_duration' })
         $paints = 0
         $swaps = 0

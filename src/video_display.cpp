@@ -2478,9 +2478,13 @@ void VideoDisplay::UpdateSize(bool request_render) {
 		SetMaxClientSize(videoSize / scale_factor);
 
 		if (auto frame = con->GetUI().frame)
-			frame->UpdateEditGridSplitterForContentChange(wheel_zoom ? this : nullptr);
+			frame->UpdateEditGridSplitterForContentChange(wheel_zoom ? this : nullptr, zoomBox);
 		else
 			LayoutContainingSizers();
+
+		// The event blocker suppresses OnSizeEvent during this layout. Record
+		// the size we position below so a later sash move won't render it again.
+		last_size_event_client_size = GetClientSize();
 	}
 
 	PositionVideo(request_render);
