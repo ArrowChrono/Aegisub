@@ -318,7 +318,9 @@ public sealed class PrivateDesktop : IDisposable
     {
         var remaining = deadline - Stopwatch.GetTimestamp();
         if (remaining <= 0) throw new TimeoutException("Native observation exceeded its scenario deadline");
-        return (int)Math.Clamp(remaining * 1000 / Stopwatch.Frequency, 1, 1000);
+        // The host can publish ready.json while its first render still occupies the UI thread.
+        // Bound WM_GETTEXT by the discovery deadline, including any shorter caller deadline.
+        return (int)Math.Clamp(remaining * 1000 / Stopwatch.Frequency, 1, int.MaxValue);
     }
 
     private string Record(string phase, Process process, uint thread)

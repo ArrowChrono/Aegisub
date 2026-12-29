@@ -24,7 +24,9 @@ try
     var options = DriverOptions.Parse(args);
     return options.InputContract.StartsWith("geometry-", StringComparison.Ordinal)
         ? PrivateDesktop.Run(args, options.Artifacts, isolation => RunGeometryContract(options, isolation))
-        : options.InputContract == "none" ? Run(options) : RunInputContract(options);
+        : options.InputContract == "none" ? Run(options)
+        : PrivateDesktop.Run(args, options.Artifacts, isolation => RunInputContract(options, isolation),
+            timeoutMilliseconds: checked((int)InputContractTimeout(options).TotalMilliseconds + 30_000));
 }
 catch (Exception error)
 {
@@ -110,7 +112,7 @@ static int Run(DriverOptions options)
 
         Thread.Sleep(options.SettleMilliseconds);
         ThrowIfProcessFailed(process);
-        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
+        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds, UiaDriver.Invoke);
         var initial = AssSnapshot.Read(fixturePath);
         if (initial.Dialogues.Count != eventCount)
             throw new InvalidOperationException(
@@ -218,7 +220,7 @@ static int Run(DriverOptions options)
         }
 
         Thread.Sleep(500);
-        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
+        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds, UiaDriver.Invoke);
         File.Copy(fixturePath, afterDragPath, overwrite: true);
         var afterDrag = AssSnapshot.Read(afterDragPath);
 
@@ -228,7 +230,7 @@ static int Run(DriverOptions options)
         ValidateAfterDrag(initial, afterDrag, options.Selection, expectedDelta);
 
         InvokeUndo(mainWindow, process, options.TimeoutSeconds);
-        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds);
+        EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds, UiaDriver.Invoke);
         File.Copy(fixturePath, afterUndoPath, overwrite: true);
         var afterUndo = AssSnapshot.Read(afterUndoPath);
         ValidateUndo(initial, afterUndo);
@@ -638,7 +640,7 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
             }
             throw new TimeoutException("Private host video canvas was not ready");
         }
-        void ClickToolbar(string tooltip) => ClickGeometryToolbar(window, process, tooltip, options.Artifacts, isolation);
+        void ClickToolbar(string tooltip) => ClickPrivateToolbar(window, process, tooltip, options.Artifacts, isolation);
         void Command(string label)
         {
             isolation.VerifyWindow(hwnd, process);
@@ -761,28 +763,7 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
             File.Copy(fixturePath, Path.Combine(options.Artifacts, label + ".ass"));
             return ContractDocument(fixturePath);
         }
-        void ConfirmToolRadio(string tooltip)
-        {
-            var deadline = Deadline(5);
-            while (Stopwatch.GetTimestamp() < deadline)
-            {
-                var radio = window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().First(element => element.Current.Name.Contains(tooltip, StringComparison.OrdinalIgnoreCase));
-                if (radio.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) && ((TogglePattern)toggle).Current.ToggleState == ToggleState.On)
-                {
-                    File.AppendAllText(Path.Combine(options.Artifacts, "toolbar-evidence.ndjson"), JsonSerializer.Serialize(new
-                    {
-                        phase = "post-state",
-                        target = radio.Current.Name,
-                        state = "On"
-                    }) + Environment.NewLine);
-                    return;
-                }
-                if (radio.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection) && ((SelectionItemPattern)selection).Current.IsSelected)
-                    return;
-                Thread.Sleep(50);
-            }
-            throw new InvalidOperationException("Single tool command did not select the intended radio: " + tooltip);
-        }
+        void ConfirmToolRadio(string tooltip) => ConfirmToolbarSelection(window, tooltip, options.Artifacts);
         const string linkingTooltip = "Link origins and clips to supported subtitle geometry edits";
         var baseline = Save("before");
         Capture("before");
@@ -1307,10 +1288,39 @@ static int RunGeometryContract(DriverOptions options, PrivateDesktop isolation)
     finally { if (process is { HasExited: false }) isolation.Stop(process); }
 }
 
-static void ClickGeometryToolbar(AutomationElement window, Process process, string tooltip, string artifacts, PrivateDesktop isolation)
+static void ConfirmToolbarSelection(AutomationElement window, string tooltip, string artifacts)
+{
+    var deadline = Deadline(5);
+    while (Stopwatch.GetTimestamp() < deadline)
+    {
+        var radio = window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().First(element => element.Current.Name.Contains(tooltip, StringComparison.OrdinalIgnoreCase));
+        if (radio.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) && ((TogglePattern)toggle).Current.ToggleState == ToggleState.On)
+        {
+            File.AppendAllText(Path.Combine(artifacts, "toolbar-evidence.ndjson"), JsonSerializer.Serialize(new
+            {
+                phase = "post-state",
+                target = radio.Current.Name,
+                state = "On"
+            }) + Environment.NewLine);
+            return;
+        }
+        if (radio.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection) && ((SelectionItemPattern)selection).Current.IsSelected)
+            return;
+        Thread.Sleep(50);
+    }
+    throw new InvalidOperationException("Single tool command did not select the intended radio: " + tooltip);
+}
+
+static void ClickPrivateToolbar(AutomationElement window, Process process, string tooltip, string artifacts, PrivateDesktop isolation)
 {
     isolation.VerifyWindow(new nint(window.Current.NativeWindowHandle), process);
     var target = window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().Single(element => element.Current.IsEnabled && element.Current.ControlType == ControlType.Button && element.Current.Name.Contains(tooltip, StringComparison.OrdinalIgnoreCase));
+    ClickToolbarButton(target, process, artifacts, isolation);
+}
+
+static void ClickToolbarButton(AutomationElement target, Process process, string artifacts, PrivateDesktop isolation)
+{
+    var tooltip = target.Current.Name;
     var rectangle = target.Current.BoundingRectangle;
     if (rectangle.IsEmpty || rectangle.Width <= 0 || rectangle.Height <= 0 || target.Current.IsOffscreen)
         throw new InvalidOperationException("Toolbar target is not visible: " + tooltip);
@@ -1332,7 +1342,8 @@ static void ClickGeometryToolbar(AutomationElement window, Process process, stri
     File.AppendAllText(Path.Combine(artifacts, "toolbar-evidence.ndjson"), JsonSerializer.Serialize(new
     {
         phase = "single-actuation",
-        target = target.Current.Name,
+        t_monotonic_ns = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency),
+        target = tooltip,
         owner,
         toolbar = $"0x{toolbar.ToInt64():X}",
         screen = new
@@ -1445,13 +1456,17 @@ static void AssertGeometryClip(string source, string actual, Func<double, double
 
 
 
-static int RunInputContract(DriverOptions options)
+static TimeSpan InputContractTimeout(DriverOptions options) =>
+    TimeSpan.FromSeconds(Math.Max(120, options.TimeoutSeconds * 6));
+
+static int RunInputContract(DriverOptions options, PrivateDesktop isolation)
 {
     var rapid = options.InputContract.StartsWith("rapid-", StringComparison.Ordinal);
     var scenario = InputContractCase.Get(rapid ? options.InputContract[6..] : options.InputContract);
     if (rapid && (scenario.Hold || scenario.Freehand || scenario.RejectPress || scenario.Name == "vector-node"))
         throw new ArgumentException("Rapid regrab requires a paired-snapshot feature tool");
     PrepareArtifactsDirectory(options.Artifacts);
+    isolation.RecordDriver();
     var fixturePath = Path.Combine(options.Artifacts, "scenario.ass");
     var profilePath = Path.Combine(options.Artifacts, "profile");
     var hostArtifactsPath = Path.Combine(options.Artifacts, "host");
@@ -1463,11 +1478,12 @@ static int RunInputContract(DriverOptions options)
     WriteProfileConfig(profilePath, options.SubtitleProvider);
     Directory.CreateDirectory(hostArtifactsPath);
     Process? process = null;
+    nint mainHwnd = 0;
     var results = new List<string>();
     var rapidChecks = new List<(string Expected, string Actual, string Label)>();
     var rapidAttempted = false;
     var rapidWitnessChecked = false;
-    var totalTimeout = TimeSpan.FromSeconds(Math.Max(120, options.TimeoutSeconds * 6));
+    var totalTimeout = InputContractTimeout(options);
     using var watchdog = new Timer(_ =>
     {
         File.WriteAllText(resultPath, JsonSerializer.Serialize(new
@@ -1491,20 +1507,36 @@ static int RunInputContract(DriverOptions options)
         foreach (var value in new[] { "--gui-test", "host", "--profile-dir", profilePath,
             "--artifacts", hostArtifactsPath, "--open", fixturePath, "--open", options.Video })
             AddArgument(startInfo, value);
-        process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Aegisub");
+        process = isolation.Start(startInfo, "actual-host");
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(hostArtifactsPath, "ready.json"),
             process, TimeSpan.FromSeconds(options.TimeoutSeconds));
-        var mainWindow = UiaDriver.WaitForMainWindow(process, TimeSpan.FromSeconds(options.TimeoutSeconds));
-        var mainHwnd = new nint(mainWindow.Current.NativeWindowHandle);
+        mainHwnd = isolation.MainWindow(process, options.TimeoutSeconds);
+        isolation.VerifyWindow(mainHwnd, process);
+        var mainWindow = AutomationElement.FromHandle(mainHwnd);
         ShowWindow(mainHwnd, NativeConstants.ShowNoActivate);
         if (!SetWindowPos(mainHwnd, 0, 40, 40, options.WindowWidth, options.WindowHeight,
                 SetWindowPosFlags.NoActivate | SetWindowPosFlags.ShowWindow))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "SetWindowPos failed");
         Thread.Sleep(rapid ? Math.Max(2500, options.SettleMilliseconds) : options.SettleMilliseconds);
-        SelectVisibleDialogueLines(mainWindow);
-        SelectVisualTool(mainWindow, scenario.Tooltip);
+        // InvokePattern on a native toolbar can inject mouse input at the global cursor.
+        // Keep setup, Save and Undo on the same private desktop as the canvas gestures.
+        var undoId = ObservedWindowsCommand.FindMenuCommand(mainHwnd, process.Id, "Edit", "Nothing to undo");
+        void Undo()
+        {
+            isolation.VerifyWindow(mainHwnd, process);
+            ObservedWindowsCommand.PostMenuCommand(mainHwnd, process.Id, undoId);
+            WaitForUndo(mainWindow, process, options.TimeoutSeconds);
+        }
+        void SelectTool(string tooltip)
+        {
+            ClickPrivateToolbar(mainWindow, process, tooltip, options.Artifacts, isolation);
+            ConfirmToolbarSelection(mainWindow, tooltip, options.Artifacts);
+        }
+        ClickPrivateToolbar(mainWindow, process, "visible on the current video frame", options.Artifacts, isolation);
+        SelectTool(scenario.Tooltip);
         Thread.Sleep(250);
-        var canvas = WaitForVideoCanvas(process, options.TimeoutSeconds);
+        var canvas = WaitForVideoCanvas(process, options.TimeoutSeconds, mainHwnd);
+        isolation.VerifyWindow(canvas, process);
         if (!GetClientRect(canvas, out var rect) || rect.Width < 320 || rect.Height < 240
             || Math.Abs(rect.Width / (double)rect.Height - 640.0 / 480.0) > 0.005)
             throw new InvalidOperationException("Input contracts require a 4:3 canvas of at least 320x240");
@@ -1546,6 +1578,7 @@ static int RunInputContract(DriverOptions options)
                     }) + Environment.NewLine);
             }
             EnsureSaved(mainWindow, process, fixturePath, options.TimeoutSeconds,
+                button => ClickToolbarButton(button, process, options.Artifacts, isolation),
                 requireEdit ? name : null, Record);
             File.Copy(fixturePath, Path.Combine(options.Artifacts, name + ".ass"));
             var document = ContractDocument(fixturePath);
@@ -1554,7 +1587,7 @@ static int RunInputContract(DriverOptions options)
         }
         void Restore(string name)
         {
-            InvokeUndo(mainWindow, process, options.TimeoutSeconds);
+            Undo();
             var restored = Save(name + "-undo");
             AssertContractEqual(initial, restored, name + ": one Undo restores original document");
             Thread.Sleep(250);
@@ -1599,7 +1632,7 @@ static int RunInputContract(DriverOptions options)
             var secondEdit = Save("sequential-second");
             if (secondEdit == firstEdit)
                 throw new InvalidOperationException("Reference second drag did not accumulate a delta");
-            InvokeUndo(mainWindow, process, options.TimeoutSeconds);
+            Undo();
             AssertContractEqual(firstEdit, Save("sequential-undo-second"), "Reference second Undo boundary");
             Restore("sequential-first");
             Thread.Sleep(2500);
@@ -1614,12 +1647,12 @@ static int RunInputContract(DriverOptions options)
             SendMouseToWindow(canvas, WindowMessage.LeftButtonUp, secondEnd, 0);
             WaitForCapture(canvas, false, process, options.TimeoutSeconds);
             rapidChecks.Add((secondEdit, Save("rapid-second"), "Displayed feature regrab accumulates against latest model"));
-            InvokeUndo(mainWindow, process, options.TimeoutSeconds);
+            Undo();
             var afterFirstUndo = Save("rapid-undo-second");
             rapidChecks.Add((firstEdit, afterFirstUndo, "Rapid second drag has its own Undo boundary"));
             if (afterFirstUndo != initial)
             {
-                InvokeUndo(mainWindow, process, options.TimeoutSeconds);
+                Undo();
                 rapidChecks.Add((initial, Save("rapid-first-undo"), "Rapid first drag has its own Undo boundary"));
             }
         }
@@ -1644,7 +1677,7 @@ static int RunInputContract(DriverOptions options)
         }
         else if (scenario.Freehand)
         {
-            SelectVisualTool(mainWindow, scenario.Submode!);
+            SelectTool(scenario.Submode!);
             var points = new[] { start, new PointI(start.X + 75, start.Y + 8),
                 new PointI(start.X + 80, start.Y + 84), new PointI(start.X + 160, start.Y + 70) };
             var end = new PointI(points[^1].X + 11, points[^1].Y - 7);
@@ -1723,9 +1756,9 @@ static int RunInputContract(DriverOptions options)
     }
     catch (Exception error)
     {
-        if (process is not null && !process.HasExited && process.MainWindowHandle != 0)
+        if (process is not null && !process.HasExited && mainHwnd != 0)
         {
-            try { RequestCleanClose(process, process.MainWindowHandle, 3); }
+            try { RequestCleanClose(process, mainHwnd, 3); }
             catch (Exception closeError) { Console.Error.WriteLine("visual_tool_input_contract.failure_close=" + closeError.Message); }
         }
         var reportedError = error;
@@ -1917,6 +1950,7 @@ static void WriteProfileConfig(string profilePath, string subtitleProvider)
                 ["Load Linked Files"] = 0,
             },
         },
+        ["Provider"] = new { Video = new { FFmpegSource = new Dictionary<string, bool> { ["Prompt for Scene Change"] = false } } },
         ["Subtitle"] = new Dictionary<string, object>
         {
             ["Provider"] = subtitleProvider,
@@ -2032,7 +2066,7 @@ static void WaitForButtonPushState(nint marker, bool pushed, Process process, lo
     throw new TimeoutException($"Posted queue marker did not reach pushed={pushed}");
 }
 
-static nint WaitForVideoCanvas(Process process, int timeoutSeconds)
+static nint WaitForVideoCanvas(Process process, int timeoutSeconds, nint frame = 0)
 {
     var deadline = Deadline(timeoutSeconds);
     while (Stopwatch.GetTimestamp() < deadline)
@@ -2040,7 +2074,8 @@ static nint WaitForVideoCanvas(Process process, int timeoutSeconds)
         ThrowIfProcessFailed(process);
         UiaDriver.ThrowIfFatalDialog(process);
         process.Refresh();
-        var candidate = EnumerateChildWindows(process.MainWindowHandle)
+        var mainWindow = frame != 0 ? frame : process.MainWindowHandle;
+        var candidate = EnumerateChildWindows(mainWindow)
             .Where(IsWindowVisible)
             .Select(hwnd => (Hwnd: hwnd, Class: NativeClassName(hwnd), Rect: NativeWindowRect(hwnd)))
             .Where(item => item.Class.Equals("wxGLCanvas", StringComparison.OrdinalIgnoreCase)
@@ -2048,7 +2083,7 @@ static nint WaitForVideoCanvas(Process process, int timeoutSeconds)
                 && item.Rect.Height >= 90)
             .OrderByDescending(item => item.Rect.Area)
             .FirstOrDefault();
-        if (candidate.Hwnd != 0 && IsWindowEnabled(process.MainWindowHandle))
+        if (candidate.Hwnd != 0 && IsWindowEnabled(mainWindow))
             return candidate.Hwnd;
         Thread.Sleep(100);
     }
@@ -2268,6 +2303,7 @@ static void EnsureSaved(
     Process process,
     string projectPath,
     int timeoutSeconds,
+    Action<AutomationElement> invokeSave,
     string? requiredEdit = null,
     Action<string, string, string?>? record = null)
 {
@@ -2290,7 +2326,7 @@ static void EnsureSaved(
     var command = record == null ? null : save.Current.Name;
     var previousWrite = File.GetLastWriteTimeUtc(projectPath);
     record?.Invoke("invoke", mainWindow.Current.Name, command);
-    UiaDriver.Invoke(save);
+    invokeSave(save);
     record?.Invoke("returned", mainWindow.Current.Name, command);
     var deadline = Deadline(timeoutSeconds);
     while (Stopwatch.GetTimestamp() < deadline)
@@ -2312,6 +2348,11 @@ static void InvokeUndo(AutomationElement mainWindow, Process process, int timeou
 {
     UiaDriver.FocusAndVerify(mainWindow, process, TimeSpan.FromSeconds(5));
     SendChord(NativeConstants.VirtualKeyControl, (ushort)'Z');
+    WaitForUndo(mainWindow, process, timeoutSeconds);
+}
+
+static void WaitForUndo(AutomationElement mainWindow, Process process, int timeoutSeconds)
+{
     var deadline = Deadline(timeoutSeconds);
     while (Stopwatch.GetTimestamp() < deadline)
     {
