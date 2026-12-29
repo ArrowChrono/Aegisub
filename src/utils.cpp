@@ -390,7 +390,9 @@ agi::fs::path SelectDirectorySelector(wxString const& message, std::string const
 }
 
 wxString LocalizedLanguageName(wxString const& lang) {
-	auto name = agi::unicode::language_name(lang.utf8_string());
+	// Keep the gettext catalog key for lookup. ICU needs a script subtag for the display name.
+	auto const display_locale = lang == wxS("sr_RS@latin") ? wxString(wxS("sr_Latn_RS")) : lang;
+	auto name = agi::unicode::language_name(display_locale.utf8_string());
 	if (!name.empty()) return to_wx(name);
 
 	if (auto info = wxLocale::FindLanguageInfo(lang))

@@ -256,8 +256,6 @@ sealed partial class PackageTool(
         foreach (var file in catalogs)
         {
             var locale = Path.GetFileNameWithoutExtension(file);
-            // ICU expects the script subtag before the region.
-            if (locale == "sr_RS@latin") locale = "sr_Latn_RS";
             CopyFile(file, Path.Combine(share, "locale", locale, "LC_MESSAGES", "aegisub.mo"));
         }
 

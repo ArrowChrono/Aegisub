@@ -1,4 +1,5 @@
 #include "../../src/aegisublocale_compat.h"
+#include "../../src/utils.h"
 
 #include <gtest/gtest.h>
 
@@ -45,6 +46,14 @@ TEST(aegisublocale_compat, maps_bcp47_script_tag_to_existing_posix_variant_trans
 	preferred.push_back(wxS("sr-Latn-RS"));
 
 	EXPECT_EQ(wxS("sr_RS@latin"), aegisub::locale::FindPreferredTranslation(supported, preferred));
+}
+
+TEST(aegisublocale_compat, displays_serbian_catalogs_in_their_own_scripts) {
+	auto const latin = LocalizedLanguageName(wxS("sr_RS@latin"));
+	auto const cyrillic = LocalizedLanguageName(wxS("sr_RS"));
+	EXPECT_EQ(LocalizedLanguageName(wxS("sr_Latn_RS")), latin);
+	EXPECT_TRUE(latin.Contains(wxS("srpski")));
+	EXPECT_TRUE(cyrillic.Contains(wxS("српски")));
 }
 
 TEST(aegisublocale_compat, maps_traditional_chinese_script_tag_to_existing_posix_translation) {

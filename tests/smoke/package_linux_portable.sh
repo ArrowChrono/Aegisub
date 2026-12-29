@@ -24,7 +24,8 @@ package=(dotnet build/package-portable.cs -- --mode package --platform linux-x64
     test -s licenses/NativeAOT/MIR.SceneChange.txt
     test -s licenses/vcpkg/wxwidgets.txt
     test -s licenses/Aegisub.txt
-    test -s share/locale/sr_Latn_RS/LC_MESSAGES/aegisub.mo
+    test -s share/locale/sr_RS@latin/LC_MESSAGES/aegisub.mo
+    test -s share/locale/sr_RS/LC_MESSAGES/aegisub.mo
     test -d share/automation/include
     HOME="$out" timeout 15 ./aegisub --help >/dev/null
 )

@@ -261,7 +261,8 @@ select a subset, e.g. `--providers lsmasnative` for playback without a bundled
 subtitle renderer. The [Linux contract](linux-runtime.md) applies to every
 selected library. The tool rejects undeclared ELF files and glibc requirements
 above 2.28. It collects the build's vcpkg notices, NativeAOT notices, Automation
-scripts and translations, mapping `sr_RS@latin` to ICU's `sr_Latn_RS`.
+scripts and translations. Catalogs retain their original gettext identifiers,
+including `sr_RS@latin`.
 
 The default name is `Aegisub-<git describe>-linux-x64`. Override it with
 `--package-name`. Check the adjacent `.tar.xz.sha256` with `sha256sum -c`,
