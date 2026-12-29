@@ -157,6 +157,11 @@ TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) 
 	auto dir = project / "subs";
 	ASSERT_TRUE(fs::create_directories(dir));
 	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
+	// Stage a closed file outside the watched tree. Creating it after rebinding
+	// can start a second debounce window during the moved-tree probe.
+	auto replacement = root / "replacement";
+	ASSERT_TRUE(fs::create_directories(replacement / "subs"));
+	ASSERT_TRUE(std::ofstream(replacement / "subs" / "main.ass") << "early");
 	MainQueue queue;
 	Install(OpenNative, queue.post);
 	auto stop = agi::make_scope_exit([] { Shutdown(); });
@@ -178,8 +183,7 @@ TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) 
 		inventory.UpdateDirectories({root, project, dir});
 		EXPECT_FALSE(inventory.UpdateDirectories({root, project, dir}));
 		fs::rename(project, root / "moved");
-		ASSERT_TRUE(fs::create_directories(dir));
-		ASSERT_TRUE(std::ofstream(dir / "main.ass") << "early");
+		fs::rename(replacement, project);
 		// Each subscription debounces independently. Finish recovery before probing the moved tree.
 		ASSERT_TRUE(queue.Run());
 		if (scans == 0 || changes == 0) {
