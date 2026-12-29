@@ -120,6 +120,9 @@ void VideoSlider::SetValue(int value) {
 	val = value;
 	if (cursor_moved) {
 		Refresh(false);
+#ifdef __WXMSW__
+		if (c->GetCore().videoController->IsPlaying()) return;
+#endif
 		Update();
 	}
 }

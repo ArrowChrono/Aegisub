@@ -330,8 +330,13 @@ void VideoBox::UpdateTimeBoxes() {
 	}
 
 	VideoPosition->Refresh(false);
-	VideoPosition->Update();
 	VideoSubsPos->Refresh(false);
+#ifdef __WXMSW__
+	// Let playback paints coalesce with the frame input and slider. Paused
+	// navigation still needs immediate feedback between repeated seeks.
+	if (core.videoController->IsPlaying()) return;
+#endif
+	VideoPosition->Update();
 	VideoSubsPos->Update();
 }
 
