@@ -56,8 +56,14 @@ they are not source fixtures and should not be committed.
 
 `best-fit-frame.png` and `vertical-zero-decimals-frame.png` are actual rendered
 640×480 subtitle frames exported with Aegisub's **Save Frame** command, not
-`PrintWindow` captures. Export waits for the complete PNG IEND chunk and verifies
-dimensions and non-black image content.
+`PrintWindow` captures. Export waits up to 15 seconds for a single visible edit
+with a PNG filename to become enabled. Multiple visible matches fail immediately.
+The driver reads back the destination before saving, waits for the complete PNG
+IEND chunk and verifies dimensions and non-black image content.
+
+For a filename failure, check `result.json` for the exception stack and search
+`driver.log` for `snapshot Edit candidates`. Each change records the dialog and
+edit handles, control IDs, visibility, enabled state and text.
 
 The ASS comparisons verify the public UI-to-solver-to-serialization path, not a
 copy of the solver algorithm. Numerical geometric fit quality should additionally

@@ -135,13 +135,14 @@ sealed class Scenario
         }
         catch (Exception error)
         {
+            Console.Error.WriteLine(error);
+            File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = false, checks, error = error.Message, stack = error.ToString() }, Json));
             if (app is { HasExited: false })
                 File.WriteAllText(Path.Combine(artifacts, "top-windows.json"), JsonSerializer.Serialize(isolation.Windows(app).Select(h => new { handle = $"{h:X}", title = isolation.ReadText(h, app), class_name = PrivateDesktop.ClassName(h), visible = Native.IsWindowVisible(h), enabled = Native.IsWindowEnabled(h), children = Native.Children(h).Select(c => isolation.ReadText(c, app)).ToArray() }), Json));
             if (main != 0 && app is { HasExited: false })
                 try { ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "failure.png")); Dump(main, "failure-uia"); }
                 catch (Exception diagnosticError) { Console.Error.WriteLine(diagnosticError); }
-            File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = false, checks, error = error.Message }, Json));
-            Console.Error.WriteLine(error); return 1;
+            return 1;
         }
         finally { if (app is not null) { isolation.Stop(app); app.Dispose(); } }
     }
@@ -151,6 +152,7 @@ sealed class Scenario
         Directory.CreateDirectory(Path.Combine(profile, "user"));
         WriteConfig(JsonNode.Parse("""
             { "App": { "Auto": { "Check For Updates": false, "Load Linked Files": 0 } },
+              "Provider": { "Video": { "FFmpegSource": { "Prompt for Scene Change": false } } },
               "Subtitle": { "Provider": "libass" },
               "Video": { "Open Audio": false, "Scale with DPI": false, "Default Zoom": 7, "Renderer": { "Backend": "opengl" } },
               "Tool": { "Visual": { "Autohide": false, "Perspective": { "Fit Text": true, "Tag Policy": 1, "Shape Tolerance": 100, "Decimal Places": 4 } } } }
@@ -355,10 +357,22 @@ sealed class Scenario
         Command("Save Frame"); nint dialog = 0;
         Wait(() => { dialog = isolation.Windows(app!).FirstOrDefault(h => Native.IsWindowVisible(h) && PrivateDesktop.ClassName(h) == "#32770" && isolation.ReadText(h, app!) == "Save PNG snapshot"); return dialog != 0 && Native.IsWindowVisible(dialog); }, "Save PNG snapshot dialog");
         nint edit = 0;
+        string? lastCandidates = null;
         Wait(() => {
-            edit = Native.Children(dialog).SingleOrDefault(h => PrivateDesktop.ClassName(h) == "Edit" && Native.IsWindowVisible(h)
-                && isolation.ReadText(h, app!).EndsWith(".png", StringComparison.OrdinalIgnoreCase));
-            return edit != 0;
+            isolation.VerifyWindow(dialog, app!);
+            var candidates = Native.Children(dialog).Where(h => PrivateDesktop.ClassName(h) == "Edit")
+                .Select(h => new { Handle = h, Id = Native.GetDlgCtrlID(h), Visible = Native.IsWindowVisible(h),
+                    Enabled = Native.IsWindowEnabled(h), Text = isolation.ReadText(h, app!) }).ToArray();
+            var details = string.Join(", ", candidates.Select(c => c.ToString()));
+            if (details != lastCandidates)
+            {
+                Console.WriteLine($"{label} snapshot Edit candidates in {dialog:X}: [{details}]");
+                lastCandidates = details;
+            }
+            var match = candidates.SingleOrDefault(c => c.Visible && c.Text.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+            if (match is not { Enabled: true }) return false;
+            edit = match.Handle;
+            return true;
         }, "Snapshot filename");
         var destination = Path.Combine(artifacts, label + "-frame.png");
         isolation.VerifyWindow(edit, app!); Native.Text(edit, destination);
@@ -500,6 +514,7 @@ static class Native
     [DllImport("user32.dll")] public static extern bool ScreenToClient(nint hwnd, ref Point point);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(nint hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] static extern nint SendMessageTimeout(nint hwnd, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(nint parent, Callback callback, nint parameter);
