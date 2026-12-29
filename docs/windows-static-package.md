@@ -25,9 +25,15 @@ cmake --install $build --config Release --component WindowsNotices --prefix $sta
 dotnet build/package-win-portable.cs -- --mode package --static-aot --build-dir $stage --output-dir build-dir/portable-static-release
 ```
 
-The static application file list includes only Aegisub.exe and lua51.dll. Both Windows variants require [config.json](../packages/win_portable/config.json) at the ZIP root so the application stores settings beside the executable. The packager adds notices, Automation, translations, CSRI and optional media backends from the common manifest. Test an incremental staging directory containing stale Runtime, ICU, wxWidgets, Boost.Locale, SDK and XAudio2 Redist DLLs as well. Check the actual ZIP root and run the extracted application. Install the [SDK](../tests/smoke/installed_core_api/README.md) separately. The optional libplacebo DLL currently imports MSVCP140, VCRUNTIME140 and VCRUNTIME140_1. Test that backend with its prerequisites. The complete language server release belongs in `runtimes/LuaLS/`, matching the Lua Workspace default. Keep its private VC++ DLLs in `runtimes/LuaLS/bin/`.
+The static application file list includes only Aegisub.exe and lua51.dll. Both Windows variants require [config.json](../packages/win_portable/config.json) at the ZIP root so the application stores settings beside the executable. The packager adds notices, Automation, translations, CSRI and optional media backends from the common manifest. Test an incremental staging directory containing stale Runtime, ICU, wxWidgets, Boost.Locale, SDK and XAudio2 Redist DLLs as well. Check the actual ZIP root and run the extracted application. Install the [SDK](../tests/smoke/installed_core_api/README.md) separately. The complete language server release belongs in `runtimes/LuaLS/`, matching the Lua Workspace default. Keep its private VC++ DLLs in `runtimes/LuaLS/bin/`.
 
 For the dynamic Windows build, install WindowsNotices into the configuration output directory and run the packager against that directory without `--static-aot`. The packager checks the Runtime DLL version. Other platforms retain their shared NativeAOT libraries.
+
+## Optional video renderer
+
+The [portable manifest](../build/package-win-portable.thirdparty.json) selects libplacebo 7.387.0. Its x64 DLL directly imports `vkGetInstanceProcAddr` from `vulkan-1.dll`. Windows needs the Vulkan loader to load this DLL even for D3D11 and libplacebo OpenGL. Neither backend requires a Vulkan-capable device. When changing the archive, check `dumpbin /dependents runtimes/libplacebo.dll` and `dumpbin /imports:vulkan-1.dll runtimes/libplacebo.dll` on the extracted package.
+
+On a clean Windows system without the loader, leave the packaged DLL in place, select `libplacebo` and open a video. Test [default D3D11 and the OpenGL override](video-renderer-d3d11.md#choosing-a-backend) in separate launches. Check the log for the load failure and fallback to built-in OpenGL, verify that the video displays and confirm the saved preference remains unchanged.
 
 ## License sources
 
