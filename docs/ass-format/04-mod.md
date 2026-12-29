@@ -68,6 +68,16 @@ xy 最长已知前缀、libass 有序匹配都可能只识别扩展名的一部�
 - `\blendadd` 等混合方式，名称有 `over`、`add`、`sub`、`mult`、`scr`、`diff`、`rsub`、`isub`。还接受短数字串强转枚举，写出优先使用已知名称。见 [分派](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/RTS.cpp#L3716-L3735) 和 [枚举](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/STS.h#L82-L92)。背景参与运算，不能仅靠改变字幕 RGB 等价转换。
 - `\lua(func,…)` 需 Lua 构建。还存在[先查同名全局函数](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/RTS.cpp#L2466-L2523)再匹配内置标签的路径。即使文件中没有 lua 字样也不能推断安全。见 [显式调用](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/RTS.cpp#L3273-L3331)。新编辑器默认只保存并标记脚本节点，不执行不可信字幕指令；图片限用户授权的资源目录，限制尺寸和解码总量。
 
+### VSFilterMod 2.5.2.7 的两项只读边界
+
+2026-12-29 结束本轮方言核对。[110 项对照](../ass-language.md#evidence-limits-by-target)中，108 项可判定影响。以下两项保留原文和来源，影响未知，不能据此自动改写。识别出标签或复现单个画面都不足以判定其一般语义。
+
+**脚本调用（`lua/*`）。** 显式调用和同名全局函数拦截都可能改变输出。离线分析不执行脚本，受影响字段保留 `unsupported_renderer_script`。复查时只用自建函数。历史对照把事件设为 1000–3000 ms，时长不符返回字号 30，否则以事件内 1000 ms 为界从 60 切换到 70。在视频时刻 1500、1999、2000、2500、1500 ms，重新打开及复用实例都依次匹配 60、60、70、70、60。libass 与 pinterf 均保持 40。这组结果只验证了该函数的相对时钟和回跳行为。
+
+**三参数定位（`pos/3`）。** 首个 `\pos(x,y,z)` 可占用定位槽，片段深度可单独判定。屏幕坐标保留 `mod_position_projection`，不能把声明的 XY、原点或后续两参数定位当成可靠落点。复查可用 2 秒事件、`\an7`、零描边和阴影、32×24 绘图及 `\pos(0,120,0)`。四个独立进程在 0 ms 均匹配 `\pos(120,0)`，500 ms 首个蓝色通道非零像素的 Y 却依次为 0、48、48、0。仅加载这一条并直接取 500 ms 首帧，另四个进程得到 0、0、20、0。
+
+[三参数解析](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/RTS.cpp#L3510-L3544)只写 `param[0..3]`，而 `param[0]` 为零时[线性求值](https://github.com/AmusementClub/VSFilterMod/blob/7a00567e4a49b6310691b9a6791646b2a018bfa2/src/subtitles/RTS.cpp#L4234-L4388)还读取 `param[4]`。尚未确认该二进制中第五项的实际取值来源。复查时固定构建、画布和时间，保留逐进程像素对照，并分别检查[位置与深度](../../tests/tests/ass_semantics.cpp#L2302)和[两项未知原因](../../tests/smoke/verify_ass_evidence.py#L113)。
+
 ## 3. 导出决策
 
 1. 建立完整的 Mod 语法树，并在副本上用 xy 的消费规则复扫。并列显示同一跨度的两种解释，优先报告位置、重置、动画作用域和资源依赖。

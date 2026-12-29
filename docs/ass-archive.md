@@ -223,7 +223,7 @@ This is the tracked acceptance record for phase 6G. Logs, generated ASS files, f
 
 The verdict has three explicit limits:
 
-* **Compatibility tail is not passed.** Two of 110 VSFilterMod controls remain unknown: arbitrary `lua/*` script results and the `pos/3` projection (`mod_position_projection`). The 2026-12-18 master-table scope excludes the compatibility tail, performance and complete layout prediction from this phase's gate. `2026-12-17-ass-6c-4-dialects.md` stays in progress for those two unknowns. If clearing them becomes an admission requirement, the 6G verdict is blocked pending 6C.4.
+* **Compatibility tail is not passed.** Two of 110 VSFilterMod controls remain unknown: arbitrary `lua/*` script results and the `pos/3` projection (`mod_position_projection`). The 2026-12-18 master-table scope excludes the compatibility tail, performance and complete layout prediction from this phase's gate. The 6C.4 investigation closed on 29 December 2026 with both forms still read-only. The [VSFilterMod manual](ass-format/04-mod.md) records the clock and position controls for future investigation.
 * **Platform coverage is Windows x64 only.** Linux, macOS and the build without STC were not run. Core rules and provider-independent checks have Windows evidence only; non-Windows adapters and the no-STC host remain unverified.
 * **Unrun checks are not counted as passes.** `lua-workspace-language-e2e.exe` (external LuaLS workspace E2E) and GUI UIA scenarios outside the Motion Apply suite were not run, and no table relies on them. The eight-case Motion Apply GUI suite ran and passed in the native, STC-disabled editor path.
 
