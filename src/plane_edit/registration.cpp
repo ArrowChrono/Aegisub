@@ -88,7 +88,7 @@ bool Sample(GrayView image, double x, double y, double& value) {
 	return true;
 }
 
-bool Solve(double a[8][8], double b[8], double x[8], int count) {
+bool Solve(double a[8][8], double b[8], double x[8], int count, double min_pivot) {
 	for (int col = 0; col < count; ++col) {
 		int pivot = col;
 		for (int row = col + 1; row < count; ++row) {
@@ -96,7 +96,7 @@ bool Solve(double a[8][8], double b[8], double x[8], int count) {
 				pivot = row;
 			}
 		}
-		if (std::abs(a[pivot][col]) < 1e-10) {
+		if (std::abs(a[pivot][col]) < min_pivot) {
 			return false;
 		}
 		if (pivot != col) {
@@ -496,7 +496,36 @@ struct PlanarTrackerBackend::Fit {
 		return inliers.Correlation();
 	}
 
-	bool SolveUpdate(Level const& reference, double weight, double (&delta)[8]) {
+	// A flat background can give a high inlier NCC even after all useful
+	// edges disappear. Require support on the edges themselves and a stable
+	// pivot for each normalized motion parameter, including rotation.
+	bool SupportsSparsePose(Level const& reference, GrayView image, Matrix const& h) {
+		auto const fit = Reweight(reference, Observe(reference, image, h, 1), true, config.max_occlusion_fraction);
+		if (fit.Correlation() < config.ncc_min) {
+			return false;
+		}
+		double energy = 0;
+		double edges = 0;
+		double matched = 0;
+		for (size_t i = 0; i < reference.points.size(); ++i) {
+			auto const& g = reference.points[i].gradient;
+			if (g[0] == 0 && g[1] == 0) {
+				continue;
+			}
+			energy += (g[0] * g[0]) + (g[1] * g[1]);
+			++edges;
+			matched += observations[i].weight;
+		}
+		// Translation and shape use the same radius normalization. Compare
+		// pivots to the original gradient energy so a nearly circular remnant
+		// cannot pass on the small rotation signal from pixel quantization.
+		constexpr double min_pivot_fraction = .03;
+		double delta[8] = {};
+		return edges > 0 && matched >= (1 - config.max_occlusion_fraction) * edges &&
+			SolveUpdate(reference, fit.count, delta, min_pivot_fraction * energy);
+	}
+
+	bool SolveUpdate(Level const& reference, double weight, double (&delta)[8], double min_pivot = 1e-10) {
 		auto const& points = reference.points;
 		int parameter_count = 8;
 		if (model == TrackModel::Translation) {
@@ -534,7 +563,7 @@ struct PlanarTrackerBackend::Fit {
 			}
 		}
 
-		if (!Solve(normal, rhs, delta, parameter_count)) {
+		if (!Solve(normal, rhs, delta, parameter_count, min_pivot)) {
 			return false;
 		}
 		if (model == TrackModel::Translation) {
@@ -773,7 +802,10 @@ TrackFailureReason PlanarTrackerBackend::Fit::Align(std::vector<Level> const& le
 	bool const sparse = model == TrackModel::Similarity && median == 0 && raw_correlation < 1 - 1e-9 &&
 		std::ranges::count_if(full.points, [](Point const& p) { return p.gradient[0] == 0 && p.gradient[1] == 0; }) > std::ssize(full.points) / 2;
 	double best_loss = std::numeric_limits<double>::infinity();
-	bool const close = sparse ? FitEdges(full, input, h, h, best_loss) : prior_fit.Correlation() >= config.ncc_min && median <= config.residual_max;
+	// Only the local prior can use the robust edge support. A new search
+	// peak must still pass the untrimmed FitEdges check.
+	bool const close = sparse ? FitEdges(full, input, h, h, best_loss) || SupportsSparsePose(full, input, h)
+		: prior_fit.Correlation() >= config.ncc_min && median <= config.residual_max;
 	std::array<GrayPatch, 2> reduced;
 	GrayView image = input;
 	int top = 0;

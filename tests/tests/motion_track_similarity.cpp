@@ -669,6 +669,7 @@ struct MotionSequence final : MotionFrameReader {
 	std::vector<SimilarityMotion> poses;
 	double (*texture)(double, double) = ObjectTex;
 	FrameInterval occlusion;
+	bool full_occlusion = false;
 
 	FrameReadResult FetchGray(int frame, RoiRect roi, GrayPatch& out) override {
 		auto const& pose = poses.at(frame);
@@ -684,7 +685,7 @@ struct MotionSequence final : MotionFrameReader {
 			for (int x = 0; x < roi.w; ++x) {
 				double const dx = roi.x + x - pose.cx;
 				double const dy = roi.y + y - pose.cy;
-				bool const hidden = frame >= occlusion.first && frame <= occlusion.last && dx > 16;
+				bool const hidden = frame >= occlusion.first && frame <= occlusion.last && (full_occlusion || dx > 16);
 				out.gray[(static_cast<size_t>(y) * roi.w) + x] = hidden ? 75 : Clamp8(texture((c * dx) + (s * dy), (c * dy) - (s * dx)));
 			}
 		}
@@ -757,6 +758,90 @@ TEST(motion_track_similarity, accelerated_pan_stops_without_skipping_or_advancin
 	}
 }
 
+namespace {
+void ExpectDiscPose(TrackSample const& sample, SimilarityMotion const& truth) {
+	ASSERT_EQ(TrackStatus::Ok, sample.status) << "failure=" << static_cast<int>(sample.failure);
+	auto const& m = sample.transform.matrix;
+	EXPECT_NEAR(truth.cx, sample.center_x, .15);
+	EXPECT_NEAR(truth.cy, sample.center_y, .15);
+	EXPECT_NEAR(truth.rot, std::atan2(m[3], m[0]), .005);
+	EXPECT_NEAR(truth.scale, std::hypot(m[0], m[3]), .005);
+}
+
+void CheckDiscMotion(MotionSequence& scene, int frames) {
+	for (int i = 0; i < frames; ++i) {
+		scene.poses.push_back({.cx = 127.5 + (2.4 * i), .cy = 127.5 - (1.5 * i), .rot = .02 * i, .scale = 1 + (.015 * i)});
+	}
+	auto const samples = scene.Track();
+	ASSERT_EQ(scene.poses.size(), samples.size());
+	for (size_t i = 1; i < samples.size(); ++i) {
+		SCOPED_TRACE(i);
+		ExpectDiscPose(samples[i], scene.poses[i]);
+	}
+}
+
+struct Disc {
+	double x, y, radius, gray;
+};
+
+double PaintDisc(double gray, double u, double v, Disc disc) {
+	double const alpha = std::clamp(((disc.radius - std::hypot(u - disc.x, v - disc.y)) * .5) + .5, 0., 1.);
+	return (gray * (1 - alpha)) + (disc.gray * alpha);
+}
+
+double SparseDiscs(double u, double v) {
+	constexpr Disc spots[] = {
+		{.x = -21, .y = -18, .radius = 7, .gray = 40},
+		{.x = 9, .y = -23, .radius = 5, .gray = 200},
+		{.x = -7, .y = 8, .radius = 9, .gray = 210},
+		{.x = 25, .y = -7, .radius = 7, .gray = 30},
+		{.x = 19, .y = 24, .radius = 5, .gray = 90},
+		{.x = -20, .y = 26, .radius = 4, .gray = 80},
+	};
+	double gray = 137;
+	for (auto const& spot : spots) {
+		gray = PaintDisc(gray, u, v, spot);
+	}
+	return gray;
+}
+} // namespace
+
+TEST(motion_track_similarity, sparse_discs_preserve_motion_through_partial_occlusion) {
+	for (bool occluded : {false, true}) {
+		SCOPED_TRACE(occluded);
+		MotionSequence scene;
+		scene.texture = SparseDiscs;
+		if (occluded) {
+			scene.occlusion = {.first = 6, .last = 12};
+		}
+		CheckDiscMotion(scene, 19);
+	}
+}
+
+TEST(motion_track_similarity, sparse_occlusion_rejects_missing_or_rotationally_ambiguous_edges) {
+	for (bool single_disc : {false, true}) {
+		SCOPED_TRACE(single_disc);
+		MotionSequence scene;
+		scene.poses = {{.cx = 127.5, .cy = 127.5}, {.cx = 127.5, .cy = 127.5, .rot = .02}};
+		scene.texture = SparseDiscs;
+		scene.occlusion = {.first = 1, .last = 1};
+		if (single_disc) {
+			// The small off-center mark disambiguates rotation only in the seed.
+			scene.texture = [](double u, double v) {
+				double const gray = PaintDisc(137, u, v, {.x = 0, .y = 0, .radius = 9, .gray = 40});
+				return PaintDisc(gray, u, v, {.x = 25, .y = -7, .radius = 4, .gray = 210});
+			};
+		}
+		else {
+			scene.full_occlusion = true;
+		}
+		auto const samples = scene.Track();
+		ASSERT_EQ(2U, samples.size());
+		EXPECT_EQ(TrackStatus::Failed, samples[1].status);
+		EXPECT_EQ(TrackFailureReason::NccLow, samples[1].failure);
+	}
+}
+
 TEST(motion_track_similarity, partial_occlusion_during_zoom_preserves_real_rotation) {
 	MotionSequence scene;
 	scene.occlusion = {.first = 6, .last = 12};
@@ -772,18 +857,7 @@ TEST(motion_track_similarity, partial_occlusion_during_zoom_preserves_real_rotat
 		}
 		return gray;
 	};
-	for (int i = 0; i <= 14; ++i) {
-		scene.poses.push_back({.cx = 127.5 + (2.4 * i), .cy = 127.5 - (1.5 * i), .rot = .02 * i, .scale = 1 + (.015 * i)});
-	}
-	auto const samples = scene.Track();
-	ASSERT_EQ(scene.poses.size(), samples.size());
-	for (size_t i = 1; i < samples.size(); ++i) {
-		SCOPED_TRACE(i);
-		ASSERT_EQ(TrackStatus::Ok, samples[i].status);
-		auto const& m = samples[i].transform.matrix;
-		EXPECT_NEAR(scene.poses[i].rot, std::atan2(m[3], m[0]), .005);
-		EXPECT_NEAR(scene.poses[i].scale, std::hypot(m[0], m[3]), .005);
-	}
+	CheckDiscMotion(scene, 15);
 }
 
 TEST(motion_track_similarity, session_runs_similarity_and_fills_transform) {
