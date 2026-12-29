@@ -3483,6 +3483,14 @@ msgstr ""
 msgid "Append a bicubic curve to the vector clip"
 msgstr ""
 
+#: ../src/command/vis_tool.cpp:379 ../src/command/vis_tool.cpp:380
+msgid "Delete selected nodes"
+msgstr ""
+
+#: ../src/command/vis_tool.cpp:381
+msgid "Remove selected points from the path draft"
+msgstr ""
+
 #: ../src/command/vis_tool.cpp:383 ../src/command/vis_tool.cpp:384
 msgid "Vector clip: Convert"
 msgstr ""
