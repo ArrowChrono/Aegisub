@@ -70,6 +70,8 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@field provider? AegisubMeasureProvider
 ---@field bounds? ('logical'|'ink'|'coverage')[] Defaults to coverage, or logical and ink with runs.
 ---@field detail? 'runs'
+---@field backdrop? 'rectangle'|'glyphs' Defaults bounds to ink when requested alone.
+---@field padding? number Signed backdrop offset in output pixels.
 ---@field coordinates? 'script'|'output'
 ---@field scene? 'track'|'isolated'
 ---@field canvas? 'video'|'playres'
@@ -110,6 +112,10 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@field reason string
 ---@field lines? AegisubMeasureNode[]
 ---@field runs? AegisubMeasureRun[]
+---@class AegisubMeasureBackdrop
+---@field state AegisubMeasureState
+---@field reason string
+---@field path? string Absolute scale-1 ASS drawing in the requested coordinates.
 ---@class AegisubMeasureResult
 ---@field state AegisubMeasureState
 ---@field reason string
@@ -131,6 +137,7 @@ constexpr auto automation_api_types = R"lua(---@alias AegisubSubtitleRecord Aegi
 ---@field lines? integer
 ---@field line_bounds? AegisubMeasureLine[]
 ---@field layout? AegisubMeasureLayout
+---@field backdrop? AegisubMeasureBackdrop
 ---@field logical? AegisubMeasureBound
 ---@field ink? AegisubMeasureBound
 ---@field coverage? AegisubMeasureBound

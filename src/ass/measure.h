@@ -17,12 +17,15 @@ namespace agi::vfr {
 class Framerate;
 }
 namespace aegisub::measure {
+enum class BackdropKind : uint8_t { None, Rectangle, Glyphs };
 struct Options {
 	bool external_fonts = false;
 	bool isolated = false, output = false, play_canvas = false;
 	bool logical = false, ink = false, coverage = true, runs = false;
 	int output_width = 0, output_height = 0, storage_width = 0, storage_height = 0;
 	int play_width = 0, play_height = 0, layout_width = 0, layout_height = 0;
+	BackdropKind backdrop = BackdropKind::None;
+	double padding = 0; // Output pixels before coordinate conversion.
 };
 struct Status {
 	const char *state = "render_failed", *reason = "render_failed";
@@ -63,6 +66,10 @@ struct Layout {
 	std::vector<LayoutNode> lines;
 	std::vector<LayoutRun> runs;
 };
+struct Backdrop {
+	Status status;
+	std::string path; // Absolute ASS drawing at scale 1.
+};
 struct Sample {
 	int index, video_ms;
 	int event_id = -1;
@@ -71,6 +78,7 @@ struct Sample {
 	std::optional<unsigned> lines;
 	std::vector<LineBounds> line_bounds;
 	std::optional<Layout> layout;
+	std::optional<Backdrop> backdrop;
 };
 struct InspectionQuery {
 	int id;

@@ -24,7 +24,7 @@ std::string_view Text(lua_State *L, int index) {
 Options ReadOptions(lua_State *L, int index, std::string& provider) {
 	if (!lua_istable(L, index)) throw std::invalid_argument("expected_measure_options");
 	Options o;
-	bool has_bounds = false;
+	bool has_bounds = false, has_padding = false;
 	auto choice = [&](char const *first, char const *second) {
 		auto value = Text(L, -1);
 		if (value != first && value != second) throw std::invalid_argument("invalid_measure_option");
@@ -56,6 +56,14 @@ Options ReadOptions(lua_State *L, int index, std::string& provider) {
 			o.storage_width = dimension();
 		else if (name == "storage_height")
 			o.storage_height = dimension();
+		else if (name == "backdrop")
+			o.backdrop = choice("rectangle", "glyphs") ? BackdropKind::Glyphs : BackdropKind::Rectangle;
+		else if (name == "padding") {
+			has_padding = true;
+			if (lua_type(L, -1) != LUA_TNUMBER) throw std::invalid_argument("invalid_padding");
+			o.padding = lua_tonumber(L, -1);
+			if (!std::isfinite(o.padding) || std::abs(o.padding) > 32768) throw std::invalid_argument("invalid_padding");
+		}
 		else if (name == "detail") {
 			if (Text(L, -1) != "runs") throw std::invalid_argument("invalid_measure_detail");
 			o.runs = true;
@@ -83,8 +91,10 @@ Options ReadOptions(lua_State *L, int index, std::string& provider) {
 			throw std::invalid_argument("unknown_measure_option");
 		lua_pop(L, 1);
 	}
-	if (o.runs && !has_bounds) {
-		o.logical = o.ink = true;
+	if (has_padding && o.backdrop == BackdropKind::None) throw std::invalid_argument("padding_requires_backdrop");
+	if ((o.runs || o.backdrop != BackdropKind::None) && !has_bounds) {
+		o.logical = o.runs;
+		o.ink = true;
 		o.coverage = false;
 	}
 	if (o.play_canvas && (o.output_width || o.output_height || o.storage_width || o.storage_height)) throw std::invalid_argument("conflicting_canvas");
@@ -189,6 +199,12 @@ void PushSample(lua_State *L, Sample const& s, Options const& o, std::string con
 	if (o.ink) PushBound(L, "ink", s.ink);
 	if (o.coverage) PushBound(L, "coverage", s.coverage);
 	if (s.layout) PushLayout(L, *s.layout);
+	if (s.backdrop) {
+		lua_createtable(L, 0, 3);
+		PushStatus(L, s.backdrop->status);
+		if (!s.backdrop->path.empty()) set_field(L, "path", s.backdrop->path);
+		lua_setfield(L, -2, "backdrop");
+	}
 }
 }
 int LuaAssFile::LuaAssMeasure(lua_State *L) { return Measure(L, false); }

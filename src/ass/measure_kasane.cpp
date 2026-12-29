@@ -1,5 +1,6 @@
 #include "measure_internal.h"
 #include "../kasane_runtime.h"
+#include "../geometry/drawing_ops.h"
 #include "../translation_service.h"
 #include <libaegisub/icu.h>
 #include <cmath>
@@ -104,11 +105,13 @@ struct FrameOptions {
 	bool mask = false;
 	unsigned threshold = 1;
 	bool isolate = false;
+	bool paths = false;
 };
 Frame Render(Session& session, kasane_track_info const& track, int ms, FrameOptions const& options, Inspection *inspection = nullptr) {
-	auto const& [storage, output, ids, mask, threshold, isolate] = options;
+	auto const& [storage, output, ids, mask, threshold, isolate, paths] = options;
 	auto const& api = session.api;
 	kasane_request request{.size = sizeof(request), .flags = isolate ? KASANE_ISOLATE_EVENT : 0u, .time_ns = ms * 1000000LL, .output_width = output.width, .output_height = output.height, .storage_width = storage.width, .storage_height = storage.height, .mode = KASANE_INDEPENDENT, .views = KASANE_VIEW_LAYOUT};
+	if (paths) request.views |= KASANE_VIEW_PATHS;
 	kasane_frame *frame = nullptr;
 	int status;
 #ifdef KASANE_CAP_EVENT_COVERAGE
@@ -148,6 +151,88 @@ bool ReadChild(kasane_api const& api, kasane_frame *frame, kasane_node const& pa
 	return api.node_at(frame, parent.kind + 1, index, &child) == KASANE_OK && child.size == sizeof(child) &&
 		   child.kind == parent.kind + 1 && child.index == index && child.parent == parent.index &&
 		   child.event_id == parent.event_id && ValidRange(child.children);
+}
+
+bool ReadPath(kasane_api const& api, kasane_frame *frame, kasane_node const& unit, agi::ass::drawing::PathData& path) {
+	using namespace agi::ass::drawing;
+	auto range = unit.projected_path;
+	if (!(unit.valid & KASANE_VALID_PATH) || !ValidRange(range) || !range.count) return false;
+	auto point = [](kasane_point p) { return Point{.x = p.x, .y = p.y}; };
+	auto valid = [](kasane_point p) { return std::isfinite(p.x) && std::isfinite(p.y); };
+	bool open = false;
+	for (uint32_t i = 0; i < range.count; ++i) {
+		kasane_command c{.size = sizeof(c)};
+		if (api.command_at(frame, range.first + i, &c) != KASANE_OK || c.size != sizeof(c)) return false;
+		if (c.op != KASANE_CLOSE && !valid(c.end)) return false;
+		if (!open && c.op != KASANE_MOVE) return false;
+		switch (c.op) {
+			case KASANE_MOVE:
+				if (open) return false;
+				path.commands.push_back({.verb = PathVerb::MoveTo, .p1 = point(c.end)});
+				open = true;
+				break;
+			case KASANE_LINE: path.commands.push_back({.verb = PathVerb::LineTo, .p1 = point(c.end)}); break;
+			case KASANE_CUBIC:
+				if (!valid(c.control1) || !valid(c.control2)) return false;
+				path.commands.push_back({.verb = PathVerb::CubicTo, .p1 = point(c.control1), .p2 = point(c.control2), .p3 = point(c.end)});
+				break;
+			case KASANE_CLOSE:
+				path.commands.push_back({.verb = PathVerb::Close});
+				open = false;
+				break;
+			default: return false;
+		}
+	}
+	return !open;
+}
+
+Backdrop ReadBackdrop(kasane_api const& api, kasane_frame *frame, kasane_node const& event, Options const& o) {
+	using namespace agi::ass::drawing;
+	constexpr Status no_ink{.state = "empty", .reason = "no_ink"};
+	constexpr Status collapsed{.state = "empty", .reason = "empty_backdrop"};
+	bool glyphs = o.backdrop == BackdropKind::Glyphs;
+	if (glyphs && !kasane::HasPaths(api)) return {.status = {.state = "unsupported", .reason = "paths_abi"}};
+	std::vector<PathData> paths;
+	for (uint32_t i = 0; i < event.children.count; ++i) {
+		kasane_node line{.size = sizeof(line)};
+		if (!ReadChild(api, frame, event, i, line)) return {.status = invalid_layout};
+		for (uint32_t j = 0; j < line.children.count; ++j) {
+			kasane_node run{.size = sizeof(run)};
+			if (!ReadChild(api, frame, line, j, run)) return {.status = invalid_layout};
+			if (run.content != KASANE_TEXT) return {.status = {.state = "unsupported", .reason = "non_text_run"}};
+			if (!glyphs || !(run.valid & KASANE_VALID_INK)) continue;
+			if (!run.children.count) return {.status = no_details};
+			for (uint32_t k = 0; k < run.children.count; ++k) {
+				kasane_node unit{.size = sizeof(unit)};
+				if (!ReadChild(api, frame, run, k, unit)) return {.status = invalid_layout};
+				if (!(unit.valid & KASANE_VALID_INK)) continue;
+				if (!ReadPath(api, frame, unit, paths.emplace_back())) return {.status = {.state = "render_failed", .reason = "invalid_path"}};
+			}
+		}
+	}
+	auto ink = NodeBox(o, event, false);
+	if (!ink.rect) return {.status = ink.status};
+	PathData path;
+	if (glyphs) {
+		if (paths.empty()) return {.status = no_ink};
+		path = drawing::Combine(paths, drawing::Operation::Union);
+		path = drawing::Offset(path, o.padding);
+	}
+	else {
+		auto const& b = event.ink;
+		double w = b.width + 2 * o.padding, h = b.height + 2 * o.padding;
+		if (w <= 0 || h <= 0) return {.status = collapsed};
+		path = TransformPath(drawing::MakeShape({.width = w, .height = h}), {.dx = b.left - o.padding, .dy = b.top - o.padding});
+	}
+	// Offset in the reference output before mapping each axis back to PlayRes.
+	if (!o.output) {
+		double sx = static_cast<double>(o.play_width) / o.output_width;
+		double sy = static_cast<double>(o.play_height) / o.output_height;
+		path = TransformPath(std::move(path), {.m11 = sx, .m22 = sy});
+	}
+	auto result = SerializeAssFilled(path);
+	if (result.empty()) return {.status = collapsed};
+	return {.status = ok, .path = std::move(result)};
 }
 
 struct LayoutSource {
@@ -273,6 +358,15 @@ void ReadEvent(kasane::Session const& session, kasane_frame *frame, uint32_t id,
 			if (node.valid & KASANE_VALID_INK) result->ink = box(node.ink);
 		}
 		s.lines = node.children.count;
+		if (s.backdrop) {
+			try {
+				s.backdrop = ReadBackdrop(api, frame, node, o);
+			}
+			catch (std::invalid_argument const&) {
+				// PathOps can reject geometry outside its precision budget.
+				s.backdrop->status = {.state = "render_failed", .reason = "backdrop_geometry"};
+			}
+		}
 		if (o.logical) s.logical = NodeBox(o, node, true);
 		if (o.ink) s.ink = NodeBox(o, node, false);
 		LayoutSource source{.text = text};
@@ -305,10 +399,12 @@ void ReadEvent(kasane::Session const& session, kasane_frame *frame, uint32_t id,
 	}
 #endif
 	// Preserve usable layout on runtimes without the optional coverage API.
+	if (s.backdrop) s.status = s.backdrop->status;
 	if (o.coverage) s.status = s.coverage.status;
 	if (o.logical) s.status = s.logical.status;
 	if (o.ink) s.status = s.ink.status;
-	if (s.logical.rect || s.ink.rect || s.coverage.rect || (s.layout && std::string_view(s.layout->status.state) == "ok")) s.status = ok;
+	if (s.logical.rect || s.ink.rect || s.coverage.rect || (s.backdrop && !s.backdrop->path.empty()) ||
+		(s.layout && std::string_view(s.layout->status.state) == "ok")) s.status = ok;
 }
 
 struct Probe final : ProbeRenderer {
@@ -373,7 +469,7 @@ void Kasane(Options const& o, Groups const& groups, SceneInput const& scene, Can
 #ifdef KASANE_CAP_EVENT_COVERAGE
 	coverage = o.coverage && kasane::HasCoverage(*runtime);
 #endif
-	if (!result && !coverage && !o.logical && !o.ink && !o.runs) return FailGroups(groups, {.state = "unsupported", .reason = "coverage_abi"});
+	if (!result && !coverage && !o.logical && !o.ink && !o.runs && o.backdrop == BackdropKind::None) return FailGroups(groups, {.state = "unsupported", .reason = "coverage_abi"});
 	std::vector<char> isolated;
 	kasane::Session session(runtime);
 	kasane_config config{.size = sizeof(config), .font_policy = KASANE_SYSTEM_FONTS};
@@ -409,13 +505,14 @@ void Kasane(Options const& o, Groups const& groups, SceneInput const& scene, Can
 			for (auto *s : items) ids.push_back(o.isolated ? 0 : s->event_id);
 		}
 		FrameOptions options{.storage = {.width = o.storage_width, .height = o.storage_height}, .output = {.width = o.output_width, .height = o.output_height}, .ids = ids};
+		options.paths = o.backdrop == BackdropKind::Glyphs && kasane::HasPaths(*runtime);
 		if (inspection) {
 			options.mask = inspection->query.mask;
 			options.threshold = inspection->query.threshold;
 		}
 		auto frame = Render(session, track, key.second, options, result);
 		// A failed CPU coverage pass must not discard independently requested layout.
-		if (!frame && coverage && (o.logical || o.ink || o.runs)) {
+		if (!frame && coverage && (o.logical || o.ink || o.runs || o.backdrop != BackdropKind::None)) {
 			check_cancel();
 			options.ids = {};
 			frame = Render(session, track, key.second, options);

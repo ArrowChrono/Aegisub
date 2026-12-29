@@ -638,6 +638,25 @@ TEST_F(lua_assfile, measurement_alias_and_isolated_coverage_follow_staged_styles
 	EXPECT_EQ(file.Events.front().Text.get(), std::next(file.Events.begin())->Text.get());
 }
 
+TEST_F(lua_assfile, measurement_backdrops_follow_staged_ink) {
+	file.SetScriptInfo("PlayResX", "320");
+	file.SetScriptInfo("PlayResY", "180");
+	auto style = new AssStyle;
+	style->font = "Arial";
+	style->fontsize = 64;
+	style->UpdateData();
+	file.Styles.push_back(*style);
+	auto& row = file.Events.front();
+	row.Text = R"({\an5\pos(160,90)\bord8\shad5\blur2}O)";
+	row.End = 2000;
+	BeginScript();
+	ASSERT_TRUE(agi::lua::LoadFile(state.get(), AEGISUB_PROJECT_SOURCE_DIR "/tests/fixtures/ass-language/backdrop.lua")) << lua_tostring(state.get(), -1);
+	ASSERT_EQ(0, lua_pcall(state.get(), 0, 1, 0)) << lua_tostring(state.get(), -1);
+	subtitles->Cancel();
+	EXPECT_EQ(R"({\an5\pos(160,90)\bord8\shad5\blur2}O)", row.Text.get());
+	if (lua_isstring(state.get(), -1)) GTEST_SKIP() << lua_tostring(state.get(), -1);
+}
+
 TEST_F(lua_assfile, layout_consumers_use_staged_source_and_keep_owned_results) {
 	file.SetScriptInfo("PlayResX", "320");
 	file.SetScriptInfo("PlayResY", "180");

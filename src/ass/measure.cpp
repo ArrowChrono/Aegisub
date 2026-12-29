@@ -29,6 +29,7 @@ bool AssMeasurementService::HasExternalFonts(AssFile const& file) {
 void Fail(Sample& s, Status status) {
 	s.status = s.logical.status = s.ink.status = s.coverage.status = status;
 	if (s.layout) s.layout->status = status;
+	if (s.backdrop) s.backdrop->status = status;
 }
 
 static Status ResolveCanvas(AssFile const& file, Options& o) {
@@ -101,6 +102,7 @@ Options AssMeasurementService::MeasureBatch(AssFile const& file, Options o, std:
 	for (auto& s : samples) {
 		s = {.index = s.index, .video_ms = s.video_ms};
 		if (o.runs) s.layout.emplace();
+		if (o.backdrop != BackdropKind::None) s.backdrop.emplace();
 		auto const& line = *events.at(s.index);
 		if (line.Comment) {
 			Fail(s, {.state = "inactive", .reason = "comment"});

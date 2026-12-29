@@ -249,6 +249,12 @@ PathData Offset(PathData const& p, double distance) {
 	PathData area;
 	if (!closed.empty()) {
 		area = SimplifyFill(closed, false);
+		// An oversized stroke can fold back across a curved contour. No disk
+		// of the erosion radius fits once either dimension is exhausted.
+		if (distance < 0) {
+			agi::ass::drawing::Rect bounds;
+			if (!TryGetBounds(area, bounds) || std::min(bounds.width, bounds.height) <= -2 * distance) return {};
+		}
 		if (!area.empty()) area = Combine({area, Stroke(area, 2 * std::abs(distance))}, distance < 0 ? Operation::Difference : Operation::Union);
 	}
 	if (distance < 0 || open.empty()) return area;

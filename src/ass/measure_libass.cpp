@@ -96,6 +96,7 @@ void Libass(Options const& o, Groups const& groups, SceneInput const& scene, Can
 		for (auto *s : items) {
 			s->logical.status = s->ink.status = {.state = "unsupported", .reason = "isolated_coverage_only"};
 			if (s->layout) s->layout->status = s->logical.status;
+			if (s->backdrop) s->backdrop->status = s->logical.status;
 			s->coverage = bound;
 			s->status = bound.status;
 		}

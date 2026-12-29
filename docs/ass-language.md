@@ -259,6 +259,7 @@ local alpha = ass.tag.alpha(3, util.mix_alpha(255, 0, 0.5))
 
 The external macros load independently. On hosts without argument editing, Recalculator and FadeWorkS keep their legacy editing paths. The new Hydra command requires both argument editing and the updated utility module. Reload automation scripts after updating the files.
 
+- Cycles **Clip Transform** animates one rectangle per selected event. **Automatic (Kasane coverage)** measures the track at each event midpoint, including outline and shadow, and adds the clip animation to the original text. A selection with clips defaults to **Existing rectangle**. Automatic and manual ranges reject existing clips. Keep **Continuous Karaoke** for a separate highlight layer.
 - Recalculator separates regular tags from transform children. With both scopes selected, adding 5 to horizontal scale in `{\fscx90\t(0,500,\fscx110)}` yields scales 95 and 115. Selecting only transforms leaves 90 intact. Explicit time fields edit transform headers. Style defaults are inserted separately from changes to existing tags.
 - FadeWorkS edits ordinary fades in place. Per-letter fades count visible graphemes and skip spaces and breaks. By Clip samples source coverage at the event midpoint and intersects it with any existing rectangle. An empty frame, missing coverage, movement, or an unsupported clip stops the selection with a row error.
 - Hydra's **Gradient across rows** takes its endpoints from the first and last selected rows. It preserves both and uses selection order unless **Use start frames** is on. Frame mode requires timecodes and distinct endpoint frames. Rule `12h,21t` selects the second occurrence in block one and the first in block two, counting transform children. In insertion mode the letters select the head and tail. Exact mode edits matching occurrences. Use exact mode for `t1` and `t2`. Vector clips must agree in direction, scale, contour commands and node counts. Keep the original C Gradient entry for extended forms such as `1vc`.
@@ -322,9 +323,27 @@ end
 - Each requested box has its own `state` and `reason`. Only `ok` supplies half-open floating-point edges in script units or, with `coordinates='output'`, output pixels. A successful layout can coexist with unsupported coverage. Check the required box before using it. Other states include `empty`, `inactive` (including comments), `unsupported`, `unavailable`, `missing_context` and `render_failed`.
 - A batch takes a dense array, groups matching frame requests and preserves order and independent duplicate results. Malformed options, non-dialogue indices or malformed pairs raise an error for the entire call. Cancellation is checked between frame groups. Existing scripts can continue using `aegisub.text_extents` for style-based extents. Check for measurement support before enabling renderer-dependent actions on older hosts.
 
+#### Text backdrops
+
+Request `backdrop='rectangle'` or `backdrop='glyphs'` on either measurement method. With a backdrop alone, omitted bounds default to `{'ink'}`. Both modes use Kasane's projected text at the sample time, including wrapping and track placement, before clipping, outline, shadow and blur. A moving event produces a static snapshot. The rectangle encloses the whole event. The glyph mode unions projected outlines and preserves holes. Signed `padding` in output pixels expands or contracts the filled region before conversion to the requested coordinates. It defaults to zero and accepts finite values from -32768 to 32768.
+
+```lua
+local function backdrop(subs, i, video_ms, kind, pixels)
+    local result = subs.ass_measure(i, video_ms, {
+        canvas='playres', scene='track', coordinates='script',
+        backdrop=kind, padding=pixels
+    })
+    local b = result.backdrop
+    if b.state ~= 'ok' then return nil, b.reason end
+    return [[{\an7\pos(0,0)\fscx100\fscy100\frz0\bord0\shad0\1c&H000000&\p1}]] .. b.path
+end
+```
+
+The function returns drawing text for a separate event. Use the source timing and a lower layer. Choose a neutral, opaque style. The API leaves the staged document untouched. `backdrop.path` contains absolute scale-1 ASS coordinates. Use script coordinates when writing ASS. Check `backdrop.state` independently of the overall result. Empty ink, complete erosion, unsupported non-text runs and missing path support produce no path. The libass measurement provider supports isolated coverage only.
+
 #### Locating styled runs
 
-Pass `detail='runs'` to either measurement method. Without this option the host omits `layout` and does no run or span enumeration. Explicit `bounds` still controls the event and `line_bounds` fields. Only requesting `coverage` adds pixel rendering. Measurement never copies an alpha mask.
+Pass `detail='runs'` to either measurement method. Without this option the host omits `layout` and skips source spans. Backdrops still inspect runs to identify text. Explicit `bounds` still controls the event and `line_bounds` fields. Only requesting `coverage` adds pixel rendering. Measurement never copies an alpha mask.
 
 ```lua
 local options = {canvas='playres', scene='track', detail='runs'}
