@@ -45,7 +45,15 @@ bool MatchesTrack(Session const& session, std::vector<char> const& bytes,
 		kasane_event event{.size = sizeof(event)};
 		if (session.api.event_at(session.track, i, &event) != KASANE_OK || event.size != sizeof(event) || event.event_id != i || !std::cmp_equal(event.readorder, i) ||
 			event.layer != row.layer || event.start_ticks != row.start * 10000LL || event.end_ticks != row.end * 10000LL ||
-			!event.text.data || text != std::string_view(event.text.data, event.text.length)) return false;
+			event.text.data == nullptr) {
+			return false;
+		}
+		// Kasane 1.4 returns an empty Text for spaces and tabs alone. Trimming
+		// around other content would invalidate source offsets.
+		std::string_view parsed(event.text.data, event.text.length);
+		if (text != parsed && (!parsed.empty() || text.find_first_not_of(" \t") != std::string_view::npos)) {
+			return false;
+		}
 	}
 	return true;
 }

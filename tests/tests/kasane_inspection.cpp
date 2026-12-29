@@ -496,6 +496,13 @@ TEST_F(KasaneInspection, MapsSerializedRowsAndExactTime) {
 	auto mapped = run();
 	ASSERT_EQ(InspectionError::None, mapped.error);
 	EXPECT_EQ(4u, mapped.event);
+	empty.Text = " \t ";
+	auto after_blank = run();
+	ASSERT_EQ(InspectionError::None, after_blank.error);
+	EXPECT_EQ(mapped.event, after_blank.event);
+	empty.Text = " ABC"; // Kasane trims the leading space, shifting source offsets.
+	EXPECT_EQ(InspectionError::Mapping, run().error);
+	empty.Text = "";
 	empty.Start = 3000; // Kasane drops an inverted interval.
 	EXPECT_EQ(InspectionError::Mapping, run().error);
 	Options options{.play_canvas = true, .logical = true, .coverage = false};
@@ -505,6 +512,32 @@ TEST_F(KasaneInspection, MapsSerializedRowsAndExactTime) {
 	EXPECT_STREQ("event_mapping", samples.front().status.reason);
 }
 #ifdef KASANE_CAP_EVENT_COVERAGE
+TEST_F(KasaneInspection, MeasuresTrackWithSpaceOnlyDialogue) {
+	if (!AssMeasurementService::Describe(Backend::Kasane).coverage) {
+		GTEST_SKIP();
+	}
+	file.SetResolution(ScriptResolutionType::PlayRes, 320, 180);
+	auto& first = file.Events.front();
+	first.Start = 0;
+	first.Text = R"({\an7\pos(20,10)}ABC)";
+	auto *spaces = new AssDialogue(first);
+	spaces->Text = "   ";
+	file.Events.push_back(*spaces);
+
+	AssMeasurementService service(Backend::Kasane);
+	Options options{.play_canvas = true};
+	std::vector<Sample> samples{{.index = first.Id, .video_ms = 1000}, {.index = spaces->Id, .video_ms = 1000}};
+	service.MeasureBatch(file, options, samples, [] {});
+	EXPECT_TRUE(samples[0].coverage.rect) << samples[0].status.reason;
+	EXPECT_STREQ("empty", samples[1].coverage.status.state) << samples[1].status.reason;
+	EXPECT_FALSE(samples[1].coverage.rect);
+
+	options.isolated = true;
+	std::vector<Sample> isolated{{.index = spaces->Id, .video_ms = 1000}};
+	service.MeasureBatch(file, options, isolated, [] {});
+	EXPECT_STREQ("empty", isolated.front().coverage.status.state) << isolated.front().status.reason;
+}
+
 TEST_F(KasaneInspection, ReadsSelectedSourceEvenUnderOpaqueEvent) {
 	auto api = Load();
 	if (!api || !HasCoverage(*api)) GTEST_SKIP();
