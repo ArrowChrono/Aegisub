@@ -33,6 +33,7 @@
 #include "libresrc/libresrc.h"
 #include "options.h"
 #include "persist_location.h"
+#include "recent_colors.h"
 #include "theme/wx_theme_helpers.h"
 #include "utils.h"
 #include "value_event.h"
@@ -285,8 +286,8 @@ wxDEFINE_EVENT(EVT_RECENT_SELECT, ValueEvent<agi::Color>);
 /// @class ColorPickerRecent
 /// @brief A grid of recently used colors which can be selected by clicking on them
 class ColorPickerRecent final : public wxControl {
-	int rows;     ///< Number of rows of colors
-	int cols;     ///< Number of cols of colors
+	static constexpr int rows = recent_colors::rows;
+	static constexpr int cols = recent_colors::columns;
 	int cellsize; ///< Width/Height of each cell in DIP
 
 	/// The colors currently displayed in the control
@@ -327,19 +328,13 @@ class ColorPickerRecent final : public wxControl {
 		SetMaxSize(size);
 	}
 
-	void UpdateDisplay() {
-		UpdateSize();
-		Refresh(false);
-	}
-
 	bool AcceptsFocusFromKeyboard() const override { return false; }
 
 public:
-	ColorPickerRecent(wxWindow *parent, int cols, int rows, int cellsize)
+	ColorPickerRecent(wxWindow *parent, int cellsize)
 	: wxControl(parent, -1, wxDefaultPosition, wxDefaultSize, STATIC_BORDER_FLAG)
-	, rows(rows)
-	, cols(cols)
 	, cellsize(cellsize)
+	, colors(OPT_GET(recent_colors::key)->GetListColor())
 	{
 		colors.resize(rows * cols);
 		SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -348,29 +343,6 @@ public:
 
 		Bind(wxEVT_PAINT, &ColorPickerRecent::OnPaint, this);
 		Bind(wxEVT_LEFT_DOWN, &ColorPickerRecent::OnClick, this);
-	}
-
-	/// Load the colors to show
-	void Load(std::vector<agi::Color> const& recent_colors) {
-		colors = recent_colors;
-		colors.resize(rows * cols);
-		UpdateDisplay();
-	}
-
-	/// Get the list of recent colors
-	std::vector<agi::Color> Save() const { return colors; }
-
-	/// Add a color to the beginning of the recent list
-	void AddColor(agi::Color color) {
-		auto existing = find(colors.begin(), colors.end(), color);
-		if (existing != colors.end())
-			rotate(colors.begin(), existing, existing + 1);
-		else {
-			colors.insert(colors.begin(), color);
-			colors.pop_back();
-		}
-
-		UpdateDisplay();
 	}
 };
 
@@ -505,7 +477,6 @@ class DialogColorPicker final : public wxDialog {
 	bool eyedropper_is_grabbed;
 
 	wxStaticBitmap *preview_box; ///< A box which simply shows the current color
-	ColorPickerRecent *recent_box; ///< A grid of recently used colors
 
 	ColorPickerScreenDropper *screen_dropper;
 
@@ -641,7 +612,7 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 		elem = new wxSpinCtrl(this, -1, wxEmptyString, wxDefaultPosition, colorinput_size, wxSP_ARROW_KEYS, 0, 255);
 
 	preview_box = new wxStaticBitmap(this, -1, wxBitmap(preview_size.x, preview_size.y, 24), wxDefaultPosition, preview_size, STATIC_BORDER_FLAG);
-	recent_box = new ColorPickerRecent(this, 8, 4, recent_cell_size);
+	auto *recent_box = new ColorPickerRecent(this, recent_cell_size);
 
 	eyedropper_bitmap = IconProvider::Bundle(svg_eyedropper_tool, wxLayout_Default);
 #ifdef __WXMAC__
@@ -738,7 +709,6 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	if (mode < 0 || mode > 4) mode = 3; // HSL default
 	colorspace_choice->SetSelection(mode);
 	SetColor(initial_color);
-	recent_box->Load(OPT_GET("Tool/Colour Picker/Recent Colours")->GetListColor());
 
 	using std::bind;
 	for (int i = 0; i < 3; ++i) {
@@ -810,8 +780,7 @@ void DialogColorPicker::SetColor(agi::Color new_color) {
 }
 
 void DialogColorPicker::AddColorToRecent() {
-	recent_box->AddColor(cur_color);
-	OPT_SET("Tool/Colour Picker/Recent Colours")->SetListColor(recent_box->Save());
+	recent_colors::Add(*config::opt, cur_color);
 }
 
 void DialogColorPicker::SetRGB(agi::Color new_color) {

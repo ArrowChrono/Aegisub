@@ -1,11 +1,40 @@
 #include <main.h>
 
+#include "../../src/recent_colors.h"
 #include "../../src/video_color_pick.h"
+
+#include <libaegisub/fs.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+
+TEST(RecentColors, PromotesAndEvictsAcrossConfigReload) {
+	constexpr char defaults[] = R"({"Tool":{"Colour Picker":{"Recent Colours":[{"color":"&H000000&"}]}}})";
+	constexpr char path[] = "data/options/recent-colors.json";
+	constexpr char key[] = "Tool/Colour Picker/Recent Colours";
+	agi::Color const first{1, 2, 3}, second{4, 5, 6};
+	{
+		agi::Options options(path, defaults);
+		recent_colors::Add(options, first);
+		recent_colors::Add(options, second);
+		recent_colors::Add(options, first);
+	}
+	{
+		agi::Options options(path, defaults);
+		options.ConfigUser();
+		auto const& colors = options.Get(key)->GetListColor();
+		EXPECT_EQ((std::vector{first, second, agi::Color{}}), colors);
+		for (unsigned char i = 1; i <= 30; ++i)
+			recent_colors::Add(options, {i, 0, 0});
+		auto const& full = options.Get(key)->GetListColor();
+		ASSERT_EQ(32u, full.size());
+		EXPECT_EQ(agi::Color(30, 0, 0), full.front());
+		EXPECT_EQ(second, full.back());
+	}
+	agi::fs::Remove(path);
+}
 
 namespace {
 

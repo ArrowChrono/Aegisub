@@ -55,6 +55,7 @@
 #include "../options.h"
 #include "../paste_over_policy.h"
 #include "../project.h"
+#include "../recent_colors.h"
 #include "../selection_controller.h"
 #include "../subtitle_edit_ops.h"
 #include "../subtitle_grid_folding.h"
@@ -787,6 +788,7 @@ class VideoQuickPickSession final {
 		agi::Color const chosen{result.color.r, result.color.g, result.color.b, 0};
 		auto const caret = ApplyPreparedColorEdit(prepared, chosen, /*preserve_line_alpha=*/true);
 		PublishColorEdit(context, prepared, from_wx(_("set color from video")), caret);
+		recent_colors::Add(*config::opt, chosen);
 
 		auto region_summary = [&]() {
 			std::ostringstream summary;
