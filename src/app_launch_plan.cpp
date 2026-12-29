@@ -540,7 +540,11 @@ struct GuiTestCliState {
 	CLI::App* run = nullptr;
 };
 
+#ifdef _WIN32
 constexpr char const* kCliProgramName = "Aegisub.exe";
+#else
+constexpr char const* kCliProgramName = "aegisub";
+#endif
 constexpr char const* kHeadlessModeDescription =
 	"Run automation and inspection without the GUI";
 constexpr char const* kGuiTestModeDescription =
@@ -739,7 +743,7 @@ std::string BuildRootHelpText() {
 		"Without a CLI mode, remaining arguments open the GUI (for example subtitle files).\n"
 		"Modes are subcommands. Prefer: headless, gui-test, fontcollector.\n"
 		"Legacy tokens --headless and --gui-test remain accepted.\n"
-		"Use \"Aegisub.exe <mode> --help\" for that mode's subcommands and options.");
+		"Use \"" + std::string(kCliProgramName) + " <mode> --help\" for that mode's subcommands and options.");
 
 	// Register the complete mode trees so root discovery and mode help share the
 	// same command definitions. CLI11's normal formatter still shows only the

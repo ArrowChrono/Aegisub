@@ -35,12 +35,27 @@ TEST(app_launch_plan, root_help_lists_only_top_level_modes) {
 }
 
 TEST(app_launch_plan, help_uses_a_stable_program_name) {
-	auto plan = ParseAppLaunchPlan({"private/bin/Aegisub.exe", "--help"});
+#ifdef _WIN32
+	std::string const name = "Aegisub.exe";
+	char const* path = "C:/private/bin/renamed.exe";
+#else
+	std::string const name = "aegisub";
+	char const* path = "/private/bin/renamed";
+#endif
+	auto root = ParseAppLaunchPlan({path, "--help"});
+	ASSERT_EQ(root.immediate_exit_code, 0);
+	EXPECT_NE(root.immediate_output.find(name + " [OPTIONS]"), std::string::npos);
+	EXPECT_NE(root.immediate_output.find(name + " <mode> --help"), std::string::npos);
+	EXPECT_EQ(root.immediate_output.find("private"), std::string::npos);
+	EXPECT_EQ(root.immediate_output.find("renamed"), std::string::npos);
 
-	ASSERT_TRUE(plan.immediate_exit_code);
-	EXPECT_EQ(*plan.immediate_exit_code, 0);
-	EXPECT_NE(plan.immediate_output.find("Aegisub.exe"), std::string::npos);
-	EXPECT_EQ(plan.immediate_output.find("private/bin"), std::string::npos);
+	for (auto const* mode : {"headless", "gui-test", "fontcollector"}) {
+		auto plan = ParseAppLaunchPlan({path, mode, "--help"});
+		ASSERT_EQ(plan.immediate_exit_code, 0) << mode;
+		EXPECT_NE(plan.immediate_output.find(name + " " + mode + " [OPTIONS]"), std::string::npos);
+		EXPECT_EQ(plan.immediate_output.find("private"), std::string::npos);
+		EXPECT_EQ(plan.immediate_output.find("renamed"), std::string::npos);
+	}
 }
 
 TEST(app_launch_plan, mode_help_lists_immediate_subcommands_not_nested_options) {
