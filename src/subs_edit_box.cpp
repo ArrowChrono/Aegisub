@@ -92,6 +92,7 @@
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
+#include <wx/wrapsizer.h>
 
 #ifdef __WXMSW__
 #include <windows.h>
@@ -206,6 +207,16 @@ int ColorDoubleClickIntervalMs() {
 	int const ms = wxSystemSettings::GetMetric(wxSYS_DCLICK_MSEC);
 	return ms > 0 ? ms : 400;
 }
+
+wxSizer *MakeControlRow() {
+#ifdef __WXGTK3__
+	// A fixed row can leave trailing controls at zero width beside the video.
+	// wxGTK skips those allocations and GTK reuses its initial 1x1 size.
+	return new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
+#else
+	return new wxBoxSizer(wxHORIZONTAL);
+#endif
+}
 }
 
 SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
@@ -228,7 +239,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 #endif
 
 	// Top controls
-	top_sizer = new wxBoxSizer(wxHORIZONTAL);
+	top_sizer = MakeControlRow();
 
 	comment_box = new wxCheckBox(this,-1,_("&Comment"));
 	comment_box->SetToolTip(_("Comment this line out. Commented lines don't show up on screen."));
@@ -271,7 +282,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	top_sizer->Add(char_count, wxSizerFlags().Expand());
 
 	// Middle controls
-	middle_left_sizer = new wxBoxSizer(wxHORIZONTAL);
+	middle_left_sizer = MakeControlRow();
 
 	layer = new wxSpinCtrl(this,-1,wxEmptyString,wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER,0,0x7FFFFFFF,0);
 #ifdef __WXGTK3__
@@ -301,7 +312,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	middle_left_sizer->AddSpacer(5);
 
 	// Middle-bottom controls
-	middle_right_sizer = new wxBoxSizer(wxHORIZONTAL);
+	middle_right_sizer = MakeControlRow();
 	MakeButton("edit/style/bold");
 	MakeButton("edit/style/italic");
 	MakeButton("edit/style/underline");
@@ -383,7 +394,7 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 #endif
 	main_sizer->Hide(secondary_editor);
 
-	bottom_sizer = new wxBoxSizer(wxHORIZONTAL);
+	bottom_sizer = MakeControlRow();
 	bottom_sizer->Add(MakeBottomButton("edit/revert"), wxSizerFlags().Border(wxRIGHT));
 	bottom_sizer->Add(MakeBottomButton("edit/clear"), wxSizerFlags().Border(wxRIGHT));
 	bottom_sizer->Add(MakeBottomButton("edit/clear/text"), wxSizerFlags().Border(wxRIGHT));
@@ -391,7 +402,11 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	main_sizer->Add(bottom_sizer);
 	main_sizer->Hide(bottom_sizer);
 
+#ifdef __WXGTK3__
+	SetSizer(main_sizer);
+#else
 	SetSizerAndFit(main_sizer);
+#endif
 
 #ifdef WITH_WXSTC
 	if (use_stc) {
@@ -1480,6 +1495,21 @@ void SubsEditBox::SetDurationField() {
 
 void SubsEditBox::OnSize(wxSizeEvent &evt) {
 	perf_trace::VideoUiDurationScope trace("subs_edit_box.resize.layout");
+#ifdef __WXGTK3__
+	// The splitter catches up after this size event. Keep each wrapped row
+	// and the text editor at their minimum heights during the first layout.
+	int const width = GetClientSize().x;
+	if (width > 0) {
+		int height = 0;
+		for (auto *item : GetSizer()->GetChildren()) {
+			if (item->IsShown()) {
+				height += item->InformFirstDirection(wxHORIZONTAL, width)
+					? item->GetMinSizeWithBorder().y : item->CalcMin().y;
+			}
+		}
+		SetVirtualSize(-1, height);
+	}
+#else
 	int availableWidth = GetVirtualSize().GetWidth();
 	int midMin = middle_left_sizer->GetMinSize().GetWidth();
 	int botMin = middle_right_sizer->GetMinSize().GetWidth();
@@ -1498,6 +1528,7 @@ void SubsEditBox::OnSize(wxSizeEvent &evt) {
 			button_bar_split = true;
 		}
 	}
+#endif
 
 	evt.Skip();
 }
@@ -1557,8 +1588,12 @@ void SubsEditBox::DoOnSplit(bool show_original) {
 	Freeze();
 	GetSizer()->Show(secondary_editor, show_original);
 	GetSizer()->Show(bottom_sizer, show_original);
+#ifdef __WXGTK3__
+	SendSizeEvent();
+#else
 	Fit();
 	SetMinSize(GetSize());
+#endif
 	wxSizer* parent_sizer = GetParent()->GetSizer();
 	if (parent_sizer) parent_sizer->Layout();
 	Thaw();

@@ -552,6 +552,16 @@ void FrameMain::InitContents() {
 	StartupLog("Create subtitle editing box");
 	auto EditBox = new SubsEditBox(contentsPanel, context.get());
 	ui.subsEditBox = EditBox;
+#ifdef __WXGTK3__
+	// Wrapping the editor controls changes the minimum height with width.
+	EditBox->Bind(wxEVT_SIZE, [this, width = -1](wxSizeEvent& event) mutable {
+		if (width != event.GetSize().x) {
+			width = event.GetSize().x;
+			CallAfter(&FrameMain::UpdateEditGridSplitterMinimum, true);
+		}
+		event.Skip();
+	});
+#endif
 	observe_phase("startup.frame.contents.create_base_controls");
 
 	StartupLog("Arrange main sizers");
@@ -888,14 +898,17 @@ int FrameMain::UpdateEditGridSplitterMinimumPosition() {
 	return edit_grid_splitter_minimum_position;
 }
 
-void FrameMain::UpdateEditGridSplitterMinimum() {
+void FrameMain::UpdateEditGridSplitterMinimum(bool preserve_sash) {
 	if (!editGridSplitter || !editAreaPanel)
 		return;
 
-	int minPosition = UpdateEditGridSplitterMinimumPosition();
-	int preferredPosition = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
-	int targetPosition = preferredPosition > minPosition ? preferredPosition : minPosition;
-	int sashPosition = editGridSplitter->GetSashPosition();
+	int const previousMinimum = edit_grid_splitter_minimum_position;
+	int const minPosition = UpdateEditGridSplitterMinimumPosition();
+	int const preferredPosition = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
+	int const sashPosition = editGridSplitter->GetSashPosition();
+	// A manually enlarged editor should only grow to fit extra rows on resize.
+	bool const customHeight = preserve_sash && sashPosition > std::max(previousMinimum, preferredPosition);
+	int const targetPosition = std::max(minPosition, customHeight ? sashPosition : preferredPosition);
 
 	if (editGridSplitter->IsSplit() && sashPosition != targetPosition) {
 		updating_edit_grid_splitter_sash = true;

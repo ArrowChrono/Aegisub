@@ -110,7 +110,7 @@ class FrameMain : public wxFrame {
 	void QueueEditGridSplitterMinimumUpdate();
 	int GetEditGridSplitterMinimumPosition();
 	int UpdateEditGridSplitterMinimumPosition();
-	void UpdateEditGridSplitterMinimum();
+	void UpdateEditGridSplitterMinimum(bool preserve_sash = false);
 
 	void EnableToolBar(agi::OptionValue const& opt);
 

@@ -494,6 +494,15 @@ The check opens a synthetic Y4M clip twice with isolated profiles. Video
 must play with a warning when no renderer is installed. The second process
 must activate the staged libass and deliver frames without that warning.
 
+For a GTK3 layout check, open an ASS file beside a 640×480 video at 100%
+zoom in a 1000×700 window. Pause playback, focus the subtitle text and
+toggle **Comment** on and off on both a dialogue and a line with the effect
+`code once`. Check that typing still edits the active line, undo restores it
+and the saved ASS has the expected event type. Resize the window with and
+without video. The controls should wrap above a usable text editor without
+GTK size warnings. Drag the grid divider down and verify that widening the
+window preserves the extra space.
+
 ## Linux: clang/clang++ and distro dependencies
 
 Use the native clang drivers, not clang-cl, and do not inherit the Windows
