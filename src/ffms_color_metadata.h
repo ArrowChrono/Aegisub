@@ -68,8 +68,34 @@ enum class TransferCharacteristicValue {
 	Bt1361Ecg = 12,
 	Iec61966_2_1 = 13,
 	Bt2020_10 = 14,
-	Bt2020_12 = 15
+	Bt2020_12 = 15,
+	Smpte2084 = 16,
+	AribStdB67 = 18
 };
+
+inline std::string MapColorMatrix(int cs, int cr) {
+	// Unspecified range follows the legacy TV default.
+	std::string const range = cr == static_cast<int>(ColorRangeValue::Jpeg) ? "PC" : "TV";
+	switch (static_cast<ColorSpaceValue>(cs)) {
+		case ColorSpaceValue::Rgb:
+			return "None";
+		case ColorSpaceValue::Bt709:
+			return range + ".709";
+		case ColorSpaceValue::Fcc:
+			return range + ".FCC";
+		case ColorSpaceValue::Bt470Bg:
+		case ColorSpaceValue::Smpte170M:
+			return range + ".601";
+		case ColorSpaceValue::Smpte240M:
+			return range + ".240M";
+		case ColorSpaceValue::Bt2020Ncl:
+			return range + ".2020";
+		case ColorSpaceValue::Bt2020Cl:
+			return range + ".2020CL";
+		default:
+			return {};
+	}
+}
 
 inline std::string MapColorPrimaries(int value) {
 	switch (value) {
@@ -120,6 +146,10 @@ inline std::string MapTransferCharacteristic(int value) {
 		case static_cast<int>(TransferCharacteristicValue::Bt2020_10):
 		case static_cast<int>(TransferCharacteristicValue::Bt2020_12):
 			return "BT.1886";
+		case static_cast<int>(TransferCharacteristicValue::Smpte2084):
+			return "PQ";
+		case static_cast<int>(TransferCharacteristicValue::AribStdB67):
+			return "HLG";
 		case static_cast<int>(TransferCharacteristicValue::Gamma22):
 			return "Gamma 2.2";
 		case static_cast<int>(TransferCharacteristicValue::Gamma28):

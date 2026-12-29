@@ -75,22 +75,7 @@ bool GetConfiguredFFmpegSourceUnsafeSeeking() {
 	return config::GetBoolOptionOrDefault("Provider/Video/FFmpegSource/Unsafe Seeking", false);
 }
 
-typedef enum AGI_ColorSpaces {
-	AGI_CS_RGB = 0,
-	AGI_CS_BT709 = 1,
-	AGI_CS_UNSPECIFIED = 2,
-	AGI_CS_FCC = 4,
-	AGI_CS_BT470BG = 5,
-	AGI_CS_SMPTE170M = 6,
-	AGI_CS_SMPTE240M = 7,
-	AGI_CS_YCOCG = 8,
-	AGI_CS_BT2020_NCL = 9,
-	AGI_CS_BT2020_CL = 10,
-	AGI_CS_SMPTE2085 = 11,
-	AGI_CS_CHROMATICITY_DERIVED_NCL = 12,
-	AGI_CS_CHROMATICITY_DERIVED_CL = 13,
-	AGI_CS_ICTCP = 14
-} AGI_ColorSpaces;
+using ffms::ColorSpaceValue;
 
 /// @class FFmpegSourceVideoProvider
 /// @brief Implements video loading through the FFMS library.
@@ -143,7 +128,7 @@ public:
 		if (matrix == RealColorSpace)
 			ffms::SetInputFormatV(VideoSource, CS, CR, ffms::GetPixFmt(""), nullptr);
 		else if (matrix == "TV.601")
-			ffms::SetInputFormatV(VideoSource, AGI_CS_BT470BG, CR, ffms::GetPixFmt(""), nullptr);
+			ffms::SetInputFormatV(VideoSource, static_cast<int>(ColorSpaceValue::Bt470Bg), CR, ffms::GetPixFmt(""), nullptr);
 		else
 			return;
 		ColorSpace = matrix;
@@ -175,27 +160,6 @@ public:
 	bool WantsCaching() const override             { return true; }
 	bool HasAudio() const override                 { return has_audio; }
 };
-
-std::string colormatrix_description(int cs, int cr) {
-	// Assuming TV for unspecified
-	std::string str = cr == FFMS_CR_JPEG ? "PC" : "TV";
-
-	switch (cs) {
-		case AGI_CS_RGB:
-			return "None";
-		case AGI_CS_BT709:
-			return str + ".709";
-		case AGI_CS_FCC:
-			return str + ".FCC";
-		case AGI_CS_BT470BG:
-		case AGI_CS_SMPTE170M:
-			return str + ".601";
-		case AGI_CS_SMPTE240M:
-			return str + ".240M";
-		default:
-			throw VideoOpenError("Unknown video color space");
-	}
-}
 
 std::string FormatFFMSPixelFormatId(int pixfmt) {
 	return std::string("ffmpeg:") + std::to_string(pixfmt);
@@ -387,14 +351,17 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 		GetFFMSNativeFormatIds(),
 		native_format_info);
 
-	if (CS == AGI_CS_UNSPECIFIED)
-		CS = Width > 1024 || Height >= 600 ? AGI_CS_BT709 : AGI_CS_BT470BG;
-	RealColorSpace = ColorSpace = colormatrix_description(CS, CR);
+	if (CS == static_cast<int>(ColorSpaceValue::Unspecified))
+		CS = static_cast<int>(Width > 1024 || Height >= 600 ? ColorSpaceValue::Bt709 : ColorSpaceValue::Bt470Bg);
+	RealColorSpace = ColorSpace = ffms::MapColorMatrix(CS, CR);
+	if (ColorSpace.empty())
+		throw VideoOpenError("Unknown video color space: " + std::to_string(CS));
 
 #if FFMS_VERSION >= ((2 << 24) | (17 << 16) | (1 << 8) | 0)
-	if (CS != AGI_CS_RGB && CS != AGI_CS_BT470BG && ColorSpace != colormatrix && colormatrix == "TV.601") {
-		CS = AGI_CS_BT470BG;
-		ColorSpace = colormatrix_description(AGI_CS_BT470BG, CR);
+	if (CS != static_cast<int>(ColorSpaceValue::Rgb) && CS != static_cast<int>(ColorSpaceValue::Bt470Bg)
+		&& ColorSpace != colormatrix && colormatrix == "TV.601") {
+		CS = static_cast<int>(ColorSpaceValue::Bt470Bg);
+		ColorSpace = ffms::MapColorMatrix(CS, CR);
 	}
 
 	if (CS != VideoCS) {
