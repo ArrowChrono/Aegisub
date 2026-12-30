@@ -174,8 +174,23 @@ local function compile(pattern, level, flags, stored_level)
   return RegEx(handle, stored_level or level + 1)
 end
 
+-- Only shortcut calls share compiled patterns. Keep explicit re.compile objects
+-- independent and let active iterators retain their handles after eviction.
+local handles, keys, slot = {}, {}, 1
 local function invoke(str, pattern, name, flags, ...)
-  local regex = compile(pattern, 3, flags)
+  local key = #pattern <= 4096 and flags .. ':' .. pattern
+  local handle = key and handles[key]
+  local regex
+  if handle then
+    regex = RegEx(handle, 4)
+  else
+    regex = compile(pattern, 3, flags)
+    if key then
+      if keys[slot] then handles[keys[slot]] = nil end
+      keys[slot], handles[key] = key, regex._regex
+      slot = slot % 32 + 1
+    end
+  end
   return regex[name](regex, str, ...)
 end
 

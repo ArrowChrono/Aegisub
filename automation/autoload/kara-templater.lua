@@ -359,35 +359,36 @@ function parse_templates(meta, styles, subs)
 	template_debug_sequence = 0
 	refresh_template_debug_enabled()
 	local templates = { once = {}, line = {}, syl = {}, char = {}, furi = {}, styles = {} }
-	local i = 1
-	while i <= #subs do
-		aegisub.progress.set((i-1) / #subs * 100)
-		local line_index = i
+	local old_fx = {}
+	local count = #subs
+	for i = 1, count do
+		-- Workspace looks up the original row by ID. Debug indices describe
+		-- the document after removing old effects, as with sequential deletes.
+		local line_index = i - #old_fx
+		aegisub.progress.set((line_index-1) / (count-#old_fx) * 100)
 		local l = subs[i]
-		i = i + 1
 		if l.class == "dialogue" and l.comment then
 			local fx, mods = string.headtail(l.effect)
 			fx = fx:lower()
 			if fx == "code" then
-				parse_code(meta, styles, l, templates, mods, line_index)
+				parse_code(meta, styles, l, templates, mods, line_index, i)
 			elseif fx == "template" then
-				parse_template(meta, styles, l, templates, mods, line_index)
+				parse_template(meta, styles, l, templates, mods, line_index, i)
 			end
 			templates.styles[l.style] = true
 		elseif l.class == "dialogue" and l.effect == "fx" then
-			-- this is a previously generated effect line, remove it
-			i = i - 1
-			subs.delete(i)
+			old_fx[#old_fx+1] = i
 		end
 	end
+	if #old_fx > 0 then subs.delete(old_fx) end
 	aegisub.progress.set(100)
 	return templates
 end
 
-function parse_code(meta, styles, line, templates, mods, line_index)
+function parse_code(meta, styles, line, templates, mods, line_index, source_index)
 	local workspace_code, workspace_chunk
 	if aegisub.__workspace_code_source then
-		workspace_code, workspace_chunk = aegisub.__workspace_code_source(line_index)
+		workspace_code, workspace_chunk = aegisub.__workspace_code_source(source_index or line_index)
 	end
 	local template = {
 		code = workspace_code or line.text,
@@ -461,7 +462,7 @@ template_modifiers = {
 	"notext", "keeptags", "noblank", "multi", "fx", "fxgroup"
 }
 
-function parse_template(meta, styles, line, templates, mods, line_index)
+function parse_template(meta, styles, line, templates, mods, line_index, source_index)
 	local template = {
 		t = "",
 		pre = "",
@@ -616,7 +617,7 @@ function parse_template(meta, styles, line, templates, mods, line_index)
 		template.t = line.text
 	end
 	if aegisub.__workspace_source_identity then
-		local identity = aegisub.__workspace_source_identity(line_index)
+		local identity = aegisub.__workspace_source_identity(source_index or line_index)
 		if identity then
 			template.__workspace_identity = template.__workspace_identity and (template.__workspace_identity .. "+" .. identity) or identity
 		end
@@ -1082,6 +1083,27 @@ function run_code_template(template, tenv)
 	end
 end
 
+-- Each parsed template belongs to one invocation and one Workspace source.
+-- Bound variants introduced by $variable substitution and never cache failures.
+local expression_loader = loadstring
+local function compile_expression(template, source, chunk_name)
+	if #source > 4096 or loadstring ~= expression_loader then
+		return loadstring(source, chunk_name)
+	end
+	local cache = template.__compiled_expressions
+	if not cache then
+		cache = { count = 0 }
+		template.__compiled_expressions = cache
+	end
+	if cache[source] then return cache[source] end
+	local fn, err = loadstring(source, chunk_name)
+	if fn and cache.count < 32 then
+		cache[source] = fn
+		cache.count = cache.count + 1
+	end
+	return fn, err
+end
+
 function run_text_template(template, tenv, varctx, debug_template)
 	local res = template
 	local debug_view = debug_template or { t = template }
@@ -1123,7 +1145,7 @@ function run_text_template(template, tenv, varctx, debug_template)
 				chunks[source] = chunk_name
 			end
 		end
-		f, err = loadstring(source, chunk_name)
+		local f, err = compile_expression(debug_view, source, chunk_name)
 		if (err) ~= nil then
 			update_template_debug_context("expression-parse", debug_view, tenv, { expression = expression, parse_error = err })
 			aegisub.debug.out(2, "Error parsing expression: %s\nExpression producing error: %s\nTemplate with expression: %s\n\n", err, expression, template)

@@ -205,12 +205,20 @@ namespace Automation4 {
 
 	void LuaAssFile::AssEntryToLua(lua_State *L, size_t idx)
 	{
-		lua_newtable(L);
-
 		const AssEntry *e = lines[idx];
 		if (!e)
 			e = &ass->Info[idx];
 
+		// Dialogue rows dominate full-file scans. Reserve their fields without
+		// allocating a style-sized hash part for every dialogue.
+		int fields = 5;
+		if (e->Group() == AssEntryGroup::DIALOGUE) {
+			fields = 16;
+		}
+		else if (e->Group() == AssEntryGroup::STYLE) {
+			fields = 28;
+		}
+		lua_createtable(L, 0, fields);
 		set_field(L, "section", e->GroupHeader());
 
 		if (auto info = check_cast_constptr<AssInfo>(e)) {
@@ -521,14 +529,12 @@ namespace Automation4 {
 		else {
 			// replace line at index n or delete
 			if (!lua_isnil(L, 3)) {
-				// insert
 				CheckBounds(L, n);
-				auto capture_current_line = [&](size_t idx) {
-					auto const* current = lines[idx] ? lines[idx] : static_cast<AssEntry const*>(&ass->Info[idx]);
-					return CaptureMutationLineSnapshot(*current);
-				};
-
-				auto before_line = capture_current_line(n - 1);
+				AutomationMutationLineSnapshot before_line;
+				if (mutation_journal) {
+					auto const *current = lines[n - 1] != nullptr ? lines[n - 1] : &ass->Info[n - 1];
+					before_line = CaptureMutationLineSnapshot(*current);
+				}
 				auto e = LuaToAssEntry(L, ass);
 				auto const *previous = lines[n - 1];
 				if (previous && previous->Group() == AssEntryGroup::DIALOGUE && e->Group() == AssEntryGroup::DIALOGUE) {
@@ -536,12 +542,12 @@ namespace Automation4 {
 					// Keep the identity used by folding and selection restoration.
 					static_cast<AssDialogue *>(e.get())->Id = static_cast<AssDialogue const *>(previous)->Id;
 				}
-				auto after_line = CaptureMutationLineSnapshot(*e);
 				modification_type |= modification_mask(previous) | modification_mask(e.get());
 				QueueLineForDeletion(n - 1);
 				lines[n - 1] = StageLine(std::move(e));
-				if (mutation_journal)
-					mutation_journal->RecordReplace(n, std::move(before_line), std::move(after_line));
+				if (mutation_journal) {
+					mutation_journal->RecordReplace(n, std::move(before_line), CaptureMutationLineSnapshot(*lines[n - 1]));
+				}
 			}
 			else {
 				// Keep only the index from (subs, index, nil) for ObjectDelete.
@@ -595,8 +601,10 @@ namespace Automation4 {
 			if (id_idx < ids.size() && ids[id_idx] == i) {
 				auto const* current = lines[i] ? lines[i] : static_cast<AssEntry const*>(&ass->Info[i]);
 				modification_type |= modification_mask(current);
-				removed_indices.push_back(static_cast<int>(i + 1));
-				removed_lines.push_back(CaptureMutationLineSnapshot(*current));
+				if (mutation_journal) {
+					removed_indices.push_back(static_cast<int>(i + 1));
+					removed_lines.push_back(CaptureMutationLineSnapshot(*current));
+				}
 				QueueLineForDeletion(i);
 				++id_idx;
 			}
@@ -620,11 +628,15 @@ namespace Automation4 {
 		if (a >= b) return;
 
 		std::vector<AutomationMutationLineSnapshot> removed_lines;
-		removed_lines.reserve(b - a);
+		if (mutation_journal) {
+			removed_lines.reserve(b - a);
+		}
 		for (size_t i = a; i < b; ++i) {
 			auto const* current = lines[i] ? lines[i] : static_cast<AssEntry const*>(&ass->Info[i]);
 			modification_type |= modification_mask(current);
-			removed_lines.push_back(CaptureMutationLineSnapshot(*current));
+			if (mutation_journal) {
+				removed_lines.push_back(CaptureMutationLineSnapshot(*current));
+			}
 			QueueLineForDeletion(i);
 		}
 
@@ -644,34 +656,26 @@ namespace Automation4 {
 		for (int i = 1; i <= n; i++) {
 			lua_pushvalue(L, i);
 			auto e = LuaToAssEntry(L, ass);
-			auto line_snapshot = CaptureMutationLineSnapshot(*e);
 			modification_type |= modification_mask(e.get());
 
-			if (lines.empty()) {
-				appended_indices.push_back(1);
-				appended_lines.push_back(std::move(line_snapshot));
-				lines.push_back(StageLine(std::move(e)));
-				continue;
-			}
-
-			// Find the appropriate place to put it
-			auto group = e->Group();
-			for (size_t insert_at = lines.size(); insert_at > 0; --insert_at) {
-				auto cur_group = lines[insert_at - 1] ? lines[insert_at - 1]->Group() : AssEntryGroup::INFO;
-				if (cur_group == group) {
-					appended_indices.push_back(static_cast<int>(insert_at + 1));
-					appended_lines.push_back(std::move(line_snapshot));
-					lines.insert(lines.begin() + insert_at, StageLine(std::move(e)));
+			// Append after the last row of this group, or at EOF for a new group.
+			auto const group = e->Group();
+			auto insert_at = lines.size();
+			while (insert_at > 0) {
+				auto *previous = lines[insert_at - 1];
+				if ((previous != nullptr ? previous->Group() : AssEntryGroup::INFO) == group) {
 					break;
 				}
+				--insert_at;
 			}
-
-			// No lines of this type exist already, so just append it to the end
-			if (e) {
-				appended_indices.push_back(static_cast<int>(lines.size() + 1));
-				appended_lines.push_back(std::move(line_snapshot));
-				lines.push_back(StageLine(std::move(e)));
+			if (insert_at == 0) {
+				insert_at = lines.size();
 			}
+			if (mutation_journal) {
+				appended_indices.push_back(static_cast<int>(insert_at + 1));
+				appended_lines.push_back(CaptureMutationLineSnapshot(*e));
+			}
+			lines.insert(lines.begin() + insert_at, StageLine(std::move(e)));
 		}
 
 		if (mutation_journal && !appended_indices.empty())
@@ -700,11 +704,15 @@ namespace Automation4 {
 		std::vector<std::unique_ptr<AssEntry>> entries;
 		std::vector<AutomationMutationLineSnapshot> inserted_lines;
 		entries.reserve(n - 1);
-		inserted_lines.reserve(n - 1);
+		if (mutation_journal) {
+			inserted_lines.reserve(n - 1);
+		}
 		for (int i = 2; i <= n; i++) {
 			lua_pushvalue(L, i);
 			auto& entry = entries.emplace_back(LuaToAssEntry(L, ass));
-			inserted_lines.push_back(CaptureMutationLineSnapshot(*entry));
+			if (mutation_journal) {
+				inserted_lines.push_back(CaptureMutationLineSnapshot(*entry));
+			}
 			lua_pop(L, 1);
 		}
 

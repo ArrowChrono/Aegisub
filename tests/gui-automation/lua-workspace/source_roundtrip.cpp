@@ -406,6 +406,12 @@ aegisub = {
   progress = { set = function() end },
   debug = { out = function() end }
 }
+local compile = loadstring
+compilations = 0
+loadstring = function(...)
+  compilations = compilations + 1
+  return compile(...)
+end
 -- karaskel includes aegisub.ass at load time; template parsing does not need its host.
 package.preload["aegisub.ass"] = function()
   return { parse = function() error("parser classifier test has no ASS host") end }
@@ -419,6 +425,22 @@ end
 		RunLuaChunk(state.get(), bootstrap, "@classifier-bootstrap");
 		auto const parser_source = ReadFile("automation/autoload/kara-templater.lua");
 		RunLuaChunk(state.get(), parser_source, "@kara-templater.lua");
+		RunLuaChunk(state.get(), R"lua(
+aegisub.__register_workspace_source = function(identity) return '=' .. identity end
+local first, second = {__workspace_identity = 'first'}, {__workspace_identity = 'second'}
+local function evaluate(template, env, value)
+  return run_text_template('!j + $i!', env, {i=value}, template)
+end
+local initial = compilations
+local env = {j=1}
+assert(evaluate(first, env, 2) == '3')
+env.j = 4
+assert(evaluate(first, env, 2) == '6')
+assert(compilations == initial + 1, 'Repeated expression was recompiled')
+assert(evaluate(first, env, 7) == '11')
+assert(evaluate(second, {j=5}, 2) == '7')
+assert(compilations == initial + 3, 'Expanded source or Workspace identity was lost')
+)lua", "@template-expressions");
 		lua_getglobal(state.get(), "parse_templates");
 		lua_newtable(state.get());
 		lua_newtable(state.get());

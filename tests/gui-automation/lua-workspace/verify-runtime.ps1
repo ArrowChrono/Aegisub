@@ -132,6 +132,26 @@ try {
                 Require ($last.scope_kind -ceq $want.scope -and $generated[$i].template_debug.scope_kind -ceq $want.scope) "Trace publication $i has an unexpected template scope"
             }
         }
+        if ($case -eq 'runtime') {
+            # Old effects interleaved with code and template rows must not shift the published source indices.
+            $mixed = Join-Path $directory 'interleaved'
+            [IO.Directory]::CreateDirectory($mixed) | Out-Null
+            Copy-Item "$directory/kara-templater.lua", "$directory/runtime-actions.lua" -Destination $mixed
+            $old = 'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,fx,old effect'
+            $inputLines = foreach ($line in [IO.File]::ReadAllLines("$directory/input.ass")) {
+                if ($line.StartsWith('Comment:')) { $old }
+                $line
+            }
+            [IO.File]::WriteAllLines("$mixed/input.ass", [string[]]($inputLines + $old), $utf8)
+            RunScenario $mixed
+            Require ((Events "$mixed/output.ass" | ConvertTo-Json -Compress) -ceq ($after | ConvertTo-Json -Compress)) 'Stale effects changed template output'
+            $mixedRecords = [IO.File]::ReadAllLines("$mixed/run/automation-runtime.ndjson") | ForEach-Object { $_ | ConvertFrom-Json }
+            $mixedIndices = $mixedRecords | Where-Object { $_.template_debug -and $_.template_debug.kind -eq 'generated-line' } |
+                ForEach-Object { $_.template_debug.identity.source_line_index }
+            $originalIndices = $records | Where-Object { $_.template_debug -and $_.template_debug.kind -eq 'generated-line' } |
+                ForEach-Object { $_.template_debug.identity.source_line_index }
+            Require (($mixedIndices -join ',') -ceq ($originalIndices -join ',')) 'Stale effects shifted template source indices'
+        }
         $lastContext = $generated[-1].template_debug
         Require ($lastContext.phase -ceq 'syl-text' -and $lastContext.scope_kind -ceq $caseExpectation.LastScope -and
             $lastContext.loop_index -eq 2 -and $lastContext.loop_count -eq 2 -and

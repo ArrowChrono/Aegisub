@@ -8,6 +8,8 @@ LuaJIT does not bundle MoonScript. When a `.moon` file needs compilation, the lo
 
 For a main script in a fresh state, `LoadMainFile` resolves the compiler before checking the process-local cache. Only the built-in compiler can reuse a translation. A hit requires the same canonical path and source bytes. Each state loads its own LuaJIT chunk and receives a new line table and the original MoonScript text. Disk compilers, nested modules and includes use the regular compilation path. The cache holds up to 32 entries and 8 MiB of buffers, evicts the least recently used entries and expires with the process. No script cache is written to disk.
 
+The built-in `aegisub.re` shortcuts reuse up to 32 compiled patterns per module instance, keyed by pattern and flags. Patterns over 4,096 bytes bypass the cache. Explicit `re.compile` calls remain independent, and iterators keep their handles alive after eviction.
+
 ## Loading and overrides
 
 A base host opens the libraries with `agi::lua::preload_modules(L)` and calls `agi::lua::Install(L, paths, root)`. Put `root` in `paths` at the intended position, even if the directory is absent. For example, `Install(L, {"include"}, "include")` works without a data directory. Check the return value and report the error on the Lua stack. The base host has no clipboard service. Automation Core supplies it per script and implements `include`.
