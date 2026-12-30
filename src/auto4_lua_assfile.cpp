@@ -304,6 +304,33 @@ namespace Automation4 {
 		}
 	}
 
+	void LuaAssFile::ReadStyleFields(lua_State *L, AssStyle& style)
+	{
+		style.name = get_string_field(L, "name", "style");
+		style.font = get_string_field(L, "fontname", "style");
+		style.fontsize = get_double_field(L, "fontsize", "style");
+		style.primary = get_string_field(L, "color1", "style");
+		style.secondary = get_string_field(L, "color2", "style");
+		style.outline = get_string_field(L, "color3", "style");
+		style.shadow = get_string_field(L, "color4", "style");
+		style.bold = get_bool_field(L, "bold", "style");
+		style.italic = get_bool_field(L, "italic", "style");
+		style.underline = get_bool_field(L, "underline", "style");
+		style.strikeout = get_bool_field(L, "strikeout", "style");
+		style.scalex = get_double_field(L, "scale_x", "style");
+		style.scaley = get_double_field(L, "scale_y", "style");
+		style.spacing = get_double_field(L, "spacing", "style");
+		style.angle = get_double_field(L, "angle", "style");
+		style.borderstyle = get_int_field(L, "borderstyle", "style");
+		style.outline_w = get_double_field(L, "outline", "style");
+		style.shadow_w = get_double_field(L, "shadow", "style");
+		style.alignment = get_int_field(L, "align", "style");
+		style.Margin[0] = get_int_field(L, "margin_l", "style");
+		style.Margin[1] = get_int_field(L, "margin_r", "style");
+		style.Margin[2] = get_int_field(L, "margin_t", "style");
+		style.encoding = get_int_field(L, "encoding", "style");
+	}
+
 	std::unique_ptr<AssEntry> LuaAssFile::LuaToAssEntry(lua_State *L, AssFile *ass)
 	{
 		// assume an assentry table is on the top of the stack
@@ -326,29 +353,7 @@ namespace Automation4 {
 		else if (lclass == "style") {
 			auto sty = new AssStyle;
 			result.reset(sty);
-			sty->name = get_string_field(L, "name", "style");
-			sty->font = get_string_field(L, "fontname", "style");
-			sty->fontsize = get_double_field(L, "fontsize", "style");
-			sty->primary = get_string_field(L, "color1", "style");
-			sty->secondary = get_string_field(L, "color2", "style");
-			sty->outline = get_string_field(L, "color3", "style");
-			sty->shadow = get_string_field(L, "color4", "style");
-			sty->bold = get_bool_field(L, "bold", "style");
-			sty->italic = get_bool_field(L, "italic", "style");
-			sty->underline = get_bool_field(L, "underline", "style");
-			sty->strikeout = get_bool_field(L, "strikeout", "style");
-			sty->scalex = get_double_field(L, "scale_x", "style");
-			sty->scaley = get_double_field(L, "scale_y", "style");
-			sty->spacing = get_double_field(L, "spacing", "style");
-			sty->angle = get_double_field(L, "angle", "style");
-			sty->borderstyle = get_int_field(L, "borderstyle", "style");
-			sty->outline_w = get_double_field(L, "outline", "style");
-			sty->shadow_w = get_double_field(L, "shadow", "style");
-			sty->alignment = get_int_field(L, "align", "style");
-			sty->Margin[0] = get_int_field(L, "margin_l", "style");
-			sty->Margin[1] = get_int_field(L, "margin_r", "style");
-			sty->Margin[2] = get_int_field(L, "margin_t", "style");
-			sty->encoding = get_int_field(L, "encoding", "style");
+			ReadStyleFields(L, *sty);
 			sty->UpdateData();
 		}
 		else if (lclass == "dialogue") {

@@ -9,14 +9,15 @@ local host_module = require("neutral_host")
 
 local function verify_text_extents(subs)
     if not host_module.has_text_extents then return end
-    local style
+    local style_index
     for i = 1, #subs do
         if subs[i].class == "style" then
-            style = subs[i]
+            style_index = i
             break
         end
     end
-    assert(style, "Text measurement requires an ASS style")
+    assert(style_index, "Text measurement requires an ASS style")
+    local style = subs[style_index]
     local function near(actual, expected)
         return math.abs(actual - expected) <= math.max(1, math.abs(expected)) * 0.000000001
     end
@@ -24,6 +25,12 @@ local function verify_text_extents(subs)
     local text = "Aegisub 字幕 café Ω"
     local width, height, descent, leading = aegisub.text_extents(style, text)
     assert(width > 0 and height > 0 and descent > 0 and leading >= 0, "Native text metrics must be positive")
+    for i = 1, 2 do
+        local ok, message = pcall(aegisub.text_extents, style, "unmeasurable")
+        assert(not ok and message:find("calculating text_extents", 1, true), "Failed measurements must be retried")
+    end
+    local w2, h2, d2, l2 = aegisub.text_extents(style, text)
+    assert(w2 == width and h2 == height and d2 == descent and l2 == leading, "Repeated measurement changed metrics")
     style.scale_x = 200
     local wide, same_height = aegisub.text_extents(style, text)
     assert(near(wide, width * 2) and near(same_height, height), "Horizontal scale must only scale width")
@@ -43,6 +50,24 @@ local function verify_text_extents(subs)
     style.scale_x, style.scale_y = 125, 75
     local decorated_scaled_width, decorated_scaled_height = aegisub.text_extents(style, text)
     assert(near(decorated_scaled_width, decorated_width * 1.25) and near(decorated_scaled_height, decorated_height * 0.75), "Font flags must preserve scale semantics")
+
+    -- Alternate styles in place, including a field the native font does not use.
+    for i = 1, 3 do
+        style.scale_x, style.scale_y = 100, 100
+        assert(aegisub.text_extents(style, text) == decorated_width)
+        style.scale_x, style.scale_y = 125, 75
+        assert(aegisub.text_extents(style, text) == decorated_scaled_width)
+    end
+    local alignment = style.align
+    style.align = nil
+    assert(not pcall(aegisub.text_extents, style, text), "Missing fields must fail even after a hit")
+    style.align = alignment == 1 and 2 or 1
+    assert(aegisub.text_extents(style, text) == decorated_scaled_width)
+
+    -- Leave the same style and text that the next invocation will request first.
+    style = subs[style_index]
+    style.scale_x, style.scale_y, style.spacing = 100, 100, 0
+    assert(near(aegisub.text_extents(style, text), width), "Restored style changed width")
 end
 
 local function controls()

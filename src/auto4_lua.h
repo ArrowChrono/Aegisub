@@ -40,6 +40,7 @@
 #include <vector>
 
 class AssEntry;
+class AssStyle;
 enum class AssEntryGroup;
 class AssFile;
 struct lua_State;
@@ -174,6 +175,8 @@ namespace Automation4 {
 
 		/// makes a Lua representation of AssEntry and places on the top of the stack
 		void AssEntryToLua(lua_State *L, size_t idx);
+		/// Read all fields of the style table on top of the stack, leaving serialization to the caller.
+		static void ReadStyleFields(lua_State *L, AssStyle& style);
 		/// assumes a Lua representation of AssEntry on the top of the stack, and creates an AssEntry object of it
 		static std::unique_ptr<AssEntry> LuaToAssEntry(lua_State *L, AssFile *ass=nullptr);
 

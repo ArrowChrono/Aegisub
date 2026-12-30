@@ -204,12 +204,16 @@ class RuntimeServices final : public AutomationRuntimeServices {
 		clipboard = text;
 		return true;
 	}
-	bool CalculateTextExtents(AssStyle const& style, std::string const& text,
+	bool CalculateTextExtents(AutomationTextExtentsContext& context, AssStyle const& style, std::string const& text,
 							  double& width, double& height, double& descent, double& external_leading) const override {
 #ifdef _WIN32
 		++text_extent_calls;
-		return CalculateAutomationTextExtents(style, text, width, height, descent, external_leading);
+		if (text == "unmeasurable") {
+			return false;
+		}
+		return context.Calculate(style, text, width, height, descent, external_leading);
 #else
+		(void)context;
 		(void)style;
 		(void)text;
 		(void)width;
@@ -1451,7 +1455,9 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	host->ui.state.during_dialog = {};
 	results.Check("accepted_result_returned_to_host", outcome == AutomationInvocationOutcome::Completed);
 #ifdef _WIN32
-	results.Check("lua_text_measurement_contract", services->text_extent_calls == 7);
+	// Restoring a previous style reuses its measurements. Failed attempts must be retried.
+	constexpr int measurements_per_edit = 8 + 2;
+	results.Check("lua_text_measurement_contract", services->text_extent_calls == measurements_per_edit);
 #endif
 	results.Check("accepted_invocation_completed", host->ui.state.observation->outcomes == std::vector{AutomationInvocationOutcome::Completed});
 	results.Check("dialogs_reached_real_lua", host->ui.state.dialog_count == 1 && host->ui.state.open_count == 1 && host->ui.state.save_count == 1);
@@ -1475,6 +1481,9 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	host->ui.state.cancel_dialog = true;
 	outcome = edit.Run(context);
 	host->ui.state.cancel_dialog = false;
+#ifdef _WIN32
+	results.Check("text_measurements_expire_between_invocations", services->text_extent_calls == 2 * measurements_per_edit);
+#endif
 	results.Check("cancelled_prompt_discards_staged_checkpoint", DialogueData(ass) == accepted && history.messages.size() == 3 && selection.Rows() == std::vector<int>{0, 1});
 	results.Check("cancelled_prompt_outcome", outcome == AutomationInvocationOutcome::Cancelled && host->ui.state.observation->outcomes.back() == AutomationInvocationOutcome::Cancelled);
 

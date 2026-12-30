@@ -7,6 +7,7 @@
 #include "automation/automation_features.h"
 #include "automation/automation_live_host.h"
 #include "automation/automation_runtime_services.h"
+#include "automation/automation_text_extents.h"
 #include "automation/lua_workspace_run.h"
 #include "command/command.h"
 #include "compat.h"
@@ -47,10 +48,15 @@ class WxRuntimeServices final : public AutomationRuntimeServices {
 			return succeeded;
 		});
 	}
-	bool CalculateTextExtents(AssStyle const& style, std::string const& text,
+	bool CalculateTextExtents(AutomationTextExtentsContext& context, AssStyle const& style, std::string const& text,
 							  double& width, double& height, double& descent, double& external_leading) const override {
+#ifdef _WIN32
+		return context.Calculate(style, text, width, height, descent, external_leading);
+#else
+		(void)context;
 		auto copy = style;
 		return Automation4::CalculateTextExtents(&copy, text, width, height, descent, external_leading);
+#endif
 	}
 	void InstallLuaModules(lua_State *) const override {}
 	void LogWarning(std::string const& message) const override { wxLogWarning(wxS("%s"), to_wx(message)); }

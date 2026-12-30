@@ -39,6 +39,7 @@
 #include "automation/automation_runtime_services.h"
 #include "automation/engine/automation_script_instance.h"
 
+#include "ass_compat.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_info.h"
@@ -49,6 +50,7 @@
 #include "automation/automation_invocation_observer.h"
 #include "automation/automation_lua_debug_backend.h"
 #include "automation/automation_lua_runtime.h"
+#include "automation/automation_text_extents.h"
 #include "automation/lua_ass.h"
 #include "automation/lua_workspace_run.h"
 #include "automation/lua_source_tools.h"
@@ -76,8 +78,11 @@ extern "C" {
 #include <algorithm>
 #include <cassert>
 #include <exception>
+#include <list>
 #include <map>
+#include <optional>
 #include <set>
+#include <unordered_map>
 #include <utility>
 
 using namespace agi::lua;
@@ -415,39 +420,48 @@ namespace {
 		return 1;
 	}
 
-	int lua_text_textents(lua_State *L)
-	{
-		argcheck(L, !!lua_istable(L, 1), 1, "");
-		argcheck(L, !!lua_isstring(L, 2), 2, "");
+	struct TextExtents {
+		double width, height, descent, leading;
 
-		// have to check that it looks like a style table before actually converting
-		// if it's a dialogue table then an active AssFile object is required
-		{
-			lua_getfield(L, 1, "class");
-			std::string actual_class{lua_tostring(L, -1)};
-			agi::util::strings::to_lower_inplace(actual_class);
-			if (actual_class != "style")
-				return error(L, "Not a style entry");
-			lua_pop(L, 1);
+		int Push(lua_State *L) const {
+			push_value(L, width);
+			push_value(L, height);
+			push_value(L, descent);
+			push_value(L, leading);
+			return 4;
 		}
+	};
 
-		lua_pushvalue(L, 1);
-		std::unique_ptr<AssEntry> et(Automation4::LuaAssFile::LuaToAssEntry(L));
-		lua_pop(L, 1);
-		if (typeid(*et) != typeid(AssStyle))
-			return error(L, "Not a style entry");
+	struct TextExtentCache {
+		struct StyleMeasurements {
+			AssStyle style;
+			std::unordered_map<std::string, TextExtents> measurements;
+		};
 
-		double width, height, descent, extlead;
-		if (!get_services(L).CalculateTextExtents(*static_cast<AssStyle *>(et.get()),
-												  check_string(L, 2), width, height, descent, extlead))
-			return error(L, "Some internal error occurred calculating text_extents");
+		AutomationTextExtentsContext context;
+		std::list<StyleMeasurements> styles;
+		size_t count = 0;
 
-		push_value(L, width);
-		push_value(L, height);
-		push_value(L, descent);
-		push_value(L, extlead);
-		return 4;
-	}
+		StyleMeasurements& SelectStyle(AssStyle& style) {
+			// Compare exact fields before serialization rounds numbers. Scripts can
+			// replace a table or mutate it between any two measurements.
+			AssCompat::NormalizeStyleField(style.name);
+			AssCompat::NormalizeStyleField(style.font);
+			auto it = std::ranges::find(styles, style, &StyleMeasurements::style);
+			if (it != styles.end()) {
+				styles.splice(styles.begin(), styles, it);
+			}
+			else {
+				style.UpdateData();
+				if (styles.size() == 8 || count == 256) {
+					count -= styles.back().measurements.size();
+					styles.pop_back();
+				}
+				styles.push_front({.style = style, .measurements = {}});
+			}
+			return styles.front();
+		}
+	};
 
 	int lua_get_audio_selection(lua_State *L)
 	{
@@ -665,6 +679,8 @@ namespace {
 		std::map<std::string, LuaWorkspaceSource, std::less<>> compiled_sources;
 		std::set<std::string, std::less<>> ambiguous_sources;
 		bool macro_running = false;
+		TextExtentCache *text_extent_cache = nullptr;
+		static int LuaTextExtents(lua_State *L);
 		int jit_status_ref = LUA_NOREF;
 		void RecordCompiledSource(agi::fs::path const& filename, std::string_view text);
 
@@ -698,6 +714,13 @@ namespace {
 	void QueueFilter(std::unique_ptr<LuaExportFilter> filter);
 
 	static LuaScript *GetScriptObject(lua_State *L);
+	int CallWithTextExtentCache(lua_State *state, int nargs, int nresults, int error_handler) {
+		TextExtentCache cache;
+		auto *previous = std::exchange(text_extent_cache, &cache);
+		auto restore = agi::make_scope_exit([&] { text_extent_cache = previous; });
+		// A feature registered from a coroutine has its own argument stack.
+		return lua_pcall(state, nargs, nresults, error_handler);
+	}
 	[[nodiscard]] std::shared_ptr<AutomationHost> GetAutomationHost() const { return automation_host; }
 	[[nodiscard]] AutomationRuntimeTraceSink *GetRuntimeTraceSink() const { return runtime_trace_sink; }
 	[[nodiscard]] AutomationLuaDebugBackend *GetDebugBackend() const { return debug_backend.get(); }
@@ -730,6 +753,49 @@ namespace {
 	private:
 		void UpdateTemplateDebugEnabledFlag();
 	};
+
+	int LuaScript::LuaTextExtents(lua_State *L)
+	{
+		argcheck(L, !!lua_istable(L, 1), 1, "");
+		argcheck(L, lua_isstring(L, 2) != 0, 2, "");
+
+		// Validate the style even on hits, including fields not used by the platform.
+		lua_getfield(L, 1, "class");
+		if (lua_isstring(L, -1) == 0) {
+			return error(L, "Not a style entry");
+		}
+		std::string actual_class{lua_tostring(L, -1)};
+		lua_pop(L, 1);
+		agi::util::strings::to_lower_inplace(actual_class);
+		if (actual_class != "style") {
+			return error(L, "Not a style entry");
+		}
+		auto *cache = GetScriptObject(L)->text_extent_cache;
+		// Keep a private copy while reading fields. __index may re-enter Lua.
+		auto style = cache != nullptr && !cache->styles.empty() ? cache->styles.front().style : AssStyle{};
+		lua_pushvalue(L, 1);
+		LuaAssFile::ReadStyleFields(L, style);
+		lua_pop(L, 1);
+		auto text = check_string(L, 2);
+		std::optional<TextExtentCache> local;
+		if (cache == nullptr) {
+			cache = &local.emplace();
+		}
+		auto& selected = cache->SelectStyle(style);
+		if (auto it = selected.measurements.find(text); it != selected.measurements.end()) {
+			return it->second.Push(L);
+		}
+
+		TextExtents result;
+		if (!get_services(L).CalculateTextExtents(cache->context, selected.style, text, result.width, result.height, result.descent, result.leading)) {
+			return error(L, "Some internal error occurred calculating text_extents");
+		}
+		if (text.size() <= 4096 && cache->count < 256) {
+			selected.measurements.emplace(std::move(text), result);
+			++cache->count;
+		}
+		return result.Push(L);
+	}
 
 	class ScopedInvocationObservation final : public AutomationRuntimeTraceSink {
 		LuaScript *script;
@@ -896,7 +962,7 @@ namespace {
 
 		set_field<LuaCommand::LuaRegister>(L, "register_macro");
 		set_field<LuaExportFilter::LuaRegister>(L, "register_filter");
-		set_field<lua_text_textents>(L, "text_extents");
+		set_field<LuaTextExtents>(L, "text_extents");
 		set_field<frame_from_ms>(L, "frame_from_ms");
 		set_field<ms_from_frame>(L, "ms_from_frame");
 		set_field<video_size>(L, "video_size");
@@ -1402,7 +1468,7 @@ namespace {
 					auto *backend = script->GetDebugBackend();
 					backend->SetWorkspaceRunRequest(workspace_request);
 					auto clear_workspace_hook = agi::make_scope_exit([&] { backend->SetWorkspaceRunRequest({}); });
-					int status = lua_pcall(L, nargs, nresults, -nargs - 2);
+					int status = script->CallWithTextExtentCache(L, nargs, nresults, -nargs - 2);
 					backend->SetWorkspaceRunRequest({});
 					if (status) {
 						failed = true;

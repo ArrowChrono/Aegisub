@@ -10,6 +10,8 @@ For a main script in a fresh state, `LoadMainFile` resolves the compiler before 
 
 The built-in `aegisub.re` shortcuts reuse up to 32 compiled patterns per module instance, keyed by pattern and flags. Patterns over 4,096 bytes bypass the cache. Explicit `re.compile` calls remain independent, and iterators keep their handles alive after eviction.
 
+During a macro or export filter invocation, `aegisub.text_extents` reuses up to 256 successful measurements across up to eight styles. Each call checks the current style fields, including in-place edits. On Windows the invocation also reuses up to eight GDI fonts with their device contexts. Text over 4,096 bytes bypasses the cache. Returning, cancelling or failing releases the cache, so the next invocation measures against the current fonts.
+
 ## Loading and overrides
 
 A base host opens the libraries with `agi::lua::preload_modules(L)` and calls `agi::lua::Install(L, paths, root)`. Put `root` in `paths` at the intended position, even if the directory is absent. For example, `Install(L, {"include"}, "include")` works without a data directory. Check the return value and report the error on the Lua stack. The base host has no clipboard service. Automation Core supplies it per script and implements `include`.
