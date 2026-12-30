@@ -1,6 +1,6 @@
 # Automation standard library
 
-The runtime contains 16 entries. Only `cleantags.lua` still ships in `automation/include`. A complete installation also needs the autoload scripts and its host services.
+The runtime contains 16 entries. Only `cleantags.lua` still ships in `automation/include`. A complete installation also needs the autoload scripts and its host services. All default autoload scripts are Lua. New packages omit `select-overlaps.moon`. An existing copy in an autoload directory still runs as a user script.
 
 [The resource manifest](../automation/builtin/manifest.respack) lists the Lua sources. At build time `respack.lua` converts their bytes into arrays linked into libaegisub. The loader passes the original bytes and length to LuaJIT on demand. This keeps one editable copy of each script, preserves source locations and avoids distributing version-specific bytecode.
 
@@ -42,7 +42,7 @@ Windows x64, MSVC 19.52, `RelWithDebInfo`, `x64-windows-static-release`, Windows
 ### Karaskel and MoonScript
 
 - When both Karaskel files and the MoonScript compiler still shipped separately, the isolated base host failed to load `moonscript` and the Core host failed to include `karaskel.lua`. With the embedded sources both passed, including repeated includes, a nested Karaskel override, a `.moon` script requiring a `.moon` module and a user-supplied compiler.
-- The 95 MoonScript cases had identical results with and without the compiler file. A malformed script and a runtime error on line 4 produced byte-identical diagnostics. An old compiler file still took precedence when present. The headless application ran the bundled `select-overlaps.moon` macro.
+- The 95 MoonScript cases had identical results with and without the compiler file. A malformed script and a runtime error on line 4 produced byte-identical diagnostics. An old compiler file still took precedence when present. The headless application ran `select-overlaps.moon` before its removal from the distribution.
 - Without staging an include directory, all three karaoke fixtures matched the previous ASS output except for the generator version comment. The Workspace launch scenario passed all seven steps in Windows Sandbox with only `cleantags.lua` in the include directory.
 
 ### Earlier standard library migration
