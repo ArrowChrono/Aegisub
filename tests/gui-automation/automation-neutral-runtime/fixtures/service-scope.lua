@@ -30,6 +30,12 @@ for _, name in ipairs{'ass_color', 'ass_alpha', 'ass_style_color', 'extract_colo
     assert(_G[name] == helpers[name])
 end
 assert(string.headtail == helpers.headtail and string.trim == helpers.trim and string.words == helpers.words)
+assert(select('#', include('karaskel.lua')) == 0)
+assert(debug.getinfo(karaskel.collect_head, 'S').source == 'aegisub-builtin://karaskel-auto4.lua')
+local original = karaskel
+karaskel.preproc_line = nil
+include('karaskel.lua')
+assert(karaskel == original and type(karaskel.preproc_line) == 'function')
 assert(not package.loaded.moonscript)
 
 script_name = aegisub.gettext("scope")

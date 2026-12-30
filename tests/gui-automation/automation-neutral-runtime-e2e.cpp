@@ -1203,6 +1203,15 @@ assert(select('#', include('returns.lua')) == 3)
 script_name = 'include results'
 )lua";
 	probe(test, "include results");
+	std::ofstream(overrides / "karaskel-auto4.lua") << "script_name = 'custom karaskel'";
+	std::ofstream(test) << "include('karaskel.lua')";
+	probe(test, "custom karaskel");
+	auto moon = root / "example.moon";
+	std::ofstream(root / "include/helper.moon") << "(x) -> x * 2";
+	std::ofstream(moon) << "double = require 'helper'\nexport script_name = tostring double 21";
+	probe(moon, "42");
+	std::ofstream(overrides / "moonscript.lua") << "return {loadstring = function() return function() script_name = 'custom compiler' end end}";
+	probe(moon, "custom compiler");
 	std::ofstream(overrides / "utils-auto4.lua") << "script_name = 'nested override'";
 	std::ofstream(test) << "include('utils.lua')";
 	probe(test, "nested override");

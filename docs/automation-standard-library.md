@@ -1,6 +1,10 @@
 # Automation standard library
 
-The runtime contains 13 standard library entries. Keep distributing `karaskel.lua`, `karaskel-auto4.lua`, `cleantags.lua` and `moonscript.lua` in `automation/include`. The last file still compiles third-party MoonScript. A complete installation also needs the autoload scripts and its host services.
+The runtime contains 16 entries. Only `cleantags.lua` still ships in `automation/include`. A complete installation also needs the autoload scripts and its host services.
+
+[The resource manifest](../automation/builtin/manifest.respack) lists the Lua sources. At build time `respack.lua` converts their bytes into arrays linked into libaegisub. The loader passes the original bytes and length to LuaJIT on demand. This keeps one editable copy of each script, preserves source locations and avoids distributing version-specific bytecode.
+
+LuaJIT does not bundle MoonScript. When a `.moon` file needs compilation, the loader requests `moonscript.loadstring` from `require("moonscript")` and caches the function in that Lua state. The bundled compiler uses the host’s LPeg module. Loading Karaskel alone does not initialize the compiler.
 
 ## Loading and overrides
 
@@ -24,14 +28,24 @@ The stock column refers to `4f0fb524c598` under `automation/include`. The candid
 | `aegisub/lfs.moon`, `lfs.lua` | [Filesystem](../automation/builtin/automation_lfs.lua) | Built-in `aegisub/lfs.lua` and alias. Native attributes and path operations. A missing mode returns two nils. A missing size returns nil and an error. Directory open errors are raised. |
 | `aegisub/re.moon`, `re.lua` | [Regex](../automation/builtin/automation_re.lua) | Built-in `aegisub/re.lua` and alias. Native compilation, searches, ranges and string replacement. Lua retains flag ordering, callbacks, empty-match progress, captures and iterator termination. |
 | `aegisub/util.moon`, `utils.lua`, `utils-auto4.lua` | [Utilities](../automation/builtin/automation_util.lua) | Built-in `aegisub/util.lua` and both aliases. Repeated table references, string extensions, color conversions, truncating interpolation and rounded mixing follow the stock API. |
+| `karaskel.lua`, `karaskel-auto4.lua` | [Entry](../automation/builtin/automation_karaskel.lua) and [implementation](../automation/builtin/automation_karaskel_auto4.lua) | Both Lua sources are unchanged. The entry still calls `include("karaskel-auto4.lua")`, so an override can replace the second file independently. |
+| `moonscript.lua` | [Compiler](../automation/builtin/automation_moonscript.lua) | The original compiler is available as `aegisub-builtin://moonscript.lua` when no earlier file supplies it. Script and module compilation retain the original `.moon` paths and line tables. |
 
 LuaJIT FFI remains necessary for the public flag values and compiled regex pointer, the LFS iterator's `iter` field and its observable `__lfs_impl` table mutation, the old `__init_clipboard` interface, `aegisub.ffi` and the `__*_impl` consumers. Mutable `char *` results are released by the allocating host. Borrowed pointers are copied without freeing them. A regex handle retains a Lua userdata owner. Capture ranges are copied before control returns to Lua. The LFS finalizer calls the original destructor exactly once without an error-out argument. The published `close()` wrapper raises a wrong-argument-count error even on an exhausted iterator. The candidate preserves this behavior. A change to that API or retirement of these FFI paths requires an explicit compatibility decision and consumer migration.
 
-The portable manifest lists only the four remaining scripts. Its four required sources and destinations matched the retained files, which were unchanged from stock. The generated resource header contained all 13 manifest entries. An existing installation may contain modified wrappers or stale `.moon` files. Preserve those files and inspect the selected sources. Use a clean side-by-side package if a stale source conflicts. Block an in-place release switch with unresolved collisions. Direct file reads, directory enumeration, explicit paths, source line numbers and private upvalues cannot be inferred from the public module tests. No independent third-party corpus was available. Scripts reading shipped files directly need to keep the old layout or migrate to the logical entry points before a full distribution switch.
+An existing installation may contain modified wrappers or stale `.moon` files. Preserve those files and inspect the selected sources. Use a clean side-by-side package if a stale source conflicts. Block an in-place release switch with unresolved collisions. Direct file reads, directory enumeration, explicit paths, source line numbers and private upvalues cannot be inferred from the public module tests. No independent third-party corpus was available. Scripts reading shipped files directly need to keep the old layout or migrate to the logical entry points before a full distribution switch.
 
 ## Verification record
 
 Windows x64, MSVC 19.52, `RelWithDebInfo`, `x64-windows-static-release`, Windows ICU and Boost 1.92. The installed dynamic triplet had Boost 1.90, which fails the project's overlay version check. Linux and macOS behavior and native packaging remain unverified.
+
+### Karaskel and MoonScript
+
+- When both Karaskel files and the MoonScript compiler still shipped separately, the isolated base host failed to load `moonscript` and the Core host failed to include `karaskel.lua`. With the embedded sources both passed, including repeated includes, a nested Karaskel override, a `.moon` script requiring a `.moon` module and a user-supplied compiler.
+- The 95 MoonScript cases had identical results with and without the compiler file. A malformed script and a runtime error on line 4 produced byte-identical diagnostics. An old compiler file still took precedence when present. The headless application ran the bundled `select-overlaps.moon` macro.
+- Without staging an include directory, all three karaoke fixtures matched the previous ASS output except for the generator version comment. The Workspace launch scenario passed all seven steps in Windows Sandbox with only `cleantags.lua` in the include directory.
+
+### Earlier standard library migration
 
 - Ran [the plain Lua contract](../automation/tests/standard_library.lua) in fresh processes outside the source tree. It restricts module paths and clears `package.cpath`. Stock with all files passed. Missing and empty include directories failed at `aegisub.unicode` on stock and passed on the candidate without loading MoonScript. A user override won on both. Stock files left alongside the candidate resolved to disk. In a non-ASCII directory a same-name MoonScript file won over Lua. A renamed copy of the built `lua51.dll` resolved from bare, suffixed and explicit names on first use without include files.
 - Ran all 95 cases in [the MoonScript specs](../automation/tests/modules) against stock and the candidate with a temporary Lua assertion driver. Windows lacks Busted here. The LFS test uses the platform shell's working-directory command and drive root on Windows. A separate comparison of 4,865 rows of HSV, HSL, string and color output matched byte for byte. The Windows `test-automation` target ran `unicode_regex.lua`, `color.lua` and the neutral runtime.

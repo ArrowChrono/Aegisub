@@ -681,6 +681,8 @@ return module
 			WriteFile(include_directory / "workspace_contract.lua", module_source);
 			module_document_source = R"lua(local unicode_prefix = "漢😀"
 local external = require("workspace_contract")
+local clipboard = require("aegisub.clipboard")
+local clipboard_probe = clipboard.get()
 local completion_probe = external.unique_module_field
 local selected_probe = external.uniQUE
 local called = external.unique_module_call(1)
@@ -694,6 +696,11 @@ return unicode_prefix, completion_probe, selected_probe, called
 			document.definitions = Automation4::BuildLuaLanguageEnvironment(0).definitions;
 			module_generation = server.Update(module_configuration, std::move(document));
 			observer.Ready(module_generation);
+			auto const clipboard_at = After(module_document_source, "local clipboard_probe = clipboard.");
+			auto const clipboard_request = server.Request(LuaLanguageRequest::Completion, clipboard_at, clipboard_at, clipboard_at);
+			auto const clipboard = observer.Response(LuaLanguageEvent::Kind::Completion, module_generation, clipboard_request);
+			Require(std::ranges::any_of(clipboard.completions, [](auto const& item) { return item.label == "get"; }),
+					"Built-in clipboard module did not expose get completion");
 			auto const completion_at = After(module_document_source, "local completion_probe = external.");
 			auto const completion_request = server.Request(LuaLanguageRequest::Completion, completion_at, completion_at, completion_at);
 			Require(completion_request != 0, "Include-module completion request was rejected");

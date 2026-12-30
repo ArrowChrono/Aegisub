@@ -49,6 +49,9 @@ constexpr BuiltinScript scripts[] = {
 	{.name = "aegisub/util.lua", .source = automation_util},
 	{.name = "utils.lua", .source = automation_utils},
 	{.name = "utils-auto4.lua", .source = automation_utils_auto4},
+	{.name = "karaskel.lua", .source = automation_karaskel},
+	{.name = "karaskel-auto4.lua", .source = automation_karaskel_auto4},
+	{.name = "moonscript.lua", .source = automation_moonscript},
 };
 
 constexpr char source_observer_key[] = "aegisub.script_source_observer";

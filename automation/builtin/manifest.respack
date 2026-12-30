@@ -11,3 +11,6 @@ automation_alias_re.lua
 automation_util.lua
 automation_utils.lua
 automation_utils_auto4.lua
+automation_karaskel.lua
+automation_karaskel_auto4.lua
+automation_moonscript.lua

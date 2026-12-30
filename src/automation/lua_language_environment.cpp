@@ -291,12 +291,43 @@ constexpr auto automation_globals = R"lua(
 ---@field ass_color fun(r:integer,g:integer,b:integer):string
 ---@field ass_alpha fun(a:integer):string
 ---@field [string] any
+---@class AegisubClipboard
+---@field get fun():string?
+---@field set fun(text:string):boolean
+---@class AegisubLfs
+---@field attributes fun(path:string,field?:string):table|string|number|nil,string?
+---@field dir fun(path:string):function,table
+---@field currentdir fun():string?,string?
+---@field chdir fun(path:string):boolean?,string?
+---@field mkdir fun(path:string):boolean?,string?
+---@field rmdir fun(path:string):boolean?,string?
+---@field touch fun(path:string):boolean?,string?
+---@class AegisubRegex
+---@field compile fun(pattern:string,...:any):table
+---@field find fun(text:string,pattern:string,...:any):table?
+---@field match fun(text:string,pattern:string,...:any):table?
+---@field gfind fun(text:string,pattern:string,...:any):function
+---@field gmatch fun(text:string,pattern:string,...:any):function
+---@field split fun(text:string,pattern:string,...:any):string[]
+---@field gsplit fun(text:string,pattern:string,...:any):function
+---@field sub fun(text:string,pattern:string,replacement:string|function,...:any):string
+---@field [string] any
 ---@class AegisubUnicode
+---@field charwidth fun(text:string,index?:integer):integer
+---@field chars fun(text:string):fun():string,integer
+---@field len fun(text:string):integer
+---@field codepoint fun(text:string):integer
+---@field to_upper_case fun(text:string):string
+---@field to_lower_case fun(text:string):string
+---@field to_fold_case fun(text:string):string
 ---@field graphemes fun(text:string):fun():string,integer
 ---@field grapheme_len fun(text:string):integer
 ---@overload fun(name:'aegisub.ass'):AegisubAss
 ---@overload fun(name:'aegisub.util'):AegisubUtil
----@overload fun(name:'aegisub.unicode'):AegisubUnicode
+---@overload fun(name:'aegisub.unicode'|'unicode'):AegisubUnicode
+---@overload fun(name:'aegisub.clipboard'|'clipboard'):AegisubClipboard
+---@overload fun(name:'aegisub.lfs'|'lfs'):AegisubLfs
+---@overload fun(name:'aegisub.re'|'re'):AegisubRegex
 ---@param name string
 ---@return any
 function require(name) end

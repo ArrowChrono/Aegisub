@@ -120,5 +120,13 @@ assert(util.deep_copy(recursive).self == recursive)
 assert(util.HSL_to_RGB(0, 1, .5) == 255 and util.HSV_to_RGB(0, 1, 1) == 255)
 assert(require('utils-auto4') == true and table.copy == util.copy and string.trim == util.trim)
 assert(not pcall(require, 'aegisub.clipboard')) -- no Core services in this host
-if arg[1] == 'isolated' then assert(not package.loaded.moonscript) end
+if arg[1] == 'isolated' then
+  assert(not package.loaded.moonscript)
+  local moon = require 'moonscript'
+  assert(debug.getinfo(moon.loadstring, 'S').source == 'aegisub-builtin://moonscript.lua')
+  local chunk = assert(moon.loadstring('double = (x) -> x * 2\ndouble 21', 'example.moon'))
+  assert(chunk() == 42 and require('moonscript.line_tables')['example.moon'])
+  local invalid, message = moon.loadstring('x = )', 'invalid.moon')
+  assert(invalid == nil and message:find('Failed to parse', 1, true))
+end
 print('Automation standard library passed', debug.getinfo(check, 'S').source, debug.getinfo(util.trim, 'S').source)

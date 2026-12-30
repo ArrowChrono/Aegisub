@@ -87,7 +87,6 @@ try {
         $expectedPath = "tests/gui-automation/lua-workspace/fixtures/$case.expected.json"
         Copy-Item -LiteralPath $fixture -Destination "$directory/input.ass"
         Copy-Item -LiteralPath 'automation/autoload/kara-templater.lua' -Destination "$directory/kara-templater.lua"
-        Copy-Item -LiteralPath 'automation/include' -Destination "$directory/include" -Recurse
         Copy-Item -LiteralPath 'tests/gui-automation/lua-workspace/fixtures/runtime-actions.lua' -Destination "$directory/runtime-actions.lua"
         $expected = Get-Content -LiteralPath $expectedPath -Raw | ConvertFrom-Json
         $before = @(Events "$directory/input.ass")
@@ -164,8 +163,9 @@ finally {
         ExeSha256 = (Get-FileHash -LiteralPath $exePath).Hash
         TemplaterSha256 = (Get-FileHash -LiteralPath 'automation/autoload/kara-templater.lua').Hash
         ActionsSha256 = (Get-FileHash -LiteralPath 'tests/gui-automation/lua-workspace/fixtures/runtime-actions.lua').Hash
-        IncludeHashes = @(Get-ChildItem -LiteralPath 'automation/include' -File -Recurse | Sort-Object FullName | ForEach-Object {
-            @{ Path = [IO.Path]::GetRelativePath((Get-Location).Path, $_.FullName); Sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
+        BuiltinSourceHashes = @(Get-Content -LiteralPath 'automation/builtin/manifest.respack' | ForEach-Object {
+            $path = "automation/builtin/$_"
+            @{ Path = $path; Sha256 = (Get-FileHash -LiteralPath $path).Hash }
         })
         VerifierSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
         Cases = $results
