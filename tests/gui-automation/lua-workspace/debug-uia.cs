@@ -318,8 +318,11 @@ static int Run(string[] args)
         {
             Native.Focus(editor!, host);
             Native.SendCtrlHome(editor!, host);
+            Native.WaitForDapEditor(editor!, host, artifacts, "home", row: 0);
             Native.SendKey(editor!, host, 0x28);
+            var lineHeight = Native.WaitForDapEditor(editor!, host, artifacts, "down", row: 1);
             InvokeButton(workspace!, "Toggle Breakpoint");
+            Native.WaitForDapBreakpoint(editor!, artifacts, lineHeight);
             var debugTask = Task.Run(() => InvokeButton(workspace!, "Debug"));
             PauseStatus? entry = null;
             WaitUntil(() => (entry = ParsePauseStatus(ReadRunStatus(workspace!)))?.Reason == "entry", TimeSpan.FromSeconds(15),
@@ -408,7 +411,8 @@ static int Run(string[] args)
             SaveEvidence(workspace!, artifacts, "debug-last-pause-context");
             Ensure(EventLines(File.ReadAllText(input)).SequenceEqual(baseline), "Stopped debug invocation modified the physical ASS baseline");
             Native.Undo(editor!, host);
-            Ensure(Normalize(CopySource(workspace!, host)) == edited, "One Workspace-local Undo did not restore the invocation source after stale edit");
+            // Queue the copy behind Ctrl+Z before moving focus to a toolbar button.
+            Ensure(Normalize(Native.CopyStyledText(editor!, host)) == edited && Normalize(CopySource(workspace!, host)) == edited, "One Workspace-local Undo did not restore the invocation source after stale edit");
             if (languageScenario)
             {
                 SelectTab(workspace!, "Language");
@@ -484,7 +488,7 @@ static int Run(string[] args)
             Native.PostClose(workspace!, host);
             var dialog = WaitWindow(host, "Unsaved Lua source", TimeSpan.FromSeconds(5));
             SaveEvidence(dialog, artifacts, "basic-discard-unsaved-source");
-            InvokeButton(dialog, "Discard");
+            Native.DiscardUnsavedSource(dialog);
             WaitUntil(() => FindWindow(host, "Lua Workspace") is null, TimeSpan.FromSeconds(5), "Basic Workspace did not close after Discard");
             AssertGenerated(File.ReadAllText(input), baseline, expected);
             Native.StabilizeOwnedClipboard(host.Id);
@@ -538,7 +542,9 @@ static int Run(string[] args)
         var process = host!;
         AutomationElement? sourceEditor = null;
         Task? breakpointInvocation = null;
-        const string source = "local prefix = \"DBG:\"\ndecorate = function(value)\n  return prefix .. string.upper(value)\nend";
+        // LuaJIT can fire a second line hook when string.upper returns. Keep the
+        // breakpoint on a separate statement so each hit represents a new input.
+        const string source = "local prefix = \"DBG:\"\ndecorate = function(value)\n  local label = prefix\n  return label .. string.upper(value)\nend";
 
         Step("launch-open-code", () =>
         {
@@ -656,7 +662,7 @@ static int Run(string[] args)
             Native.PostClose(workspace!, process);
             var dialog = WaitWindow(process, "Unsaved Lua source", TimeSpan.FromSeconds(5));
             SaveEvidence(dialog, artifacts, "launch-discard-unsaved-source");
-            InvokeButton(dialog, "Discard");
+            Native.DiscardUnsavedSource(dialog);
             WaitUntil(() => FindWindow(process, "Lua Workspace") is null, TimeSpan.FromSeconds(5),
                 "Launch Workspace did not close after Discard");
             Native.StabilizeOwnedClipboard(process.Id);
@@ -2324,7 +2330,8 @@ static string ReadRunStatus(AutomationElement workspace, bool allowHidden = fals
 {
     using var host = Process.GetProcessById(workspace.Current.ProcessId);
     var controls = Native.ChildTextControls(workspace, host, "Static", value => value.StartsWith("Debug:", StringComparison.Ordinal)
-        || value.StartsWith("Preparing", StringComparison.Ordinal)
+        // The separate debug location also says "Preparing Lua Workspace invocation."
+        || value.StartsWith("Preparing Lua Workspace invocation;", StringComparison.Ordinal)
         || value.StartsWith("Invocation failed", StringComparison.Ordinal)
         || value.StartsWith("Invocation cancelled", StringComparison.Ordinal)
         || value.StartsWith("Invocation completed", StringComparison.Ordinal)
@@ -2543,15 +2550,13 @@ static AutomationElement FindButton(AutomationElement window, string name)
 static AutomationElement? FindStyledText(AutomationElement workspace, bool insideNotebook)
 {
     var candidates = new List<AutomationElement>();
-    foreach (var item in Native.ChildElements(workspace, "wxWindow"))
+    foreach (var item in Native.ChildElements(workspace, "wxWindow", "stcwindow")
+        .Concat(Native.ChildElements(workspace, "Scintilla", "stcwindow")))
     {
         try
         {
             var current = item.Current;
-            if (current.ProcessId != workspace.Current.ProcessId || current.IsOffscreen
-                || current.ControlType != ControlType.Pane || current.ClassName != "wxWindow"
-                || current.NativeWindowHandle == 0
-                || Native.WindowText(new nint(current.NativeWindowHandle)) != "stcwindow")
+            if (!Native.IsVisibleStyledText(current, workspace.Current.ProcessId))
                 continue;
             if (HasNotebookAncestor(item, workspace) == insideNotebook) candidates.Add(item);
         }
@@ -3244,6 +3249,26 @@ static class Native
             throw new InvalidOperationException("Observed menu mnemonic could not be posted to the GUI host");
     }
 
+    [DllImport("user32.dll")] private static extern int IsWindowEnabled(nint window);
+
+    public static void DiscardUnsavedSource(AutomationElement dialog)
+    {
+        // The native TaskDialog buttons have control ID zero and may share a DirectUI provider.
+        var current = dialog.Current;
+        Ensure(current.Name == "Unsaved Lua source" && current.ClassName == "#32770" && current.NativeWindowHandle != 0,
+            "Unexpected unsaved-source dialog");
+        var matches = new List<nint>();
+        EnumChildWindows(current.NativeWindowHandle, (handle, _) =>
+        {
+            GetWindowThreadProcessId(handle, out var owner);
+            if (owner == current.ProcessId && WindowClass(handle) == "Button" && WindowText(handle) == "Discard"
+                && IsWindowVisible(handle) != 0 && IsWindowEnabled(handle) != 0) matches.Add(handle);
+            return true;
+        }, 0);
+        Ensure(matches.Count == 1 && PostMessageW(matches[0], 0x00F5, 0, 0) != 0, // BM_CLICK
+            "Could not click the unique enabled Discard button");
+    }
+
     public static void PostClose(AutomationElement workspace, Process host)
     {
         var current = workspace.Current;
@@ -3401,12 +3426,17 @@ static class Native
     public static void SendCtrlHome(AutomationElement editor, Process host) => Chord(editor, host, 0x24);
     public static void SendKey(AutomationElement editor, Process host, ushort key) => Send(editor, host, Key(key, false), Key(key, true));
 
+    // wxWidgets 3.4 exposes the native Scintilla window in place of wxWindow.
+    public static bool IsVisibleStyledText(AutomationElement.AutomationElementInformation target, int processId) =>
+        target.ProcessId == processId && target.NativeWindowHandle != 0 && !target.IsOffscreen
+        && target.ControlType == ControlType.Pane && target.ClassName is "wxWindow" or "Scintilla"
+        && WindowText(new nint(target.NativeWindowHandle)) == "stcwindow";
+
     public static void ClickBreakpointMargin(AutomationElement editor, Process host, int line)
     {
         PrepareFocus(editor, host);
         var target = editor.Current;
-        Ensure(line > 0 && target.ProcessId == host.Id && target.ControlType == ControlType.Pane
-            && target.ClassName == "wxWindow" && target.NativeWindowHandle != 0 && !target.IsOffscreen,
+        Ensure(line > 0 && IsVisibleStyledText(target, host.Id),
             "Breakpoint margin target is not the visible host STC");
         var hwnd = new nint(target.NativeWindowHandle);
         var dpi = GetDpiForWindow(hwnd);

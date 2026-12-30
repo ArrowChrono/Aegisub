@@ -986,7 +986,7 @@ static AutomationElement FindWorkspaceSourceEditor(AutomationElement workspace, 
 {
     var panes = workspace.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane))
         .Cast<AutomationElement>().Where(item => item.Current.ProcessId == host.Id && !item.Current.IsOffscreen
-            && item.Current.ClassName == "wxWindow" && item.Current.Name == "stcwindow"
+            && item.Current.ClassName is "wxWindow" or "Scintilla" && item.Current.Name == "stcwindow"
             && item.Current.NativeWindowHandle != 0).ToArray();
     Ensure(panes.Length == 1, $"Expected one visible Workspace source editor, found {panes.Length}");
     GetWindowThreadProcessId(new nint(panes[0].Current.NativeWindowHandle), out var owner);
