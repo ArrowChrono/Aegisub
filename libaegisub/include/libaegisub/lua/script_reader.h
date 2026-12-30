@@ -27,7 +27,10 @@ using ScriptSourceObserver = std::function<void(fs::path const&, std::string_vie
 void SetScriptSourceObserver(lua_State *L, ScriptSourceObserver observer);
 /// Load a Lua or Moonscript file at the given path
 bool LoadFile(lua_State *L, agi::fs::path const& filename);
-/// Install our module loader and add include_path to the module search
-/// path of the given lua state
-bool Install(lua_State *L, std::vector<fs::path> const& include_path);
+/// Compile a missing disk candidate at the configured standard library location.
+/// Returns false for a miss. A compilation error is terminal.
+bool LoadBuiltin(lua_State *L, fs::path const& candidate);
+/// Include builtin_root in include_path at the desired search position, even
+/// when it does not exist. An empty root leaves disk-only loading enabled.
+bool Install(lua_State *L, std::vector<fs::path> const& include_path, fs::path const& builtin_root = {});
 } }

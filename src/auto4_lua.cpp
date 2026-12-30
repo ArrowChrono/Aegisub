@@ -266,6 +266,21 @@ namespace {
 		return 1;
 	}
 
+	int clipboard_text(lua_State *L) {
+		auto data = get_services(L).GetClipboard();
+		// The legacy char * API stops at the first embedded NUL.
+		if (data.empty()) lua_pushnil(L);
+		else lua_pushstring(L, data.c_str());
+		return 1;
+	}
+
+	int clipboard_native(lua_State *L) {
+		lua_createtable(L, 0, 2);
+		set_field<clipboard_text>(L, "get");
+		set_field<clipboard_set>(L, "set");
+		return 1;
+	}
+
 	int clipboard_init(lua_State *L)
 	{
 		agi::lua::do_register_lib_table(L, {});
@@ -638,6 +653,7 @@ namespace {
 	};
 	class LuaScript final : public AutomationScriptInstance {
 		agi::fs::path filename;
+		agi::fs::path builtin_root;
 		std::vector<agi::fs::path> include_path;
 		std::shared_ptr<AutomationRuntimeServices> services;
 		std::shared_ptr<AutomationFeatureRegistry> feature_registry;
@@ -771,11 +787,15 @@ namespace {
 		: filename(filename), services(std::move(services)) {
 		if (!this->services)
 			throw AutomationError("Lua runtime services are unavailable");
+		builtin_root = config::path->Decode("?data/automation/include");
+		auto is_standard = [&](agi::fs::path const& path) {
+			return (std::filesystem::absolute(path) / ".").lexically_normal() == (builtin_root / ".").lexically_normal();
+		};
 		include_path.emplace_back(filename.parent_path());
 
 		for (auto probe = filename.parent_path(); !probe.empty();) {
 			auto candidate = probe / "include";
-			if (agi::fs::DirectoryExists(candidate)) {
+			if (is_standard(candidate) || agi::fs::DirectoryExists(candidate)) {
 				include_path.emplace_back(std::move(candidate));
 				break;
 			}
@@ -788,7 +808,7 @@ namespace {
 		std::string include_paths = OPT_GET("Path/Automation/Include")->GetString();
 		for (auto tok : agi::Split(include_paths, '|')) {
 			auto path = config::path->Decode(agi::str(tok));
-			if (path.is_absolute() && agi::fs::DirectoryExists(path))
+			if (path.is_absolute() && (is_standard(path) || agi::fs::DirectoryExists(path)))
 				include_path.emplace_back(std::move(path));
 		}
 		Create();
@@ -821,6 +841,10 @@ namespace {
 		// register standard libs
 		preload_modules(L);
 		PreloadAss(L);
+		lua_getglobal(L, "package");
+		lua_getfield(L, -1, "preload");
+		set_field<clipboard_native>(L, "aegisub.__clipboard_native");
+		lua_pop(L, 2);
 		debug_backend->InstallSetHookGuard();
 		lua_getglobal(L, "jit");
 		lua_getfield(L, -1, "status");
@@ -838,7 +862,7 @@ namespace {
 
 		// Replace the default lua module loader with our unicode compatible
 		// one and set the module search path
-		if (!Install(L, include_path)) {
+		if (!Install(L, include_path, builtin_root)) {
 			description = get_string_or_default(L, 1);
 			lua_pop(L, 1);
 			return;
@@ -1295,6 +1319,7 @@ namespace {
 
 		const std::string filename(check_string(L, 1));
 		agi::fs::path filepath;
+		bool builtin = false;
 
 		// Relative or absolute path
 		if (std::any_of(filename.begin(), filename.end(), [](char c) { return c == '/' || c == '\\'; }))
@@ -1302,17 +1327,20 @@ namespace {
 		else { // Plain filename
 			for (auto const& dir : s->include_path) {
 				filepath = dir/filename;
-				if (agi::fs::FileExists(filepath))
-					break;
+				if (agi::fs::FileExists(filepath)) break;
+				builtin = LoadBuiltin(L, filepath);
+				if (builtin) break;
 			}
 
-			if (!agi::fs::FileExists(filepath)) {
+			if (!builtin && !agi::fs::FileExists(filepath)) {
 				for (auto probe = s->GetFilename().parent_path(); !probe.empty();) {
 					auto candidate = probe / "include" / filename;
 					if (agi::fs::FileExists(candidate)) {
 						filepath = std::move(candidate);
 						break;
 					}
+					builtin = LoadBuiltin(L, candidate);
+					if (builtin) break;
 					auto parent = probe.parent_path();
 					if (parent == probe)
 						break;
@@ -1321,11 +1349,11 @@ namespace {
 			}
 		}
 
-		if (!agi::fs::FileExists(filepath))
+		if (!builtin && !agi::fs::FileExists(filepath))
 			return error(L, "Lua include not found: %s", filename.c_str());
 
-		if (!LoadFile(L, filepath))
-			return error(L, "Error loading Lua include \"%s\":\n%s", filename.c_str(), check_string(L, 1).c_str());
+		if (!builtin && !LoadFile(L, filepath))
+			return error(L, "Error loading Lua include \"%s\":\n%s", filename.c_str(), check_string(L, -1).c_str());
 
 		int pretop = lua_gettop(L) - 1; // don't count the function value itself
 		lua_call(L, 0, LUA_MULTRET);

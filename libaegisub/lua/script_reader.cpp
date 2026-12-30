@@ -23,10 +23,34 @@
 #include "libaegisub/split.h"
 #include "libaegisub/string_utils.h"
 
+#include "automation_scripts.h"
+
 #include <lauxlib.h>
+#include <span>
 
 namespace agi { namespace lua {
 namespace {
+constexpr char builtin_root_key[] = "aegisub.builtin_root";
+struct BuiltinScript {
+	std::string_view name;
+	std::span<const unsigned char> source;
+};
+constexpr BuiltinScript scripts[] = {
+	{.name = "aegisub/argcheck.lua", .source = automation_argcheck},
+	{.name = "aegisub/ffi.lua", .source = automation_ffi},
+	{.name = "aegisub/clipboard.lua", .source = automation_clipboard},
+	{.name = "clipboard.lua", .source = automation_alias_clipboard},
+	{.name = "aegisub/unicode.lua", .source = automation_unicode},
+	{.name = "unicode.lua", .source = automation_alias_unicode},
+	{.name = "aegisub/lfs.lua", .source = automation_lfs},
+	{.name = "lfs.lua", .source = automation_alias_lfs},
+	{.name = "aegisub/re.lua", .source = automation_re},
+	{.name = "re.lua", .source = automation_alias_re},
+	{.name = "aegisub/util.lua", .source = automation_util},
+	{.name = "utils.lua", .source = automation_utils},
+	{.name = "utils-auto4.lua", .source = automation_utils_auto4},
+};
+
 constexpr char source_observer_key[] = "aegisub.script_source_observer";
 constexpr char source_observer_metatable[] = "aegisub.script_source_observer.metatable";
 
@@ -57,6 +81,26 @@ void SetScriptSourceObserver(lua_State *L, ScriptSourceObserver observer) {
 	else
 		lua_pushnil(L);
 	lua_setfield(L, LUA_REGISTRYINDEX, source_observer_key);
+}
+
+bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
+	lua_getfield(L, LUA_REGISTRYINDEX, builtin_root_key);
+	auto root = fs::PathFromString(get_string(L, -1));
+	lua_pop(L, 1);
+	if (root.empty() || candidate.empty()) return false;
+
+	auto path = root.is_absolute() && candidate.is_relative() ? std::filesystem::absolute(candidate) : candidate;
+	auto name = fs::PathToGenericString(path.lexically_relative(root));
+	for (auto const& script : scripts) {
+		if (script.name != name) continue;
+		auto uri = "aegisub-builtin://" + name;
+		std::string_view source(reinterpret_cast<char const *>(script.source.data()), script.source.size());
+		if (luaL_loadbuffer(L, source.data(), source.size(), uri.c_str()))
+			throw error_tag();
+		notify_source_observer(L, fs::PathFromString(uri), source);
+		return true;
+	}
+	return false;
 }
 
 	static bool ensure_moonscript_loader(lua_State *L) {
@@ -117,8 +161,8 @@ void SetScriptSourceObserver(lua_State *L, ScriptSourceObserver observer) {
 			return false; // Leaves error message on stack
 
 		// loadstring returns nil, error on error or a function on success
-		if (lua_isnil(L, 1)) {
-			lua_remove(L, 1);
+		if (lua_isnil(L, -2)) {
+			lua_remove(L, -2);
 			return false;
 		}
 
@@ -151,13 +195,15 @@ void SetScriptSourceObserver(lua_State *L, ScriptSourceObserver observer) {
 					path = moonpath;
 			}
 
-			if (!agi::fs::FileExists(path))
+			if (!agi::fs::FileExists(path)) {
+				if (LoadBuiltin(L, path)) break;
 				continue;
+			}
 
 			try {
 				auto const path_utf8 = agi::fs::PathToString(path);
 				if (!LoadFile(L, path))
-					return error(L, "Error loading Lua module \"%s\":\n%s", path_utf8.c_str(), check_string(L, 1).c_str());
+					return error(L, "Error loading Lua module \"%s\":\n%s", path_utf8.c_str(), check_string(L, -1).c_str());
 				break;
 			}
 			catch (agi::fs::FileNotFound const&) {
@@ -256,7 +302,10 @@ end
 	}
 #endif
 
-	bool Install(lua_State *L, std::vector<fs::path> const& include_path) {
+	bool Install(lua_State *L, std::vector<fs::path> const& include_path, fs::path const& builtin_root) {
+		push_value(L, builtin_root);
+		lua_setfield(L, LUA_REGISTRYINDEX, builtin_root_key);
+
 		// set the module load path to include_path
 		lua_getglobal(L, "package");
 		push_value(L, "path");

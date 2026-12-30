@@ -1,0 +1,13 @@
+automation_argcheck.lua
+automation_ffi.lua
+automation_clipboard.lua
+automation_alias_clipboard.lua
+automation_unicode.lua
+automation_alias_unicode.lua
+automation_lfs.lua
+automation_alias_lfs.lua
+automation_re.lua
+automation_alias_re.lua
+automation_util.lua
+automation_utils.lua
+automation_utils_auto4.lua

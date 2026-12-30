@@ -4,6 +4,8 @@
 #include "../../../src/automation/karaoke_line_classifier.h"
 #include "../../../src/automation/lua_source_tools.h"
 
+#include <libaegisub/lua/modules.h>
+#include <libaegisub/lua/script_reader.h>
 #include <libaegisub/vfr.h>
 #include <libaegisub/charset_conv.h>
 
@@ -390,7 +392,9 @@ void CheckClassifier(fs::path const& artifacts) {
 		using State = std::unique_ptr<lua_State, decltype(&lua_close)>;
 		State state(luaL_newstate(), &lua_close);
 		Require(static_cast<bool>(state), "Cannot create parser LuaJIT state");
-		luaL_openlibs(state.get());
+		agi::lua::preload_modules(state.get());
+		auto include = fs::path("automation") / "include";
+		Require(agi::lua::Install(state.get(), {include}, include), "Cannot install parser module loader");
 		Require(luaJIT_setmode(state.get(), 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF) != 0, "Cannot disable parser JIT compilation");
 		hook_budget = 20000;
 		lua_sethook(state.get(), InstructionHook, LUA_MASKCOUNT, 1000);
@@ -402,19 +406,13 @@ aegisub = {
   progress = { set = function() end },
   debug = { out = function() end }
 }
-package.preload["aegisub.util"] = function()
-  return { headtail = function(s)
-    local a, b, head, tail = s:find('(.-)%s+(.*)')
-    if a then return head, tail else return s, '' end
-  end }
-end
-package.preload["aegisub.unicode"] = function() return {} end
 -- karaskel includes aegisub.ass at load time; template parsing does not need its host.
 package.preload["aegisub.ass"] = function()
   return { parse = function() error("parser classifier test has no ASS host") end }
 end
 include = function(name)
-  local chunk = assert(loadfile('automation/include/' .. name))
+  local module = assert(name:match('^([%w%-]+)%.lua$'))
+  local chunk = assert(package.loaders[2](module))
   return chunk()
 end
 )lua";

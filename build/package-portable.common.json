@@ -10,7 +10,10 @@
         {"source": "LICENCE", "target": "licenses/Aegisub.txt", "required": true},
         {"source": "automation/autoload/*", "target": "automation/autoload/*", "required": true},
         {"source": "automation/demos/*", "target": "automation/demos/*", "required": true},
-        {"source": "automation/include/*", "target": "automation/include/*", "required": true}
+        {"source": "automation/include/cleantags.lua", "target": "automation/include/cleantags.lua", "required": true},
+        {"source": "automation/include/karaskel.lua", "target": "automation/include/karaskel.lua", "required": true},
+        {"source": "automation/include/karaskel-auto4.lua", "target": "automation/include/karaskel-auto4.lua", "required": true},
+        {"source": "automation/include/moonscript.lua", "target": "automation/include/moonscript.lua", "required": true}
       ]
     }
   ]

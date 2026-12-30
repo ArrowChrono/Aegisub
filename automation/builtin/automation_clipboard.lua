@@ -13,10 +13,5 @@
 -- OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 local check = require 'aegisub.argcheck'
-local ffi_util = require 'aegisub.ffi'
-local impl = aegisub.__init_clipboard()
-
-return {
-  get = function() return ffi_util.string(impl.get()) end,
-  set = check'string'(impl.set)
-}
+local native = require 'aegisub.__clipboard_native'
+return {get = native.get, set = check 'string' (native.set)}

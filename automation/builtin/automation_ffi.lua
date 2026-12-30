@@ -14,33 +14,26 @@
 --
 -- Aegisub Project http://www.aegisub.org/
 
-ffi = require 'ffi'
-{:free} = require 'aegisub.__ffi_impl'
+local ffi = require 'ffi'
+local free = require('aegisub.__ffi_impl').free
+local char_ptr = ffi.typeof('char *')
 
-char_ptr = ffi.typeof 'char *'
-
--- Convert a const char * to a lua string, returning nil rather than crashing
--- if it's NULL and freeing the input if it's non-const
-string = (cdata) ->
-  return nil if cdata == nil
-  str = ffi.string cdata
-  if ffi.typeof(cdata) == char_ptr
-    free cdata
-  str
-
-err_buff = ffi.new 'char *[1]'
-
--- Convert a function which has an error out parameter to one which returns
--- the original return value and the error as a string
-err_arg_to_multiple_return = (f) -> (arg) ->
-  err_buff[0] = nil
-  result = if arg != nil
-    f arg, err_buff
-  else
-    f err_buff
-  errmsg = string err_buff[0]
-  if errmsg
-    return nil, errmsg
+-- Only mutable char pointers transfer ownership from the allocating host.
+local function to_string(value)
+  if value == nil then return nil end
+  local result = ffi.string(value)
+  if ffi.typeof(value) == char_ptr then free(value) end
   return result
+end
 
-{:string, :err_arg_to_multiple_return, :free}
+local function err_arg_to_multiple_return(fn)
+  return function(arg)
+    local err = ffi.new('char *[1]')
+    local result
+    if arg ~= nil then result = fn(arg, err) else result = fn(err) end
+    if err[0] ~= nil then return nil, to_string(err[0]) end
+    return result
+  end
+end
+
+return {string = to_string, free = free, err_arg_to_multiple_return = err_arg_to_multiple_return}

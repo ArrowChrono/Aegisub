@@ -21,8 +21,11 @@
 
 extern "C" int luaopen_luabins(lua_State *L);
 extern "C" int luaopen_re_impl(lua_State *L);
+extern "C" int luaopen_re_native(lua_State *L);
 extern "C" int luaopen_unicode_impl(lua_State *L);
+extern "C" int luaopen_unicode_native(lua_State *L);
 extern "C" int luaopen_lfs_impl(lua_State *L);
+extern "C" int luaopen_lfs_native(lua_State *L);
 extern "C" int luaopen_lpeg(lua_State *L);
 #ifdef LUA_WITH_LUASOCKET
 extern "C" int luaopen_socket_core(lua_State *L);
@@ -46,8 +49,11 @@ void preload_modules(lua_State *L) {
 
 	set_field(L, "aegisub.__ffi_impl", luaopen_ffi_impl);
 	set_field(L, "aegisub.__re_impl", luaopen_re_impl);
+	set_field(L, "aegisub.__re_native", luaopen_re_native);
 	set_field(L, "aegisub.__unicode_impl", luaopen_unicode_impl);
+	set_field(L, "aegisub.__unicode_native", luaopen_unicode_native);
 	set_field(L, "aegisub.__lfs_impl", luaopen_lfs_impl);
+	set_field(L, "aegisub.__lfs_native", luaopen_lfs_native);
 	set_field(L, "lpeg", luaopen_lpeg);
 	set_field(L, "luabins", luaopen_luabins);
 	#ifdef LUA_WITH_LUASOCKET

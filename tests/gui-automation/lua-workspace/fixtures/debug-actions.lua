@@ -1,3 +1,10 @@
+-- Automation Manager loads this script on the GUI thread. Reading here must
+-- complete without posting a synchronous task back to the same thread.
+do
+  local text = require("aegisub.clipboard").get()
+  assert(text == nil or type(text) == "string")
+end
+
 aegisub.register_macro("Workspace Debug Select First Code", "Select the first code line", function(subs)
   for index = 1, #subs do
     local line = subs[index]

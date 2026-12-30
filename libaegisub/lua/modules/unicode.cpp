@@ -19,6 +19,8 @@
 
 #include <libaegisub/unicode.h>
 
+#include <utility>
+
 namespace {
 int grapheme_len(lua_State *L) {
 	size_t size;
@@ -51,6 +53,27 @@ int graphemes(lua_State *L) {
 	return 1;
 }
 
+int charwidth(lua_State *L) {
+	size_t size;
+	auto text = luaL_checklstring(L, 1, &size);
+	auto index = luaL_optinteger(L, 2, 1);
+	if (index < 0) index += static_cast<lua_Integer>(size) + 1;
+	// Out-of-range positions count as one byte, including in karaskel.
+	auto byte = index > 0 && std::cmp_less_equal(index, size) ? static_cast<unsigned char>(text[index - 1]) : 0;
+	lua_pushinteger(L, byte < 128 ? 1 : byte < 224 ? 2 : byte < 240 ? 3 : 4);
+	return 1;
+}
+
+template<auto func>
+int convert(lua_State *L) {
+	// Like the original FFI call, case conversion ends at the first NUL.
+	agi::lua::push_value(L, func(luaL_checkstring(L, 1)));
+	return 1;
+}
+
+auto upper(const char *text) { return agi::unicode::upper(text); }
+auto lower(const char *text) { return agi::unicode::lower(text); }
+
 template<auto func>
 char *wrap(const char *str, char **err) {
 	try {
@@ -62,10 +85,21 @@ char *wrap(const char *str, char **err) {
 }
 }
 
+extern "C" int luaopen_unicode_native(lua_State *L) {
+	lua_createtable(L, 0, 6);
+	agi::lua::set_field<charwidth>(L, "charwidth");
+	agi::lua::set_field<graphemes>(L, "graphemes");
+	agi::lua::set_field<grapheme_len>(L, "grapheme_len");
+	agi::lua::set_field<convert<upper>>(L, "to_upper_case");
+	agi::lua::set_field<convert<lower>>(L, "to_lower_case");
+	agi::lua::set_field<convert<agi::unicode::fold>>(L, "to_fold_case");
+	return 1;
+}
+
 extern "C" int luaopen_unicode_impl(lua_State *L) {
 	agi::lua::register_lib_table(L, {},
-		"to_upper_case", wrap<[](const char *s) { return agi::unicode::upper(s); }>,
-		"to_lower_case", wrap<[](const char *s) { return agi::unicode::lower(s); }>,
+		"to_upper_case", wrap<upper>,
+		"to_lower_case", wrap<lower>,
 		"to_fold_case", wrap<agi::unicode::fold>);
 	agi::lua::set_field<graphemes>(L, "graphemes");
 	agi::lua::set_field<grapheme_len>(L, "grapheme_len");

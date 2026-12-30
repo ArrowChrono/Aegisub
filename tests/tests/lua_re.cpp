@@ -26,7 +26,7 @@ LuaState MakeLuaState() {
 	std::vector<agi::fs::path> include_path{
 		agi::fs::PathFromString(AEGISUB_PROJECT_SOURCE_DIR) / "automation" / "include"
 	};
-	if (!agi::lua::Install(lua.get(), include_path))
+	if (!agi::lua::Install(lua.get(), include_path, include_path.front()))
 		return {};
 	return lua;
 }

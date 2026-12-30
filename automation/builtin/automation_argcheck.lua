@@ -1,0 +1,59 @@
+-- Copyright (c) 2014, Thomas Goyne <plorkyeran@aegisub.org>
+--
+-- Permission to use, copy, modify, and distribute this software for any
+-- purpose with or without fee is hereby granted, provided that the above
+-- copyright notice and this permission notice appear in all copies.
+--
+-- THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+-- WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+-- MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+-- ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+-- WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+-- ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+-- OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+--
+-- Aegisub Project http://www.aegisub.org/
+
+local assert, error, select, tostring, type = assert, error, select, tostring, type
+
+local function checker(spec, optional)
+  local types = {}
+  for name in spec:gmatch('[^|]+') do types[#types + 1] = name end
+  return function(index, value)
+    if value == nil then
+      if optional then return end
+      error('Argument #' .. index .. ' should be a ' .. spec .. ', is nil', 4)
+    end
+    local actual = type(value)
+    for _, expected in ipairs(types) do
+      if actual == expected or (actual == 'table' and value.__class and value.__class.__name == expected) then return end
+    end
+    return error('Argument #' .. index .. ' should be a ' .. spec .. ', is ' .. actual .. ' (' .. tostring(value) .. ')', 3)
+  end
+end
+
+return function(format)
+  assert(type(format) == 'string')
+  local checks, minimum, variadic = {}, 0, false
+  for spec in format:gmatch('[^ ]+') do
+    if spec == '...' then variadic = true; break end
+    local optional = spec:sub(1, 1) == '?'
+    if not optional then minimum = minimum + 1 end
+    checks[#checks + 1] = checker(optional and spec:sub(2) or spec, optional)
+  end
+  local expected = variadic and ('at least ' .. minimum) or
+    (minimum == #checks and tostring(minimum) or (minimum .. '-' .. #checks))
+  return function(fn)
+    return function(...)
+      local count = select('#', ...)
+      if count < minimum or (not variadic and count > #checks) then
+        error('Expected ' .. expected .. ' arguments, got ' .. count, 3)
+      end
+      for i = 1, count do
+        if not checks[i] then break end
+        checks[i](i, select(i, ...))
+      end
+      return fn(...)
+    end
+  end
+end

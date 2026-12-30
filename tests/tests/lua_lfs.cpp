@@ -28,7 +28,7 @@ protected:
 		std::vector<agi::fs::path> include_path{
 			agi::fs::PathFromString(AEGISUB_PROJECT_SOURCE_DIR) / "automation" / "include"
 		};
-		ASSERT_TRUE(agi::lua::Install(lua, include_path));
+		ASSERT_TRUE(agi::lua::Install(lua, include_path, include_path.front()));
 
 		std::error_code ec;
 		std::filesystem::remove_all(agi::fs::PathFromString(nonascii_dir), ec);
@@ -156,6 +156,11 @@ TEST_F(LuaLfsTest, public_module_preserves_lfs_results_and_errors) {
 
 	RunLua(R"lua(
 local lfs = require 'aegisub.lfs'
+assert(type(require('aegisub.__lfs_impl').get_mode) == 'function')
+if require('ffi').os == 'Windows' then
+  local ok, err = pcall(lfs.dir, 'data/dir_access_denied')
+  assert(not ok and err:find('cannot open', 1, true))
+end
 assert(lfs.attributes(__test_dir, 'mode') == 'directory')
 assert(lfs.attributes(__test_file, 'mode') == 'file')
 

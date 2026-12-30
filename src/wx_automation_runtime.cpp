@@ -15,10 +15,10 @@
 #include "include/aegisub/context_ui.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
+#include "ui_dispatch.h"
 #include "utils.h"
 #include "wx_automation_dialog.h"
 
-#include <libaegisub/dispatch.h>
 #include <libaegisub/format.h>
 #include <libaegisub/fs.h>
 
@@ -35,21 +35,17 @@ class WxRuntimeServices final : public AutomationRuntimeServices {
 		return wxTranslations::Get() ? from_wx(wxGetTranslation(to_wx(text))) : text;
 	}
 	[[nodiscard]] std::string GetClipboard() const override {
-		std::string text;
-		agi::dispatch::Main().Sync([&] { text = ::GetClipboard(); });
-		return text;
+		return agi::ui::MainInvoke(::GetClipboard);
 	}
 	[[nodiscard]] bool SetClipboard(std::string const& text) const override {
-		bool succeeded = false;
-		agi::dispatch::Main().Sync([&] {
+		return agi::ui::MainInvoke([&text] {
 			auto& clipboard = *wxTheClipboard;
-			if (clipboard.Open()) {
-				succeeded = clipboard.SetData(new wxTextDataObject(to_wx(text)));
-				clipboard.Close();
-				clipboard.Flush();
-			}
+			if (!clipboard.Open()) return false;
+			auto const succeeded = clipboard.SetData(new wxTextDataObject(to_wx(text)));
+			clipboard.Close();
+			clipboard.Flush();
+			return succeeded;
 		});
-		return succeeded;
 	}
 	bool CalculateTextExtents(AssStyle const& style, std::string const& text,
 							  double& width, double& height, double& descent, double& external_leading) const override {

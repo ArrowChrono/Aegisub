@@ -199,6 +199,8 @@ class RuntimeServices final : public AutomationRuntimeServices {
 	std::string Translate(std::string const& text) const override { return translation_prefix + text; }
 	std::string GetClipboard() const override { return clipboard; }
 	bool SetClipboard(std::string const& text) const override {
+		if (text == "reject clipboard write") return false;
+		if (text == "throw clipboard error") throw AutomationError("clipboard service failure");
 		clipboard = text;
 		return true;
 	}
@@ -772,6 +774,29 @@ void ExerciseMotionEdit(fs::path const& fixtures, fs::path const& artifacts, std
 	results.Check("reopen", DialogueData(reopened) == edited && reopened.Folding().Groups().size() == 1);
 }
 
+void ExerciseFullwidth(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("unicode_fullwidth");
+	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	Line(ass, 0).Text = R"({\i1}Az字😀)";
+	ass.Commit("Initialize fullwidth", AssFile::COMMIT_NEW);
+	Selection selection;
+	selection.Select(ass, {0}, 0);
+	auto host = std::make_shared<Host>(ass);
+	AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host, .document_generation = 23};
+	auto registry = std::make_shared<FeatureRegistry>();
+	auto script = AutomationEngineRegistry::CreateForEngine("Lua", "automation/autoload/macro-2-mkfullwitdh.lua", services);
+	Require(script && script->GetLoadedState(), "Cannot load the bundled fullwidth macro");
+	script->SetAutomationHost(host);
+	script->SetFeatureRegistry(registry);
+	script->CommitPendingFeatures();
+	History history(ass);
+	auto outcome = registry->Find(services->Translate("Make fullwidth")).Run(context);
+	results.Check("fullwidth_preserves_tags_and_multibyte_text", outcome == AutomationInvocationOutcome::Completed && Line(ass, 0).Text.get() == R"({\i1}Ａｚ字😀)");
+	results.Check("fullwidth_single_undo", history.messages.size() == 1);
+	history.Restore(0);
+	results.Check("fullwidth_undo_restores_input", Line(ass, 0).Text.get() == R"({\i1}Az字😀)");
+}
+
 void ExerciseScalarCycles(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
 	results.Begin("ass_scalar_cycles");
 	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
@@ -1070,7 +1095,24 @@ json::Object ExerciseFreshHosts(fs::path const& fixtures, fs::path const& artifa
 
 json::Object ExerciseServiceScopes(fs::path const& fixtures, fs::path const& artifacts, Results& results) {
 	results.Begin("per_window_services_share_one_registry");
-	auto filename = fixtures / "service-scope.lua";
+	auto root = fs::temp_directory_path() / agi::fs::UniquePath("aegisub-automation-%%%%%%%%");
+	Require(fs::create_directory(root), "Cannot create isolated Automation directory");
+	auto data = root / agi::fs::PathFromString("資料");
+	auto user = root / "user";
+	fs::create_directories(user);
+	agi::Path isolated;
+	isolated.SetToken("?data", data);
+	isolated.SetToken("?user", user);
+	auto previous = config::path;
+	config::path = &isolated;
+	auto cleanup = agi::make_scope_exit([&] {
+		config::path = previous;
+		std::error_code ec;
+		fs::remove_all(root, ec);
+		if (ec) std::cerr << "Cannot clean up isolated Automation directory: " << ec.message() << '\n';
+	});
+	auto filename = root / "service-scope.lua";
+	fs::copy_file(fixtures / filename.filename(), filename);
 	results.Check("unbound_factory_requires_explicit_services", Rejects([&] { AutomationEngineRegistry::CreateFromFile(filename); }, "Lua runtime services are unavailable"));
 	AssFile ass_a = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
 	AssFile ass_b(ass_a);
@@ -1091,7 +1133,10 @@ json::Object ExerciseServiceScopes(fs::path const& fixtures, fs::path const& art
 	std::weak_ptr<RuntimeServices> lifetime_a = services_a;
 	std::weak_ptr<RuntimeServices> lifetime_b = services_b;
 	auto script_a = AutomationEngineRegistry::CreateFromFile(filename, services_a);
+	fs::create_directories(data / "automation/include");
 	auto script_b = AutomationEngineRegistry::CreateForEngine("Lua", filename, services_b);
+	Require(script_a && script_a->GetLoadedState(), script_a ? script_a->GetDescription() : "Cannot load service scope fixture");
+	script_a->Reload();
 	results.Check("both_registry_load_paths_select_window_services", script_a && script_b && script_a->GetLoadedState() && script_b->GetLoadedState() && script_a->GetName() == "window-a:scope" && script_b->GetName() == "window-b:scope");
 	auto registry_a = std::make_shared<FeatureRegistry>();
 	auto registry_b = std::make_shared<FeatureRegistry>();
@@ -1119,6 +1164,54 @@ json::Object ExerciseServiceScopes(fs::path const& fixtures, fs::path const& art
 	script_b.reset();
 	results.Check("closing_last_script_releases_last_window_services", lifetime_b.expired() && registry_b->macros.empty());
 	SaveAndCompare(ass_b, artifacts / "service-scope.ass", results);
+
+	results.Begin("standard_module_precedence");
+	auto *paths = config::opt->Get("Path/Automation/Include");
+	auto original = paths->GetString();
+	auto restore_paths = agi::make_scope_exit([&] { paths->SetString(original); });
+	auto probe = [&](fs::path const& script, std::string const& expected) {
+		auto loaded = AutomationEngineRegistry::CreateFromFile(script, std::make_shared<RuntimeServices>());
+		Require(loaded && loaded->GetLoadedState(), loaded ? loaded->GetDescription() : "Cannot load path probe");
+		results.Check(expected, loaded->GetName() == expected);
+	};
+	auto test = root / "paths.lua";
+	std::ofstream(test) << R"lua(
+package.cpath = ''
+local ok, module = pcall(require, 'aegisub.unicode')
+script_name = ok and (module.source or 'builtin') or 'missing'
+)lua";
+	auto overrides = user / "automation/include";
+	fs::create_directories(overrides / "aegisub");
+	std::ofstream(overrides / "aegisub/unicode.lua") << "return {source='user'}";
+	paths->SetString("?user/automation/include/|?data/automation/include/");
+	probe(test, "user");
+	paths->SetString("?data/automation/include/|?user/automation/include/");
+	probe(test, "builtin");
+	paths->SetString("");
+	probe(test, "missing");
+	paths->SetString("?user/automation/include/|?data/automation/include/");
+	fs::copy_file(test, data / "automation/nearby.lua");
+	probe(data / "automation/nearby.lua", "builtin");
+	fs::create_directories(root / "include/aegisub");
+	std::ofstream(root / "include/aegisub/unicode.lua") << "return {source='nearby'}";
+	probe(test, "nearby");
+	std::ofstream(root / "include/returns.lua") << "return 'first', nil, 'last'";
+	std::ofstream(test) << R"lua(
+local first, middle, last = include('returns.lua')
+assert(first == 'first' and middle == nil and last == 'last')
+assert(select('#', include('returns.lua')) == 3)
+script_name = 'include results'
+)lua";
+	probe(test, "include results");
+	std::ofstream(overrides / "utils-auto4.lua") << "script_name = 'nested override'";
+	std::ofstream(test) << "include('utils.lua')";
+	probe(test, "nested override");
+	std::ofstream(overrides / "utils-auto4.lua") << "error('broken nested override')";
+	auto failed = AutomationEngineRegistry::CreateFromFile(test, std::make_shared<RuntimeServices>());
+	results.Check("nested_override_error_is_terminal", failed && !failed->GetLoadedState() && failed->GetDescription().find("broken nested override") != std::string::npos);
+	std::ofstream(overrides / "utils-auto4.lua") << "script_name = 'reloaded override'";
+	failed->Reload();
+	results.Check("reload_uses_repaired_override", failed->GetLoadedState() && failed->GetName() == "reloaded override");
 	json::Object evidence;
 	evidence["window_a_text"] = Line(ass_a, 0).Text.get();
 	evidence["window_b_text_after_window_a_closed"] = Line(ass_b, 0).Text.get();
@@ -1295,6 +1388,7 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	AutomationEngineRegistry::Register(std::make_unique<LuaAutomationEngine>());
 	ExerciseStripTags(fixtures, services, results);
 	ExerciseCleanTags(fixtures, services, results);
+	ExerciseFullwidth(fixtures, services, results);
 	ExerciseScalarCycles(fixtures, services, results);
 	ExerciseMotionEdit(fixtures, artifacts, services, results);
 	ExerciseResetEdit(fixtures, artifacts, services, results);
@@ -1585,6 +1679,8 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	outcome = workspace.Run(context);
 	results.Check("bound_source_executes_without_overwriting_stored_template", ass.Events.size() == 5 && Line(ass, 4).Text.get() == "workspace-bound-result" && Line(ass, 2).Text.get() == "return \"stored-source\"" && Line(ass, 2).Comment);
 	results.Check("workspace_selection_and_source_registry", selection.Rows() == std::vector<int>{4} && selection.GetActiveLine() == &Line(ass, 4) && request->sources->Find(source.uri) && request->sources->Find(source.uri)->text == source.text);
+	auto clipboard_source = request->sources->Find("aegisub-builtin://aegisub/clipboard.lua");
+	results.Check("workspace_registered_builtin_clipboard", clipboard_source && clipboard_source->display_name == "clipboard.lua" && clipboard_source->text.find("__clipboard_native") != std::string::npos);
 	results.Check("workspace_invocation_completed", outcome == AutomationInvocationOutcome::Completed && host->ui.state.observation->outcomes.back() == AutomationInvocationOutcome::Completed);
 	host->ui.state.workspace.reset();
 	context.workspace_invocation_active = false;
@@ -1617,6 +1713,7 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	evidence["collections"] = ExerciseCollections(fixtures, artifacts, services, host, context, results);
 	evidence["fresh_hosts"] = ExerciseFreshHosts(fixtures, artifacts, services, results);
 	evidence["service_scopes"] = ExerciseServiceScopes(fixtures, artifacts, results);
+	results.Begin("invocation_outcomes");
 	json::Object outcomes;
 	for (auto const& [name, outcome] : std::vector<std::pair<std::string, AutomationInvocationOutcome>>{{"completed", AutomationInvocationOutcome::Completed}, {"cancelled", AutomationInvocationOutcome::Cancelled}, {"failed", AutomationInvocationOutcome::Failed}}) {
 		auto count = std::ranges::count(observation.outcomes, outcome);

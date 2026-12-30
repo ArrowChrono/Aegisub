@@ -3,6 +3,15 @@
 add_executable(aegisub-lua EXCLUDE_FROM_ALL automation/tests/aegisub.cpp)
 target_link_libraries(aegisub-lua PRIVATE libaegisub luabins luajit)
 
+if(BUILD_TESTING)
+    file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/automation-isolated")
+    add_test(NAME automation_standard_library
+        COMMAND aegisub-lua "${PROJECT_SOURCE_DIR}/automation/tests/standard_library.lua" isolated)
+    set_tests_properties(automation_standard_library PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_BINARY_DIR}/automation-isolated"
+        TIMEOUT 30 LABELS "automation")
+endif()
+
 if(UNIX)
     add_custom_target(test-automation
         COMMAND aegisub-lua tests/color.lua

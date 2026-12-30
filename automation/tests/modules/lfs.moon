@@ -21,8 +21,9 @@ temp_name = ->
   os.remove name
   name
 
+windows = (require 'ffi').os == 'Windows'
 get_pwd = ->
-  pwd = io.popen 'pwd'
+  pwd = io.popen if windows then 'cd' else 'pwd'
   dir = pwd\read!
   pwd.close!
   dir
@@ -43,7 +44,8 @@ describe 'lfs', ->
       dir = get_pwd!
       lfs.chdir '/'
       new_dir = get_pwd!
-      assert.is.equal '/', new_dir
+      root = if windows then dir\sub(1, 3) else '/'
+      assert.is.equal root, new_dir
       lfs.chdir dir
       assert.is.equal get_pwd!, dir
 

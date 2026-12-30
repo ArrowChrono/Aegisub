@@ -317,7 +317,20 @@ if(LUA_WITH_LUASOCKET)
 endif()
 
 ## libaegisub
+set(automation_resources "${PROJECT_SOURCE_DIR}/automation/builtin")
+set(automation_manifest "${automation_resources}/manifest.respack")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${automation_manifest}")
+file(STRINGS "${automation_manifest}" automation_sources)
+list(TRANSFORM automation_sources PREPEND "${automation_resources}/")
+add_custom_command(
+    OUTPUT automation_scripts.cpp automation_scripts.h
+    COMMAND luajit-minilua "${PROJECT_SOURCE_DIR}/tools/respack.lua"
+        "${automation_manifest}" automation_scripts.cpp automation_scripts.h automation_scripts.h
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/respack.lua" "${automation_manifest}" ${automation_sources}
+    VERBATIM
+)
 add_library(libaegisub STATIC
+    "${CMAKE_CURRENT_BINARY_DIR}/automation_scripts.cpp"
     libaegisub/common/parser.cpp
     libaegisub/ass/drawing.cpp
     libaegisub/ass/drawing_emit.cpp
@@ -411,7 +424,7 @@ find_path(FAST_FLOAT_INCLUDE_DIR NAMES fast_float/fast_float.h
 if(NOT FAST_FLOAT_INCLUDE_DIR)
     message(FATAL_ERROR "fast_float headers required. Set FAST_FLOAT_INCLUDE_DIR or install fast-float.")
 endif()
-target_include_directories(libaegisub PRIVATE ${FAST_FLOAT_INCLUDE_DIR})
+target_include_directories(libaegisub PRIVATE ${FAST_FLOAT_INCLUDE_DIR} "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(libaegisub PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libaegisub/include>"
 )

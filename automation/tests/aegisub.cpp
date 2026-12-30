@@ -57,7 +57,10 @@ int main(int argc, char **argv) {
 	}
 
 	preload_modules(L);
-	Install(L, {"include"});
+	if (!Install(L, {"include"}, "include")) {
+		print_error(L);
+		return 1;
+	}
 
 	// Patch os.exit to close the lua state first since busted calls it when
 	// it's done

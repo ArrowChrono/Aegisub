@@ -17,8 +17,8 @@
 
 if not arg or #arg == 0 then arg = {...} end
 
-if #arg ~= 3 then
-  io.stdout:write('Usage: <manifest>[in] <c++ file>[out] <header>[out]\n')
+if #arg ~= 3 and #arg ~= 4 then
+  io.stdout:write('Usage: <manifest>[in] <c++ file>[out] <header>[out] [include name]\n')
   os.exit(1)
 end
 
@@ -39,7 +39,7 @@ local out_h = try_open(arg[3], 'w')
 
 local path = arg[1]:match'(.*/).*' or ''
 
-out_cpp:write('#include "libresrc.h"\n')
+out_cpp:write('#include "' .. (arg[4] or 'libresrc.h') .. '"\n')
 out_h:write('#include <cstddef>\n\n')
 
 for line in manifest:lines() do

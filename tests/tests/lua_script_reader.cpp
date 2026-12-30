@@ -33,7 +33,7 @@ LuaStatePtr CreateLuaState() {
 	std::vector<agi::fs::path> include_path{
 		std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "automation" / "include"
 	};
-	if (!agi::lua::Install(state.get(), include_path))
+	if (!agi::lua::Install(state.get(), include_path, include_path.front()))
 		return LuaStatePtr();
 
 	return state;
@@ -106,6 +106,64 @@ void TouchFile(std::filesystem::path const& path) {
 }
 }
 
+TEST(lua_script_reader, standard_modules_follow_the_live_search_path) {
+	TempDirectory temp;
+	auto root = temp.path / agi::fs::PathFromString("標準");
+	auto user = temp.path / "user";
+	std::filesystem::create_directories(user / "aegisub");
+	auto file = user / "aegisub" / "argcheck.lua";
+	std::ofstream(file) << "return 'user'";
+	for (bool user_first : {true, false}) {
+		LuaStatePtr state(luaL_newstate());
+		auto *L = state.get();
+		ASSERT_TRUE(L);
+		agi::lua::preload_modules(L);
+		std::vector<agi::fs::path> paths = {root, root};
+		paths.insert(user_first ? paths.begin() : paths.end(), user);
+		ASSERT_TRUE(agi::lua::Install(L, paths, root));
+		std::string uri, source;
+		agi::lua::SetScriptSourceObserver(L, [&](auto const& path, auto text) {
+			uri = agi::fs::PathToString(path);
+			source = text;
+		});
+		ASSERT_EQ(0, luaL_dostring(L, "return require 'aegisub.argcheck'")) << lua_tostring(L, -1);
+		if (user_first) {
+			EXPECT_STREQ("user", lua_tostring(L, -1));
+			EXPECT_EQ(agi::fs::Canonicalize(file), agi::fs::PathFromString(uri));
+		}
+		else {
+			EXPECT_TRUE(lua_isfunction(L, -1));
+			EXPECT_EQ("aegisub-builtin://aegisub/argcheck.lua", uri);
+			EXPECT_NE(std::string::npos, source.find("Expected "));
+		}
+		ASSERT_EQ(0, luaL_dostring(L, R"lua(
+local old = require 'aegisub.argcheck'
+package.path, package.cpath = '', ''
+assert(require('aegisub.argcheck') == old)
+package.loaded['aegisub.argcheck'] = nil
+assert(not pcall(require, 'aegisub.argcheck'))
+package.preload['aegisub.argcheck'] = function() return 'preloaded' end
+assert(require('aegisub.argcheck') == 'preloaded')
+)lua")) << lua_tostring(L, -1);
+	}
+}
+
+TEST(lua_script_reader, disk_errors_are_terminal_at_the_standard_location) {
+	TempDirectory temp;
+	auto root = temp.path;
+	std::filesystem::create_directories(root / "aegisub");
+	for (auto const *source : {"error('broken override')", "return )"}) {
+		std::ofstream(root / "aegisub" / "argcheck.lua") << source;
+		auto state = CreateLuaState();
+		ASSERT_TRUE(state);
+		auto *L = state.get();
+		ASSERT_TRUE(agi::lua::Install(L, {root}, root));
+		ASSERT_NE(0, luaL_dostring(L, "require 'aegisub.argcheck'"));
+		std::string error = lua_tostring(L, -1);
+		EXPECT_NE(std::string::npos, error.find(source[0] == 'e' ? "broken override" : "unexpected symbol")) << error;
+	}
+}
+
 TEST(lua_script_reader, install_prepends_runtime_directories_to_package_cpath) {
 #ifndef _WIN32
 	GTEST_SKIP();
@@ -131,6 +189,8 @@ TEST(lua_script_reader, ffi_load_resolves_bare_library_names_using_package_cpath
 	ASSERT_TRUE(state);
 
 	TempDirectory temp;
+	auto root = temp.path / "missing";
+	ASSERT_TRUE(agi::lua::Install(state.get(), {root}, root));
 	auto library = temp.path / "sample.dll";
 	TouchFile(library);
 
