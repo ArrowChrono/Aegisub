@@ -322,11 +322,25 @@ set(automation_manifest "${automation_resources}/manifest.respack")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${automation_manifest}")
 file(STRINGS "${automation_manifest}" automation_sources)
 list(TRANSFORM automation_sources PREPEND "${automation_resources}/")
+# Only dump bytecode with the same LuaJIT that will load it. Cross and
+# multi-architecture builds keep the source as the executable chunk.
+if(CMAKE_CROSSCOMPILING OR CMAKE_OSX_ARCHITECTURES MATCHES ";")
+    set(automation_packer luajit-minilua)
+else()
+    add_executable(luajit-respack vendor/luajit/src/luajit.c)
+    target_link_libraries(luajit-respack PRIVATE luajit)
+    if(UNIX)
+        target_link_libraries(luajit-respack PRIVATE m)
+    endif()
+    set(automation_packer luajit-respack -E)
+    set(automation_chunk_uri "aegisub-builtin://moonscript.lua")
+endif()
 add_custom_command(
     OUTPUT automation_scripts.cpp automation_scripts.h
-    COMMAND luajit-minilua "${PROJECT_SOURCE_DIR}/tools/respack.lua"
+    COMMAND ${automation_packer} "${PROJECT_SOURCE_DIR}/tools/respack.lua"
         "${automation_manifest}" automation_scripts.cpp automation_scripts.h automation_scripts.h
-    DEPENDS "${PROJECT_SOURCE_DIR}/tools/respack.lua" "${automation_manifest}" ${automation_sources}
+        automation_moonscript.lua ${automation_chunk_uri}
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/respack.lua" "${automation_manifest}" ${automation_sources} luajit
     VERBATIM
 )
 add_library(libaegisub STATIC

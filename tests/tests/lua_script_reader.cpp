@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,84 @@ package.preload['aegisub.argcheck'] = function() return 'preloaded' end
 assert(require('aegisub.argcheck') == 'preloaded')
 )lua")) << lua_tostring(L, -1);
 	}
+}
+
+TEST(lua_script_reader, moonscript_debug_info_matches_the_observed_compiler_source) {
+	std::string source;
+	auto state = CreateLuaState();
+	ASSERT_TRUE(state);
+	auto *L = state.get();
+	agi::lua::SetScriptSourceObserver(L, [&](auto const& path, auto text) {
+		if (agi::fs::PathToString(path) == "aegisub-builtin://moonscript.lua")
+			source = text;
+	});
+	ASSERT_EQ(0, luaL_dostring(L, R"lua(
+local info = debug.getinfo(require('moonscript').loadstring, 'S')
+assert(info.source == 'aegisub-builtin://moonscript.lua')
+return info.linedefined
+)lua")) << lua_tostring(L, -1);
+	ASSERT_FALSE(source.empty());
+	auto line = lua_tointeger(L, -1);
+	ASSERT_GT(line, 0);
+	std::istringstream lines(source);
+	std::string definition;
+	for (lua_Integer i = 0; i < line; ++i)
+		ASSERT_TRUE(std::getline(lines, definition));
+	EXPECT_NE(std::string::npos, definition.find("loadstring = function"));
+}
+
+TEST(lua_script_reader, moon_main_reload_keeps_line_maps_and_respects_source_and_compiler_changes) {
+	TempDirectory temp;
+	auto script = temp.path / "main.moon";
+	auto const filename = agi::fs::PathToString(agi::fs::Canonicalize(temp.path) / "main.moon");
+	auto load = [&](int expected, bool compiled) {
+		SCOPED_TRACE(expected);
+		auto state = CreateLuaState();
+		ASSERT_TRUE(state);
+		auto *L = state.get();
+		auto root = temp.path / "builtin";
+		ASSERT_TRUE(agi::lua::Install(L, {temp.path, root}, root));
+		lua_pushstring(L, agi::fs::PathToString(root).c_str());
+		lua_setglobal(L, "builtin_path");
+		ASSERT_EQ(0, luaL_dostring(L, R"lua(
+compiled = false
+debug.sethook(function()
+  local moon = package.loaded.moonscript
+  if type(moon) == 'table' and debug.getinfo(2, 'f').func == moon.loadstring then compiled = true end
+end, 'c')
+)lua"));
+		ASSERT_TRUE(agi::lua::LoadMainFile(L, script)) << lua_tostring(L, -1);
+		lua_sethook(L, nullptr, 0, 0);
+		lua_getglobal(L, "compiled");
+		EXPECT_EQ(compiled, lua_toboolean(L, -1) != 0);
+		lua_pop(L, 1);
+		ASSERT_EQ(0, lua_pcall(L, 0, 1, 0)) << lua_tostring(L, -1);
+		EXPECT_EQ(expected, lua_tointeger(L, -1));
+		lua_pushstring(L, filename.c_str());
+		lua_setglobal(L, "filename");
+		ASSERT_EQ(0, luaL_dostring(L, R"lua(
+local lines = require('moonscript.line_tables')[filename]
+assert(lines[2] == 33)
+lines[2] = -1
+)lua")) << lua_tostring(L, -1);
+	};
+
+	std::ofstream(script, std::ios::binary) << "export count = (count or 0) + 1\ncount + 41";
+	load(42, true);
+	load(42, false);
+	std::ofstream(script, std::ios::binary) << "export count = (count or 0) + 1\ncount + 42";
+	load(43, true);
+
+	std::ofstream(temp.path / "moonscript.lua") << R"lua(
+local path = package.path
+package.path = builtin_path .. '/?.lua'
+local builtin = assert(package.loaders[2]('moonscript'))()
+package.path = path
+return {loadstring = function(_, name) return builtin.loadstring('export count = (count or 0) + 1\n99', name) end}
+)lua";
+	load(99, true);
+	std::filesystem::remove(temp.path / "moonscript.lua");
+	load(43, false);
 }
 
 TEST(lua_script_reader, disk_errors_are_terminal_at_the_standard_location) {

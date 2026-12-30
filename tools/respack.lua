@@ -17,8 +17,8 @@
 
 if not arg or #arg == 0 then arg = {...} end
 
-if #arg ~= 3 and #arg ~= 4 then
-  io.stdout:write('Usage: <manifest>[in] <c++ file>[out] <header>[out] [include name]\n')
+if #arg < 3 or #arg > 6 then
+  io.stdout:write('Usage: <manifest>[in] <c++ file>[out] <header>[out] [include name [Lua file [bytecode chunk name]]]\n')
   os.exit(1)
 end
 
@@ -42,32 +42,37 @@ local path = arg[1]:match'(.*/).*' or ''
 out_cpp:write('#include "' .. (arg[4] or 'libresrc.h') .. '"\n')
 out_h:write('#include <cstddef>\n\n')
 
+local function write_resource(id, bytes)
+  out_cpp:write("const unsigned char " .. id .. "[] = {")
+  for i = 1, #bytes do
+    if i > 1 then out_cpp:write(',') end
+    out_cpp:write(string.format('%d', bytes:byte(i)))
+  end
+  out_cpp:write('};\n')
+  if id:match('^default_') then
+    out_cpp:write(string.format('const std::size_t %s_size = sizeof(%s);\n', id, id))
+    out_h:write(string.format('extern const unsigned char %s[];\n', id))
+    out_h:write(string.format('extern const std::size_t %s_size;\n', id))
+  else
+    out_h:write(string.format('extern const unsigned char %s[%d];\n', id, #bytes))
+  end
+end
+
 for line in manifest:lines() do
   if line:find('.') then
     local file = try_open(path..line, 'rb')
+    local bytes = assert(file:read('*a'))
+    file:close()
     local id = line:gsub('^.*/', ''):gsub('%.[a-z]+$', '')
     if line:match("%.svg$") then id = "svg_" .. id end
-    out_cpp:write("const unsigned char " .. id .. "[] = {")
-
-    local len = 0
-    while true do
-      local bytes = file:read(65536)
-      if not bytes then break end
-
-      for i = 1, #bytes do
-        if len > 0 then out_cpp:write(',') end
-        out_cpp:write(string.format('%d', bytes:byte(i)))
-        len = len + 1
+    write_resource(id, bytes)
+    if line == arg[5] then
+      if arg[6] then
+        local chunk = assert(loadstring(bytes, arg[6]))
+        write_resource(id .. '_chunk', string.dump(chunk, false))
+      else
+        out_h:write(string.format('inline constexpr auto& %s_chunk = %s;\n', id, id))
       end
     end
-    out_cpp:write('};\n')
-    if id:match('^default_') then
-      out_cpp:write(string.format('const std::size_t %s_size = sizeof(%s);\n', id, id))
-      out_h:write(string.format('extern const unsigned char %s[];\n', id))
-      out_h:write(string.format('extern const std::size_t %s_size;\n', id))
-    else
-      out_h:write(string.format('extern const unsigned char %s[%d];\n', id, len))
-    end
-    file:close()
   end
 end

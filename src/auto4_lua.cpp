@@ -1011,7 +1011,7 @@ namespace {
 		}
 
 		// load user script
-		if (!LoadFile(L, GetFilename())) {
+		if (!LoadMainFile(L, GetFilename())) {
 			description = get_string_or_default(L, 1);
 			lua_pop(L, 1);
 			return;

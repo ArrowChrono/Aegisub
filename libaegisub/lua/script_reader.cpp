@@ -26,14 +26,20 @@
 #include "automation_scripts.h"
 
 #include <lauxlib.h>
+#include <algorithm>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <span>
 
 namespace agi { namespace lua {
 namespace {
+constexpr char builtin_moon_key[] = "aegisub.builtin_moon";
 constexpr char builtin_root_key[] = "aegisub.builtin_root";
 struct BuiltinScript {
 	std::string_view name;
 	std::span<const unsigned char> source;
+	std::span<const unsigned char> chunk = source;
 };
 constexpr BuiltinScript scripts[] = {
 	{.name = "aegisub/argcheck.lua", .source = automation_argcheck},
@@ -51,7 +57,7 @@ constexpr BuiltinScript scripts[] = {
 	{.name = "utils-auto4.lua", .source = automation_utils_auto4},
 	{.name = "karaskel.lua", .source = automation_karaskel},
 	{.name = "karaskel-auto4.lua", .source = automation_karaskel_auto4},
-	{.name = "moonscript.lua", .source = automation_moonscript},
+	{.name = "moonscript.lua", .source = automation_moonscript, .chunk = automation_moonscript_chunk},
 };
 
 constexpr char source_observer_key[] = "aegisub.script_source_observer";
@@ -97,9 +103,9 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 	for (auto const& script : scripts) {
 		if (script.name != name) continue;
 		auto uri = "aegisub-builtin://" + name;
-		std::string_view source(reinterpret_cast<char const *>(script.source.data()), script.source.size());
-		if (luaL_loadbuffer(L, source.data(), source.size(), uri.c_str()))
+		if (luaL_loadbuffer(L, reinterpret_cast<char const *>(script.chunk.data()), script.chunk.size(), uri.c_str()))
 			throw error_tag();
+		std::string_view source(reinterpret_cast<char const *>(script.source.data()), script.source.size());
 		notify_source_observer(L, fs::PathFromString(uri), source);
 		return true;
 	}
@@ -120,7 +126,114 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 		return true;
 	}
 
-	bool LoadFile(lua_State *L, agi::fs::path const& raw_filename) {
+namespace {
+	// A dump retains its chunk name. Key it by both path and exact input, and
+	// keep Lua objects (including the mutable line table) local to each state.
+	struct MoonChunk {
+		std::string filename;
+		std::string source;
+		std::string bytecode;
+		std::vector<std::pair<int, int>> lines;
+
+		[[nodiscard]] size_t size() const {
+			return filename.capacity() + source.capacity() + bytecode.capacity() + (lines.capacity() * sizeof(lines.front()));
+		}
+	};
+
+	class MoonCache {
+		std::mutex mutex;
+		std::list<std::shared_ptr<const MoonChunk>> entries;
+		size_t bytes = 0;
+
+	public:
+		static constexpr size_t max_bytes = 8 * 1024 * 1024;
+
+		std::shared_ptr<const MoonChunk> Find(std::string const& filename, std::string_view source) {
+			std::scoped_lock lock(mutex);
+			auto it = std::ranges::find_if(entries, [&](auto const& entry) {
+				return entry->filename == filename && entry->source == source;
+			});
+			if (it == entries.end()) {
+				return {};
+			}
+			entries.splice(entries.begin(), entries, it);
+			return entries.front();
+		}
+
+		void Store(std::shared_ptr<const MoonChunk> entry) {
+			if (entry->size() > max_bytes) {
+				return;
+			}
+			std::scoped_lock lock(mutex);
+			auto old = std::ranges::find(entries, entry->filename, &MoonChunk::filename);
+			if (old != entries.end()) {
+				bytes -= (*old)->size();
+				entries.erase(old);
+			}
+			entries.push_front(std::move(entry));
+			bytes += entries.front()->size();
+			while (bytes > max_bytes || entries.size() > 32) {
+				bytes -= entries.back()->size();
+				entries.pop_back();
+			}
+		}
+	};
+
+	void PushMoonLineTables(lua_State *L) {
+		lua_getfield(L, LUA_REGISTRYINDEX, "_LOADED");
+		lua_getfield(L, -1, "moonscript.line_tables");
+		lua_remove(L, -2);
+	}
+
+	bool LoadMoonChunk(lua_State *L, MoonChunk const& chunk) {
+		if (luaL_loadbufferx(L, chunk.bytecode.data(), chunk.bytecode.size(), chunk.filename.c_str(), "b") != 0) {
+			return false;
+		}
+		PushMoonLineTables(L);
+		lua_newtable(L);
+		for (auto const& [line, offset] : chunk.lines) {
+			lua_pushinteger(L, offset);
+			lua_rawseti(L, -2, line);
+		}
+		lua_setfield(L, -2, chunk.filename.c_str());
+		lua_pop(L, 1);
+		return true;
+	}
+
+	void StoreMoonChunk(lua_State *L, MoonCache& cache, std::string const& filename, std::string_view source) {
+		auto entry = std::make_shared<MoonChunk>();
+		auto const top = lua_gettop(L);
+		auto write = [](lua_State *, void const *data, size_t len, void *output) {
+			auto& bytes = *static_cast<std::string *>(output);
+			if (len > MoonCache::max_bytes - bytes.size()) {
+				return 1;
+			}
+			bytes.append(static_cast<char const *>(data), len);
+			return 0;
+		};
+		if (lua_dump(L, write, &entry->bytecode) != 0) {
+			// A size-limited writer may stop before the end of a valid chunk.
+			lua_settop(L, top);
+			return;
+		}
+		entry->filename = filename;
+		entry->source = source;
+		PushMoonLineTables(L);
+		lua_getfield(L, -1, filename.c_str());
+		lua_pushnil(L);
+		while (lua_next(L, -2) != 0) {
+			entry->lines.emplace_back(static_cast<int>(lua_tointeger(L, -2)), static_cast<int>(lua_tointeger(L, -1)));
+			if (entry->size() > MoonCache::max_bytes) {
+				lua_settop(L, top);
+				return;
+			}
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 2);
+		cache.Store(std::move(entry));
+	}
+
+	bool load_file(lua_State *L, agi::fs::path const& raw_filename, bool main_script) {
 		auto filename = raw_filename;
 		try {
 			filename = agi::fs::Canonicalize(raw_filename);
@@ -147,17 +260,33 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 			return true;
 		}
 
-		// We have a MoonScript file, so we need to load it with that
-		// It might be nice to have a dedicated lua state for compiling
-		// MoonScript to Lua
 		if (!ensure_moonscript_loader(L))
 			return false;
 
 		// Save the text we'll be loading for the line number rewriting in the
 		// error handling
 		lua_pushlstring(L, buff, size);
+		// Use the exact input retained in the registry even if the mapped file changes.
+		std::string_view const source(lua_tostring(L, -1), size);
 		lua_pushvalue(L, -1);
 		lua_setfield(L, LUA_REGISTRYINDEX, ("raw moonscript: " + filename_utf8).c_str());
+
+		// Resolve require first on every new state so disk overrides still win.
+		// Includes can run after user code has changed the compiler or its dependencies.
+		static MoonCache cache;
+		lua_getfield(L, LUA_REGISTRYINDEX, builtin_moon_key);
+		bool const cacheable = main_script && size <= MoonCache::max_bytes && lua_toboolean(L, -1) != 0;
+		lua_pop(L, 1);
+		if (cacheable) {
+			if (auto entry = cache.Find(filename_utf8, source)) {
+				lua_pop(L, 2); // loadstring and source
+				if (!LoadMoonChunk(L, *entry)) {
+					return false;
+				}
+				notify_source_observer(L, filename, source);
+				return true;
+			}
+		}
 
 		push_value(L, filename);
 		if (lua_pcall(L, 2, 2, 0))
@@ -170,12 +299,26 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 		}
 
 		lua_pop(L, 1); // Remove the extra nil for the stackchecker
-		notify_source_observer(L, filename, {buff, size});
+		if (cacheable) {
+			StoreMoonChunk(L, cache, filename_utf8, source);
+		}
+		notify_source_observer(L, filename, cacheable ? source : std::string_view(buff, size));
 		return true;
+	}
+
+}
+
+	bool LoadMainFile(lua_State *L, fs::path const& filename) {
+		return load_file(L, filename, true);
+	}
+
+	bool LoadFile(lua_State *L, fs::path const& filename) {
+		return load_file(L, filename, false);
 	}
 
 	static int module_loader(lua_State *L) {
 		int pretop = lua_gettop(L);
+		bool builtin = false;
 		std::string module(check_string(L, -1));
 		agi::util::strings::replace_all_inplace(module, ".", LUA_DIRSEP);
 
@@ -199,7 +342,10 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 			}
 
 			if (!agi::fs::FileExists(path)) {
-				if (LoadBuiltin(L, path)) break;
+				if (LoadBuiltin(L, path)) {
+					builtin = true;
+					break;
+				}
 				continue;
 			}
 
@@ -221,6 +367,16 @@ bool LoadBuiltin(lua_State *L, fs::path const& candidate) {
 			}
 		}
 
+		// A disk compiler may delegate to the built-in loader. Only the first
+		// resolution belongs to the entry point's require('moonscript').
+		if (module == "moonscript" && lua_gettop(L) > pretop) {
+			lua_getfield(L, LUA_REGISTRYINDEX, builtin_moon_key);
+			if (lua_isnil(L, -1)) {
+				lua_pushboolean(L, builtin);
+				lua_setfield(L, LUA_REGISTRYINDEX, builtin_moon_key);
+			}
+			lua_pop(L, 1);
+		}
 		return lua_gettop(L) - pretop;
 	}
 

@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
 	lua_pushcfunction(L, add_stack_trace);
 
 	try {
-		if (!LoadFile(L, argv[1])) {
+		if (!LoadMainFile(L, argv[1])) {
 			print_error(L);
 			return 1;
 		}

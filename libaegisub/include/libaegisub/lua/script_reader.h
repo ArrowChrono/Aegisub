@@ -25,6 +25,9 @@ struct lua_State;
 namespace agi { namespace lua {
 using ScriptSourceObserver = std::function<void(fs::path const&, std::string_view)>;
 void SetScriptSourceObserver(lua_State *L, ScriptSourceObserver observer);
+/// Load the entry point in a fresh state, before any user code has run.
+/// Only this path can reuse a cached translation from the built-in compiler.
+bool LoadMainFile(lua_State *L, agi::fs::path const& filename);
 /// Load a Lua or Moonscript file at the given path
 bool LoadFile(lua_State *L, agi::fs::path const& filename);
 /// Compile a missing disk candidate at the configured standard library location.

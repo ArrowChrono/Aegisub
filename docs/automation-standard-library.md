@@ -2,9 +2,11 @@
 
 The runtime contains 16 entries. Only `cleantags.lua` still ships in `automation/include`. A complete installation also needs the autoload scripts and its host services. All default autoload scripts are Lua. New packages omit `select-overlaps.moon`. An existing copy in an autoload directory still runs as a user script.
 
-[The resource manifest](../automation/builtin/manifest.respack) lists the Lua sources. At build time `respack.lua` converts their bytes into arrays linked into libaegisub. The loader passes the original bytes and length to LuaJIT on demand. This keeps one editable copy of each script, preserves source locations and avoids distributing version-specific bytecode.
+[The resource manifest](../automation/builtin/manifest.respack) lists the Lua sources. At build time `respack.lua` embeds each source in libaegisub. Native single-architecture builds also use the bundled LuaJIT to compile `automation_moonscript.lua` to bytecode with debug information. The loader uses that chunk on demand, while Workspace receives the matching Lua source under `aegisub-builtin://moonscript.lua`. Cross and multi-architecture builds load the source directly. No separate bytecode file is installed.
 
 LuaJIT does not bundle MoonScript. When a `.moon` file needs compilation, the loader requests `moonscript.loadstring` from `require("moonscript")` and caches the function in that Lua state. The bundled compiler uses the host’s LPeg module. Loading Karaskel alone does not initialize the compiler.
+
+For a main script in a fresh state, `LoadMainFile` resolves the compiler before checking the process-local cache. Only the built-in compiler can reuse a translation. A hit requires the same canonical path and source bytes. Each state loads its own LuaJIT chunk and receives a new line table and the original MoonScript text. Disk compilers, nested modules and includes use the regular compilation path. The cache holds up to 32 entries and 8 MiB of buffers, evicts the least recently used entries and expires with the process. No script cache is written to disk.
 
 ## Loading and overrides
 
@@ -38,6 +40,17 @@ An existing installation may contain modified wrappers or stale `.moon` files. P
 ## Verification record
 
 Windows x64, MSVC 19.52, `RelWithDebInfo`, `x64-windows-static-release`, Windows ICU and Boost 1.92. The installed dynamic triplet had Boost 1.90, which fails the project's overlay version check. Linux and macOS behavior and native packaging remain unverified.
+
+### MoonScript load performance
+
+An x64 native test driver compared the original embedded compiler loaded from Lua source in each fresh state with the precompiled compiler and process cache. Each version ran in nine fresh processes. Each process loaded an external copy of the removed macro twice in separate Lua states, then checked the selection against 1,000 simulated dialogue lines. The timer covered reading the file, loading the compiler, compiling or restoring the script and registering the macro. It excluded state creation, macro execution and application startup.
+
+| Median time | Original | Precompiled compiler and cache |
+| --- | ---: | ---: |
+| First load | 8.32 ms | 4.74 ms |
+| Reload in a fresh state | 8.00 ms | 0.76 ms |
+
+The native driver also checked eight parallel loads, least-recently-used eviction, oversized input and line 4 of a runtime error on a cache hit. The source-only resource path passed these checks on Windows. The [loader tests](../tests/tests/lua_script_reader.cpp) cover debug source locations, same-size edits, isolation of globals and line tables and an external compiler that wraps the built-in compiler.
 
 ### Karaskel and MoonScript
 
