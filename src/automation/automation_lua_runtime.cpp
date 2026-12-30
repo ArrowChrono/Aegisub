@@ -817,11 +817,23 @@ namespace {
 		return sink;
 	}
 
-	void notify_runtime_trace_sink(lua_State *L)
+	void notify_runtime_trace_sink(lua_State *L, AutomationRuntimeStateSnapshot *invocation_snapshot = nullptr, int context_index = 0)
 	{
 		auto *sink = load_runtime_trace_sink(L);
 		if (!sink)
 			return;
+
+		if (invocation_snapshot != nullptr) {
+			// The setter still has the new context on its stack, including explicit clears.
+			if (context_index != 0 && lua_istable(L, context_index)) {
+				invocation_snapshot->template_debug = parse_template_debug_state(L, context_index);
+			}
+			else {
+				invocation_snapshot->template_debug.reset();
+			}
+			sink->OnRuntimeStateSnapshot(*invocation_snapshot);
+			return;
+		}
 
 		auto snapshot = Automation4::LuaGetAutomationRuntimeStateSnapshot(L);
 		if (snapshot)
@@ -913,7 +925,7 @@ bool LuaIsWorkspaceCancellation(lua_State *L, int index) {
 		notify_runtime_trace_sink(L);
 	}
 
-	void LuaSetAutomationTemplateDebugContext(lua_State *L, int value_index)
+	void LuaSetAutomationTemplateDebugContext(lua_State *L, int value_index, AutomationRuntimeStateSnapshot *invocation_snapshot)
 	{
 		int const abs_index = value_index ? absolute_index(L, value_index) : 0;
 		push_or_create_runtime_state(L);
@@ -926,7 +938,7 @@ bool LuaIsWorkspaceCancellation(lua_State *L, int index) {
 
 		set_legacy_registry_field(L, "template_debug_context", kTemplateDebugContextRegistryKey);
 		lua_pop(L, 1);
-		notify_runtime_trace_sink(L);
+		notify_runtime_trace_sink(L, invocation_snapshot, abs_index);
 	}
 
 	std::optional<AutomationRuntimeStateSnapshot> LuaGetAutomationRuntimeStateSnapshot(lua_State *L)

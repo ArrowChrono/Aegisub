@@ -47,6 +47,7 @@
 #include <wx/treectrl.h>
 #include <wx/utils.h>
 #include <wx/wrapsizer.h>
+#include <wx/wupdlock.h>
 
 #include <algorithm>
 #include <deque>
@@ -168,7 +169,9 @@ struct RuntimeView {
 	std::optional<AutomationInvocationOutcome> outcome;
 	std::optional<RuntimeTemplateView> template_view;
 	std::optional<RuntimeGeneratedView> generated_view;
-	std::deque<RuntimeGeneratedHistoryItem> generated_history;
+	// The worker appends immutable entries. Rendering can release the mutex
+	// without copying every retained line and source fragment.
+	std::deque<std::shared_ptr<RuntimeGeneratedHistoryItem const>> generated_history;
 	std::size_t generated_history_string_bytes = 0;
 	std::size_t generated_history_omitted = 0;
 	std::size_t generated_history_unobserved = 0;
@@ -271,39 +274,31 @@ RuntimeGeneratedView project_generated(AutomationGeneratedLinesSnapshot const& s
 	return result;
 }
 
-std::optional<RuntimeGeneratedHistoryItem> project_generated_history(AutomationTemplateDebugState const& source) {
+std::optional<RuntimeGeneratedHistoryItem> project_generated_history(
+	AutomationTemplateDebugState const& source, RuntimeTemplateView const& view, RuntimeGeneratedView const& generated) {
 	if (source.kind != "generated-line" || !source.generated || !source.generated->last_line)
 		return std::nullopt;
 	RuntimeGeneratedHistoryItem item;
 	item.output = *source.generated->last_line;
-	item.output.text = bounded(item.output.text);
-	item.output.style = bounded(item.output.style);
+	item.output.text = generated.text;
+	item.output.style = generated.style;
 	item.output.effect = bounded(item.output.effect);
 	item.output.template_kind = bounded(item.output.template_kind);
 	item.output.scope_kind = bounded(item.output.scope_kind);
-	if (source.target && source.target->original_line) {
-		auto const& input = *source.target->original_line;
-		item.input_index = input.index;
-		item.input_text = bounded(input.text);
-		item.input_start_time = input.start_time;
-		item.input_end_time = input.end_time;
+	if (view.original_line) {
+		item.input_index = view.original_line->index;
+		item.input_text = view.original_line->text;
+		item.input_start_time = view.original_line->start_time;
+		item.input_end_time = view.original_line->end_time;
 	}
-	if (source.identity) {
-		item.template_source_line = source.identity->source_line_index;
-		item.template_type = bounded(source.identity->template_kind);
-		item.template_authored_kind_count = source.identity->template_kinds.size();
-		for (std::size_t index = 0; index < std::min(item.template_authored_kind_count, runtime_fragment_limit); ++index)
-			item.template_authored_kinds.push_back(bounded(source.identity->template_kinds[index]));
-		item.template_fragment_kind = bounded(source.identity->fragment_kind);
-	}
-	if (source.source) {
-		item.template_source_text = bounded(source.source->text);
-		item.source_fragment_count = source.source->fragments.size();
-		for (std::size_t index = 0; index < std::min(item.source_fragment_count, runtime_fragment_limit); ++index) {
-			auto const& fragment = source.source->fragments[index];
-			item.source_fragments.push_back({.line = fragment.source_line_index, .kind = bounded(fragment.fragment_kind), .text = bounded(fragment.text)});
-		}
-	}
+	item.template_source_line = view.source_line;
+	item.template_type = view.template_type;
+	item.template_authored_kind_count = view.template_authored_kind_count;
+	item.template_authored_kinds = view.template_authored_kinds;
+	item.template_fragment_kind = view.fragment_kind;
+	item.template_source_text = view.source_text;
+	item.source_fragment_count = view.source_fragment_count.value_or(0);
+	item.source_fragments = view.source_fragments;
 	auto add_bytes = [&item](std::optional<std::string> const& value) {
 		if (value)
 			item.string_bytes += value->size();
@@ -422,6 +417,7 @@ struct LuaWorkspaceRuntimeObservation {
 	std::mutex mutex;
 	RuntimeView view;
 	bool queued = false;
+	bool has_context = false;
 	bool workspace_run = false;
 	LuaWorkspaceDocument const *document = nullptr;
 	std::uint64_t generation = 0;
@@ -451,27 +447,35 @@ class WorkspaceInvocationObserver final : public AutomationInvocationObserver {
 		std::optional<RuntimeGeneratedHistoryItem> generated_item;
 		if (snapshot.template_debug) {
 			template_view = project_template(*snapshot.template_debug);
-			if (snapshot.template_debug->generated)
+			if (snapshot.template_debug->generated) {
 				generated_view = project_generated(*snapshot.template_debug->generated);
-			generated_item = project_generated_history(*snapshot.template_debug);
+				generated_item = project_generated_history(*snapshot.template_debug, *template_view, *generated_view);
+			}
 		}
 		bool queue = false;
 		{
 			std::scoped_lock lock(observation->mutex);
 			if (observation->view.outcome)
 				return;
-			observation->view.active_row = snapshot.context_snapshot.selection.active_row;
-			observation->view.selected_count = static_cast<int>(snapshot.context_snapshot.selection.selected_rows.size());
-			if (snapshot.context_snapshot.has_project_context) {
-				auto const& project = snapshot.context_snapshot.project;
-				observation->view.subtitle_file = project.subtitle_file.empty() ? std::nullopt : std::optional<std::string>(bounded(project.subtitle_file));
-				observation->view.play_res_x = project.play_res_x > 0 ? std::optional<int>(project.play_res_x) : std::nullopt;
-				observation->view.play_res_y = project.play_res_y > 0 ? std::optional<int>(project.play_res_y) : std::nullopt;
+			// Clearing the Lua debug context leaves the last reported event visible.
+			if (observation->has_context && !snapshot.template_debug) {
+				return;
 			}
-			else {
-				observation->view.subtitle_file.reset();
-				observation->view.play_res_x.reset();
-				observation->view.play_res_y.reset();
+			if (!observation->has_context) {
+				observation->has_context = true;
+				observation->view.active_row = snapshot.context_snapshot.selection.active_row;
+				observation->view.selected_count = static_cast<int>(snapshot.context_snapshot.selection.selected_rows.size());
+				if (snapshot.context_snapshot.has_project_context) {
+					auto const& project = snapshot.context_snapshot.project;
+					observation->view.subtitle_file = project.subtitle_file.empty() ? std::nullopt : std::optional<std::string>(bounded(project.subtitle_file));
+					observation->view.play_res_x = project.play_res_x > 0 ? std::optional<int>(project.play_res_x) : std::nullopt;
+					observation->view.play_res_y = project.play_res_y > 0 ? std::optional<int>(project.play_res_y) : std::nullopt;
+				}
+				else {
+					observation->view.subtitle_file.reset();
+					observation->view.play_res_x.reset();
+					observation->view.play_res_y.reset();
+				}
 			}
 			if (template_view && has_template_detail(*template_view))
 				observation->view.template_view = std::move(template_view);
@@ -485,10 +489,10 @@ class WorkspaceInvocationObserver final : public AutomationInvocationObserver {
 					observation->view.generated_history_unobserved += static_cast<std::size_t>(*generated_item->output.generated_index - *observation->max_generated_index - 1);
 				observation->max_generated_index = generated_item->output.generated_index;
 				observation->view.generated_history_string_bytes += generated_item->string_bytes;
-				observation->view.generated_history.push_back(std::move(*generated_item));
+				observation->view.generated_history.push_back(std::make_shared<RuntimeGeneratedHistoryItem const>(std::move(*generated_item)));
 				while (observation->view.generated_history.size() > generated_history_limit ||
 					   observation->view.generated_history_string_bytes > generated_history_string_budget) {
-					observation->view.generated_history_string_bytes -= observation->view.generated_history.front().string_bytes;
+					observation->view.generated_history_string_bytes -= observation->view.generated_history.front()->string_bytes;
 					observation->view.generated_history.pop_front();
 					++observation->view.generated_history_omitted;
 				}
@@ -1712,25 +1716,30 @@ void LuaWorkspaceFrame::RenderRuntimeObservation(std::uint64_t sequence, std::we
 									   static_cast<unsigned long long>(generated_history_string_budget));
 	generated_text += _("Text previews are limited to 2048 UTF-8 bytes; longer values are marked [truncated].");
 	generated_text += wxS("\n\n");
-	generated_history->Freeze();
-	generated_history->Clear();
-	displayed_generated_indices.clear();
-	for (auto const& item : view.generated_history) {
-		wxString label;
-		if (item.output.generated_index)
-			label = wxString::Format(wxS("#%d "), *item.output.generated_index);
-		else
-			label = wxS("[index not captured] ");
-		label += to_wx(item.output.scope_kind.value_or("[scope not captured]")) + wxS("  ");
-		label += to_wx(item.output.text.value_or("[text not captured]")).Left(80);
-		generated_history->Append(label);
-		displayed_generated_indices.push_back(*item.output.generated_index);
+	// Generated indices increase within an invocation. Only eviction can change
+	// the displayed prefix, and a template-only update needs no list mutations.
+	if (view.generated_history.size() != displayed_generated_indices.size() ||
+		(!displayed_generated_indices.empty() && view.generated_history.back()->output.generated_index != displayed_generated_indices.back())) {
+		wxWindowUpdateLocker lock(generated_history);
+		if (!displayed_generated_indices.empty() && (view.generated_history.empty() ||
+			view.generated_history.front()->output.generated_index != displayed_generated_indices.front())) {
+			generated_history->Clear();
+			displayed_generated_indices.clear();
+		}
+		for (auto i = displayed_generated_indices.size(); i < view.generated_history.size(); ++i) {
+			auto const& output = view.generated_history[i]->output;
+			auto label = wxString::Format(wxS("#%d "), *output.generated_index);
+			label += to_wx(output.scope_kind.value_or("[scope not captured]")) + wxS("  ");
+			label += to_wx(output.text.value_or("[text not captured]")).Left(80);
+			generated_history->Append(label);
+			displayed_generated_indices.push_back(*output.generated_index);
+		}
 	}
 	std::size_t selected = view.generated_history.size();
 	if (!view.generated_history.empty()) {
 		if (!follow_latest_generated && selected_generated_index) {
 			for (std::size_t index = 0; index < view.generated_history.size(); ++index) {
-				if (view.generated_history[index].output.generated_index == selected_generated_index) {
+				if (view.generated_history[index]->output.generated_index == selected_generated_index) {
 					selected = index;
 					break;
 				}
@@ -1744,10 +1753,11 @@ void LuaWorkspaceFrame::RenderRuntimeObservation(std::uint64_t sequence, std::we
 			else
 				selected = view.generated_history.size() - 1;
 		}
-		generated_history->SetSelection(static_cast<int>(selected));
-		selected_generated_index = view.generated_history[selected].output.generated_index;
+		if (generated_history->GetSelection() != static_cast<int>(selected)) {
+			generated_history->SetSelection(static_cast<int>(selected));
+		}
+		selected_generated_index = view.generated_history[selected]->output.generated_index;
 	}
-	generated_history->Thaw();
 	if (view.generated_view) {
 		auto const& value = *view.generated_view;
 		add_field(generated_text, wxS("Reported generated count"), value.count);
@@ -1763,7 +1773,7 @@ void LuaWorkspaceFrame::RenderRuntimeObservation(std::uint64_t sequence, std::we
 	else
 		generated_text += view.outcome ? _("No generated line reported for this run.") : _("No generated line reported yet.");
 	if (selected < view.generated_history.size()) {
-		auto const& item = view.generated_history[selected];
+		auto const& item = *view.generated_history[selected];
 		generated_text += wxS("\nSelected generated line:\n");
 		add_snapshot_field(generated_text, wxS("Output index"), item.output.generated_index);
 		add_snapshot_field(generated_text, wxS("Output text"), item.output.text);

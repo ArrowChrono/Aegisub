@@ -1473,7 +1473,7 @@ void AutomationLuaDebugBackend::UpdateHookState()
 		return;
 
 	if (workspace_request)
-		lua_sethook(L, &AutomationLuaDebugBackend::Hook, LUA_MASKLINE | LUA_MASKCOUNT, 1000);
+		lua_sethook(L, &AutomationLuaDebugBackend::Hook, LUA_MASKCOUNT | (DebugActive() ? LUA_MASKLINE : 0), 1000);
 	else if (DebugActive())
 		lua_sethook(L, &AutomationLuaDebugBackend::Hook, LUA_MASKLINE, 0);
 	else
@@ -1501,7 +1501,6 @@ AutomationDebugLocation AutomationLuaDebugBackend::BuildLocation(lua_State *hook
 	}
 	location.source_path = NormalizeAutomationDebugSource(source);
 	location.display_name = ar.short_src ? ar.short_src : "";
-	auto runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(hook_L);
 
 	auto const script_source = NormalizeAutomationDebugSource(agi::fs::PathToString(script_file));
 	auto const extension = agi::fs::PathToString(agi::fs::PathFromString(location.source_path).extension());
@@ -1513,10 +1512,10 @@ AutomationDebugLocation AutomationLuaDebugBackend::BuildLocation(lua_State *hook
 	if ((!source.empty() && source.front() == '@') || looks_like_script_file)
 		location.source_kind = "script";
 	else {
-		if (runtime_snapshot && runtime_snapshot->template_debug) {
+		if (auto state = LuaGetAutomationTemplateDebugState(hook_L)) {
 			location.source_kind = "template";
-			location.source_path = BuildTemplateSourcePath(*runtime_snapshot->template_debug, script_file);
-			location.display_name = BuildTemplateDisplayName(*runtime_snapshot->template_debug);
+			location.source_path = BuildTemplateSourcePath(*state, script_file);
+			location.display_name = BuildTemplateDisplayName(*state);
 		}
 		else {
 			location.source_kind = "chunk";
@@ -1631,8 +1630,14 @@ void AutomationLuaDebugBackend::OnHook(lua_State *hook_L, lua_Debug *ar) {
 	if (!session || !InvocationActive() || !ar || ar->event != LUA_HOOKLINE)
 		return;
 
+	// Keep coroutine IDs in first-execution order even on lines that cannot pause.
+	auto const thread_id = ThreadId(hook_L);
+	if (!session->MayPauseAtLine(ar->currentline)) {
+		return;
+	}
+
 	{
-		lua_getinfo(hook_L, "nSlu", ar);
+		lua_getinfo(hook_L, "Sl", ar);
 		auto location = BuildLocation(hook_L, *ar);
 		session->HandleHookPause(
 			std::move(location),
@@ -1644,7 +1649,7 @@ void AutomationLuaDebugBackend::OnHook(lua_State *hook_L, lua_Debug *ar) {
 				captured.runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(hook_L);
 				return captured;
 			},
-			{.id = ThreadId(hook_L), .is_suspended = [this, hook_L](size_t id) { return ThreadIsSuspended(hook_L, id); }});
+			{.id = thread_id, .is_suspended = [this, hook_L](size_t id) { return ThreadIsSuspended(hook_L, id); }});
 	}
 	if (workspace_request && workspace_request->stop_requested->load())
 		LuaRaiseWorkspaceCancellation(hook_L);

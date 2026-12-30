@@ -33,6 +33,7 @@ namespace Automation4 {
 		void SetBreakpoints(std::vector<AutomationDebugBreakpoint> values);
 		std::vector<AutomationDebugBreakpoint> GetBreakpoints() const;
 		size_t Count() const;
+		[[nodiscard]] bool HasEnabledLine(int line) const;
 		bool Matches(std::string const& source_path, int line) const;
 	};
 }

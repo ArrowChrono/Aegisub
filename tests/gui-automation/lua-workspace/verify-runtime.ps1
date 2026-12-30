@@ -103,7 +103,17 @@ try {
             Require (($original | ConvertTo-Json -Compress) -ceq ($after[$i] | ConvertTo-Json -Compress)) "Original event $i changed unexpectedly"
         }
         $records = @([IO.File]::ReadAllLines("$directory/run/automation-runtime.ndjson") | ForEach-Object { $_ | ConvertFrom-Json })
-        $generated = @($records | Where-Object { $_.invocation.kind -eq 'macro_run' -and $_.template_debug -and $_.template_debug.kind -eq 'generated-line' })
+        $macro = @($records | Where-Object { $_.invocation.kind -eq 'macro_run' })
+        $context = $macro[0].context_snapshot | ConvertTo-Json -Depth 8 -Compress
+        Require ($macro[0].context_snapshot.project.event_count -eq $originalEventCount) 'Unexpected initial project snapshot'
+        for ($i = 1; $i -lt $macro.Count; ++$i) {
+            Require (($macro[$i].context_snapshot | ConvertTo-Json -Depth 8 -Compress) -ceq $context) "Invocation context changed at event $i"
+            $event = $macro[$i].template_debug
+            if ($event -and $event.kind -in 'code-run', 'expression-run') {
+                Require ($i + 1 -lt $macro.Count -and $null -eq $macro[$i+1].template_debug) "Template context not cleared after event $i"
+            }
+        }
+        $generated = @($macro | Where-Object { $_.template_debug -and $_.template_debug.kind -eq 'generated-line' })
         # The host can report the current runtime state again when the macro returns.
         # Only accept a replay of the entire immediately preceding snapshot at EOF.
         if ($generated.Count -eq $expected.generated_count + 1 -and

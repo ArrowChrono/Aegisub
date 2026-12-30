@@ -70,6 +70,13 @@ size_t AutomationBreakpointStore::Count() const
 	return breakpoints.size();
 }
 
+bool AutomationBreakpointStore::HasEnabledLine(int line) const
+{
+	return std::ranges::any_of(breakpoints, [line](auto const& breakpoint) {
+		return breakpoint.enabled && breakpoint.line == line;
+	});
+}
+
 bool AutomationBreakpointStore::Matches(std::string const& source_path, int line) const
 {
 	if (line <= 0)

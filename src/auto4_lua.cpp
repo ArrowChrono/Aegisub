@@ -391,12 +391,6 @@ namespace {
 		return add_stack_trace(L);
 	}
 
-	int lua_set_debug_template_context(lua_State *L)
-	{
-		LuaSetAutomationTemplateDebugContext(L, lua_gettop(L) >= 1 ? 1 : 0);
-		return 0;
-	}
-
 	int lua_register_workspace_source(lua_State *L) {
 		auto request = LuaGetWorkspaceRunRequest(L);
 		if (!request)
@@ -680,6 +674,11 @@ namespace {
 		std::set<std::string, std::less<>> ambiguous_sources;
 		bool macro_running = false;
 		TextExtentCache *text_extent_cache = nullptr;
+		AutomationRuntimeStateSnapshot *invocation_snapshot = nullptr;
+		static int LuaSetDebugTemplateContext(lua_State *L) {
+			LuaSetAutomationTemplateDebugContext(L, lua_gettop(L) >= 1 ? 1 : 0, GetScriptObject(L)->invocation_snapshot);
+			return 0;
+		}
 		static int LuaTextExtents(lua_State *L);
 		int jit_status_ref = LUA_NOREF;
 		void RecordCompiledSource(agi::fs::path const& filename, std::string_view text);
@@ -714,10 +713,17 @@ namespace {
 	void QueueFilter(std::unique_ptr<LuaExportFilter> filter);
 
 	static LuaScript *GetScriptObject(lua_State *L);
-	int CallWithTextExtentCache(lua_State *state, int nargs, int nresults, int error_handler) {
+	int CallWithInvocationCache(lua_State *state, int nargs, int nresults, int error_handler) {
 		TextExtentCache cache;
-		auto *previous = std::exchange(text_extent_cache, &cache);
-		auto restore = agi::make_scope_exit([&] { text_extent_cache = previous; });
+		// Template updates change only the debug context. Keep the captured selection,
+		// project and keyframes on this call's stack for synchronous trace delivery.
+		auto snapshot = runtime_trace_sink != nullptr ? LuaGetAutomationRuntimeStateSnapshot(state) : std::nullopt;
+		auto *previous_cache = std::exchange(text_extent_cache, &cache);
+		auto *previous_snapshot = std::exchange(invocation_snapshot, snapshot ? &*snapshot : nullptr);
+		auto restore = agi::make_scope_exit([&] {
+			invocation_snapshot = previous_snapshot;
+			text_extent_cache = previous_cache;
+		});
 		// A feature registered from a coroutine has its own argument stack.
 		return lua_pcall(state, nargs, nresults, error_handler);
 	}
@@ -969,7 +975,7 @@ namespace {
 		set_field<get_keyframes>(L, "keyframes");
 		set_field<decode_path>(L, "decode_path");
 		set_field<cancel_script>(L, "cancel");
-		set_field<lua_set_debug_template_context>(L, "__set_debug_template_context");
+		set_field<LuaSetDebugTemplateContext>(L, "__set_debug_template_context");
 		set_field<lua_is_debug_template_enabled>(L, "__is_debug_template_enabled");
 		set_field<lua_register_workspace_source>(L, "__register_workspace_source");
 		set_field(L, "lua_automation_version", 4);
@@ -1468,7 +1474,7 @@ namespace {
 					auto *backend = script->GetDebugBackend();
 					backend->SetWorkspaceRunRequest(workspace_request);
 					auto clear_workspace_hook = agi::make_scope_exit([&] { backend->SetWorkspaceRunRequest({}); });
-					int status = script->CallWithTextExtentCache(L, nargs, nresults, -nargs - 2);
+					int status = script->CallWithInvocationCache(L, nargs, nresults, -nargs - 2);
 					backend->SetWorkspaceRunRequest({});
 					if (status) {
 						failed = true;

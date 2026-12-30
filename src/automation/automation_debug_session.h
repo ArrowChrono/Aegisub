@@ -198,6 +198,7 @@ namespace Automation4 {
 		bool Resume(AutomationDebugResumeAction action);
 		AutomationDebugStateSnapshot GetStateSnapshot() const;
 		AutomationDebugStateSnapshot WaitForStateChange(size_t after_version) const;
+		[[nodiscard]] bool MayPauseAtLine(int line) const;
 		bool HandleHookPause(
 			AutomationDebugLocation location,
 			size_t stack_depth,

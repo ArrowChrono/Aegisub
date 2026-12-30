@@ -833,6 +833,14 @@ bool AutomationDebugSession::PauseMatchesStepMode(AutomationDebugLocation const&
 	return false;
 }
 
+bool AutomationDebugSession::MayPauseAtLine(int line) const {
+	std::scoped_lock lock(mutex);
+	// A hook without line information may still resolve to the function definition.
+	return request.enabled && attached && invocation_active &&
+		(line <= 0 || pause_requested || entry_pause_pending || step_mode != StepMode::None ||
+		 pending_step_pauses > 0 || breakpoints.HasEnabledLine(line));
+}
+
 bool AutomationDebugSession::HandleHookPause(
 	AutomationDebugLocation location,
 	size_t stack_depth,

@@ -48,7 +48,7 @@ namespace Automation4 {
 	std::shared_ptr<AutomationHost> LuaGetAutomationHostShared(lua_State *L);
 	AutomationHost *LuaGetAutomationHost(lua_State *L);
 
-	void LuaSetAutomationTemplateDebugContext(lua_State *L, int value_index);
+	void LuaSetAutomationTemplateDebugContext(lua_State *L, int value_index, AutomationRuntimeStateSnapshot *invocation_snapshot);
 
 	std::optional<AutomationRuntimeStateSnapshot> LuaGetAutomationRuntimeStateSnapshot(lua_State *L);
 	std::optional<AutomationTemplateDebugState> LuaGetAutomationTemplateDebugState(lua_State *L);
