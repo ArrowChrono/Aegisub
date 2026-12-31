@@ -531,9 +531,9 @@ inline SourceFrame MakeSourceFrameView(VideoFrame const& frame, SourceFrame cons
 }
 
 inline SourceFrame MakeBakedSourceFrameView(VideoFrame const& frame, SourceFrame const& reference) {
-	auto view = MakeSourceFrameView(frame, reference.color);
-	view.native_format = reference.native_format;
-	view.chroma_location = reference.chroma_location;
+	auto view = MakeSourceFrameView(frame, reference);
+	// The decoded BGRA pixels already span the full range, even for limited-range YUV.
+	view.color.range = SourceFrameColorRange::Full;
 	view.geometry = BakeSourceFrameGeometry(reference.geometry);
 	return view;
 }

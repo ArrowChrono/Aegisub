@@ -548,6 +548,7 @@ TEST(source_frame_overlay, baked_bgra_view_preserves_reference_identity_but_norm
 	source_storage.data.resize(48);
 
 	auto reference = MakeSourceFrameView(source_storage, "TV.709");
+	reference.color.range = SourceFrameColorRange::Limited;
 	reference.native_format = { SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, 42 };
 	reference.chroma_location = SourceFrameChromaLocation::TopCenter;
 	reference.geometry.rotation = 90;
@@ -567,6 +568,8 @@ TEST(source_frame_overlay, baked_bgra_view_preserves_reference_identity_but_norm
 
 	EXPECT_EQ(SourceFrameOutputMode::Bgra8, fallback.output_mode);
 	EXPECT_EQ("TV.709", fallback.color.matrix);
+	EXPECT_EQ(SourceFrameColorRange::Full, fallback.color.range);
+	EXPECT_EQ(SourceFrameColorRange::Limited, reference.color.range);
 	EXPECT_EQ(SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, fallback.native_format.format_namespace);
 	EXPECT_EQ(42, fallback.native_format.format_id);
 	EXPECT_EQ(SourceFrameChromaLocation::TopCenter, fallback.chroma_location);
