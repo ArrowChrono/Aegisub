@@ -831,6 +831,7 @@ SampleResult RunSample(
 
 	std::shared_ptr<void> native_owner;
 	auto native = MakeNativeSourceFrame(*provider, 0, native_owner);
+	auto const source_range = provider->GetRealColorMetadata().range;
 	result.native_geometry = native.geometry;
 	result.display_output_rect = GetSourceFrameDisplayOutputRect(native.geometry);
 	result.display_aspect_ratio = GetSourceFrameDisplayAspectRatio(native.geometry);
@@ -854,6 +855,9 @@ SampleResult RunSample(
 
 	VideoFrame bgra_storage;
 	auto bgra = MakeBgraSourceFrame(*provider, 0, bgra_storage);
+	if (bgra.color.range != SourceFrameColorRange::Full || provider->GetRealColorMetadata().range != source_range) {
+		throw std::runtime_error("FFmpegSource must preserve the source range when converting to full-range BGRA.");
+	}
 	result.baked_geometry = bgra.geometry;
 
 	auto bgra_pixels = RenderBgraVideoFrame(bgra, result.provider_width, result.provider_height);

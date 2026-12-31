@@ -640,10 +640,7 @@ SourceFrameColorMetadata FFmpegSourceVideoProvider::GetColorMetadata() const {
 }
 
 SourceFrameColorMetadata FFmpegSourceVideoProvider::GetRealColorMetadata() const {
-	auto color = ffms_color_metadata(RealCS, RealCR, RealCP, RealTC, RealColorSpace);
-	if (OutputMode == SourceFrameOutputMode::Bgra8)
-		color.range = SourceFrameColorRange::Full;
-	return color;
+	return ffms_color_metadata(RealCS, RealCR, RealCP, RealTC, RealColorSpace);
 }
 
 SourceFrameNativeFormatIdentity FFmpegSourceVideoProvider::GetNativeFormatIdentity() const {
