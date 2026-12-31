@@ -39,6 +39,16 @@ int main(int argc, char **argv) {
 			std::cout << "native BGR24 range=full\n";
 			return 0;
 		}
+		auto const source_range = video->GetRealColorMetadata().range;
+		for (auto mode : {SourceFrameOutputMode::Native, SourceFrameOutputMode::Bgra8, SourceFrameOutputMode::Native}) {
+			if (!video->SetOutputMode(mode)) {
+				throw std::runtime_error("could not switch LsmasNative output mode");
+			}
+			auto const expected = mode == SourceFrameOutputMode::Bgra8 ? SourceFrameColorRange::Full : source_range;
+			if (video->GetColorMetadata().range != expected || video->GetRealColorMetadata().range != source_range) {
+				throw std::runtime_error("incorrect render or source range after LsmasNative output mode switch");
+			}
+		}
 		VideoFrame first, last, again;
 		video->GetFrame(0, first);
 		video->GetFrame(video->GetFrameCount() - 1, last);

@@ -314,7 +314,14 @@ public:
     agi::vfr::Framerate GetFPS() const override { return timecodes; }
 	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return keyframes; }
     std::string GetColorSpace() const override { return color.matrix.empty() ? "None" : color.matrix; }
-    SourceFrameColorMetadata GetColorMetadata() const override { return color; }
+    [[nodiscard]] SourceFrameColorMetadata GetColorMetadata() const override {
+        auto render_color = color;
+        // LsmasNative already expands limited-range samples when converting to BGRA.
+        if (output_mode == SourceFrameOutputMode::Bgra8) {
+            render_color.range = SourceFrameColorRange::Full;
+        }
+        return render_color;
+    }
     SourceFrameColorMetadata GetRealColorMetadata() const override { return color; }
     SourceFrameGeometry GetFrameGeometry() const override { return output_mode == SourceFrameOutputMode::Native ? geometry : BakeSourceFrameGeometry(geometry); }
     SourceFrameNativeFormatIdentity GetNativeFormatIdentity() const override { return { SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat, native_pix_fmt }; }
